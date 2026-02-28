@@ -1,4 +1,5 @@
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     Emitter, Manager,
@@ -19,9 +20,12 @@ pub fn run() {
             let menu =
                 Menu::with_items(app, &[&show_hide_i, &add_download_i, &settings_i, &quit_i])?;
 
+            let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png")).unwrap();
+
             let _tray = TrayIconBuilder::with_id("tray")
                 .menu(&menu)
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(tray_icon)
+                .icon_as_template(true)
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => {
