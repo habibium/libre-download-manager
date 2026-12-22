@@ -97,6 +97,7 @@ private fun ColumnScope.AddForm(
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val requestPermission = rememberPermissionRequest()
+    val explainLocalNetwork = rememberLocalNetworkQuestion()
     val current by app.downloads.settings.collectAsState()
     val settings = current
 
@@ -133,9 +134,13 @@ private fun ColumnScope.AddForm(
     )
 
     suspend fun submit() {
-        if (LocalNetwork.needsPermission(context, entered)) requestPermission(LocalNetwork.PERMISSION)
-        val requests = entered.map(::request)
-        val failures = mutableListOf<Pair<String, String>>()
+        var blocked = LocalNetwork.blocked(context, entered)
+        if (blocked.isNotEmpty()) {
+            if (!explainLocalNetwork(LocalNetwork.hostOf(blocked.first()).orEmpty())) return
+            if (requestPermission(LocalNetwork.PERMISSION)) blocked = emptyList()
+        }
+        val requests = (entered - blocked).map(::request)
+        val failures = blocked.mapTo(mutableListOf()) { it to resources.getString(R.string.local_blocked) }
         var newest: ULong? = null
         for (request in requests) {
             try {
@@ -146,10 +151,10 @@ private fun ColumnScope.AddForm(
         }
         if (newest != null) askForNotifications(app, requestPermission)
         if (failures.isEmpty() && newest != null) {
-            onAdded(requests.size, newest)
+            onAdded(entered.size, newest)
         } else {
             text.setTextAndPlaceCursorAtEnd(failures.joinToString("\n") { it.first })
-            error = describeFailures(resources, requests.size, failures)
+            error = describeFailures(resources, entered.size, failures)
         }
     }
 
@@ -357,6 +362,31 @@ private suspend fun askForNotifications(app: App, request: suspend (String) -> B
     if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
     app.preferences.askedForNotifications = true
     request(Manifest.permission.POST_NOTIFICATIONS)
+}
+
+/** Android's own question speaks of nearby devices, which nobody would connect with a download. */
+@Composable
+private fun rememberLocalNetworkQuestion(): suspend (host: String) -> Boolean {
+    var question by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+    question?.let { (host, answer) ->
+        ConfirmDialog(
+            title = stringResource(R.string.local_title),
+            text = stringResource(R.string.local_text, host),
+            confirm = stringResource(R.string.go_on),
+            dismiss = stringResource(R.string.dismiss),
+            onConfirm = { answer.complete(true) },
+            onDismiss = { answer.complete(false) },
+        )
+    }
+    return { host ->
+        val answer = CompletableDeferred<Boolean>()
+        question = host to answer
+        try {
+            answer.await()
+        } finally {
+            question = null
+        }
+    }
 }
 
 @Composable

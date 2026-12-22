@@ -84,6 +84,11 @@
     </plurals>
     <string name="not_added" tools:ignore="PluralsCandidate">%1$d of %2$d links could not be added:</string>
 
+    <string name="local_title">Connect to your own network?</string>
+    <string name="local_text">“%1$s” is a device in your own network, not on the internet. Android will now ask whether this app may find and connect to nearby devices.</string>
+    <string name="go_on">Continue</string>
+    <string name="local_blocked">Android does not let this app connect to devices in your own network. You can allow “Nearby devices” in the system settings of this app.</string>
+
     <!-- Folders -->
     <string name="place_downloads">Downloads</string>
     <string name="place_documents">Documents</string>

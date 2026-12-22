@@ -58,8 +58,15 @@ private fun QuestionDialog(
 }
 
 @Composable
-fun ConfirmDialog(title: String, text: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    QuestionDialog(title, confirm, stringResource(R.string.keep), onConfirm, onDismiss) { Text(text) }
+fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirm: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    dismiss: String = stringResource(R.string.keep),
+) {
+    QuestionDialog(title, confirm, dismiss, onConfirm, onDismiss) { Text(text) }
 }
 
 @Composable

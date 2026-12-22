@@ -19,14 +19,19 @@ object LocalNetwork {
     @SuppressLint("InlinedApi") // Not asked for on older versions.
     const val PERMISSION = Manifest.permission.ACCESS_LOCAL_NETWORK
 
-    /** Whether one of the [links] leads to a server that needs a permission the app does not have yet. */
-    suspend fun needsPermission(context: Context, links: List<String>): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return false
-        if (context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED) return false
-        val hosts = links.mapNotNull { it.toUri().host }.distinct().take(MAX_HOSTS)
-        if (hosts.any(::isLocalName)) return true
-        return withTimeoutOrNull(3.seconds) { runInterruptible(Dispatchers.IO) { hosts.any(::resolvesToLocal) } } == true
+    /** Those [links] that lead to servers at home, unless the app may connect to them. Otherwise nobody would answer. */
+    suspend fun blocked(context: Context, links: List<String>): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return emptyList()
+        if (context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED) return emptyList()
+        val hosts = links.associateWith(::hostOf)
+        val local = hosts.values.filterNotNull().distinct().take(MAX_HOSTS).filter { host ->
+            isLocalName(host) ||
+                withTimeoutOrNull(2.seconds) { runInterruptible(Dispatchers.IO) { resolvesToLocal(host) } } == true
+        }
+        return links.filter { hosts[it] in local }
     }
+
+    fun hostOf(link: String): String? = link.toUri().host
 
     /** Such names cannot even be looked up without the permission. */
     fun isLocalName(host: String): Boolean = host.endsWith(".local", ignoreCase = true)
