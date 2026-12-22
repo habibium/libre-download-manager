@@ -1,6 +1,7 @@
 mod args;
 mod follow;
 mod output;
+mod platform;
 
 use std::io::{self, BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,10 +12,10 @@ use std::{env, fmt, fs, thread};
 use ldm_ipc::protocol::*;
 use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Settings, SettingsPatch, format};
 use ldm_ipc::{Client, Error as IpcError, Paths};
-use rustix::process::{Pid, test_kill_process};
 
 use args::{Command, Key, Targets, Text};
 use output::clean;
+use platform::Process;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -242,7 +243,8 @@ fn request_template(options: &args::Add) -> Result<AddRequest, Error> {
 
     let mut directory = options.directory.clone();
     if let Some(output) = &options.output {
-        let name = output.file_name().filter(|_| !output.as_os_str().as_encoded_bytes().ends_with(b"/"));
+        let is_directory = output.to_string_lossy().ends_with(std::path::is_separator);
+        let name = output.file_name().filter(|_| !is_directory);
         let name =
             name.ok_or_else(|| Error::Usage("--output needs a file name; use --dir for a directory".into()))?;
         let name = name.to_str().ok_or_else(|| Error::Usage("the file name is not valid UTF-8".into()))?;
@@ -349,13 +351,13 @@ fn stop() -> Result<&'static str, Error> {
     };
     client.set_timeout(Some(STOP_TIMEOUT)).map_err(IpcError::from)?;
     let info = client.call::<Info>(Empty {})?;
+    let mut process = Process::new(info.pid);
     match client.call::<Shutdown>(Empty {}) {
         Ok(_) | Err(IpcError::Disconnected) => {}
         Err(error) => return Err(error.into()),
     }
-    let pid = i32::try_from(info.pid).ok().and_then(Pid::from_raw);
     let deadline = Instant::now() + STOP_TIMEOUT;
-    while pid.is_some_and(|pid| test_kill_process(pid).is_ok()) {
+    while !process.has_ended() {
         if Instant::now() >= deadline {
             return Err(Error::Failed(format!(
                 "the download engine (process {}) is still shutting down",
@@ -387,7 +389,7 @@ mod tests {
             output: Some("a.iso".into()),
             ..args::Add::default()
         });
-        assert_eq!(request.directory, Some("/data".into()));
+        assert_eq!(request.directory, Some(std::path::absolute("/data").unwrap()));
 
         let request = template(args::Add { output: Some("a.iso".into()), ..args::Add::default() });
         assert_eq!(request.directory, None);

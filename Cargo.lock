@@ -843,6 +843,7 @@ name = "ldm-cli"
 version = "0.1.0"
 dependencies = [
  "ldm-ipc",
+ "ldm-windows",
  "lexopt",
  "rustix",
  "serde_json",

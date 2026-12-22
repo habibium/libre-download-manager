@@ -9,6 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::Error;
 use crate::output::{clean, cut, describe, fit, percent};
+use crate::platform;
 
 const REDRAW_INTERVAL: Duration = Duration::from_millis(100);
 const FALLBACK_SIZE: (usize, usize) = (80, 24);
@@ -120,8 +121,7 @@ struct Printed {
 
 impl View {
     fn new() -> Self {
-        let dumb = std::env::var_os("TERM").is_none_or(|term| term == "dumb");
-        if io::stdout().is_terminal() && !dumb {
+        if io::stdout().is_terminal() && platform::can_redraw() {
             eprintln!("Ctrl-C leaves this view, the downloads continue.");
             Self::Terminal { drawn_lines: 0, last_draw: None, states: Vec::new() }
         } else {
@@ -221,10 +221,7 @@ fn bar(fraction: Option<f64>, width: usize) -> String {
 }
 
 fn terminal_size() -> (usize, usize) {
-    match rustix::termios::tcgetwinsize(io::stdout()) {
-        Ok(size) if size.ws_col > 0 && size.ws_row > 1 => (size.ws_col.into(), size.ws_row.into()),
-        _ => FALLBACK_SIZE,
-    }
+    platform::terminal_size().filter(|&(columns, rows)| columns > 0 && rows > 1).unwrap_or(FALLBACK_SIZE)
 }
 
 #[cfg(test)]
