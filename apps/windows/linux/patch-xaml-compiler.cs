@@ -6,8 +6,7 @@
 // Usage: patch-xaml-compiler <XamlCompiler.exe> <output>
 //
 // The XAML compiler reads assemblies through a COM component of the .NET Framework that Wine's
-// Mono lacks. The coreclr.dll of .NET exports the same component, so the copy gets it from there.
-// Mono cannot create a second wrapper for a COM object either; on a single thread one will do.
+// Mono lacks. The coreclr.dll of .NET exports it as well.
 
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -70,6 +69,7 @@ foreach (var instruction in new[]
 }
 il.Remove(call);
 
+// Mono cannot create a second wrapper for a COM object. On a single thread, one will do.
 foreach (var reference in module.GetMemberReferences())
 {
     if (reference is MethodReference { Name: "GetUniqueObjectForIUnknown" })

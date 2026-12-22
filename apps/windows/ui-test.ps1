@@ -184,8 +184,13 @@ function Start-App([string[]] $Arguments = @()) {
         if ($Process.HasExited) { throw "The app has stopped with exit code $($Process.ExitCode)" }
         $Process.MainWindowHandle -ne [IntPtr]::Zero
     })
-    $add = Wait-Element -Id 'AddDownload'
-    [void](Wait-Until 'the connection to the engine' { $add.Current.IsEnabled })
+    if ($Arguments) {
+        [void](Wait-Element -Id 'Links')
+    }
+    else {
+        $add = Wait-Element -Id 'AddDownload'
+        [void](Wait-Until 'the connection to the engine' { $add.Current.IsEnabled })
+    }
     [Math]::Round($watch.Elapsed.TotalSeconds, 1)
 }
 
@@ -395,19 +400,19 @@ try {
     # Dark
 
     Set-Theme 0
-    [void](Start-App)
-    [void](Get-Row 'slow.bin')
-    Save-Screenshot 'dark-list'
-    Send-Keys '^n'
-    [void](Wait-Element -Id 'Links')
+    # The engine is running already, so its answer can come before the window is complete.
+    [void](Start-App "$Index/plain.bin")
+    Assert-That ((Get-Text (Wait-Element -Id 'Links')) -eq "$Index/plain.bin") 'The link of the first start is missing'
     Save-Screenshot 'dark-add'
     Invoke-Element (Wait-Element -Id 'CloseButton')
     Wait-NoElement -Id 'Links'
+    [void](Get-Row 'slow.bin')
+    Save-Screenshot 'dark-list'
     Send-Keys '^,'
     [void](Wait-Element -Id 'MaxConcurrent')
     Save-Screenshot 'dark-settings'
     Close-App
-    Write-Step 'looks the same in dark'
+    Write-Step 'starts with a link, in dark'
     $Succeeded = $true
 }
 catch {
