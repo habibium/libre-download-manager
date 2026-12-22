@@ -52,7 +52,7 @@ struct Options {
 
 fn main() -> ExitCode {
     #[cfg(windows)]
-    ldm_windows::console::attach_to_parent();
+    platform::find_console();
     let options = match parse_options() {
         Ok(Some(options)) => options,
         Ok(None) => return ExitCode::SUCCESS,

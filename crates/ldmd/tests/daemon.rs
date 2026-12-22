@@ -538,6 +538,7 @@ mod windows {
 
     use ldm_ipc::{Paths, transport};
     use ldm_windows::process::spawn_detached;
+    use windows_sys::Win32::System::Console::{AllocConsole, AttachConsole, FreeConsole};
 
     use super::*;
 
@@ -655,10 +656,18 @@ mod windows {
         if how == "wait" {
             std::io::stdin().read_line(&mut line).unwrap();
         }
+        // SAFETY: have no preconditions.
+        unsafe {
+            FreeConsole();
+            assert_ne!(AllocConsole(), 0, "no console to share");
+        }
         let engine = std::path::absolute(env!("CARGO_BIN_EXE_ldmd")).unwrap();
-        spawn_detached(&engine, &["--detach"], &[]).unwrap();
+        let engine = spawn_detached(&engine, &["--detach"], &[]).unwrap();
         let socket = Paths::from_env().socket;
         eventually("the engine", || Client::connect(&socket).is_ok());
+        // SAFETY: have no preconditions. Attaching works only if the engine has a console.
+        let shares_console = unsafe { FreeConsole() != 0 && AttachConsole(engine.id()) != 0 };
+        assert!(!shares_console, "Ctrl+C would also end the engine");
         if how == "wait" {
             std::io::stdin().read_line(&mut line).unwrap();
         }

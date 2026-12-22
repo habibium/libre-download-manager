@@ -30,7 +30,14 @@ pub type Writer = WriteHalf<NamedPipeServer>;
 /// An engine that is just shutting down keeps the name until its last client has gone.
 const NAME_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Runs before anything else.
+/// Before the options are read, because their mistakes are reported there. A detached engine
+/// must not have the console of its caller, whose Ctrl+C would end it as well.
+pub fn find_console() {
+    if env::args_os().all(|argument| argument != "--detach") {
+        ldm_windows::console::attach_to_parent();
+    }
+}
+
 pub fn prepare(detach: bool, paths: &Paths) -> io::Result<()> {
     if detach {
         // Whoever started this process cannot pass on a file for the messages without passing
