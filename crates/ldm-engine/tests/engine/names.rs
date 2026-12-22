@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use ldm_engine::types::DownloadState;
@@ -8,7 +9,7 @@ use crate::support::*;
 
 /// Downloads into a folder of its own and returns the name of the only file there.
 async fn name_of(t: &Fixture, folder: &str, resource: Resource, url: &str, filename: Option<&str>) -> String {
-    let path = url.split('?').next().unwrap();
+    let path = url.split(['?', '#']).next().unwrap();
     let file = t.server.mount(path, resource);
     let directory = t.downloads().join(folder);
     let id = t
@@ -122,6 +123,7 @@ fn from_the_url() {
             ("/caf%C3%A9%20menu.bin", "café menu.bin"),
             ("/plain.iso?token=/x/../y.zip&a=b", "plain.iso"),
             ("/plus+sign.txt", "plus+sign.txt"),
+            ("/before.txt#after.zip", "before.txt"),
         ];
         for (index, (url, expected)) in cases.into_iter().enumerate() {
             let resource = Resource::new(content_for("/", 2 * KB));
@@ -168,6 +170,20 @@ fn existing_files_are_never_overwritten() {
         assert_eq!(names, ["a (1).bin", "a (2).bin"]);
         assert_eq!(fs::read(t.downloads().join("a.bin")).unwrap(), b"precious");
         assert_eq!(t.files(), ["a (1).bin", "a (2).bin", "a.bin"]);
+    });
+}
+
+/// The state is private, the finished file is as visible as any other.
+#[test]
+fn finished_files_have_ordinary_permissions() {
+    run(async {
+        let t = Fixture::new().await;
+        let id = t.add(t.server.file("/a.bin", KB).url()).await;
+        let path = t.completed(id).await.path();
+        let ordinary = t.downloads().join("ordinary");
+        fs::write(&ordinary, "").unwrap();
+        let mode = |path: &PathBuf| fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode(&path), mode(&ordinary));
     });
 }
 

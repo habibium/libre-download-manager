@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ldm_engine::types::{DownloadId, DownloadState, EngineEvent};
 use ldm_testserver::{Handle, Resource, content_for};
@@ -154,6 +154,24 @@ fn pause_all_and_resume_all() {
         assert_eq!(t.get(bad).state, DownloadState::Failed);
         assert_eq!(t.get(cancelled).state, DownloadState::Cancelled);
         assert_eq!(small.hits().len(), 1);
+    });
+}
+
+#[test]
+fn hundreds_of_small_files() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.max_concurrent = Some(10))).await;
+        let start = Instant::now();
+        let mut downloads = Vec::new();
+        for index in 0..300 {
+            let file = t.server.file(&format!("/{index}.bin"), 5 * KB + index);
+            downloads.push((t.add(file.url()).await, file));
+        }
+        for (id, file) in downloads {
+            t.delivers(id, file.content()).await;
+        }
+        assert_eq!(t.files().len(), 300);
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
     });
 }
 

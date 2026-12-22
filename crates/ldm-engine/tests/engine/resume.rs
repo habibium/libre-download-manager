@@ -28,7 +28,7 @@ fn pause_and_resume_continue_where_they_stopped() {
             assert_eq!(t.get(id).state, DownloadState::Paused);
             t.engine.resume(id).await.unwrap();
         }
-        file.update(|resource| resource.throttle = 0);
+        file.update(|resource| resource.throttle = FAST);
         t.delivers(id, content).await;
         assert_eq!(t.files(), ["a.bin"]);
         assert_little_waste(&file, 3 * MB);
@@ -55,7 +55,7 @@ fn shutdown_and_reopen_continue() {
 
         assert_eq!(t.engine.list().iter().map(|info| info.id).collect::<Vec<_>>(), [running, queued, paused]);
         assert!(t.get(running).downloaded >= seen);
-        file.update(|resource| resource.throttle = 0);
+        file.update(|resource| resource.throttle = FAST);
         t.delivers(running, content).await;
         assert_little_waste(&file, 2 * MB);
         t.delivers(queued, queued_file.content()).await;
@@ -82,24 +82,24 @@ fn a_killed_engine_continues() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("downloads")).unwrap();
         let server = TestServer::start().await;
-        let content = content_for("/a.bin", 20 * MB);
-        let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+        let content = content_for("/a.bin", 16 * MB);
+        let file = server.mount("/a.bin", Resource::new(content).throttle(500 * KB));
 
         let first = Crashable::open(root.path()).await;
         first.update_settings(patch(|s| s.connections = Some(4))).await;
         let id = first.add(request(file.url(), |_| {})).await;
-        wait_on(&first.engine, id, "progress", |info| info.downloaded >= 12 * MB).await;
+        wait_on(&first.engine, id, "progress", |info| info.downloaded >= 9 * MB).await;
         first.crash().await;
         eventually("closed connections", || file.active() == 0).await;
 
-        file.update(|resource| resource.throttle = 0);
+        file.update(|resource| resource.throttle = FAST);
         let engine = Engine::open(config(root.path())).await.unwrap();
         assert_eq!(engine.list().len(), 1);
         let info = completed(&engine, id).await;
         content.assert_file(&info.path());
         assert_eq!(files_in(&root.path().join("downloads")), ["a.bin"]);
-        // At 4 MB/s, a state that is a second old costs 4 MB.
-        assert_little_waste(&file, 7 * MB);
+        // The state is saved every two seconds, and in these this server sends 4 MB.
+        assert_little_waste(&file, 6 * MB);
     });
 }
 
@@ -114,11 +114,11 @@ fn dropping_the_engine_stops_it() {
         t.drop_engine();
         eventually("closed connections", || file.active() == 0).await;
 
-        file.update(|resource| resource.throttle = 0);
+        file.update(|resource| resource.throttle = FAST);
         t.reopen().await;
         t.delivers(id, content).await;
         assert_eq!(t.files(), ["a.bin"]);
-        assert_little_waste(&file, 7 * MB);
+        assert_little_waste(&file, 5 * MB);
     });
 }
 

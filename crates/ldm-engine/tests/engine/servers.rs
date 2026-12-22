@@ -141,6 +141,56 @@ fn wrong_ranges_never_corrupt_the_file() {
     });
 }
 
+/// RFC 9110 allows a server to send less than the requested range.
+#[test]
+fn ranges_that_are_shorter_than_requested() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
+        let content = content_for("/a.bin", 12 * MB);
+        let file = t.server.mount("/a.bin", Resource::new(content).ranges(Ranges::Capped(500 * KB)));
+        let id = t.add(file.url()).await;
+        t.delivers(id, content).await;
+        assert_little_waste(&file, 2 * MB);
+    });
+}
+
+#[test]
+fn ranges_without_a_total() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
+        let content = content_for("/a.bin", 6 * MB);
+        let resource = Resource::new(content).ranges(Ranges::UnknownTotal).throttle(4 * MB);
+        let file = t.server.mount("/a.bin", resource);
+        let id = t.add(file.url()).await;
+        t.progress(id, 2 * MB).await;
+        t.engine.pause(id).await.unwrap();
+        t.engine.resume(id).await.unwrap();
+        let info = t.completed(id).await;
+        content.assert_file(&info.path());
+    });
+}
+
+/// For example another machine behind the same load balancer.
+#[test]
+fn range_support_that_disappears() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
+        for (path, ranges) in [("/none.bin", Ranges::No), ("/ignored.bin", Ranges::Ignored)] {
+            let content = content_for(path, 12 * MB);
+            let file = t.server.mount(path, Resource::new(content).throttle(2 * MB));
+            let id = t.add(file.url()).await;
+            t.progress(id, 6 * MB).await;
+            t.engine.pause(id).await.unwrap();
+            file.update(|resource| {
+                resource.ranges = ranges;
+                resource.throttle = 0;
+            });
+            t.engine.resume(id).await.unwrap();
+            t.delivers(id, content).await;
+        }
+    });
+}
+
 #[test]
 fn redirects() {
     run(async {

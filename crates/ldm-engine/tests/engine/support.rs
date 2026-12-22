@@ -12,6 +12,9 @@ use tokio::time::{sleep, timeout};
 
 pub const KB: u64 = 1000;
 pub const MB: u64 = 1000 * KB;
+/// Quick, but unlike an unlimited server it does not fill the socket buffers with
+/// megabytes that nobody asked for, which would hide what the engine wastes.
+pub const FAST: u64 = 10 * MB;
 
 /// For anything that should happen "soon", even on a busy machine.
 const PATIENCE: Duration = Duration::from_secs(30);

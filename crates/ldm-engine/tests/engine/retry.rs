@@ -1,9 +1,10 @@
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ldm_engine::types::DownloadState;
-use ldm_testserver::{Overload, Resource, content_for};
+use ldm_testserver::{Overload, Resource, Times, content_for};
+use tokio::time::sleep;
 
 use crate::support::*;
 
@@ -84,6 +85,52 @@ fn servers_that_hang_up_without_an_answer() {
     });
 }
 
+/// A hiccup on some connections must not cost speed for the rest of the download.
+#[test]
+fn all_connections_come_back_after_a_short_disturbance() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.connections = Some(6))).await;
+        let content = content_for("/a.bin", 60 * MB);
+        let file = t.server.mount("/a.bin", Resource::new(content).throttle(500 * KB));
+        let id = t.add(file.url()).await;
+        t.wait(id, "6 connections", |info| info.connections == 6).await;
+        // Five of the six break, and three of the attempts to replace them fail.
+        let hang_up = Times::exactly(3);
+        file.update(|resource| resource.hang_up = Some(hang_up.clone()));
+        file.close_connections(5);
+        eventually("the disturbance", || hang_up.left() == 0).await;
+        let start = Instant::now();
+        while t.get(id).connections < 6 {
+            // Ten times the longest pause between attempts.
+            assert!(start.elapsed() < Duration::from_secs(5), "stuck at {}", t.get(id).connections);
+            sleep(Duration::from_millis(10)).await;
+        }
+    });
+}
+
+#[test]
+fn waiting_for_an_answer_can_be_interrupted() {
+    run(async {
+        let t = Fixture::new().await;
+        let resource = Resource::new(content_for("/a.bin", MB)).delay(Duration::from_secs(60));
+        let file = t.server.mount("/a.bin", resource);
+        let busy = Resource::new(content_for("/b.bin", MB)).fail_with_retry_after(503, 60, u32::MAX);
+        let busy = t.server.mount("/b.bin", busy);
+        let connecting = t.add(file.url()).await;
+        let retrying = t.add(busy.url()).await;
+        eventually("the request", || file.active() == 1).await;
+        t.state(retrying, DownloadState::Retrying).await;
+        let start = Instant::now();
+        for id in [connecting, retrying] {
+            t.engine.pause(id).await.unwrap();
+            t.engine.resume(id).await.unwrap();
+        }
+        t.engine.cancel(connecting).await.unwrap();
+        t.engine.shutdown().await;
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    });
+}
+
 #[test]
 fn stalled_connections_are_replaced() {
     run(async {
@@ -144,7 +191,7 @@ fn exhausted_retries_fail_and_resume_continues() {
         assert!(!t.engine.is_busy());
 
         t.server.set_offline(false);
-        file.update(|resource| resource.throttle = 0);
+        file.update(|resource| resource.throttle = FAST);
         t.engine.resume(id).await.unwrap();
         t.delivers(id, content).await;
         assert_little_waste(&file, 2 * MB);
@@ -167,7 +214,7 @@ fn an_error_in_the_middle_keeps_the_data() {
 
         file.update(|resource| {
             resource.failure = None;
-            resource.throttle = 0;
+            resource.throttle = FAST;
         });
         t.engine.resume(id).await.unwrap();
         t.delivers(id, content).await;

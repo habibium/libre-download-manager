@@ -1,3 +1,5 @@
+use std::fs;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -99,6 +101,33 @@ fn fast_connections_take_over_from_a_slow_one() {
             });
         assert!(stolen, "{:?}", hits.iter().map(|hit| (hit.range(), hit.sent)).collect::<Vec<_>>());
         assert_little_waste(&file, 2 * MB);
+    });
+}
+
+#[test]
+fn offsets_beyond_4_gib() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.connections = Some(8))).await;
+        let content = content_for("/a.bin", 6 << 30);
+        let file = t.server.mount("/a.bin", Resource::new(content).throttle(2 * MB));
+        let id = t.add(file.url()).await;
+        t.progress(id, 10 * MB).await;
+        let info = t.engine.pause(id).await.unwrap();
+        assert_eq!(info.total, Some(content.size));
+
+        let partial = tree(&t.downloads()).pop_first().unwrap();
+        assert!(fs::metadata(&partial).unwrap().blocks() * 512 < 100 * MB, "the partial file is not sparse");
+        let partial = fs::File::open(partial).unwrap();
+        let far: Vec<_> =
+            file.hits().iter().map(|hit| hit.offset).filter(|offset| *offset > 4 << 30).collect();
+        assert!(!far.is_empty());
+        for offset in far {
+            let mut bytes = vec![0; 100_000];
+            partial.read_exact_at(&mut bytes, offset).unwrap();
+            assert!(bytes == content.bytes(offset, offset + 100_000), "wrong data at {offset}");
+        }
+        t.engine.cancel(id).await.unwrap();
+        assert!(t.files().is_empty());
     });
 }
 
