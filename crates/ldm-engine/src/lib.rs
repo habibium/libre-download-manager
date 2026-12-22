@@ -17,6 +17,7 @@ mod sharing;
 mod source;
 mod statistics;
 mod store;
+mod torrent;
 mod transfer;
 mod transport;
 mod worker;
@@ -25,6 +26,21 @@ pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, Timing};
 pub use error::Error;
 pub use http::HttpTransport;
 pub use ldm_types as types;
+pub use torrent::{
+    MagnetFacts, Resolved, RunningTorrent, TorrentClient, TorrentFacts, TorrentHost, TorrentInsight,
+    TorrentJob, TorrentNetwork, TorrentNumbers, TorrentOutcome, TorrentPhase, TorrentPlace, TorrentSettings,
+    TorrentTraffic,
+};
 pub use transport::{Body, BoxFuture, Request, Response, Transport, TransportError};
+
+/// Lets a [`TorrentClient`] treat files as the engine does.
+pub mod files {
+    pub use crate::disk::{
+        complete, open_or_create, part_name, read_at, rename_new, sync, sync_data, sync_parent, write_at,
+    };
+    pub use crate::filename::{numbered, sanitize};
+    pub use crate::store::write_private;
+    pub use crate::worker::disk_error;
+}
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

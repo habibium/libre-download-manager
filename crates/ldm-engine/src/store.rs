@@ -297,11 +297,17 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     }
 }
 
-/// Atomic even across a power failure: the old version stays until the new one is on disk.
 fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let temporary = path.with_extension("tmp");
+    write_private(path, &serde_json::to_vec(value)?)
+}
+
+/// Atomic even across a power failure: the old version stays until the new one is on disk.
+pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
     let mut file = private_file(&temporary, OpenOptions::new().create(true).truncate(true))?;
-    file.write_all(&serde_json::to_vec(value)?)?;
+    file.write_all(content)?;
     disk::sync_data(&file)?;
     drop(file);
     disk::replace(&temporary, path)

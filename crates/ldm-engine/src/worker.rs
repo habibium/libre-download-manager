@@ -76,12 +76,17 @@ impl From<TransportError> for Fault {
 
 impl From<io::Error> for Fault {
     fn from(error: io::Error) -> Self {
-        Self::Local(match error.kind() {
-            io::ErrorKind::StorageFull => "the disk is full".to_owned(),
-            io::ErrorKind::NotConnected => "the download folder is not available".to_owned(),
-            io::ErrorKind::PermissionDenied => "no permission to write to the download folder".to_owned(),
-            _ => format!("cannot write the file: {error}"),
-        })
+        Self::Local(disk_error(&error))
+    }
+}
+
+/// For the user.
+pub fn disk_error(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::StorageFull => "the disk is full".to_owned(),
+        io::ErrorKind::NotConnected => "the download folder is not available".to_owned(),
+        io::ErrorKind::PermissionDenied => "no permission to write to the download folder".to_owned(),
+        _ => format!("cannot write the file: {error}"),
     }
 }
 
