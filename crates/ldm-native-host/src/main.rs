@@ -1,8 +1,11 @@
 //! Started by the browser for every single request of the extension. Standard output belongs
 //! to the browser and carries nothing but the one answer.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod framing;
 mod requests;
+#[cfg(windows)]
+mod windows;
 
 use std::io;
 use std::process::ExitCode;
@@ -17,6 +20,10 @@ use requests::Response;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(result) = windows::run_command() {
+        return result;
+    }
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let response = match framing::read(&mut io::stdin().lock()) {

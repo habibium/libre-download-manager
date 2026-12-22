@@ -1,18 +1,27 @@
 use std::fmt::Display;
+#[cfg(unix)]
 use std::io;
+#[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
-use std::thread;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
-use std::{env, os::unix::process::CommandExt};
+#[cfg(unix)]
+use std::{env, os::unix::process::CommandExt, thread};
 
 use ldm_ipc::protocol::{Add, Empty, EngineInfo, Info, PROTOCOL_VERSION, Remove, RemoveDownload};
 use ldm_ipc::types::{AddRequest, DownloadId};
 use ldm_ipc::{Client, Error, Paths};
 use serde::{Deserialize, Serialize};
 
+#[cfg(windows)]
+use crate::windows::open_app;
+
+#[cfg(unix)]
 const APP: &str = "ldm-gtk";
 /// An app that cannot start, for example without a display, exits within this time.
+#[cfg(unix)]
 const APP_START: Duration = Duration::from_millis(400);
 
 #[derive(Deserialize)]
@@ -124,6 +133,7 @@ fn add_request(download: Download) -> Result<AddRequest, String> {
     })
 }
 
+#[cfg(unix)]
 fn open_app() -> io::Result<()> {
     let binary = env::current_exe()
         .ok()
