@@ -1,19 +1,11 @@
 use std::fmt::Display;
-use std::io;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
-use std::{env, os::unix::process::CommandExt};
 
 use ldm_ipc::protocol::{Add, Empty, EngineInfo, Info, PROTOCOL_VERSION, Remove, RemoveDownload};
 use ldm_ipc::types::{AddRequest, DownloadId};
 use ldm_ipc::{Client, Error, Paths};
 use serde::{Deserialize, Serialize};
 
-const APP: &str = "ldm-gtk";
-/// An app that cannot start, for example without a display, exits within this time.
-const APP_START: Duration = Duration::from_millis(400);
+use crate::app;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -79,7 +71,7 @@ pub fn handle(message: &[u8]) -> Response {
             Ok(Response::ok())
         }),
         Request::Open => {
-            open_app().map(|()| Response::ok()).map_err(|error| format!("cannot open the app: {error}"))
+            app::open().map(|()| Response::ok()).map_err(|error| format!("cannot open the app: {error}"))
         }
     };
     result.unwrap_or_else(Response::error)
@@ -122,31 +114,6 @@ fn add_request(download: Download) -> Result<AddRequest, String> {
         expected_size: download.expected_size,
         ..AddRequest::new(download.url)
     })
-}
-
-fn open_app() -> io::Result<()> {
-    let binary = env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name(APP))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| PathBuf::from(APP));
-    let mut app = Command::new(binary)
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // Browsers may signal the host's whole process group when they are done with it.
-        .process_group(0)
-        .spawn()?;
-    let deadline = Instant::now() + APP_START;
-    while Instant::now() < deadline {
-        match app.try_wait()? {
-            Some(status) if status.success() => return Ok(()),
-            Some(_) => return Err(io::Error::other("it stopped right after starting")),
-            None => thread::sleep(Duration::from_millis(20)),
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
