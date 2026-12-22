@@ -769,7 +769,8 @@ impl Head {
 }
 
 fn peer_has_closed(stream: &TcpStream) -> bool {
-    match recv(stream, &mut [0u8; 1], RecvFlags::PEEK | RecvFlags::DONTWAIT) {
+    // Does not wait, because Tokio's sockets never do.
+    match recv(stream, &mut [0u8; 1], RecvFlags::PEEK) {
         Ok((_, received)) => received == 0,
         Err(error) => error != rustix::io::Errno::AGAIN && error != rustix::io::Errno::INTR,
     }

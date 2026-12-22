@@ -266,7 +266,8 @@ fn faults() {
     let mut body = vec![0; 10_000];
     stream.read_exact(&mut body).unwrap();
     stream.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
-    assert_eq!(stream.read(&mut body).unwrap_err().kind(), ErrorKind::WouldBlock);
+    let error = stream.read(&mut body).unwrap_err().kind();
+    assert!(matches!(error, ErrorKind::WouldBlock | ErrorKind::TimedOut), "{error}");
     assert_eq!(stall.active(), 1);
     drop(stream);
     assert_eq!(stall.active(), 0);
