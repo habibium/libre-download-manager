@@ -57,5 +57,7 @@ function referrerFor(page, target) {
 }
 
 chrome.storage.onChanged.addListener(showState);
+chrome.permissions.onAdded.addListener(showState);
+chrome.permissions.onRemoved.addListener(showState);
 chrome.runtime.onStartup.addListener(showState);
 showState();
