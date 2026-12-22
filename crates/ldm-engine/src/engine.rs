@@ -55,6 +55,8 @@ pub struct EngineConfig {
     /// For systems that move an app's folder, as iOS does with every update:
     /// download folders in here are found again at the new place.
     pub home: Option<PathBuf>,
+    /// Opens as after [`Engine::hold`].
+    pub held: bool,
     pub timing: Timing,
 }
 
@@ -64,6 +66,7 @@ impl EngineConfig {
             state_dir: state_dir.into(),
             default_download_dir: default_download_dir.into(),
             home: None,
+            held: false,
             timing: Timing::default(),
         }
     }
@@ -132,6 +135,7 @@ struct State {
     settings: Settings,
     next_id: DownloadId,
     next_queue_position: u64,
+    held: bool,
     shutting_down: bool,
 }
 
@@ -188,6 +192,7 @@ impl Engine {
                 settings,
                 next_id,
                 next_queue_position,
+                held: config.held,
                 shutting_down: false,
             }),
             store: Mutex::new(store),
@@ -472,6 +477,25 @@ impl Engine {
         self.inner.lock().downloads.values().any(|entry| entry.record.state.can_pause())
     }
 
+    /// For devices that lose their network. All transfers stop, and none starts
+    /// until `release`. Meanwhile the downloads are back in the queue, with
+    /// their progress and place, and do not use up their retries.
+    pub async fn hold(&self) {
+        let _guard = self.inner.changes.lock().await;
+        let ended = {
+            let mut state = self.inner.lock();
+            state.held = true;
+            state.requeue_running()
+        };
+        self.inner.wait_for(ended).await;
+    }
+
+    pub fn release(&self) {
+        let mut state = self.inner.lock();
+        state.held = false;
+        self.inner.start_queued(&mut state);
+    }
+
     /// Stops all transfers and saves progress. Downloads that were running or
     /// queued continue on the next `open`.
     pub async fn shutdown(&self) {
@@ -509,7 +533,7 @@ impl Inner {
 
     /// Fills free slots from the queue.
     fn start_queued(self: &Arc<Self>, state: &mut State) {
-        while !state.shutting_down {
+        while !state.shutting_down && !state.held {
             let active = state.downloads.values().filter(|entry| entry.record.state.is_active()).count();
             if active >= state.settings.max_concurrent as usize {
                 return;
@@ -636,16 +660,7 @@ impl Inner {
     fn begin_shutdown(&self) -> Vec<watch::Receiver<()>> {
         let mut state = self.lock();
         state.shutting_down = true;
-        state
-            .downloads
-            .values_mut()
-            .filter_map(|entry| entry.live.as_mut())
-            .map(|live| {
-                live.then = DownloadState::Queued;
-                let _ = live.stop.send(true);
-                live.ended.clone()
-            })
-            .collect()
+        state.requeue_running()
     }
 
     async fn wait_for(&self, ended: Vec<watch::Receiver<()>>) {
@@ -701,6 +716,17 @@ impl State {
     fn take_queue_position(&mut self) -> u64 {
         self.next_queue_position += 1;
         self.next_queue_position - 1
+    }
+
+    /// Stops all transfers and tells when each has ended.
+    fn requeue_running(&mut self) -> Vec<watch::Receiver<()>> {
+        let live = self.downloads.values_mut().filter_map(|entry| entry.live.as_mut());
+        live.map(|live| {
+            live.then = DownloadState::Queued;
+            let _ = live.stop.send(true);
+            live.ended.clone()
+        })
+        .collect()
     }
 }
 
