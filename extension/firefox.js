@@ -58,17 +58,22 @@ function toDownload({ url, method, statusCode, type, originUrl, responseHeaders 
   // It also blocks those of sandboxed frames, which cannot be told apart here. A click can.
   if (type === "sub_frame" && header(requestHeaders, "sec-fetch-user") !== "?1") return undefined;
 
+  const suggested = suggestedName(disposition);
+  const name = suggested ?? lastSegment(url);
+  const hasEnding = /\.\w+$/.test(name);
+  // Then only Firefox may know the name, from the `download` attribute of the link.
+  if (!suggested && !hasEnding) return undefined;
+
   const encoding = header(responseHeaders, "content-encoding") ?? "identity";
   const length = Number(header(responseHeaders, "content-length"));
   const expectedSize = encoding === "identity" && length > 0 ? length : undefined;
   // The engine rejects a wrong length, or a web page in place of a file whose name says
   // otherwise. With neither to go by it could end up with, say, the login page.
-  const filename = expectedSize ? undefined : suggestedName(disposition) ?? lastSegment(url);
-  if (!expectedSize && !/\.\w+$/.test(filename)) return undefined;
+  if (!expectedSize && !hasEnding) return undefined;
 
   return {
     url,
-    filename,
+    filename: expectedSize ? undefined : name,
     expectedSize,
     cookies: header(requestHeaders, "cookie"),
     referrer: header(requestHeaders, "referer"),

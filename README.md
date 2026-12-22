@@ -102,6 +102,7 @@ over what Firefox is certain to save, and it leaves these to Firefox as well:
 
 - files that Firefox can show, such as PDFs, pictures and videos, unless the server marks them as a
   download
+- files for which neither the server nor the address gives a complete name
 - downloads that an embedded page starts without a click, or over an unencrypted connection
 - unencrypted downloads from an encrypted page, which Firefox blocks
 - whatever you save yourself with **Save Link As** and the like
