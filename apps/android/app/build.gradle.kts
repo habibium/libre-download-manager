@@ -1,0 +1,260 @@
+import java.util.Properties
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+val workspace = rootProject.layout.projectDirectory.dir("../..")
+val lowestAndroid = 30
+val abiTargets = mapOf(
+    "arm64-v8a" to "aarch64-linux-android",
+    "armeabi-v7a" to "armv7-linux-androideabi",
+    "x86_64" to "x86_64-linux-android",
+)
+
+/** For quick builds: `-Pldm.abis=x86_64`. */
+val abis = providers.gradleProperty("ldm.abis").map { it.split(',') }.getOrElse(abiTargets.keys.toList())
+
+fun lineOf(file: String, pattern: String) =
+    providers.fileContents(workspace.file(file)).asText
+        .map { Regex(pattern).find(it)?.groupValues?.get(1) ?: error("$file: nothing matches $pattern") }
+
+val appVersion = lineOf("Cargo.toml", "(?m)^version = \"([0-9.]+)\"").get()
+
+val signing = signingKey()
+
+android {
+    namespace = "io.github.habibium.libredownloadmanager"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = "30.0.16248370"
+
+    defaultConfig {
+        applicationId = namespace
+        minSdk { version = release(lowestAndroid) }
+        targetSdk { version = release(37) }
+        versionName = appVersion
+        versionCode = appVersion.split('.').map(String::toInt).let { (major, minor, patch) ->
+            major * 1_000_000 + minor * 1_000 + patch
+        }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (signing != null) {
+            create("release") {
+                storeFile = signing.file
+                storePassword = signing.password
+                keyAlias = signing.alias
+                keyPassword = signing.keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName(if (signing != null) "release" else "debug")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include(*abis.toTypedArray())
+            isUniversalApk = true
+        }
+    }
+
+    packaging {
+        // JNA brings more than the engine is built for.
+        jniLibs.excludes += listOf("lib/armeabi/**", "lib/mips*/**", "lib/x86/**")
+        resources.excludes += listOf("META-INF/*.version", "META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin")
+    }
+
+    lint {
+        warningsAsErrors = true
+        // New versions appear without any change to this project.
+        disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+    }
+}
+
+dependencies {
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core)
+    implementation(libs.kotlinx.coroutines)
+    implementation(variantOf(libs.jna) { artifactType("aar") })
+    implementation(libs.rustls.platform.verifier) {
+        // The Kotlin and the Rust half of the certificate check belong together.
+        version {
+            strictly(
+                lineOf("Cargo.lock", "name = \"rustls-platform-verifier-android\"\nversion = \"([^\"]+)\"").get()
+            )
+        }
+    }
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test)
+    androidTestImplementation(libs.androidx.test.ext)
+    androidTestImplementation(libs.androidx.test.runner)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+// The engine
+
+abstract class CargoTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val workspace: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @get:Inject
+    abstract val processes: ExecOperations
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @get:Internal
+    protected val targetDir: File get() = workspace.dir("target").get().asFile
+
+    protected fun cargo(command: List<String>, environment: Map<String, String> = emptyMap()) {
+        // Android Studio does not always have the search path of a shell.
+        val installed = File(System.getProperty("user.home"), ".cargo/bin/cargo")
+        processes.exec {
+            workingDir = workspace.get().asFile
+            environment(environment + ("CARGO_TARGET_DIR" to targetDir.path))
+            commandLine(listOf(if (installed.exists()) installed.path else "cargo") + command)
+        }
+    }
+}
+
+@CacheableTask
+abstract class BuildEngine : CargoTask() {
+    /** ABI to Rust target. */
+    @get:Input
+    abstract val targets: MapProperty<String, String>
+
+    @get:Input
+    abstract val lowestApi: Property<Int>
+
+    @get:Input
+    abstract val ndkVersion: Property<String>
+
+    @get:Internal
+    abstract val ndk: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        val host = ndk.dir("toolchains/llvm/prebuilt").get().asFile.listFiles()?.singleOrNull()
+        val tools = File(host ?: error("The NDK ${ndkVersion.get()} is incomplete"), "bin")
+        files.delete { delete(output) }
+        for ((abi, target) in targets.get()) {
+            val compiler = File(tools, "${target.replace("armv7-", "armv7a-")}${lowestApi.get()}-clang").path
+            val name = target.replace('-', '_')
+            cargo(
+                listOf("rustc", "--locked", "--release", "--package", "ldm-ffi", "--lib", "--crate-type", "cdylib") +
+                    listOf("--target", target),
+                mapOf(
+                    "CC_$name" to compiler,
+                    "AR_$name" to File(tools, "llvm-ar").path,
+                    "CARGO_TARGET_${name.uppercase()}_LINKER" to compiler,
+                ),
+            )
+            files.copy {
+                from(File(targetDir, "$target/release/libldm_ffi.so"))
+                into(output.dir(abi))
+            }
+        }
+    }
+}
+
+@CacheableTask
+abstract class GenerateBindings : CargoTask() {
+    @TaskAction
+    fun generate() {
+        files.delete { delete(output) }
+        val library = File(targetDir, "debug/${System.mapLibraryName("ldm_ffi")}").path
+        cargo(
+            listOf("run", "--locked", "--package", "ldm-ffi", "--features", "bindgen", "--bin", "uniffi-bindgen", "--") +
+                listOf("generate", library, "--language", "kotlin", "--no-format") +
+                listOf("--out-dir", output.get().asFile.path),
+        )
+    }
+}
+
+fun CargoTask.useWorkspace() {
+    group = "build"
+    workspace = rootProject.layout.projectDirectory.dir("../..")
+    sources.from(
+        workspace.file("Cargo.toml"),
+        workspace.file("Cargo.lock"),
+        listOf("ldm-ffi", "ldm-engine", "ldm-types").map { crate ->
+            workspace.dir("crates/$crate").map { it.asFileTree.matching { exclude("tests/**") } }
+        },
+    )
+}
+
+val buildEngine = tasks.register<BuildEngine>("buildEngine") {
+    description = "Compiles the download engine for each ABI."
+    useWorkspace()
+    targets = abiTargets.filterKeys { it in abis }
+    lowestApi = lowestAndroid
+    ndkVersion = android.ndkVersion
+    ndk = androidComponents.sdkComponents.ndkDirectory
+}
+
+val generateBindings = tasks.register<GenerateBindings>("generateBindings") {
+    description = "Generates the Kotlin side of the download engine."
+    useWorkspace()
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(buildEngine, BuildEngine::output)
+    variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::output)
+}
+
+// Signing
+
+class SigningKey(val file: File, val password: String, val alias: String, val keyPassword: String)
+
+/**
+ * From `keystore.properties` or, with the same names, from the environment. Without a key, release builds
+ * are signed for this computer only: they can be installed, but not updated by a build from elsewhere.
+ */
+fun signingKey(): SigningKey? {
+    val names = listOf("LDM_KEYSTORE", "LDM_KEYSTORE_PASSWORD", "LDM_KEY_ALIAS", "LDM_KEY_PASSWORD")
+    val saved = Properties()
+    val savedText = providers.fileContents(rootProject.layout.projectDirectory.file("keystore.properties")).asText
+    savedText.orNull?.let { saved.load(it.reader()) }
+    val (file, password, alias, keyPassword) = names.map { name ->
+        providers.environmentVariable(name).orNull?.ifEmpty { null } ?: saved.getProperty(name)
+    }
+    if (file == null && password == null && alias == null) return null
+    fun missing(name: String): Nothing = throw GradleException("$name is missing. See apps/android/README.md.")
+    return SigningKey(
+        rootProject.file(file ?: missing(names[0])),
+        password ?: missing(names[1]),
+        alias ?: missing(names[2]),
+        keyPassword ?: password,
+    )
+}
