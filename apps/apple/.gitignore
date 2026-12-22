@@ -2,3 +2,8 @@
 /build/
 *.xcodeproj/
 xcuserdata/
+# Written by XcodeGen from project.yml.
+Info.plist
+*.entitlements
+# Written by scripts/build-rust.sh.
+/LdmPhone/Generated/
