@@ -1,0 +1,245 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use ldm_engine::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, SettingsPatch};
+use ldm_engine::{Engine, EngineConfig, Timing};
+use ldm_testserver::{Content, Handle, TestServer};
+use tempfile::TempDir;
+use tokio::runtime::{Builder, Runtime};
+use tokio::time::{sleep, timeout};
+
+pub const KB: u64 = 1000;
+pub const MB: u64 = 1000 * KB;
+
+/// For anything that should happen "soon", even on a busy machine.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+pub fn run(test: impl Future<Output = ()>) {
+    let runtime = new_runtime();
+    runtime.block_on(async { timeout(Duration::from_secs(60), test).await.expect("the test hangs") });
+    runtime.shutdown_timeout(Duration::from_secs(2));
+}
+
+fn new_runtime() -> Runtime {
+    Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+pub fn config(root: &Path) -> EngineConfig {
+    let mut config = EngineConfig::new(root.join("state"), root.join("downloads"));
+    config.timing = Timing {
+        response: Duration::from_secs(10),
+        stall: Duration::from_millis(1500),
+        backoff_base: Duration::from_millis(50),
+        backoff_max: Duration::from_millis(500),
+    };
+    config
+}
+
+pub struct Fixture {
+    pub server: TestServer,
+    pub engine: Engine,
+    root: TempDir,
+    /// Takes the place of `engine` between two runs.
+    idle: (TempDir, Engine),
+}
+
+impl Fixture {
+    pub async fn new() -> Self {
+        Self::with(SettingsPatch::default()).await
+    }
+
+    pub async fn with(settings: SettingsPatch) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("downloads")).unwrap();
+        let engine = Engine::open(config(root.path())).await.unwrap();
+        engine.update_settings(settings).await.unwrap();
+        let nowhere = tempfile::tempdir().unwrap();
+        let idle = Engine::open(config(nowhere.path())).await.unwrap();
+        Self { server: TestServer::start().await, engine, root, idle: (nowhere, idle) }
+    }
+
+    pub fn root(&self) -> &Path {
+        self.root.path()
+    }
+
+    pub fn downloads(&self) -> PathBuf {
+        self.root().join("downloads")
+    }
+
+    pub fn state_dir(&self) -> PathBuf {
+        self.root().join("state")
+    }
+
+    /// A regular shutdown followed by a new engine on the same state.
+    pub async fn restart(&mut self) {
+        self.engine.shutdown().await;
+        self.drop_engine();
+        self.reopen().await;
+    }
+
+    pub fn drop_engine(&mut self) {
+        self.engine = self.idle.1.clone();
+    }
+
+    pub async fn reopen(&mut self) {
+        self.engine = Engine::open(config(self.root())).await.unwrap();
+    }
+
+    pub async fn add(&self, url: impl Into<String>) -> DownloadId {
+        self.add_request(AddRequest::new(url)).await
+    }
+
+    pub async fn add_request(&self, request: AddRequest) -> DownloadId {
+        self.engine.add(request).await.unwrap().id
+    }
+
+    pub fn get(&self, id: DownloadId) -> DownloadInfo {
+        self.engine.get(id).unwrap()
+    }
+
+    pub async fn wait(
+        &self,
+        id: DownloadId,
+        what: &str,
+        condition: impl Fn(&DownloadInfo) -> bool,
+    ) -> DownloadInfo {
+        wait_on(&self.engine, id, what, condition).await
+    }
+
+    pub async fn state(&self, id: DownloadId, state: DownloadState) -> DownloadInfo {
+        self.wait(id, &format!("{state:?}"), |info| info.state == state).await
+    }
+
+    pub async fn progress(&self, id: DownloadId, bytes: u64) -> DownloadInfo {
+        self.wait(id, &format!("{bytes} bytes"), |info| info.downloaded >= bytes).await
+    }
+
+    pub async fn completed(&self, id: DownloadId) -> DownloadInfo {
+        completed(&self.engine, id).await
+    }
+
+    pub async fn failed(&self, id: DownloadId) -> DownloadInfo {
+        let info = self.wait(id, "an end", |info| info.state.is_finished()).await;
+        assert_eq!(info.state, DownloadState::Failed, "{info:#?}");
+        assert!(info.error.as_deref().is_some_and(|error| !error.is_empty()), "no error message: {info:#?}");
+        info
+    }
+
+    /// Waits for the download, then checks the file and that nothing else is left beside it.
+    pub async fn delivers(&self, id: DownloadId, content: Content) -> DownloadInfo {
+        let info = self.completed(id).await;
+        content.assert_file(&info.path());
+        assert_eq!((info.downloaded, info.total), (content.size, Some(content.size)));
+        assert_eq!((info.speed, info.connections, info.error.as_ref()), (0, 0, None));
+        assert!(info.finished_at.is_some());
+        info
+    }
+
+    pub fn files(&self) -> Vec<String> {
+        files_in(&self.downloads())
+    }
+}
+
+/// An engine on a runtime of its own, which can be torn down like a killed process.
+pub struct Crashable {
+    runtime: Runtime,
+    pub engine: Engine,
+}
+
+impl Crashable {
+    pub async fn open(root: &Path) -> Self {
+        let runtime = new_runtime();
+        let engine = runtime.spawn(Engine::open(config(root))).await.unwrap().unwrap();
+        Self { runtime, engine }
+    }
+
+    /// Runs on the engine's runtime, so that whatever it spawns dies with it.
+    pub async fn add(&self, request: AddRequest) -> DownloadId {
+        let engine = self.engine.clone();
+        self.runtime.spawn(async move { engine.add(request).await }).await.unwrap().unwrap().id
+    }
+
+    pub async fn update_settings(&self, patch: SettingsPatch) {
+        let engine = self.engine.clone();
+        self.runtime.spawn(async move { engine.update_settings(patch).await }).await.unwrap().unwrap();
+    }
+
+    pub async fn crash(self) {
+        let Self { runtime, engine } = self;
+        tokio::task::spawn_blocking(move || runtime.shutdown_timeout(Duration::from_secs(2))).await.unwrap();
+        drop(engine);
+    }
+}
+
+pub async fn wait_on(
+    engine: &Engine,
+    id: DownloadId,
+    what: &str,
+    condition: impl Fn(&DownloadInfo) -> bool,
+) -> DownloadInfo {
+    let start = Instant::now();
+    loop {
+        let info = engine.get(id).unwrap();
+        if condition(&info) {
+            return info;
+        }
+        assert!(start.elapsed() < PATIENCE, "waited in vain for {what}: {info:#?}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
+pub async fn completed(engine: &Engine, id: DownloadId) -> DownloadInfo {
+    let info = wait_on(engine, id, "completion", |info| info.state.is_finished()).await;
+    assert_eq!(info.state, DownloadState::Completed, "{info:#?}");
+    info
+}
+
+pub async fn eventually(what: &str, condition: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(start.elapsed() < PATIENCE, "waited in vain for {what}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
+pub fn files_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> =
+        fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+/// Every file below `dir`.
+pub fn tree(dir: &Path) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.append(&mut tree(&path));
+        } else {
+            found.insert(path);
+        }
+    }
+    found
+}
+
+/// Bytes that were requested more often than necessary.
+#[track_caller]
+pub fn assert_little_waste(file: &Handle, allowance: u64) {
+    let (sent, size) = (file.sent(), file.content().size);
+    assert!(sent <= size + allowance, "sent {sent} bytes for a file of {size}, allowed extra {allowance}");
+}
+
+pub fn patch(change: impl FnOnce(&mut SettingsPatch)) -> SettingsPatch {
+    let mut patch = SettingsPatch::default();
+    change(&mut patch);
+    patch
+}
+
+pub fn request(url: impl Into<String>, change: impl FnOnce(&mut AddRequest)) -> AddRequest {
+    let mut request = AddRequest::new(url);
+    change(&mut request);
+    request
+}
