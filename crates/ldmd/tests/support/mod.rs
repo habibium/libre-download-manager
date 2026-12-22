@@ -114,9 +114,8 @@ impl Daemon {
     }
 
     pub fn memory_kb(&self) -> u64 {
-        let status = fs::read_to_string(format!("/proc/{}/status", self.pid())).unwrap();
-        let line = status.lines().find(|line| line.starts_with("VmRSS:")).unwrap();
-        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+        let output = Command::new("ps").args(["-o", "rss=", "-p", &self.pid().to_string()]).output();
+        String::from_utf8(output.unwrap().stdout).unwrap().trim().parse().unwrap()
     }
 }
 
