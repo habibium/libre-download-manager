@@ -98,10 +98,34 @@ public class AddViewModelTests
     [Fact]
     public async Task Closing_the_dialog_stops_further_requests()
     {
-        engine.Answer = (_, _) => { add.IsClosed = true; return Task.FromResult<object>(Info(7)); };
+        var answer = new TaskCompletionSource<object>();
+        engine.Answer = (_, _) => answer.Task;
         add.Text = "https://a.test/1\nhttps://a.test/2";
-        await add.SubmitAsync();
+        _ = add.SubmitAsync();
+        var closing = add.CloseAsync();
+        Assert.False(closing.IsCompleted);
+        answer.SetResult(Info(7));
+        Assert.Null(await closing);
         Assert.Single(engine.Calls);
+        Assert.Equal(7UL, add.Added);
+    }
+
+    [Fact]
+    public async Task Only_a_failure_after_closing_is_reported_by_it()
+    {
+        FailFor(_ => true);
+        add.Text = "ftp://a.test/1";
+        await add.SubmitAsync();
+        Assert.True(add.HasError);
+        Assert.Null(await add.CloseAsync());
+
+        var answer = new TaskCompletionSource<object>();
+        engine.Answer = (_, _) => answer.Task;
+        var other = new AddViewModel(engine, new Settings()) { Text = "ftp://a.test/1" };
+        _ = other.SubmitAsync();
+        var closing = other.CloseAsync();
+        answer.SetException(FakeEngine.Refusal("unsupported address"));
+        Assert.Equal("Unsupported address", await closing);
     }
 
     [Fact]

@@ -16,14 +16,13 @@ public sealed class AddViewModel(IEngine engine, Settings settings) : Observable
     private bool startPaused;
     private bool isBusy;
     private string error = "";
+    private bool isClosed;
+    private Task<bool> submission = Task.FromResult(true);
 
     public SpeedLimitViewModel SpeedLimit { get; } = new();
 
     /// <summary>The newest download that was added.</summary>
     public ulong? Added { get; private set; }
-
-    /// <summary>The user has given up. What was not sent yet is not added any more.</summary>
-    public bool IsClosed { get; set; }
 
     /// <summary>One link per line.</summary>
     public string Text
@@ -120,13 +119,20 @@ public sealed class AddViewModel(IEngine engine, Settings settings) : Observable
     }
 
     /// <summary>Returns whether the dialog is done. Otherwise it shows what went wrong.</summary>
-    public async Task<bool> SubmitAsync()
+    public Task<bool> SubmitAsync() => CanSubmit ? submission = SubmitAsync(Links.Lines(Text)) : Task.FromResult(false);
+
+    /// <summary>
+    /// Adds nothing more, except what the engine is already working on. Returns what went wrong with
+    /// that, since the dialog can no longer show it.
+    /// </summary>
+    public async Task<string?> CloseAsync()
     {
-        var links = Links.Lines(Text);
-        if (links.Count == 0 || IsBusy)
-        {
-            return false;
-        }
+        isClosed = true;
+        return !submission.IsCompleted && !await submission ? Error : null;
+    }
+
+    private async Task<bool> SubmitAsync(IReadOnlyList<string> links)
+    {
         SpeedLimit.Commit();
         Error = "";
         IsBusy = true;
@@ -134,7 +140,7 @@ public sealed class AddViewModel(IEngine engine, Settings settings) : Observable
         var failures = new List<(string Link, string Message)>();
         foreach (var request in requests)
         {
-            if (IsClosed)
+            if (isClosed)
             {
                 break;
             }

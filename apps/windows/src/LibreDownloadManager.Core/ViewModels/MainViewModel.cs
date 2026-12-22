@@ -412,16 +412,15 @@ public sealed class MainViewModel(IEngine engine, IShell shell) : Observable
             waitingLinks = links;
             return;
         }
-        add = new AddViewModel(engine, Settings);
-        add.AddLinks(links);
-        var dialog = add;
-        try
+        var dialog = add = new AddViewModel(engine, Settings);
+        dialog.AddLinks(links);
+        await shell.ShowAddDialogAsync(dialog);
+        add = null;
+
+        // The user may have closed the dialog while a slow server was still being asked.
+        if (await dialog.CloseAsync() is { } failure)
         {
-            await shell.ShowAddDialogAsync(dialog);
-        }
-        finally
-        {
-            add = null;
+            shell.ShowMessage(failure);
         }
         if (dialog.Added is { } id)
         {
