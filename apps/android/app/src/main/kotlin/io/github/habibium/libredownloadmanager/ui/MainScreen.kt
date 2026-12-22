@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -198,7 +199,8 @@ fun MainScreen(app: App, onSettings: () -> Unit) {
                 val atTop by remember { derivedStateOf { grid.firstVisibleItemIndex == 0 } }
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.add_download)) },
-                    icon = { Symbol(R.drawable.ic_add, description = stringResource(R.string.add_download).takeIf { !atTop }) },
+                    // Screen readers get only this name, not the text.
+                    icon = { Symbol(R.drawable.ic_add, description = stringResource(R.string.add_download)) },
                     onClick = { adding = true },
                     expanded = atTop,
                 )
@@ -223,7 +225,7 @@ fun MainScreen(app: App, onSettings: () -> Unit) {
             }
             else -> Column(Modifier.fillMaxSize()) {
                 val chips = !wide && !searching
-                if (chips) Filters(filter, { filter = it }, Modifier.padding(top = padding.calculateTopPadding()))
+                if (chips) Filters(filter, { filter = it }, Modifier.padding(top = padding.calculateTopPadding()), inset = 16.dp)
                 val direction = LocalLayoutDirection.current
                 val inner = PaddingValues(
                     start = padding.calculateStartPadding(direction) + 16.dp,
@@ -287,9 +289,9 @@ private fun DownloadGrid(
 }
 
 @Composable
-private fun Filters(selected: Filter, onSelect: (Filter) -> Unit, modifier: Modifier = Modifier) {
+private fun Filters(selected: Filter, onSelect: (Filter) -> Unit, modifier: Modifier = Modifier, inset: Dp = 0.dp) {
     Row(
-        modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        modifier.horizontalScroll(rememberScrollState()).padding(horizontal = inset),
         Arrangement.spacedBy(8.dp),
     ) {
         for ((filter, label) in listOf(

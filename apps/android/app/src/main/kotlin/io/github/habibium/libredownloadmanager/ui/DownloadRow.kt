@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +60,7 @@ fun DownloadRow(
     val info = item.info
     val main = mainAction(info.state)
     var menuOpen by remember { mutableStateOf(false) }
+    val largeText = LocalDensity.current.fontScale >= 1.5f
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -75,14 +77,15 @@ fun DownloadRow(
                 .padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundIcon(iconFor(info.filename), 40.dp)
+            // Only decoration, and large text needs the space.
+            if (!largeText) RoundIcon(iconFor(info.filename), 40.dp, Modifier.padding(end = 16.dp))
             Column(
-                Modifier.weight(1f).padding(start = 16.dp, end = 4.dp),
+                Modifier.weight(1f).padding(end = 4.dp),
                 Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     info.filename,
-                    maxLines = 2,
+                    maxLines = if (largeText) 4 else 2,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall,
                 )
@@ -94,8 +97,8 @@ fun DownloadRow(
                     )
                 }
                 Text(
-                    summary(info, waiting),
-                    maxLines = 4,
+                    summary(info, waiting).keepUnits(),
+                    maxLines = if (largeText) 8 else 4,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (info.state == DownloadState.FAILED) {
@@ -131,6 +134,11 @@ private fun summary(info: Download, waiting: Waiting?): String {
     val reason = stringResource(waiting.text)
     return if (info.sizeText.isEmpty()) reason else stringResource(R.string.waiting_with_size, reason, info.sizeText)
 }
+
+/** Keeps "5.0 GB" on one line. */
+private fun String.keepUnits() = replace(numberBeforeUnit, "\u00a0")
+
+private val numberBeforeUnit = Regex("(?<=[0-9]) (?=[A-Za-z])")
 
 @Composable
 private fun RowMenu(state: DownloadState, onAction: (RowAction) -> Unit) {
