@@ -45,6 +45,9 @@ class TransferJob : JobService() {
         return true
     }
 
+    /** The engine reconnects by itself. */
+    override fun onNetworkChanged(parameters: JobParameters) = Unit
+
     companion object {
         private const val ID = 1
 

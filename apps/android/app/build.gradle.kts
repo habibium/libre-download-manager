@@ -79,13 +79,20 @@ android {
     packaging {
         // JNA brings more than the engine is built for.
         jniLibs.excludes += listOf("lib/armeabi/**", "lib/mips*/**", "lib/x86/**")
-        resources.excludes += listOf("META-INF/*.version", "META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin")
+        resources.excludes += listOf("META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
     }
+
+    // Material brings the few words it needs in some 80 languages.
+    androidResources.localeFilters += "en"
 
     lint {
         warningsAsErrors = true
         // New versions appear without any change to this project.
         disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        // The logo is detailed, but never drawn repeatedly.
+        disable += "VectorPath"
+        // Does not see through the variable that holds the ABIs.
+        disable += "ChromeOsAbiSupport"
     }
 }
 
@@ -250,7 +257,7 @@ fun signingKey(): SigningKey? {
         providers.environmentVariable(name).orNull?.ifEmpty { null } ?: saved.getProperty(name)
     }
     if (file == null && password == null && alias == null) return null
-    fun missing(name: String): Nothing = throw GradleException("$name is missing. See apps/android/README.md.")
+    fun missing(name: String): Nothing = throw GradleException("$name is missing. See docs/android.md.")
     return SigningKey(
         rootProject.file(file ?: missing(names[0])),
         password ?: missing(names[1]),

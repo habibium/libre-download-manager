@@ -145,10 +145,7 @@ fun MainScreen(app: App, onSettings: () -> Unit) {
                 RowAction.Share -> tell(SharedFiles.share(context, info.path))
                 RowAction.ShowInFiles -> tell(SharedFiles.showFolder(context, info.directory))
                 RowAction.Pause -> downloads.launch { pause(info.id) }
-                RowAction.Resume -> downloads.launch {
-                    app.notifications.hideEnded(info.id)
-                    resume(info.id)
-                }
+                RowAction.Resume -> downloads.launch { resume(info.id) }
                 RowAction.LimitSpeed -> question = Question.Limit(info)
                 RowAction.CopyLink -> copyLink(context, info.url)
                 RowAction.Cancel ->
@@ -201,7 +198,7 @@ fun MainScreen(app: App, onSettings: () -> Unit) {
                 val atTop by remember { derivedStateOf { grid.firstVisibleItemIndex == 0 } }
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.add_download)) },
-                    icon = { Symbol(R.drawable.ic_add, stringResource(R.string.add_download).takeIf { !atTop }) },
+                    icon = { Symbol(R.drawable.ic_add, description = stringResource(R.string.add_download).takeIf { !atTop }) },
                     onClick = { adding = true },
                     expanded = atTop,
                 )
@@ -449,7 +446,6 @@ private fun Ask(app: App, question: Question, onDone: () -> Unit) {
                 offerFile = download.state == DownloadState.COMPLETED,
                 onConfirm = { deleteFile ->
                     onDone()
-                    app.notifications.hideEnded(download.id)
                     downloads.launch { remove(download.id, deleteFile) }
                 },
                 onDismiss = onDone,

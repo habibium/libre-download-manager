@@ -13,7 +13,8 @@ import org.junit.Test
 
 class DownloadListTest {
     private val ended = mutableListOf<Download>()
-    private val list = DownloadList(ended::add)
+    private val obsolete = mutableListOf<ULong>()
+    private val list = DownloadList(ended::add, obsolete::add)
 
     private fun snapshot(vararg downloads: Download) =
         list.receive(EngineEvent.Snapshot(downloads.toList(), Settings("/", 8u, 3u, 0u, 8u)))
@@ -70,6 +71,18 @@ class DownloadListTest {
         list.receive(EngineEvent.Updated(download(2, state = DownloadState.COMPLETED)))
         list.receive(EngineEvent.Updated(download(2, state = DownloadState.COMPLETED)))
         assertEquals(listOf(2uL), ended.map { it.id })
+    }
+
+    @Test
+    fun anEndCountsUntilTheDownloadIsRestartedOrGone() {
+        snapshot(download(1, state = DownloadState.FAILED), download(2, state = DownloadState.COMPLETED))
+        list.receive(EngineEvent.Added(download(3)))
+        list.receive(EngineEvent.Updated(download(3, downloaded = 5)))
+        assertEquals(emptyList<ULong>(), obsolete)
+        list.receive(EngineEvent.Updated(download(1, state = DownloadState.QUEUED)))
+        list.receive(EngineEvent.Updated(download(1, state = DownloadState.DOWNLOADING)))
+        list.receive(EngineEvent.Removed(2u))
+        assertEquals(listOf(1uL, 2uL), obsolete)
     }
 
     @Test

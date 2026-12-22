@@ -28,7 +28,11 @@ val Download.hasPartialData get() = state == DownloadState.FAILED && downloaded 
 private class Revision(items: List<DownloadItem>) : List<DownloadItem> by items
 
 /** What the engine has reported. */
-class DownloadList(private val onEnded: (Download) -> Unit = {}) {
+class DownloadList(
+    private val onEnded: (Download) -> Unit = {},
+    /** An earlier end does not count any more, because the download has started again or is gone. */
+    private val onEndObsolete: (ULong) -> Unit = {},
+) {
     private val byId = sortedMapOf<ULong, DownloadItem>()
     private val unfinished = mutableSetOf<ULong>()
     private val mutableItems = MutableStateFlow(emptyList<DownloadItem>())
@@ -51,6 +55,7 @@ class DownloadList(private val onEnded: (Download) -> Unit = {}) {
             is EngineEvent.Removed -> {
                 byId.remove(event.id)
                 unfinished.remove(event.id)
+                onEndObsolete(event.id)
             }
             is EngineEvent.SettingsChanged -> return
         }
@@ -64,7 +69,7 @@ class DownloadList(private val onEnded: (Download) -> Unit = {}) {
         val old = item?.info
         if (item == null) byId[download.id] = DownloadItem(download) else item.info = download
         if (download.canPause) {
-            unfinished += download.id
+            if (unfinished.add(download.id) && old != null) onEndObsolete(download.id)
         } else if (unfinished.remove(download.id)) {
             onEnded(download)
         }

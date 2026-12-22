@@ -34,13 +34,13 @@ import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.SpeedLimit
 
 @Composable
-fun Symbol(@DrawableRes icon: Int, description: String? = null, modifier: Modifier = Modifier) {
+fun Symbol(@DrawableRes icon: Int, modifier: Modifier = Modifier, description: String? = null) {
     Icon(painterResource(icon), description, modifier)
 }
 
 @Composable
 fun SymbolButton(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    IconButton(onClick, modifier) { Symbol(icon, stringResource(label)) }
+    IconButton(onClick, modifier) { Symbol(icon, description = stringResource(label)) }
 }
 
 /** An icon that only illustrates the text beside or below it. */

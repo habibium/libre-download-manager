@@ -26,12 +26,14 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/backup"
         android:enableOnBackInvokedCallback="true"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network"
         android:supportsRtl="true"
         android:theme="@style/Theme.App"
-        tools:replace="android:networkSecurityConfig">
+        tools:replace="android:networkSecurityConfig"
+        tools:targetApi="tiramisu">
 
         <activity
             android:name=".MainActivity"
@@ -95,13 +97,15 @@
         <service
             android:name=".TransferJob"
             android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE"/>
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            tools:targetApi="upside_down_cake"/>
 
         <service
             android:name=".TransferService"
             android:enabled="@bool/uses_service"
             android:exported="false"
-            android:foregroundServiceType="dataSync"/>
+            android:foregroundServiceType="dataSync"
+            tools:ignore="ForegroundServicePermission"/>
 
         <receiver
             android:name=".RestartReceiver"

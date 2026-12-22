@@ -1,5 +1,6 @@
 package io.github.habibium.libredownloadmanager
 
+import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -32,6 +33,7 @@ class TransferService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
         if (work?.isActive == true) return START_STICKY
+        @SuppressLint("WakelockTimeout") // Large files take hours. It is released when the work ends.
         wakeLock.acquire()
         work = app.scope.launch {
             val manager = getSystemService(NotificationManager::class.java)

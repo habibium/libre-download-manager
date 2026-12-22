@@ -108,7 +108,7 @@ fun DownloadRow(
             SymbolButton(main.icon, main.label, onClick = { onAction(main.action, item.info) })
             Box {
                 IconButton({ menuOpen = true }) {
-                    Symbol(R.drawable.ic_more_vert, stringResource(R.string.more_actions, info.filename))
+                    Symbol(R.drawable.ic_more_vert, description = stringResource(R.string.more_actions, info.filename))
                 }
                 DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
                     RowMenu(info.state) { action ->

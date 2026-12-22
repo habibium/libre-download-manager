@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -93,6 +94,7 @@ private fun ColumnScope.AddForm(
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val requestPermission = rememberPermissionRequest()
     val current by app.downloads.settings.collectAsState()
@@ -147,7 +149,7 @@ private fun ColumnScope.AddForm(
             onAdded(requests.size, newest)
         } else {
             text.setTextAndPlaceCursorAtEnd(failures.joinToString("\n") { it.first })
-            error = describeFailures(context.resources, requests.size, failures)
+            error = describeFailures(resources, requests.size, failures)
         }
     }
 
@@ -275,7 +277,7 @@ private fun Options(
     var choosing by rememberSaveable { mutableStateOf(false) }
     Column {
         TextButton({ open = !open }) {
-            Symbol(if (open) R.drawable.ic_expand_less else R.drawable.ic_expand_more, null, Modifier.size(20.dp))
+            Symbol(if (open) R.drawable.ic_expand_less else R.drawable.ic_expand_more, Modifier.size(20.dp))
             Text(
                 stringResource(if (open) R.string.fewer_settings else R.string.more_settings),
                 Modifier.padding(start = 8.dp),

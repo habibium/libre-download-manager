@@ -38,6 +38,7 @@ class App : Application() {
             scope = scope,
             mayRun = combine(waiting, background.allowed) { waiting, allowed -> waiting == null && allowed },
             onEnded = { notifications.showEnded(it, silent = background.visible.value) },
+            onEndObsolete = notifications::hideEnded,
         )
         background.start()
         registerActivityLifecycleCallbacks(VisibilityTracker { background.visible.value = it })

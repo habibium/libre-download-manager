@@ -32,10 +32,7 @@ class NotificationActions : BroadcastReceiver() {
                 engine.pauseAll()
                 notifications.showPaused(null)
             }
-            RESUME -> {
-                notifications.hideEnded(id)
-                engine.resume(id)
-            }
+            RESUME -> engine.resume(id)
             RESUME_ALL -> engine.resumeAll()
             CANCEL -> engine.cancel(id)
         }

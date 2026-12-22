@@ -36,8 +36,9 @@ class Downloads(
     /** Whether the engine may use the network now. */
     mayRun: Flow<Boolean>,
     onEnded: (Download) -> Unit,
+    onEndObsolete: (ULong) -> Unit,
 ) {
-    private val list = DownloadList(onEnded)
+    private val list = DownloadList(onEnded, onEndObsolete)
     private val opening = Mutex()
     private val openEngine = MutableStateFlow<Engine?>(null)
     private val mutableSettings = MutableStateFlow<Settings?>(null)

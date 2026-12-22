@@ -1,7 +1,6 @@
 package io.github.habibium.libredownloadmanager.ui
 
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
 import android.provider.Settings.EXTRA_APP_PACKAGE
 import androidx.compose.foundation.clickable
@@ -44,6 +43,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.habibium.libredownloadmanager.App
 import io.github.habibium.libredownloadmanager.BuildConfig
 import io.github.habibium.libredownloadmanager.R
@@ -226,7 +226,7 @@ private fun NotificationSettings(on: Boolean) {
 @Composable
 private fun About() {
     val context = LocalContext.current
-    fun open(link: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+    fun open(link: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri())) }
     TextRow(stringResource(R.string.version), BuildConfig.VERSION_NAME)
     TextRow(stringResource(R.string.source_code), WEBSITE.removePrefix("https://"), Modifier.clickable { open(WEBSITE) }) {
         Symbol(R.drawable.ic_open_in_new)
