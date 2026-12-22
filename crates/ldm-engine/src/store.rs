@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use ldm_types::{DownloadId, DownloadState, Settings};
 use serde::{Deserialize, Serialize};
 
+use crate::disk;
 use crate::segments::Span;
 use crate::transport::Response;
 
@@ -273,7 +274,7 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     let mut file = private_file(&temporary, OpenOptions::new().create(true).truncate(true))?;
     file.write_all(&serde_json::to_vec(value)?)?;
-    file.sync_data()?;
+    disk::sync_data(&file)?;
     fs::rename(&temporary, path)
 }
 
