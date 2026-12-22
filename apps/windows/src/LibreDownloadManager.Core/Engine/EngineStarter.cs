@@ -100,7 +100,6 @@ internal static class EngineStarter
     {
         try
         {
-            Directory.CreateDirectory(paths.StateDirectory);
             return launcher.Start(paths);
         }
         catch (Exception error) when (error is not EngineException)

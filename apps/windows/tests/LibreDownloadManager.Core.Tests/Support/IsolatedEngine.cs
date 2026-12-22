@@ -103,6 +103,7 @@ internal sealed class IsolatedEngine : IDisposable
     {
         public IEngineProcess Start(EnginePaths paths)
         {
+            Directory.CreateDirectory(paths.StateDirectory);
             var start = new ProcessStartInfo("/bin/sh")
             {
                 ArgumentList = { "-c", "exec \"$0\" --detach 2>\"$1\" >/dev/null </dev/null", paths.Program, paths.LogFile },

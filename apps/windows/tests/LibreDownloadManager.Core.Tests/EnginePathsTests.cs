@@ -5,6 +5,7 @@ namespace LibreDownloadManager.Core.Tests;
 public class EnginePathsTests
 {
     private static readonly string Root = Path.GetTempPath();
+    private static readonly string Pipe = OperatingSystem.IsWindows() ? @"\\.\pipe\ldm-test" : Path.Combine(Root, "pipe");
 
     private static EnginePaths From(params (string Name, string Value)[] variables) => EnginePaths.From(
         name => variables.FirstOrDefault(variable => variable.Name == name).Value, () => "regular pipe", "regular state");
@@ -20,9 +21,9 @@ public class EnginePathsTests
     [Fact]
     public void Variables_override_the_defaults()
     {
-        var (state, pipe, program) = (Path.Combine(Root, "state"), Path.Combine(Root, "pipe"), Path.Combine(Root, "ldmd"));
-        var paths = From(("LDM_STATE_DIR", state), ("LDM_SOCKET", pipe), ("LDM_DAEMON", program));
-        Assert.Equal(new EnginePaths(pipe, state, program, IsIsolated: true), paths);
+        var (state, program) = (Path.Combine(Root, "state"), Path.Combine(Root, "ldmd"));
+        var paths = From(("LDM_STATE_DIR", state), ("LDM_SOCKET", Pipe), ("LDM_DAEMON", program));
+        Assert.Equal(new EnginePaths(Pipe, state, program, IsIsolated: true), paths);
     }
 
     [Fact]
@@ -39,7 +40,7 @@ public class EnginePathsTests
 #pragma warning disable CA1416 // These two do not call Windows.
         Assert.Equal(["--detach", "--notify"], WindowsEngineLauncher.Arguments(paths));
         Assert.Equal(["--detach"], WindowsEngineLauncher.Arguments(paths with { IsIsolated = true }));
-        var block = WindowsEngineLauncher.EnvironmentBlock(WindowsEngineLauncher.Variables(paths));
+        var block = WindowsEngineLauncher.EnvironmentBlock(paths);
 #pragma warning restore CA1416
         Assert.Contains("LDM_SOCKET=regular pipe\0LDM_STATE_DIR=regular state\0", block, StringComparison.Ordinal);
         Assert.EndsWith("\0\0", block, StringComparison.Ordinal);

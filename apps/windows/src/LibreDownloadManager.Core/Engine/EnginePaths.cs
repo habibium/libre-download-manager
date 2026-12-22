@@ -8,6 +8,7 @@ namespace LibreDownloadManager.Core.Engine;
 public sealed record EnginePaths(string Pipe, string StateDirectory, string Program, bool IsIsolated)
 {
     private const string Name = "libre-download-manager";
+    private const string PipePrefix = @"\\.\pipe\";
 
     public string LogFile => Path.Combine(StateDirectory, "engine.log");
 
@@ -27,6 +28,12 @@ public sealed record EnginePaths(string Pipe, string StateDirectory, string Prog
                 "LDM_STATE_DIR is set, but LDM_SOCKET is not. Set LDM_SOCKET to a pipe of its own, "
                 + @"for example \\.\pipe\ldm-test.");
         }
+        if (pipe is not null && OperatingSystem.IsWindows()
+            && !pipe.StartsWith(PipePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            // Also keeps requests on this computer: a server name would lead to another one.
+            throw new InvalidOperationException(@"LDM_SOCKET is not a pipe such as \\.\pipe\name.");
+        }
         return new EnginePaths(
             pipe ?? defaultPipe(),
             state ?? defaultStateDirectory,
@@ -44,7 +51,7 @@ public sealed record EnginePaths(string Pipe, string StateDirectory, string Prog
             throw new PlatformNotSupportedException();
         }
         using var user = WindowsIdentity.GetCurrent();
-        return $@"\\.\pipe\{Name}-{user.User}";
+        return $"{PipePrefix}{Name}-{user.User}";
     }
 
     private static string DefaultStateDirectory() =>
