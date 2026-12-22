@@ -50,6 +50,10 @@ pub enum Ranges {
     Unlabelled,
     /// 206 that claims this total length.
     WrongTotal(u64),
+    /// Correct, but at most this many bytes per response.
+    Capped(u64),
+    /// Correct, but `Content-Range` ends in `/*`.
+    UnknownTotal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

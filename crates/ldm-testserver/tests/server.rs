@@ -159,6 +159,14 @@ fn ranges() {
     let reply = get(&server, "/a.bin", &[("Range", "bytes=0-9")]);
     assert_eq!((reply.status, reply.header("content-range")), (206, None));
 
+    file.update(|resource| resource.ranges = Ranges::Capped(50));
+    let reply = get(&server, "/a.bin", &[("Range", "bytes=100-")]);
+    assert_eq!((reply.status, reply.header("content-range")), (206, Some("bytes 100-149/200000")));
+    assert!(reply.body == content.bytes(100, 150));
+    file.update(|resource| resource.ranges = Ranges::UnknownTotal);
+    let reply = get(&server, "/a.bin", &[("Range", "bytes=0-9")]);
+    assert_eq!(reply.header("content-range"), Some("bytes 0-9/*"));
+
     for (ranges, advertised) in [(Ranges::No, "none"), (Ranges::Ignored, "bytes")] {
         file.update(|resource| resource.ranges = ranges);
         let reply = get(&server, "/a.bin", &[("Range", "bytes=0-9")]);
@@ -391,6 +399,12 @@ fn cutting_and_offline() {
     let mut stream = start("/a");
     file.cut_connections();
     assert_eq!(stream.read_to_end(&mut Vec::new()).unwrap_err().kind(), ErrorKind::ConnectionReset);
+
+    let mut streams = [start("/a"), start("/a")];
+    file.close_connections(1);
+    assert!(streams[0].read_to_end(&mut Vec::new()).unwrap() < 1_000_000);
+    streams[1].read_exact(&mut [0; 20_000]).unwrap();
+    assert_eq!(file.active(), 1);
 
     let mut idle = start("/b");
     idle.read_exact(&mut [0; 10]).unwrap();

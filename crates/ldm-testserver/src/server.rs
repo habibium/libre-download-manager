@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use rustix::net::{RecvFlags, recv, sockopt};
+use rustix::net::{RecvFlags, Shutdown, recv, sockopt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -27,8 +27,8 @@ pub struct TestServer {
     runtime: Option<Runtime>,
 }
 
-/// A mounted resource. Changes apply to the next request; `throttle` also to
-/// running responses.
+/// A mounted resource. Changes apply to the next request, only `throttle` also
+/// to running responses.
 #[derive(Clone)]
 pub struct Handle {
     shared: Arc<Shared>,
@@ -195,6 +195,13 @@ impl Handle {
     /// Resets the connections that are being served from this resource.
     pub fn cut_connections(&self) {
         self.mount.cut.send_modify(|count| *count += 1);
+    }
+
+    /// Closes some of the connections that are being served from this resource.
+    pub fn close_connections(&self, count: usize) {
+        for response in lock(&self.mount.responses).open.iter().take(count) {
+            let _ = rustix::net::shutdown(&response.stream, Shutdown::Both);
+        }
     }
 
     pub fn hits(&self) -> Vec<Hit> {
@@ -579,6 +586,7 @@ impl Connection {
                 let by = by.min(start);
                 (start - by, end - by)
             }
+            (Some((start, end)), Ranges::Capped(most)) => (start, end.min(start + most)),
             (Some(range), _) => range,
         };
 
@@ -597,7 +605,11 @@ impl Connection {
             Framing::UntilClose => {}
         }
         if range.is_some() && plan.ranges != Ranges::Unlabelled {
-            let total = if let Ranges::WrongTotal(total) = plan.ranges { total } else { size };
+            let total = match plan.ranges {
+                Ranges::WrongTotal(total) => total.to_string(),
+                Ranges::UnknownTotal => "*".to_owned(),
+                _ => size.to_string(),
+            };
             head.add("Content-Range", format_args!("bytes {start}-{}/{total}", end - 1));
         }
         if compressed.is_some() {
