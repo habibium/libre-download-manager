@@ -1,0 +1,61 @@
+package io.github.habibium.libredownloadmanager
+
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.PowerManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/** Downloads in the background before Android 14. */
+class TransferService : Service() {
+    private var work: Job? = null
+    private lateinit var wakeLock: PowerManager.WakeLock
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:downloads")
+        wakeLock.setReferenceCounted(false)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val app = App.of(this)
+        startForeground(
+            Notifications.PROGRESS_ID,
+            app.background.currentNotification(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+        if (work?.isActive == true) return START_STICKY
+        wakeLock.acquire()
+        work = app.scope.launch {
+            val manager = getSystemService(NotificationManager::class.java)
+            app.background.run { manager.notify(Notifications.PROGRESS_ID, it) }
+            wakeLock.release()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        work?.cancel()
+        wakeLock.release()
+        super.onDestroy()
+    }
+
+    companion object {
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, TransferService::class.java))
+            true
+        } catch (_: IllegalStateException) {
+            // Not allowed from the background; the downloads go on once the app is open again.
+            false
+        }
+    }
+}
