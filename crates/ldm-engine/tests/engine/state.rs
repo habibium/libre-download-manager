@@ -76,7 +76,8 @@ fn secrets(url: String) -> AddRequest {
 
 fn mentions_secret(root: &Path) -> bool {
     tree(root).iter().any(|path| {
-        let bytes = fs::read(path).unwrap();
+        // The engine may be replacing it right now.
+        let bytes = fs::read(path).unwrap_or_default();
         bytes.windows(9).any(|window| window == b"topsecret")
     })
 }

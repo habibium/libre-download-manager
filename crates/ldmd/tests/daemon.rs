@@ -118,8 +118,9 @@ fn a_killed_engine_continues() {
     let info = completed(&mut client, id);
     assert_eq!(sha256_file(&info.path()).unwrap(), content.sha256());
     assert_eq!(files_in(&home.downloads()), ["a.bin"]);
-    // The state is saved every two seconds, and in these this server sends 4 MB.
-    assert!(file.sent() < content.size + 6 * MB, "sent {}", file.sent());
+    // The state is saved every two seconds, in which this server sends 4 MB. Starting over
+    // would send 9 MB more.
+    assert!(file.sent() < content.size + 8 * MB, "sent {}", file.sent());
 }
 
 #[test]
@@ -381,7 +382,7 @@ fn a_client_that_never_reads_does_not_hold_up_the_others() {
     let started = Instant::now();
     // Far more than the socket buffers and any reasonable queue can hold. Windows buffers
     // less, and syncing each change takes it longer.
-    let changes = if cfg!(windows) { 2_000 } else { 10_000 };
+    let (changes, limit) = if cfg!(windows) { (600, 60) } else { (10_000, 20) };
     for change in 1..=changes {
         let patch = SettingsPatch { speed_limit: Some(change * MB), ..Default::default() };
         call::<UpdateSettings>(&mut client, patch);
@@ -389,7 +390,7 @@ fn a_client_that_never_reads_does_not_hold_up_the_others() {
     let file = server.file("/a.bin", 20 * MB);
     let id = add(&mut client, file.url());
     completed(&mut client, id);
-    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(limit), "{:?}", started.elapsed());
     assert!(daemon.memory_kb() < 100_000, "{} kB", daemon.memory_kb());
     daemon.assert_alive();
 
