@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use std::{env, fmt, fs, thread};
 
 use ldm_ipc::protocol::*;
-use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Settings, format};
+use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Settings, SettingsPatch, format};
 use ldm_ipc::{Client, Error as IpcError, Paths};
 use rustix::process::{Pid, test_kill_process};
 
@@ -157,8 +157,11 @@ fn run(command: Command) -> Result<bool, Error> {
             if let Some(directory) = &mut patch.download_dir {
                 *directory = absolute(directory)?;
             }
-            let settings = connect()?.call::<UpdateSettings>(patch)?;
+            let settings = connect()?.call::<UpdateSettings>(patch.clone())?;
             writeln!(out, "{}  {}", key.name(), setting_text(&settings, key))?;
+            if !applied(&patch, &settings) {
+                eprintln!("ldm: '{}' is out of range, the closest possible value was set", clean(&value));
+            }
         }
         Command::Stop => writeln!(out, "{}", stop()?)?,
     }
@@ -322,6 +325,13 @@ fn setting_text(settings: &Settings, key: Key) -> String {
         Key::SpeedLimit => limit_text(settings.speed_limit),
         Key::MaxRetries => settings.max_retries.to_string(),
     }
+}
+
+/// The engine clamps numbers to what it supports.
+fn applied(patch: &SettingsPatch, settings: &Settings) -> bool {
+    patch.connections.is_none_or(|value| value == settings.connections)
+        && patch.max_concurrent.is_none_or(|value| value == settings.max_concurrent)
+        && patch.max_retries.is_none_or(|value| value == settings.max_retries)
 }
 
 fn limit_text(limit: u64) -> String {
