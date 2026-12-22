@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ use ldm_engine::types::{DownloadInfo, DownloadState, EngineEvent};
 use tokio::sync::broadcast::error::RecvError;
 
 const WITHDRAWAL_TIME: Duration = Duration::from_millis(500);
+#[cfg(not(windows))]
 const APP_ID: &str = "io.github.habibium.LibreDownloadManager";
 
 /// Announces downloads that end, whether or not the app is open.
@@ -42,6 +44,20 @@ async fn announce(engine: Engine, download: DownloadInfo) {
         }
         _ => return,
     };
+    show(title, download);
+}
+
+#[cfg(windows)]
+fn show(title: &'static str, download: DownloadInfo) {
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = crate::platform::toast::show(title, &download) {
+            eprintln!("cannot show a notification: {error}");
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn show(title: &str, download: DownloadInfo) {
     // The body may contain markup, and the name comes from a server.
     let name = download.filename.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let spawned = Command::new("notify-send")

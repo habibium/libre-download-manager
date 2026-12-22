@@ -1,6 +1,4 @@
-use std::fs;
 use std::io;
-use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,18 +9,18 @@ use ldm_engine::{Engine, Error};
 use ldm_ipc::protocol::*;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 
+use crate::platform::{Door, Reader, Writer};
+
 const FAREWELL_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct Server {
     engine: Engine,
-    socket: PathBuf,
+    door: Door,
     clients: AtomicUsize,
     /// Every subscriber holds a receiver until it was told about the shutdown.
     stopping: watch::Sender<bool>,
@@ -31,10 +29,10 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(engine: Engine, socket: PathBuf) -> Self {
+    pub fn new(engine: Engine, door: Door) -> Self {
         Self {
             engine,
-            socket,
+            door,
             clients: AtomicUsize::new(0),
             stopping: watch::Sender::new(false),
             shut_down: Notify::new(),
@@ -52,17 +50,17 @@ impl Server {
     pub async fn stop_engine(&self) {
         self.stopping.send_replace(true);
         // New clients shall start a new engine instead of waiting for this one.
-        let _ = fs::remove_file(&self.socket);
+        self.door.close();
         self.engine.shutdown().await;
         // A subscriber that does not read must not keep the engine alive.
         let _ = timeout(FAREWELL_TIMEOUT, self.stopping.closed()).await;
     }
 
-    pub fn serve(self: Arc<Self>, stream: UnixStream) {
+    pub fn serve(self: Arc<Self>, connection: (Reader, Writer)) {
         self.clients.fetch_add(1, Ordering::Relaxed);
         tokio::spawn(async move {
             // Clients come and go; a broken connection is not worth a message.
-            let _ = Connection::new(&self, stream).run().await;
+            let _ = Connection::new(&self, connection).run().await;
             self.clients.fetch_sub(1, Ordering::Relaxed);
         });
     }
@@ -70,8 +68,8 @@ impl Server {
 
 struct Connection<'a> {
     server: &'a Server,
-    reader: BufReader<OwnedReadHalf>,
-    writer: OwnedWriteHalf,
+    reader: BufReader<Reader>,
+    writer: Writer,
     /// Incomplete line. Lives here because reading is cancelled by events.
     line: Vec<u8>,
     events: Option<Receiver<EngineEvent>>,
@@ -85,8 +83,7 @@ enum Input {
 }
 
 impl<'a> Connection<'a> {
-    fn new(server: &'a Server, stream: UnixStream) -> Self {
-        let (reader, writer) = stream.into_split();
+    fn new(server: &'a Server, (reader, writer): (Reader, Writer)) -> Self {
         Self {
             server,
             reader: BufReader::new(reader),
@@ -249,7 +246,7 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
 }
 
 /// Appends to `line` until it is complete. Safe to cancel and call again.
-async fn read_line(reader: &mut BufReader<OwnedReadHalf>, line: &mut Vec<u8>) -> io::Result<Input> {
+async fn read_line(reader: &mut BufReader<Reader>, line: &mut Vec<u8>) -> io::Result<Input> {
     loop {
         let available = reader.fill_buf().await?;
         if available.is_empty() {
@@ -269,7 +266,7 @@ async fn read_line(reader: &mut BufReader<OwnedReadHalf>, line: &mut Vec<u8>) ->
 }
 
 /// Resolves when the client has closed the connection, not when it sends more.
-async fn hung_up(reader: &mut BufReader<OwnedReadHalf>) {
+async fn hung_up(reader: &mut BufReader<Reader>) {
     if matches!(reader.fill_buf().await, Ok(available) if !available.is_empty()) {
         std::future::pending::<()>().await;
     }

@@ -936,11 +936,14 @@ dependencies = [
  "ldm-engine",
  "ldm-ipc",
  "ldm-testserver",
+ "ldm-windows",
  "lexopt",
  "rustix",
  "serde_json",
  "tempfile",
  "tokio",
+ "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
