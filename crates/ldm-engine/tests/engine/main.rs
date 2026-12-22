@@ -1,6 +1,7 @@
 //! Runs the engine against a misbehaving server, through the public API only.
 
 mod changed;
+mod checksums;
 mod events;
 mod handover;
 mod headers;

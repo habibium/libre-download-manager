@@ -9,6 +9,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use url::Url;
 
 use super::{Engine, Entry, Inner, State, now, run_blocking};
+use crate::checksum::Checksum;
 use crate::segments::map;
 use crate::sharing::{Claim, divide};
 use crate::{Result, disk};
@@ -53,7 +54,7 @@ impl Engine {
             average_speed: info.downloaded.checked_div(record.active_seconds).unwrap_or(info.speed),
             peak_speed: record.peak_speed,
             active_seconds: record.active_seconds,
-            checksum: record.checksum.clone(),
+            checksum: record.checksum.as_ref().map(Checksum::to_string),
             ..DownloadDetails::default()
         })
     }

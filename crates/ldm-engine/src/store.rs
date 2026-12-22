@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ldm_types::{DownloadId, DownloadState, Priority, Settings};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::checksum::Checksum;
 use crate::disk;
 use crate::segments::Span;
 use crate::statistics::Statistics;
@@ -119,8 +120,9 @@ pub(crate) struct Record {
     pub handed_over: bool,
     #[serde(default)]
     pub priority: Priority,
-    #[serde(default)]
-    pub checksum: Option<String>,
+    /// Given by the user.
+    #[serde(default, deserialize_with = "valid_or_none")]
+    pub checksum: Option<Checksum>,
     #[serde(default)]
     pub mirrors: Vec<String>,
     /// How long it was running, and its highest speed.
@@ -130,6 +132,12 @@ pub(crate) struct Record {
     pub peak_speed: u64,
     #[serde(default)]
     pub verified: bool,
+}
+
+/// A value from an older version must not cost the whole record.
+fn valid_or_none<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Checksum>, D::Error> {
+    let text = Option::<String>::deserialize(deserializer)?;
+    Ok(text.and_then(|text| Checksum::parse(&text).ok()))
 }
 
 impl Record {
@@ -142,12 +150,18 @@ impl Record {
         self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
     }
 
+    /// All that the finished file has to match.
+    pub fn checksums(&self) -> Vec<Checksum> {
+        self.checksum.iter().cloned().collect()
+    }
+
     pub fn forget_progress(&mut self) {
         self.part = None;
         self.remote = None;
         self.expected_size = None;
         self.spans.clear();
         self.finalizing = false;
+        self.verified = false;
     }
 
     /// Unfinished without a transfer of our own.

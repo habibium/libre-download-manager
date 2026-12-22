@@ -1,5 +1,7 @@
 //! Runs one download from the first request to the final file name.
 
+mod check;
+
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
@@ -94,6 +96,11 @@ impl Transfer {
             match fault {
                 Fault::Stopped => return Outcome::Stopped,
                 Fault::Local(message) => return Outcome::Failed(message),
+                Fault::Mismatch(algorithm) => {
+                    self.throw_away().await;
+                    let message = format!("the file does not match its {} checksum", algorithm.label());
+                    return Outcome::Failed(message);
+                }
                 Fault::Changed | Fault::NoRanges => {
                     let counted = self.restarts + 1;
                     if let Err(Fault::Net { error, .. }) = self.discard_progress() {
@@ -450,7 +457,10 @@ impl Transfer {
             }
         }
         *self.shared.segments.lock().unwrap() = Segments::default();
-        self.handle.record(|record| record.spans.clear());
+        self.handle.record(|record| {
+            record.spans.clear();
+            record.verified = false;
+        });
         Ok(())
     }
 
@@ -530,6 +540,7 @@ impl Transfer {
             record.spans = spans;
             record.remote.get_or_insert_default().total = Some(total);
         });
+        self.check().await?;
         let file = self.file.clone().expect("a finished download has a file");
         let (part, directory, wanted) = self.handle.record(|record| {
             (record.part_path().expect("a partial file"), record.directory.clone(), record.filename.clone())

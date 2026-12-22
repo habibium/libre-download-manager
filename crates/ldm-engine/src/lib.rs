@@ -3,6 +3,7 @@
 //! Knows nothing about processes, sockets or IPC, so that phones can link it as
 //! a library. All network access goes through [`Transport`].
 
+mod checksum;
 mod disk;
 mod engine;
 mod error;

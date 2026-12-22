@@ -154,6 +154,10 @@ impl Engine {
 }
 
 fn can_hand_over(record: &Record) -> bool {
+    // Nothing is missing then.
+    if record.state == DownloadState::Checking {
+        return false;
+    }
     let is_divisible = record.remote.as_ref().is_some_and(|remote| remote.ranges && remote.total.is_some());
     is_divisible
         && record.part.is_some()

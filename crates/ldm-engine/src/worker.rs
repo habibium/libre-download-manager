@@ -10,6 +10,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
+use crate::checksum::Algorithm;
 use crate::disk;
 use crate::limiter::Limiter;
 use crate::segments::{Next, Progress, Segments, Span, UNKNOWN_END};
@@ -31,6 +32,8 @@ pub(crate) struct Shared {
     pub received: AtomicU64,
     pub connections: AtomicU32,
     pub speed: AtomicU64,
+    /// How much of the complete file is compared; `u64::MAX` while nobody needs to know.
+    pub checked: AtomicU64,
     pub limiter: Limiter,
     /// Its part of the limit for all downloads.
     pub share: Limiter,
@@ -44,6 +47,7 @@ impl Shared {
             received: AtomicU64::new(0),
             connections: AtomicU32::new(0),
             speed: AtomicU64::new(0),
+            checked: AtomicU64::new(u64::MAX),
             limiter: Limiter::new(speed_limit),
             share: Limiter::new(0),
             segments_changed: Notify::new(),
@@ -59,6 +63,8 @@ pub(crate) enum Fault {
     NoRanges,
     /// Disk trouble; retrying does not help.
     Local(String),
+    /// The complete file is not what a checksum promises.
+    Mismatch(Algorithm),
     Net {
         error: TransportError,
         /// The server may only dislike the number of connections.

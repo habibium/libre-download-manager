@@ -18,6 +18,7 @@ use tokio::runtime;
 use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
+use crate::checksum::Checksum;
 use crate::error::Error;
 use crate::history::History;
 use crate::http::HttpTransport;
@@ -234,6 +235,8 @@ impl Engine {
     pub async fn add(&self, request: AddRequest) -> Result<DownloadInfo> {
         let headers = request_headers(&request)?;
         let url = parse_url(&request.url)?;
+        let checksum = request.checksum.as_deref().map(str::trim).filter(|text| !text.is_empty());
+        let checksum = checksum.map(Checksum::parse).transpose().map_err(Error::Invalid)?;
         if request.directory.as_deref().is_some_and(|directory| !directory.is_absolute()) {
             return Err(Error::Invalid("the download folder must be an absolute path".into()));
         }
@@ -275,7 +278,7 @@ impl Engine {
                 finalizing: false,
                 handed_over: false,
                 priority: request.priority,
-                checksum: request.checksum,
+                checksum,
                 mirrors: request.mirrors,
                 active_seconds: 0,
                 peak_speed: 0,
@@ -833,7 +836,9 @@ impl Entry {
     fn info(&self) -> DownloadInfo {
         let record = &self.record;
         let total = record.remote.as_ref().and_then(|remote| remote.total);
+        let checked = self.live.as_ref().map(|live| live.shared.checked.load(Ordering::Relaxed));
         let (downloaded, connections, speed) = match &self.live {
+            Some(_) if checked.is_some_and(|checked| checked < u64::MAX) => (checked.unwrap_or(0), 0, 0),
             Some(live) => (
                 live.shared.segments.lock().unwrap().received(),
                 live.shared.connections.load(Ordering::Relaxed),
