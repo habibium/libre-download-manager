@@ -129,7 +129,7 @@ pub struct AddRequest {
     /// Contact the server first and reject the request if it does not hand out
     /// the file. Browsers use this before giving up their own copy.
     pub verify: bool,
-    /// With `verify`, also reject when the server announces a different length.
+    /// With `verify`, also reject when the server announces another length or none.
     pub expected_size: Option<u64>,
 }
 

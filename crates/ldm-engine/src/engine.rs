@@ -257,10 +257,15 @@ impl Engine {
             .map_err(|_| Error::Rejected("internal error".into()))?
             .map_err(|error| Error::Rejected(error.message))?;
         let length = announced_length(&response).map_err(|error| Error::Rejected(error.message))?;
-        if let (Some(expected), Some(length)) = (request.expected_size, length)
-            && expected != length
-        {
-            return Err(Error::Rejected(format!("the server offers {length} instead of {expected} bytes")));
+        match (request.expected_size, length) {
+            (Some(expected), Some(length)) if expected != length => {
+                let message = format!("the server offers {length} instead of {expected} bytes");
+                return Err(Error::Rejected(message));
+            }
+            (Some(_), None) => {
+                return Err(Error::Rejected("the server does not say how long the file is".into()));
+            }
+            _ => {}
         }
         let is_page = response.header("content-type").is_some_and(|kind| kind.starts_with("text/html"));
         let expects_page = request.filename.as_deref().is_none_or(|name| {
