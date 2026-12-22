@@ -41,14 +41,14 @@ impl Paths {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn state_home() -> PathBuf {
     dir_from("XDG_STATE_HOME")
         .or_else(|| dir_from("HOME").map(|home| home.join(".local/state")))
         .unwrap_or_else(env::temp_dir)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn runtime_dir() -> Option<PathBuf> {
     dir_from("XDG_RUNTIME_DIR")
 }
