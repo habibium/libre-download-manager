@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::disk;
 use crate::limiter::Limiter;
-use crate::segments::{Next, Segments, Span, UNKNOWN_END};
+use crate::segments::{Next, Progress, Segments, Span, UNKNOWN_END};
 use crate::source::{Source, content_length, content_range, status_fault, transient};
 use crate::store::Remote;
 use crate::transport::{Body, Response, TransportError};
@@ -57,12 +57,14 @@ pub(crate) enum Fault {
         error: TransportError,
         /// The server may only dislike the number of connections.
         crowded: bool,
+        /// Data had arrived before the connection broke.
+        progressed: bool,
     },
 }
 
 impl From<TransportError> for Fault {
     fn from(error: TransportError) -> Self {
-        Self::Net { error, crowded: false }
+        Self::Net { error, crowded: false, progressed: false }
     }
 }
 
@@ -100,6 +102,8 @@ pub(crate) struct Session {
     pub workers: AtomicU32,
     /// Workers beyond this number end by themselves.
     pub max_workers: AtomicU32,
+    /// A worker beyond the assumed limit of the server got an answer.
+    pub probe_accepted: AtomicBool,
     pub stop: watch::Receiver<bool>,
 }
 
@@ -138,11 +142,12 @@ impl Session {
         self: &Arc<Self>,
         workers: &mut JoinSet<Result<(), Fault>>,
         first: Option<(usize, Response)>,
+        probe: bool,
     ) {
         self.workers.fetch_add(1, Ordering::Relaxed);
         let session = self.clone();
         workers.spawn(async move {
-            let result = session.work(first).await;
+            let result = session.work(first, probe).await;
             if !matches!(result, Ok(Done::Surplus)) {
                 session.workers.fetch_sub(1, Ordering::Relaxed);
             }
@@ -150,7 +155,7 @@ impl Session {
         });
     }
 
-    async fn work(&self, mut first: Option<(usize, Response)>) -> Result<Done, Fault> {
+    async fn work(&self, mut first: Option<(usize, Response)>, mut probe: bool) -> Result<Done, Fault> {
         let mut stop = self.stop.clone();
         loop {
             let (index, response) = match first.take() {
@@ -176,7 +181,14 @@ impl Session {
                         response = self.request(index) => response,
                     };
                     match response {
-                        Ok(response) => (index, response),
+                        Ok(response) => {
+                            self.shared.segments.lock().unwrap().confirm(index);
+                            self.shared.segments_changed.notify_waiters();
+                            if std::mem::take(&mut probe) {
+                                self.probe_accepted.store(true, Ordering::Relaxed);
+                            }
+                            (index, response)
+                        }
                         Err(fault) => {
                             self.release(index);
                             return Err(fault);
@@ -185,8 +197,12 @@ impl Session {
                 }
             };
             let counted = Counted::new(&self.shared.connections);
-            let result = self.receive(index, response).await;
+            let start = self.shared.segments.lock().unwrap().range(index).0;
+            let mut result = self.receive(index, response).await;
             drop(counted);
+            if let Err(Fault::Net { progressed, .. }) = &mut result {
+                *progressed = self.shared.segments.lock().unwrap().range(index).0 > start;
+            }
             self.release(index);
             if result? == Done::Surplus {
                 return Ok(Done::Surplus);
@@ -208,12 +224,12 @@ impl Session {
     }
 
     async fn request(&self, index: usize) -> Result<Response, Fault> {
-        let (start, end) = self.shared.segments.lock().unwrap().range(index);
+        let (start, end) = self.shared.segments.lock().unwrap().request(index);
         let response = self
             .source
             .get(Some((start, end)), self.remote.if_range())
             .await
-            .map_err(|error| Fault::Net { crowded: error.transient, error })?;
+            .map_err(|error| Fault::Net { crowded: error.transient, error, progressed: false })?;
         match response.status {
             206 => match content_range(&response) {
                 Some((from, _, total)) if from == start => {
@@ -262,7 +278,7 @@ impl Session {
                     }
                     () = sleep(FLUSH_INTERVAL) => {
                         self.flush(index, buffer).await?;
-                        if self.is_cut_off(index) {
+                        if self.is_cut_off(index).await? {
                             return Ok(Done::Finished);
                         }
                         if self.sign_off() {
@@ -273,7 +289,7 @@ impl Session {
             };
             drop(next);
 
-            let Some(chunk) = chunk else {
+            let Some(mut chunk) = chunk else {
                 let mut segments = self.shared.segments.lock().unwrap();
                 let (position, end) = segments.range(index);
                 return match end {
@@ -286,14 +302,18 @@ impl Session {
                 };
             };
 
-            let (offset, accepted) = self.shared.segments.lock().unwrap().claim(index, chunk.len());
-            self.shared.received.fetch_add(accepted as u64, Ordering::Relaxed);
-            self.store(index, buffer, offset, &chunk[..accepted]).await?;
-            if accepted < chunk.len() {
-                return Ok(Done::Finished);
-            }
-            if self.is_cut_off(index) {
-                if response_end == Some(offset + accepted as u64) {
+            let received = chunk.len();
+            loop {
+                let (offset, accepted) = self.shared.segments.lock().unwrap().claim(index, chunk.len());
+                self.shared.received.fetch_add(accepted as u64, Ordering::Relaxed);
+                self.store(index, buffer, offset, &chunk.split_to(accepted)).await?;
+                if !self.is_cut_off(index).await? {
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+                if chunk.is_empty() && response_end == Some(offset + accepted as u64) {
                     // Reading the regular end lets the transport reuse the connection.
                     let _ = timeout(FLUSH_INTERVAL, body.chunk()).await;
                 }
@@ -304,15 +324,27 @@ impl Session {
             }
             tokio::select! {
                 () = stopped(&mut stop) => return Err(Fault::Stopped),
-                () = self.throttle(index, accepted) => {}
+                () = self.throttle(index, received) => {}
             }
         }
     }
 
-    /// Nothing is left to do for this segment, possibly because it was split.
-    fn is_cut_off(&self, index: usize) -> bool {
-        let (position, end) = self.shared.segments.lock().unwrap().range(index);
-        position == end
+    /// Whether nothing is left to do for this segment, possibly because it was
+    /// split. May have to wait until the other half is in safe hands.
+    async fn is_cut_off(&self, index: usize) -> Result<bool, Fault> {
+        let mut stop = self.stop.clone();
+        loop {
+            let changed = self.shared.segments_changed.notified();
+            let progress = self.shared.segments.lock().unwrap().progress(index);
+            match progress {
+                Progress::More => return Ok(false),
+                Progress::Finished => return Ok(true),
+                Progress::Hold => tokio::select! {
+                    () = stopped(&mut stop) => return Err(Fault::Stopped),
+                    () = changed => {}
+                },
+            }
+        }
     }
 
     async fn throttle(&self, index: usize, bytes: usize) {

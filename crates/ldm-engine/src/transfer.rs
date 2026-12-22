@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use ldm_types::DownloadState;
@@ -135,6 +135,7 @@ impl Transfer {
             remote: self.remote.clone().expect("open() leaves a remote behind"),
             workers: AtomicU32::new(0),
             max_workers: AtomicU32::new(u32::MAX),
+            probe_accepted: AtomicBool::new(false),
             stop: workers_stop,
         });
         let checkpoints = session
@@ -143,7 +144,7 @@ impl Transfer {
             .then(|| tokio::spawn(checkpoint_regularly(self.handle.clone(), session.clone())));
 
         let mut workers = JoinSet::new();
-        session.spawn_worker(&mut workers, Some(first));
+        session.spawn_worker(&mut workers, Some(first), false);
         let mut result = self.supervise(&session, &mut workers).await;
 
         // Workers write to the file until they have ended, so nothing may
@@ -173,17 +174,33 @@ impl Transfer {
         let mut progress = interval(PROGRESS_INTERVAL);
         progress.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut speed = SpeedMeter::new(self.shared.received.load(Ordering::Relaxed));
-        // Lowered when the server turns extra connections away.
-        let mut server_limit = if session.remote.ranges && !self.single { usize::MAX } else { 1 };
-        let mut setbacks = 0;
-        let mut hold_off: Option<Instant> = None;
+        // Lowered when the server turns extra connections away. One more is
+        // tried from time to time, unless the refusal was final.
+        let mut may_grow = session.remote.ranges && !self.single;
+        let mut server_limit = if may_grow { usize::MAX } else { 1 };
+        let (mut refusals, mut breaks) = (0, 0);
+        let mut pause: Option<Instant> = None;
 
         loop {
-            let wanted = (self.handle.connections() as usize).min(server_limit);
-            if hold_off.is_none_or(|until| until <= Instant::now()) {
-                hold_off = None;
+            let allowed = self.handle.connections() as usize;
+            let mut probe = false;
+            if pause.is_some_and(|until| until <= Instant::now()) {
+                pause = None;
+                if may_grow && server_limit < allowed {
+                    server_limit += 1;
+                    probe = true;
+                }
+            }
+            if session.probe_accepted.swap(false, Ordering::Relaxed) {
+                refusals = 0;
+                if server_limit < allowed {
+                    pause.get_or_insert(Instant::now() + self.source.timing.backoff(1));
+                }
+            }
+            let wanted = allowed.min(server_limit);
+            if pause.is_none() {
                 while workers.len() < wanted {
-                    session.spawn_worker(workers, None);
+                    session.spawn_worker(workers, None, probe);
                 }
             }
             // The only stream of a file without range support must not end early.
@@ -211,16 +228,29 @@ impl Transfer {
                                 return Err(Fault::NoRanges);
                             }
                             self.ranges_broken = true;
+                            self.handle.record(|record| {
+                                record.remote.get_or_insert_default().ranges = false;
+                            });
+                            may_grow = false;
                             server_limit = 1;
                             session.max_workers.store(u32::MAX, Ordering::Relaxed);
                         }
                         Fault::Net { .. } if workers.is_empty() => return Err(fault),
-                        Fault::Net { error, crowded } => {
+                        Fault::Net { error, crowded, progressed } => {
                             if crowded || !error.transient {
                                 server_limit = workers.len();
+                                may_grow &= error.transient;
                             }
-                            setbacks += 1;
-                            hold_off = Some(Instant::now() + self.source.timing.backoff(setbacks));
+                            // Connections that break together count once.
+                            let count = if crowded { &mut refusals } else { &mut breaks };
+                            if progressed {
+                                *count = 0;
+                            }
+                            if pause.is_none() || *count == 0 {
+                                *count += 1;
+                            }
+                            let until = Instant::now() + self.source.timing.backoff(*count);
+                            pause = Some(pause.map_or(until, |other| other.max(until)));
                         }
                         fault => return Err(fault),
                     }
@@ -230,7 +260,7 @@ impl Transfer {
                     self.shared.speed.store(speed.update(received), Ordering::Relaxed);
                     self.handle.emit();
                 }
-                () = sleep_until(hold_off.unwrap_or_else(Instant::now)), if hold_off.is_some() => {}
+                () = sleep_until(pause.unwrap_or_else(Instant::now)), if pause.is_some() => {}
             }
         }
     }
@@ -282,7 +312,7 @@ impl Transfer {
             let response = match (initial.take(), resumed) {
                 (Some(response), None) => response,
                 (_, Some(index)) => {
-                    let range = self.shared.segments.lock().unwrap().range(index);
+                    let range = self.shared.segments.lock().unwrap().request(index);
                     let validator = self.remote.as_ref().and_then(Remote::if_range).map(str::to_owned);
                     let response = self.request(Some(range), validator.as_deref()).await;
                     if response.is_err() {
@@ -298,6 +328,7 @@ impl Transfer {
                     let remote = self.remote.as_ref().expect("resuming needs a remote");
                     match content_range(&response) {
                         Some((from, _, total)) if from == start && remote.is_same_file(&response, total) => {
+                            self.shared.segments.lock().unwrap().confirm(index);
                             return Ok((index, response));
                         }
                         _ => self.forget_progress(),
@@ -363,22 +394,10 @@ impl Transfer {
                 .await?;
             }
             None => {
-                let (directory, wanted) = self.handle.record(|record| {
-                    let wanted = if record.filename_fixed { record.filename.clone() } else { suggested };
-                    (record.directory.clone(), wanted)
-                });
-                let (name, part, file) = blocking(move || {
-                    let (name, part, file) = disk::create_part(&directory, &wanted)?;
-                    file.set_len(length)?;
-                    Ok((name, part, file))
-                })
-                .await?;
-                self.file = Some(Arc::new(file));
-                self.handle.record(|record| {
-                    record.filename = name;
-                    record.filename_fixed = true;
-                    record.part = Some(part);
-                });
+                let file = self.create_part(suggested).await?;
+                let file = Arc::new(file);
+                self.file = Some(file.clone());
+                blocking(move || file.set_len(length)).await?;
             }
         }
         let segments = Segments::whole(end, remote.ranges);
@@ -393,6 +412,41 @@ impl Transfer {
         Ok(())
     }
 
+    /// Settles the file name. The state knows about the partial file before it
+    /// exists, otherwise a crash in between would leave it behind.
+    async fn create_part(&self, suggested: String) -> Result<File, Fault> {
+        let (directory, wanted) = self.handle.record(|record| {
+            let wanted = if record.filename_fixed { record.filename.clone() } else { suggested };
+            (record.directory.clone(), wanted)
+        });
+        let mut number = 0;
+        loop {
+            let (folder, name) = (directory.clone(), wanted.clone());
+            number = blocking(move || disk::free_number(&folder, &name, number)).await?;
+            let name = filename::numbered(&wanted, number);
+            let part = disk::part_name(&name);
+            number += 1;
+            if !self.handle.claim_part(name, part.clone()) {
+                continue;
+            }
+            self.handle.save().await;
+            let path = directory.join(part);
+            let created = blocking(move || match disk::create(&path) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+                created => created.map(Some),
+            })
+            .await;
+            match created {
+                Ok(Some(file)) => return Ok(file),
+                Ok(None) => {}
+                Err(fault) => {
+                    self.handle.record(|record| record.part = None);
+                    return Err(fault);
+                }
+            }
+        }
+    }
+
     async fn finish(&mut self) -> Result<(), Fault> {
         let spans = self.shared.segments.lock().unwrap().spans();
         let total = spans.last().map_or(0, |span| span.end);
@@ -403,22 +457,44 @@ impl Transfer {
         let file = self.file.clone().expect("a finished download has a file");
         blocking(move || file.sync_all()).await?;
         let (part, directory, wanted) = self.handle.record(|record| {
-            record.finalizing = true;
             (record.part_path().expect("a partial file"), record.directory.clone(), record.filename.clone())
         });
-        self.handle.save().await;
-        let published = blocking(move || disk::publish(&part, &directory, &wanted)).await;
+        let mut number = 0;
+        let renamed = loop {
+            // Saved before renaming, so that `recover` finds the file after a crash.
+            let name = filename::numbered(&wanted, number);
+            self.handle.record(|record| {
+                record.finalizing = true;
+                record.filename = name.clone();
+            });
+            self.handle.save().await;
+            let (part, target) = (part.clone(), directory.join(name));
+            let renamed = blocking(move || match disk::rename_new(&part, &target) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+                renamed => renamed.map(|()| true),
+            });
+            match renamed.await {
+                Ok(true) => break Ok(()),
+                Ok(false) => {}
+                Err(fault) => break Err(fault),
+            }
+            let (folder, name) = (directory.clone(), wanted.clone());
+            match blocking(move || disk::free_number(&folder, &name, number + 1)).await {
+                Ok(free) => number = free,
+                Err(fault) => break Err(fault),
+            }
+        };
         self.handle.record(|record| {
             record.finalizing = false;
-            published.map(|name| {
-                record.filename = name;
+            if renamed.is_ok() {
                 record.part = None;
-            })
-        })
+            }
+        });
+        renamed
     }
 }
 
-fn suggested_name(response: &Response) -> String {
+pub(crate) fn suggested_name(response: &Response) -> String {
     filename::from_response(
         response.header("content-disposition"),
         &response.url,

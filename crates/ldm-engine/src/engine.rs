@@ -17,8 +17,8 @@ use crate::http::HttpTransport;
 use crate::limiter::Limiter;
 use crate::segments::UNKNOWN_END;
 use crate::source::{Source, announced_length};
-use crate::store::{Record, Store, ignore_missing};
-use crate::transfer::{Outcome, Transfer};
+use crate::store::{Record, Remote, Store, ignore_missing};
+use crate::transfer::{Outcome, Transfer, suggested_name};
 use crate::transport::{Response, Transport};
 use crate::worker::Shared;
 use crate::{Result, filename};
@@ -201,6 +201,8 @@ impl Engine {
         }
         let initial = if request.verify { Some(self.verify(&request, &url, &headers).await?) } else { None };
 
+        let mut events = self.inner.events.subscribe();
+        let verified = initial.is_some();
         let id = {
             let mut state = self.inner.lock();
             if state.shutting_down {
@@ -208,17 +210,21 @@ impl Engine {
             }
             let id = state.next_id;
             state.next_id += 1;
+            let remote = initial.as_ref().map(|(response, length)| Remote::new(response, *length, false));
             let queue_position = state.take_queue_position();
             let suggestion = request.filename.as_deref().and_then(filename::sanitize);
             let record = Record {
                 id,
                 filename_fixed: suggestion.is_some(),
-                filename: filename::provisional(suggestion.as_deref(), &url),
+                filename: match (&suggestion, &initial) {
+                    (None, Some((response, _))) => suggested_name(response),
+                    _ => filename::provisional(suggestion.as_deref(), &url),
+                },
                 url,
                 headers,
                 directory: request.directory.unwrap_or_else(|| state.settings.download_dir.clone()),
                 part: None,
-                remote: None,
+                remote,
                 spans: Vec::new(),
                 connections: request.connections.map(|count| count.clamp(1, Settings::MAX_CONNECTIONS)),
                 speed_limit: request.speed_limit,
@@ -229,7 +235,7 @@ impl Engine {
                 queue_position,
                 finalizing: false,
             };
-            let entry = Entry { record, live: None, initial };
+            let entry = Entry { record, live: None, initial: initial.map(|(response, _)| response) };
             self.inner.send(EngineEvent::Added(entry.info()));
             state.downloads.insert(id, entry);
             self.inner.start_queued(&mut state);
@@ -240,6 +246,13 @@ impl Engine {
             id
         };
         self.inner.save(id).await;
+        // With the answer at hand, only the file has to be created now. That
+        // settles its name, which callers of a verified add rely on.
+        while verified && self.get(id)?.state == DownloadState::Connecting {
+            if let Err(broadcast::error::RecvError::Closed) = events.recv().await {
+                break;
+            }
+        }
         self.get(id)
     }
 
@@ -248,7 +261,7 @@ impl Engine {
         request: &AddRequest,
         url: &str,
         headers: &[(String, String)],
-    ) -> Result<Response> {
+    ) -> Result<(Response, Option<u64>)> {
         let source = self.inner.source(url.to_owned(), headers.to_vec());
         // Spawned because the timeout inside needs a Tokio context.
         let answer = self.inner.runtime.spawn(async move { source.get(Some((0, UNKNOWN_END)), None).await });
@@ -275,7 +288,7 @@ impl Engine {
         if is_page && !expects_page {
             return Err(Error::Rejected("the server returned a web page instead of the file".into()));
         }
-        Ok(response)
+        Ok((response, length))
     }
 
     /// Oldest first.
@@ -439,6 +452,9 @@ impl Engine {
     /// queued continue on the next `open`.
     pub async fn shutdown(&self) {
         self.inner.wait_for(self.inner.begin_shutdown()).await;
+        let inner = self.inner.clone();
+        // The state may be opened again from here on, even while clones of this engine exist.
+        let _ = self.inner.runtime.spawn_blocking(move || inner.store.lock().unwrap().close()).await;
     }
 }
 
@@ -711,6 +727,25 @@ impl Handle {
         let mut state = self.inner.lock();
         let entry = state.downloads.get_mut(&self.id).expect("entries stay until their transfer has ended");
         change(&mut entry.record)
+    }
+
+    /// Reserves a partial file name unless another download in this folder has
+    /// it. That one may not have created its file yet.
+    pub fn claim_part(&self, name: String, part: String) -> bool {
+        let mut state = self.inner.lock();
+        let Some(directory) = state.downloads.get(&self.id).map(|entry| entry.record.directory.clone())
+        else {
+            return false;
+        };
+        let taken = state.downloads.values().map(|entry| &entry.record).any(|other| {
+            other.id != self.id && other.part.as_ref() == Some(&part) && other.directory == directory
+        });
+        if !taken && let Some(entry) = state.downloads.get_mut(&self.id) {
+            entry.record.filename = name;
+            entry.record.filename_fixed = true;
+            entry.record.part = Some(part);
+        }
+        !taken
     }
 
     pub fn set_state(&self, state: DownloadState, error: Option<String>) {

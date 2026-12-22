@@ -859,6 +859,7 @@ dependencies = [
  "hyper-util",
  "ldm-testserver",
  "ldm-types",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "serde",

@@ -95,8 +95,8 @@ impl Record {
 
 pub(crate) struct Store {
     dir: PathBuf,
-    /// Keeps a second engine away from this state.
-    _lock: File,
+    /// Keeps a second engine away from this state. `None` once closed.
+    lock: Option<File>,
 }
 
 impl Store {
@@ -119,7 +119,19 @@ impl Store {
                 fs::TryLockError::Error(error) => return Err(error),
             }
         }
-        Ok(Self { dir: dir.to_owned(), _lock: lock })
+        Ok(Self { dir: dir.to_owned(), lock: Some(lock) })
+    }
+
+    /// Leaves the state to another engine; nothing is written from here on.
+    pub fn close(&mut self) {
+        self.lock = None;
+    }
+
+    fn check_open(&self) -> io::Result<()> {
+        match self.lock {
+            Some(_) => Ok(()),
+            None => Err(io::Error::other("the engine has been shut down")),
+        }
     }
 
     pub fn load_settings(&self) -> Option<Settings> {
@@ -127,6 +139,7 @@ impl Store {
     }
 
     pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
+        self.check_open()?;
         write_json(&self.dir.join("settings.json"), settings)
     }
 
@@ -142,10 +155,12 @@ impl Store {
     }
 
     pub fn save_download(&self, record: &Record) -> io::Result<()> {
+        self.check_open()?;
         write_json(&self.download_path(record.id), record)
     }
 
     pub fn delete_download(&self, id: DownloadId) -> io::Result<()> {
+        self.check_open()?;
         ignore_missing(fs::remove_file(self.download_path(id)))
     }
 

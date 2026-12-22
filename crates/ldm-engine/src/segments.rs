@@ -39,6 +39,10 @@ struct Segment {
     last_activity: Instant,
     /// Held back by a speed limit, not by the server.
     throttled: bool,
+    /// How far the current response reaches. Beyond `end` after a split.
+    stream_end: u64,
+    /// The server has agreed to send this segment.
+    confirmed: bool,
 }
 
 impl Segment {
@@ -54,6 +58,8 @@ impl Segment {
             window_bytes: 0,
             last_activity: Instant::now(),
             throttled: false,
+            stream_end: span.end,
+            confirmed: false,
         }
     }
 
@@ -108,6 +114,16 @@ pub(crate) enum Next {
     Finished,
 }
 
+/// How a worker goes on after it has received data.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Progress {
+    More,
+    /// The rest was handed to another worker whose request is still
+    /// unanswered. Keep the connection, the rest may come back.
+    Hold,
+    Finished,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Segments {
     /// Append-only while workers hold indices into it.
@@ -122,13 +138,18 @@ impl Segments {
 
     /// One segment for the whole file, already owned by the caller as index 0.
     pub fn whole(end: u64, splittable: bool) -> Self {
-        Self { list: vec![Segment::new(Span { start: 0, done: 0, end }, true)], splittable }
+        let mut segment = Segment::new(Span { start: 0, done: 0, end }, true);
+        segment.confirmed = true;
+        Self { list: vec![segment], splittable }
     }
 
     /// Everything on disk, with finished neighbours merged.
     pub fn spans(&self) -> Vec<Span> {
         let mut spans: Vec<Span> =
             self.list.iter().map(|s| Span { start: s.start, done: s.written, end: s.end }).collect();
+        if spans.len() > 1 {
+            spans.retain(|span| span.start < span.end);
+        }
         spans.sort_unstable_by_key(|span| (span.start, span.end));
         let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
         for span in spans {
@@ -189,6 +210,39 @@ impl Segments {
         self.list.get(index).map_or((0, 0), |s| (s.claimed, s.end))
     }
 
+    /// The range to request for a segment.
+    pub fn request(&mut self, index: usize) -> (u64, u64) {
+        if let Some(segment) = self.list.get_mut(index) {
+            segment.stream_end = segment.end;
+            segment.confirmed = false;
+        }
+        self.range(index)
+    }
+
+    /// The server has answered the request for a segment with its data.
+    pub fn confirm(&mut self, index: usize) {
+        if let Some(segment) = self.list.get_mut(index) {
+            segment.confirmed = true;
+        }
+    }
+
+    pub fn progress(&mut self, index: usize) -> Progress {
+        let Some(segment) = self.list.get(index) else {
+            return Progress::Finished;
+        };
+        let end = segment.end;
+        if segment.remaining() > 0 {
+            return Progress::More;
+        }
+        let unanswered = |s: &Segment| s.owned && !s.confirmed && s.start == end;
+        if segment.stream_end > end && self.list.iter().any(unanswered) {
+            return Progress::Hold;
+        }
+        // From here on the segment must not grow again.
+        self.list[index].stream_end = end;
+        Progress::Finished
+    }
+
     /// Accepts up to `bytes` received bytes. Returns the file offset and how
     /// many of them still belong to the segment, which may have been split.
     pub fn claim(&mut self, index: usize, bytes: usize) -> (u64, usize) {
@@ -220,6 +274,26 @@ impl Segments {
         if let Some(segment) = self.list.get_mut(index) {
             segment.claimed = segment.written;
             segment.owned = false;
+            self.give_back();
+        }
+    }
+
+    /// Returns untouched segments to the connection they were split from, if
+    /// it is still open. Links that work only once depend on this.
+    fn give_back(&mut self) {
+        let reunion = |list: &[Segment]| {
+            list.iter().enumerate().find_map(|(index, rest)| {
+                let untouched = !rest.owned && rest.claimed == rest.start && rest.remaining() > 0;
+                let origin = list.iter().position(|s| {
+                    untouched && s.owned && s.end == rest.start && s.start < s.end && s.stream_end >= rest.end
+                });
+                origin.map(|origin| (origin, index))
+            })
+        };
+        while let Some((origin, index)) = reunion(&self.list) {
+            let rest = &mut self.list[index];
+            let end = std::mem::replace(&mut rest.end, rest.start);
+            self.list[origin].end = end;
         }
     }
 
@@ -232,14 +306,13 @@ impl Segments {
 
     /// The server turned out not to support ranges while segment 0 is still
     /// receiving the whole file: hand everything back to it. Fails if that
-    /// stream was already cut short.
+    /// stream has already ended.
     pub fn collapse(&mut self) -> bool {
-        if self.list.len() == 1 && !self.splittable {
-            return true;
-        }
         let end = self.list.iter().map(|s| s.end).max().unwrap_or(0);
-        let whole = &mut self.list[0];
-        if whole.start != 0 || !whole.owned || whole.remaining() == 0 {
+        let Some(whole) = self.list.first_mut() else {
+            return false;
+        };
+        if whole.start != 0 || !whole.owned || whole.stream_end < end {
             return false;
         }
         whole.end = end;
@@ -354,11 +427,54 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn collapse_fails_once_the_full_stream_was_cut() {
+    async fn collapse_fails_once_the_full_stream_has_ended() {
         let mut segments = Segments::whole(2 * MIB, true);
-        segments.next();
+        let second = segment(segments.next());
         segments.claim(0, 5 * MIB as usize);
+        assert_eq!(segments.progress(0), Progress::Hold);
+        segments.confirm(second);
+        assert_eq!(segments.progress(0), Progress::Finished);
         assert!(!segments.collapse());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn collapse_needs_a_stream_of_the_whole_file() {
+        let mut segments = Segments::from_spans(&[
+            Span { start: 0, done: MIB, end: 4 * MIB },
+            Span { start: 4 * MIB, done: 4 * MIB, end: 8 * MIB },
+        ]);
+        let first = segment(segments.next());
+        segments.request(first);
+        assert!(!segments.collapse());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_segments_return_to_the_open_connection() {
+        let mut segments = Segments::whole(16 * MIB, true);
+        let second = segment(segments.next());
+        assert_eq!(segments.request(second), (8 * MIB, 16 * MIB));
+        let third = segment(segments.next());
+        assert_eq!(segments.request(third), (12 * MIB, 16 * MIB));
+        // The first connection reaches its new end before the refusals arrive.
+        segments.claim(0, 8 * MIB as usize);
+        assert_eq!(segments.progress(0), Progress::Hold);
+        segments.release(second);
+        assert_eq!(segments.range(0), (8 * MIB, 12 * MIB));
+        segments.release(third);
+        assert_eq!(segments.range(0), (8 * MIB, 16 * MIB));
+        assert_eq!(segments.progress(0), Progress::More);
+        assert_eq!(segments.spans(), [Span { start: 0, done: 0, end: 16 * MIB }]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_segment_with_data_of_its_own_does_not_return() {
+        let mut segments = Segments::whole(4 * MIB, true);
+        let second = segment(segments.next());
+        segments.claim(second, 10);
+        segments.wrote(second, 10);
+        segments.release(second);
+        assert_eq!(segments.range(0), (0, 2 * MIB));
+        assert_eq!(segments.next(), Next::Segment(second));
     }
 
     #[tokio::test(start_paused = true)]

@@ -8,47 +8,50 @@ use crate::filename;
 
 const MAX_NUMBER: u32 = 9999;
 
-/// Creates a partial file for `wanted` whose final name is free as well.
-/// Returns the final name, the partial name and the open file.
-pub(crate) fn create_part(directory: &Path, wanted: &str) -> io::Result<(String, String, File)> {
+pub(crate) fn part_name(name: &str) -> String {
+    format!("{name}.part")
+}
+
+/// The first number, starting at `from`, for which neither the final nor the
+/// partial file exists. Creates the folder if necessary.
+pub(crate) fn free_number(directory: &Path, wanted: &str, from: u32) -> io::Result<u32> {
     fs::create_dir_all(directory)?;
-    for number in 0..=MAX_NUMBER {
-        let name = filename::numbered(wanted, number);
-        if directory.join(&name).symlink_metadata().is_ok() {
-            continue;
-        }
-        let part = format!("{name}.part");
-        match OpenOptions::new().write(true).create_new(true).open(directory.join(&part)) {
-            Ok(file) => return Ok((name, part, file)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "too many files with this name"))
+    let exists = |name: &str| directory.join(name).symlink_metadata().is_ok();
+    (from..=MAX_NUMBER)
+        .find(|&number| {
+            let name = filename::numbered(wanted, number);
+            !exists(&name) && !exists(&part_name(&name))
+        })
+        .ok_or_else(|| io::Error::other("there are too many files with this name"))
+}
+
+/// Fails if something with this name exists, even a dangling link.
+pub(crate) fn create(path: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
 }
 
 pub(crate) fn open_part(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).open(path)
 }
 
-/// Gives the partial file its final name, or a numbered one if that is taken by now.
-pub(crate) fn publish(part: &Path, directory: &Path, wanted: &str) -> io::Result<String> {
-    for number in 0..=MAX_NUMBER {
-        let name = filename::numbered(wanted, number);
-        let target = directory.join(&name);
-        // `rename` replaces its target, so claim the name first. What gets
-        // replaced is then our own empty file.
-        match OpenOptions::new().write(true).create_new(true).open(&target) {
-            Ok(_) => {
-                return fs::rename(part, &target).map(|()| name).inspect_err(|_| {
-                    let _ = fs::remove_file(&target);
-                });
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+/// Renames without ever replacing an existing file.
+pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            // Not every file system can do this.
+            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {}
+            result => return Ok(result?),
         }
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "too many files with this name"))
+    // Claim the name first; what `rename` then replaces is our own empty file.
+    create(to)?;
+    fs::rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 #[cfg(unix)]

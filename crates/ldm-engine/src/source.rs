@@ -102,7 +102,7 @@ pub(crate) fn status_error(response: &Response) -> (TransportError, bool) {
 
 pub(crate) fn status_fault(response: &Response) -> Fault {
     let (error, crowded) = status_error(response);
-    Fault::Net { error, crowded }
+    Fault::Net { error, crowded, progressed: false }
 }
 
 pub(crate) fn transient(message: &str) -> TransportError {
