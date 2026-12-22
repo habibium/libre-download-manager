@@ -10,7 +10,8 @@ const USAGE = `Usage: node scripts/windows/package.mjs [options]
 
   --arch x64|arm64           Default: x64
   --programs <folder>        With ldm.exe, ldmd.exe and ldm-native-host.exe.
-                             Default: target/<arch>-pc-windows-msvc/release
+                             Default: target/<arch>-pc-windows-msvc/release, or
+                             target/release if there is none
   --app <folder>             The published WinUI app.
                              Default: apps/windows/artifacts/<arch>
   --without-app              Leave the app out, for tests
@@ -81,7 +82,8 @@ function fillStage(stage, args) {
     const app = args.app ?? join(root, "apps/windows/artifacts", args.arch);
     copy(app, target, { recursive: true, filter: (file) => !file.endsWith(".pdb") });
   }
-  const programs = args.programs ?? join(root, "target", TARGETS[args.arch], "release");
+  const folders = [join(TARGETS[args.arch], "release"), "release"].map((folder) => join(root, "target", folder));
+  const programs = args.programs ?? folders.find((folder) => existsSync(join(folder, "ldmd.exe"))) ?? folders[0];
   for (const program of PROGRAMS) {
     copy(join(programs, program), join(target, program));
   }

@@ -156,7 +156,16 @@ await step("takes over a download from a browser", async () => {
   assert.equal(refused.ok, false);
   assert.match(refused.error, /404/);
   assert.equal(list().length, 1);
-  assert(!fs.readFileSync(outside(`${state}\\engine.log`)).includes("topsecret"));
+  // The name under which Windows shows the notification.
+  await eventually("a notification", () => exists(key("Classes", "AppUserModelId", APP_ID)));
+  await sleep(500);
+  const log = fs.readFileSync(outside(`${state}\\engine.log`), "utf8");
+  assert(!log.includes("topsecret"));
+  // Wine has none, and a build server may have nobody to show it to.
+  const problem = /^cannot show a notification.*/m.exec(log);
+  if (problem) {
+    console.log(`note  ${problem[0]}`);
+  }
 });
 
 await step("opens the app", async () => {

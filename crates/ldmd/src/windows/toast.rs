@@ -122,7 +122,7 @@ fn escape(text: &str) -> String {
 }
 
 fn check(result: HRESULT) -> io::Result<()> {
-    if result < 0 { Err(io::Error::from_raw_os_error(result)) } else { Ok(()) }
+    if result < 0 { Err(io::Error::other(format!("error 0x{result:08x}"))) } else { Ok(()) }
 }
 
 struct Text(HString);
