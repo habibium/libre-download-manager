@@ -73,73 +73,73 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <CommandBar
-            MaxWidth="{StaticResource ContentMaxWidth}"
-            Margin="8,0"
-            HorizontalContentAlignment="Left"
-            Background="Transparent"
-            DefaultLabelPosition="Right">
-            <AppBarButton
-                AccessKey="A"
-                AutomationProperties.AutomationId="AddDownload"
-                Click="Add_Click"
-                Icon="Add"
-                IsEnabled="{x:Bind ViewModel.CanAdd, Mode=OneWay}"
-                KeyboardAcceleratorTextOverride="Ctrl+N"
-                Label="Add download" />
-            <AppBarSeparator />
-            <AppBarButton
-                AccessKey="P"
-                Click="PauseAll_Click"
-                Icon="Pause"
-                IsEnabled="{x:Bind ViewModel.CanPauseAll, Mode=OneWay}"
-                Label="Pause all" />
-            <AppBarButton
-                AccessKey="R"
-                Click="ResumeAll_Click"
-                Icon="Play"
-                IsEnabled="{x:Bind ViewModel.CanResumeAll, Mode=OneWay}"
-                Label="Resume all" />
-            <CommandBar.SecondaryCommands>
+        <Grid MaxWidth="{StaticResource ContentMaxWidth}" Padding="8,0">
+            <CommandBar
+                HorizontalAlignment="Left"
+                Background="Transparent"
+                DefaultLabelPosition="Right">
                 <AppBarButton
-                    AccessKey="C"
-                    Click="ClearFinished_Click"
-                    IsEnabled="{x:Bind ViewModel.CanClearFinished, Mode=OneWay}"
-                    Label="Clear finished">
-                    <AppBarButton.Icon>
-                        <FontIcon Glyph="&#xE894;" />
-                    </AppBarButton.Icon>
-                </AppBarButton>
+                    AccessKey="A"
+                    AutomationProperties.AutomationId="AddDownload"
+                    Click="Add_Click"
+                    Icon="Add"
+                    IsEnabled="{x:Bind ViewModel.CanAdd, Mode=OneWay}"
+                    KeyboardAcceleratorTextOverride="Ctrl+N"
+                    Label="Add download" />
                 <AppBarSeparator />
                 <AppBarButton
-                    AccessKey="S"
-                    AutomationProperties.AutomationId="Settings"
-                    Click="Settings_Click"
-                    Icon="Setting"
-                    IsEnabled="{x:Bind local:MainPage.HasSettings(ViewModel.Settings), Mode=OneWay}"
-                    KeyboardAcceleratorTextOverride="Ctrl+,"
-                    Label="Settings" />
+                    AccessKey="P"
+                    Click="PauseAll_Click"
+                    Icon="Pause"
+                    IsEnabled="{x:Bind ViewModel.CanPauseAll, Mode=OneWay}"
+                    Label="Pause all" />
                 <AppBarButton
-                    AccessKey="K"
-                    Click="Shortcuts_Click"
-                    KeyboardAcceleratorTextOverride="F1"
-                    Label="Keyboard shortcuts">
-                    <AppBarButton.Icon>
-                        <FontIcon Glyph="&#xE765;" />
-                    </AppBarButton.Icon>
-                </AppBarButton>
-                <AppBarSeparator />
-                <AppBarButton
-                    AccessKey="Q"
-                    AutomationProperties.AutomationId="QuitAndStop"
-                    Click="QuitAndStop_Click"
-                    Label="Quit and stop downloads">
-                    <AppBarButton.Icon>
-                        <FontIcon Glyph="&#xE7E8;" />
-                    </AppBarButton.Icon>
-                </AppBarButton>
-            </CommandBar.SecondaryCommands>
-        </CommandBar>
+                    AccessKey="R"
+                    Click="ResumeAll_Click"
+                    Icon="Play"
+                    IsEnabled="{x:Bind ViewModel.CanResumeAll, Mode=OneWay}"
+                    Label="Resume all" />
+                <CommandBar.SecondaryCommands>
+                    <AppBarButton
+                        AccessKey="C"
+                        Click="ClearFinished_Click"
+                        IsEnabled="{x:Bind ViewModel.CanClearFinished, Mode=OneWay}"
+                        Label="Clear finished">
+                        <AppBarButton.Icon>
+                            <FontIcon Glyph="&#xE894;" />
+                        </AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarSeparator />
+                    <AppBarButton
+                        AccessKey="S"
+                        AutomationProperties.AutomationId="Settings"
+                        Click="Settings_Click"
+                        Icon="Setting"
+                        IsEnabled="{x:Bind local:MainPage.HasSettings(ViewModel.Settings), Mode=OneWay}"
+                        KeyboardAcceleratorTextOverride="Ctrl+,"
+                        Label="Settings" />
+                    <AppBarButton
+                        AccessKey="K"
+                        Click="Shortcuts_Click"
+                        KeyboardAcceleratorTextOverride="F1"
+                        Label="Keyboard shortcuts">
+                        <AppBarButton.Icon>
+                            <FontIcon Glyph="&#xE765;" />
+                        </AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarSeparator />
+                    <AppBarButton
+                        AccessKey="Q"
+                        AutomationProperties.AutomationId="QuitAndStop"
+                        Click="QuitAndStop_Click"
+                        Label="Quit and stop downloads">
+                        <AppBarButton.Icon>
+                            <FontIcon Glyph="&#xE7E8;" />
+                        </AppBarButton.Icon>
+                    </AppBarButton>
+                </CommandBar.SecondaryCommands>
+            </CommandBar>
+        </Grid>
 
         <Grid
             Grid.Row="1"

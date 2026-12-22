@@ -31,11 +31,11 @@ public sealed partial class SpeedBox : TextBox
         get;
         set
         {
-            field = value;
-            if (value is null)
+            if (value is null || value == field)
             {
                 return;
             }
+            field = value;
             Text = value.Text;
             value.PropertyChanged += (_, change) =>
             {

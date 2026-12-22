@@ -43,7 +43,7 @@ public sealed partial class MainWindow : Window, IShell
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         handle = Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id);
-        AppWindow.ResizeClient(InPixels(DefaultWidth, DefaultHeight));
+        SetInitialSize();
         AddShortcuts();
 
         noticeTimer = DispatcherQueue.CreateTimer();
@@ -91,6 +91,14 @@ public sealed partial class MainWindow : Window, IShell
     }
 
     // Size
+
+    private void SetInitialSize()
+    {
+        var size = InPixels(DefaultWidth, DefaultHeight);
+        // Scaled up, a small screen can be smaller than that.
+        var screen = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        AppWindow.Resize(new SizeInt32(Math.Min(size.Width, screen.Width), Math.Min(size.Height, screen.Height)));
+    }
 
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {

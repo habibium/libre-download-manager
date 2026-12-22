@@ -78,10 +78,15 @@
                 CornerRadius="{ThemeResource ControlCornerRadius}">
                 <StackPanel Spacing="8">
                     <TextBlock Text="The extension hands downloads of your browser over to this app." TextWrapping="Wrap" />
-                    <TextBlock Text="1. Open edge://extensions in Edge, or chrome://extensions in Chrome, Brave, Vivaldi or Chromium." TextWrapping="Wrap" />
+                    <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Edge, Chrome, Brave, Vivaldi and Chromium" />
+                    <TextBlock Text="1. Open edge://extensions in Edge, or chrome://extensions in the others." TextWrapping="Wrap" />
                     <TextBlock Text="2. Switch on “Developer mode”." TextWrapping="Wrap" />
-                    <TextBlock Text="3. Click “Load unpacked” and select the folder of the extension." TextWrapping="Wrap" />
+                    <TextBlock Text="3. Click “Load unpacked” and select the folder below." TextWrapping="Wrap" />
                     <TextBlock Text="4. Click the icon of the extension. It should say “Connected”." TextWrapping="Wrap" />
+                    <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Firefox 140 or newer" />
+                    <TextBlock Text="1. Open about:debugging#/runtime/this-firefox." TextWrapping="Wrap" />
+                    <TextBlock Text="2. Click “Load Temporary Add-on” and select “manifest.json” in the folder below. Firefox forgets it when it is closed." TextWrapping="Wrap" />
+                    <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Folder of the extension" />
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         IsTextSelectionEnabled="True"
