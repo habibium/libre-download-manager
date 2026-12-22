@@ -70,6 +70,7 @@ Object.assign(routes, {
     const disposition = `attachment; filename="fallback.zip"; filename*=UTF-8''${name}`;
     sendUnsized(response, { "content-type": "application/zip", "content-disposition": disposition }, file);
   },
+  "/nameless": plain("application/zip", file),
   "/undescribed.iso": plain("application/x-iso9660-image", file),
   "/slow.bin": (request, response) =>
     setTimeout(() => sendFile(request, response, "slow.bin"), fromBrowser(request) ? 0 : 700),
@@ -463,6 +464,12 @@ const checks = {
   async "understands a suggested name in plain UTF-8"() {
     await page.click("/raw-name");
     await expectCaptured("Übersicht _日本_.zip", { requested: "/raw-name" });
+  },
+
+  async "leaves a file that only the page can name to the browser"() {
+    await page.click("/nameless", `link.download = "named.zip";`);
+    await expectLeftToBrowser("named.zip");
+    assert.equal(engineRequests("/nameless").length, 0);
   },
 
   async "leaves a POST result to the browser"() {

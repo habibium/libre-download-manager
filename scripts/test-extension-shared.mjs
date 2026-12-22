@@ -250,6 +250,8 @@ function cleanUp() {
     // The group, because helper processes outlive the browser and recreate the profile.
     if (browser) process.kill(-browser.pid, "SIGKILL");
   } catch {}
+  // A host that is still at work could start the engine again.
+  setEngine(false);
   spawnSync(path.join(programs, "ldm"), ["stop"], { env, timeout: 5_000 });
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
