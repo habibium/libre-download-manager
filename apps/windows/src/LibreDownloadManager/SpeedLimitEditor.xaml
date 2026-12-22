@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.SpeedLimitEditor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager">
+    <StackPanel Spacing="8">
+        <ToggleSwitch
+            AutomationProperties.AutomationId="LimitSpeed"
+            Header="Limit speed"
+            IsOn="{x:Bind ViewModel.IsLimited, Mode=TwoWay}" />
+        <local:SpeedBox
+            AutomationProperties.AutomationId="MaximumSpeed"
+            Header="Maximum"
+            IsEnabled="{x:Bind ViewModel.IsLimited, Mode=OneWay}"
+            ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
+    </StackPanel>
+</UserControl>
