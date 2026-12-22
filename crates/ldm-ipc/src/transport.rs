@@ -1,12 +1,22 @@
-//! The byte stream below the protocol. Windows will get a named pipe here.
-
-use std::io;
-use std::path::Path;
+//! The byte stream below the protocol: a Unix socket or, on Windows, a named pipe.
 
 #[cfg(unix)]
-pub type Stream = std::os::unix::net::UnixStream;
+mod unix {
+    use std::io;
+    use std::path::Path;
 
-#[cfg(unix)]
-pub fn connect(address: &Path) -> io::Result<Stream> {
-    Stream::connect(address)
+    pub type Stream = std::os::unix::net::UnixStream;
+
+    pub fn connect(address: &Path) -> io::Result<Stream> {
+        Stream::connect(address)
+    }
 }
+
+#[cfg(windows)]
+#[path = "pipe.rs"]
+mod windows;
+
+#[cfg(unix)]
+pub use unix::*;
+#[cfg(windows)]
+pub use windows::*;

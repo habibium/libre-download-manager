@@ -1,9 +1,8 @@
 //! Blocking client. UIs run it on a background thread, the CLI uses it directly.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{fmt, thread};
 
@@ -67,7 +66,7 @@ impl Client {
     pub fn connect_or_start(paths: &Paths) -> Result<Self, Error> {
         match Self::connect(&paths.socket) {
             Ok(client) => return Ok(client),
-            // The path is too long for a socket, which no engine can change.
+            // An address that cannot be used, which no engine can change.
             Err(error) if error.kind() == io::ErrorKind::InvalidInput => return Err(error.into()),
             Err(_) => {}
         }
@@ -204,15 +203,36 @@ fn start_failure(paths: &Paths) -> String {
     }
 }
 
-fn spawn_daemon(paths: &Paths) -> Result<std::process::Child, Error> {
+fn spawn_daemon(paths: &Paths) -> Result<platform::Child, Error> {
     let binary = paths::daemon_binary();
-    let start = || -> io::Result<std::process::Child> {
+    platform::spawn(&binary, paths)
+        .map_err(|error| Error::CannotStart(format!("{}: {error}", binary.display())))
+}
+
+/// An engine with its own state directory is a test or a script.
+fn is_regular_engine() -> bool {
+    std::env::var_os("LDM_STATE_DIR").is_none()
+}
+
+pub use platform::create_private_dir;
+
+#[cfg(unix)]
+mod platform {
+    use std::fs::{self, DirBuilder, OpenOptions};
+    use std::io;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::path::Path;
+    pub use std::process::Child;
+    use std::process::{Command, Stdio};
+
+    use crate::Paths;
+
+    pub fn spawn(binary: &Path, paths: &Paths) -> io::Result<Child> {
         create_private_dir(&paths.state_dir)?;
         let log = private_file(&paths.log_file())?;
-        let mut command = Command::new(&binary);
+        let mut command = Command::new(binary);
         command.arg("--detach");
-        // An engine with its own state directory is a test or a script.
-        if std::env::var_os("LDM_STATE_DIR").is_none() {
+        if super::is_regular_engine() {
             command.arg("--notify");
         }
         command
@@ -223,28 +243,36 @@ fn spawn_daemon(paths: &Paths) -> Result<std::process::Child, Error> {
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
-    };
-    start().map_err(|error| Error::CannotStart(format!("{}: {error}", binary.display())))
-}
+    }
 
-/// Creates `dir` readable by the current user only, tightening it if it exists.
-pub fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        builder.mode(0o700).create(dir)?;
+    /// Creates `dir` readable by the current user only, tightening it if it exists.
+    pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
     }
-    #[cfg(not(unix))]
-    builder.create(dir)
+
+    fn private_file(path: &Path) -> io::Result<fs::File> {
+        OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(path)
+    }
 }
 
-fn private_file(path: &Path) -> io::Result<fs::File> {
-    let mut options = OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+#[cfg(windows)]
+mod platform {
+    use std::io;
+    use std::path::Path;
+
+    pub use ldm_windows::process::Process as Child;
+    pub use ldm_windows::security::create_private_dir;
+
+    use crate::Paths;
+
+    /// With `--detach` the engine opens its log file itself.
+    pub fn spawn(binary: &Path, paths: &Paths) -> io::Result<Child> {
+        create_private_dir(&paths.state_dir)?;
+        let arguments: &[&str] =
+            if super::is_regular_engine() { &["--detach", "--notify"] } else { &["--detach"] };
+        let variables =
+            [("LDM_STATE_DIR", paths.state_dir.as_os_str()), ("LDM_SOCKET", paths.socket.as_os_str())];
+        ldm_windows::process::spawn_detached(binary, arguments, &variables)
+    }
 }

@@ -1,7 +1,13 @@
 //! Where the engine keeps its socket and state.
 
+#[cfg(windows)]
+#[path = "paths_windows.rs"]
+mod windows;
+
 use std::env;
-use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
+use std::path::Path;
+use std::path::PathBuf;
 
 const APP: &str = "libre-download-manager";
 
@@ -13,7 +19,13 @@ pub struct Paths {
 }
 
 impl Paths {
+    #[cfg(windows)]
+    pub fn from_env() -> Self {
+        windows::from_env()
+    }
+
     /// `LDM_STATE_DIR` and `LDM_SOCKET` override the defaults, e.g. for tests.
+    #[cfg(not(windows))]
     pub fn from_env() -> Self {
         let state_dir = dir_from("LDM_STATE_DIR").unwrap_or_else(|| {
             dir_from("XDG_STATE_HOME")
@@ -43,6 +55,9 @@ pub fn daemon_binary() -> PathBuf {
     if let Some(path) = dir_from("LDM_DAEMON") {
         return path;
     }
+    #[cfg(windows)]
+    return windows::daemon_binary();
+    #[cfg(not(windows))]
     env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("ldmd")))
