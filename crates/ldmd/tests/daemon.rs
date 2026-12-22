@@ -2,6 +2,7 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::thread;
@@ -103,23 +104,23 @@ fn events() {
 #[test]
 fn a_killed_engine_continues() {
     let (home, server) = (Home::new(), TestServer::start_blocking());
-    let content = content_for("/a.bin", 24 * MB);
-    let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+    let content = content_for("/a.bin", 16 * MB);
+    let file = server.mount("/a.bin", Resource::new(content).throttle(500 * KB));
     let daemon = home.start();
     let mut client = daemon.client();
     set_connections(&mut client, 4);
     let id = add(&mut client, file.url());
-    wait(&mut client, id, "progress", |info| info.downloaded > 14 * MB);
+    wait(&mut client, id, "progress", |info| info.downloaded > 9 * MB);
     daemon.kill();
 
-    file.update(|resource| resource.throttle = 0);
+    file.update(|resource| resource.throttle = FAST);
     let daemon = home.start();
     let mut client = daemon.client();
     let info = completed(&mut client, id);
     assert_eq!(sha256_file(&info.path()).unwrap(), content.sha256());
     assert_eq!(files_in(&home.downloads()), ["a.bin"]);
-    // At 4 MB/s, a state that is a second old costs 4 MB.
-    assert!(file.sent() < content.size + 7 * MB, "sent {}", file.sent());
+    // The state is saved every two seconds, and in these this server sends 4 MB.
+    assert!(file.sent() < content.size + 6 * MB, "sent {}", file.sent());
 }
 
 #[test]
@@ -145,6 +146,64 @@ fn several_kills_in_a_row() {
     let info = completed(&mut daemon.client(), id);
     content.assert_file(&info.path());
     assert_eq!(files_in(&home.downloads()), ["a.bin"]);
+}
+
+/// Kills the engine as soon as another file, whose name ends in `suffix`, appears.
+fn kill_when_a_file_appears(suffix: &str) {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let mut expected = Vec::new();
+    for index in 0..20 {
+        let file = server.file(&format!("/{index:02}.bin"), 100 * KB);
+        let daemon = home.start();
+        let id = add(&mut daemon.client(), file.url());
+        let appeared = home.downloads().join(format!("{index:02}{suffix}"));
+        while !appeared.exists() {
+            thread::yield_now();
+        }
+        daemon.kill();
+        let info = completed(&mut home.start().client(), id);
+        file.content().assert_file(&info.path());
+        expected.push(format!("{index:02}.bin"));
+        assert_eq!(files_in(&home.downloads()), expected);
+    }
+}
+
+#[test]
+fn a_kill_right_after_the_partial_file_was_created() {
+    kill_when_a_file_appears(".bin.part");
+}
+
+#[test]
+fn a_kill_right_after_the_final_name_was_taken() {
+    kill_when_a_file_appears(".bin");
+}
+
+/// Small files, so that kills often hit the moment in which a file is created or renamed.
+#[test]
+fn kills_while_files_are_created_and_renamed() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let mut daemon = home.start();
+    let patch = SettingsPatch { max_concurrent: Some(4), ..Default::default() };
+    call::<UpdateSettings>(&mut daemon.client(), patch);
+    let mut downloads = Vec::new();
+    for index in 0..200 {
+        let path = format!("/{index}.bin");
+        let resource = Resource::new(content_for(&path, 50 * KB + index)).throttle(2 * MB);
+        let file = server.mount(&path, resource);
+        downloads.push((add(&mut daemon.client(), file.url()), file.content()));
+    }
+    for round in 0..50 {
+        thread::sleep(Duration::from_millis(round * 7 % 40));
+        daemon.kill();
+        daemon = home.start();
+    }
+    let mut client = daemon.client();
+    for (id, content) in &downloads {
+        content.assert_file(&completed(&mut client, *id).path());
+    }
+    let expected: BTreeSet<_> = (0..200).map(|index| format!("{index}.bin")).collect();
+    let found = BTreeSet::from_iter(files_in(&home.downloads()));
+    assert_eq!(found.symmetric_difference(&expected).collect::<Vec<_>>(), Vec::<&String>::new());
 }
 
 #[test]
@@ -334,7 +393,7 @@ fn shutdown_saves_progress() {
         daemon = home.start();
         assert!(call::<Get>(&mut daemon.client(), Id { id }).downloaded >= seen);
     }
-    file.update(|resource| resource.throttle = 0);
+    file.update(|resource| resource.throttle = FAST);
     content.assert_file(&completed(&mut daemon.client(), id).path());
     assert!(file.sent() < content.size + 3 * MB, "sent {}", file.sent());
 }

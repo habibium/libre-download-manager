@@ -17,6 +17,9 @@ use tempfile::TempDir;
 
 pub const KB: u64 = 1000;
 pub const MB: u64 = 1000 * KB;
+/// Quick, but unlike an unlimited server it does not fill the socket buffers with
+/// megabytes that nobody asked for, which would hide what the engine wastes.
+pub const FAST: u64 = 10 * MB;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
