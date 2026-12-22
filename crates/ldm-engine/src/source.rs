@@ -28,6 +28,17 @@ impl Source {
         range: Option<(u64, u64)>,
         if_range: Option<&str>,
     ) -> Result<Response, TransportError> {
+        let request = Request { url: self.url.clone(), headers: self.request_headers(range, if_range) };
+        timeout(self.timing.response, self.transport.get(request))
+            .await
+            .unwrap_or_else(|_| Err(transient("the server does not respond")))
+    }
+
+    pub fn request_headers(
+        &self,
+        range: Option<(u64, u64)>,
+        if_range: Option<&str>,
+    ) -> Vec<(String, String)> {
         let mut headers = self.headers.clone();
         let mut default = |name: &str, value: &str| {
             if !headers.iter().any(|(existing, _)| existing.eq_ignore_ascii_case(name)) {
@@ -45,10 +56,7 @@ impl Source {
         if let Some(validator) = if_range {
             default("If-Range", validator);
         }
-        let request = Request { url: self.url.clone(), headers };
-        timeout(self.timing.response, self.transport.get(request))
-            .await
-            .unwrap_or_else(|_| Err(transient("the server does not respond")))
+        headers
     }
 }
 

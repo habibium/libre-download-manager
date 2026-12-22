@@ -39,6 +39,14 @@ const READ_BUFFER: usize = 64 * 1024;
 const SAFE_HEADERS: [&str; 7] =
     ["accept", "accept-encoding", "accept-language", "if-range", "range", "referer", "user-agent"];
 
+pub(crate) fn is_safe_header(name: &str) -> bool {
+    SAFE_HEADERS.iter().any(|safe| safe.eq_ignore_ascii_case(name))
+}
+
+pub(crate) fn has_credentials(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
+}
+
 #[derive(Default)]
 pub struct HttpTransport {
     tls: OnceCell<TlsConnector>,
@@ -67,7 +75,7 @@ impl HttpTransport {
                     headers = headers
                         .into_iter()
                         .filter_map(|(name, value)| Some((name?, value)))
-                        .filter(|(name, _)| SAFE_HEADERS.contains(&name.as_str()))
+                        .filter(|(name, _)| is_safe_header(name.as_str()))
                         .collect();
                 }
                 url = next;

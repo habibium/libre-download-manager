@@ -19,13 +19,19 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
 | `apps/linux` | GTK 4 and libadwaita app |
 | `extension` | Browser extension, Manifest V3 |
+| `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |
 
-## Planned platforms
+## Phones
 
-Windows (WinUI 3) and macOS (SwiftUI) use the same process model; `ldm_ipc::transport` is the place
-for a named pipe. Phones embed `ldm-engine` through UniFFI. iOS only downloads in the background
-through `URLSession`, which is why the engine reaches the network only through the `Transport` trait.
+Phones run the engine inside the app, through `ldm-ffi`. Android lets it work in the background.
+
+iOS suspends apps, and only its own background `URLSession` goes on. When the app leaves the screen,
+`hand_over` stops the running downloads and lists the byte ranges they lack. The system fetches these
+as files, `take_back` checks each one against the known version of the file and copies it into place,
+and `end_hand_over` lets the engine continue with whatever is missing. Until then the downloads keep
+their place among the simultaneous ones. Downloads without range support and those with cookies or
+other credentials are not handed over: the system may send these to the target of a redirect.
 
 ## How a download runs
 
@@ -39,6 +45,22 @@ through `URLSession`, which is why the engine reaches the network only through t
    the download fails only after `max_retries` attempts in a row without progress.
 5. Data goes to `<name>.part`. When everything is there, the file is synced and renamed. A name that
    is already taken gets a number.
+
+## How a browser download is taken over
+
+The browser gives up its own copy only after the engine has accepted the job, see
+[verified adds](protocol.md#verified-adds). Until then the browser waits, and when anything fails it goes on.
+
+- **Chromium** asks the extension through `downloads.onDeterminingFilename`, before any "Save as"
+  dialog. By then it is clear that this is a download.
+- **Firefox** has no such event. Its `downloads.onCreated` comes too late: a download cancelled then
+  stays in the downloads panel, and its placeholder has taken the file name. So the extension holds the
+  response back with a blocking `webRequest` listener, but only where the headers leave no doubt that
+  Firefox would save it. If the page is left meanwhile, Firefox drops the held response; when the engine
+  refuses it as well, the extension starts the download again in Firefox.
+
+In Firefox the engine gets the request headers that the browser has sent. In Chromium the cookies come
+from the cookies API, as they do in both browsers for the context menu.
 
 ## Surviving a crash
 

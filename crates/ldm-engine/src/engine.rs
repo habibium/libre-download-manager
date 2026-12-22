@@ -1,3 +1,5 @@
+mod handover;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -22,6 +24,8 @@ use crate::transfer::{Outcome, Transfer, suggested_name};
 use crate::transport::{Response, Transport};
 use crate::worker::Shared;
 use crate::{Result, filename};
+
+pub use handover::{FetchedPiece, HandOver, Piece};
 
 const EVENT_BACKLOG: usize = 256;
 
@@ -48,6 +52,9 @@ pub struct EngineConfig {
     pub state_dir: PathBuf,
     /// Used until the user picks another folder in the settings.
     pub default_download_dir: PathBuf,
+    /// For systems that move an app's folder, as iOS does with every update:
+    /// download folders in here are found again at the new place.
+    pub home: Option<PathBuf>,
     pub timing: Timing,
 }
 
@@ -56,6 +63,7 @@ impl EngineConfig {
         Self {
             state_dir: state_dir.into(),
             default_download_dir: default_download_dir.into(),
+            home: None,
             timing: Timing::default(),
         }
     }
@@ -151,9 +159,9 @@ impl Engine {
     }
 
     pub async fn open_with_transport(config: EngineConfig, transport: Arc<dyn Transport>) -> Result<Self> {
-        let state_dir = config.state_dir.clone();
+        let (state_dir, home) = (config.state_dir.clone(), config.home.clone());
         let (store, settings, mut records) = run_blocking(&runtime::Handle::current(), move || {
-            let store = Store::open(&state_dir)?;
+            let store = Store::open(&state_dir, home)?;
             let settings = store.load_settings();
             let mut records = store.load_downloads()?;
             records.iter_mut().for_each(recover);
@@ -235,6 +243,7 @@ impl Engine {
                 finished_at: None,
                 queue_position,
                 finalizing: false,
+                handed_over: false,
             };
             let entry = Entry { record, live: None, initial: initial.map(|(response, _)| response) };
             self.inner.send(EngineEvent::Added(entry.info()));
@@ -578,8 +587,9 @@ impl Inner {
                     live.then = then;
                     let _ = live.stop.send(true);
                     ended.push(live.ended.clone());
-                } else if entry.record.state == DownloadState::Queued {
+                } else if entry.record.waits_elsewhere() {
                     entry.record.state = then;
+                    entry.record.handed_over = false;
                     self.send(EngineEvent::Updated(entry.info()));
                 }
             }
@@ -659,7 +669,7 @@ impl Inner {
                 let store = inner.store.lock().unwrap();
                 let record = inner.lock().downloads.get(&id).map(|entry| entry.record.clone());
                 match record {
-                    Some(record) => store.save_download(&record),
+                    Some(record) => store.save_download(record),
                     None => store.delete_download(id),
                 }
             })
@@ -801,7 +811,7 @@ impl Handle {
 
 /// Brings a record from a previous run into a state to continue from.
 fn recover(record: &mut Record) {
-    if record.state.is_active() {
+    if record.state.is_active() && !record.handed_over {
         record.state = DownloadState::Queued;
     }
     if !record.finalizing {

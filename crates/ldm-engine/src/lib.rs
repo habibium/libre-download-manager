@@ -16,7 +16,7 @@ mod transfer;
 mod transport;
 mod worker;
 
-pub use engine::{Engine, EngineConfig, Timing};
+pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, Timing};
 pub use error::Error;
 pub use http::HttpTransport;
 pub use ldm_types as types;

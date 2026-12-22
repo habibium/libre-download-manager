@@ -108,6 +108,37 @@ impl Segment {
     }
 }
 
+/// Sorts and joins finished spans with what follows them.
+fn merge(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_unstable_by_key(|span| (span.start, span.end));
+    let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if last.done == last.end && last.end == span.start => {
+                last.done = span.done;
+                last.end = span.end;
+            }
+            _ => merged.push(span),
+        }
+    }
+    merged
+}
+
+/// The spans after `start..end` has reached the disk by other means.
+pub(crate) fn fill(spans: &[Span], start: u64, end: u64) -> Vec<Span> {
+    let filled = spans.iter().flat_map(|&span| {
+        let (from, to) = (start.max(span.done), end.min(span.end));
+        if from >= to {
+            [Some(span), None]
+        } else if from == span.done {
+            [Some(Span { done: to, ..span }), None]
+        } else {
+            [Some(Span { end: from, ..span }), Some(Span { start: from, done: to, end: span.end })]
+        }
+    });
+    merge(filled.flatten().collect())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Next {
     /// Fetch this segment, starting at `Segments::range`.
@@ -153,18 +184,7 @@ impl Segments {
         if spans.len() > 1 {
             spans.retain(|span| span.start < span.end);
         }
-        spans.sort_unstable_by_key(|span| (span.start, span.end));
-        let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
-        for span in spans {
-            match merged.last_mut() {
-                Some(last) if last.done == last.end && last.end == span.start => {
-                    last.done = span.done;
-                    last.end = span.end;
-                }
-                _ => merged.push(span),
-            }
-        }
-        merged
+        merge(spans)
     }
 
     pub fn received(&self) -> u64 {
