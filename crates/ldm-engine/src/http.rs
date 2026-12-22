@@ -58,7 +58,7 @@ impl HttpTransport {
         }
         for _ in 0..=MAX_REDIRECTS {
             let (response, connection) = self.send(&url, &headers).await?;
-            let location = response.headers().get(LOCATION).map(|value| header_text(value));
+            let location = response.headers().get(LOCATION).map(header_text);
             if let (301 | 302 | 303 | 307 | 308, Some(location)) = (response.status().as_u16(), location) {
                 let next =
                     url.join(&location).map_err(|_| permanent("the server sent an invalid redirect"))?;
@@ -137,14 +137,8 @@ impl HttpTransport {
         }
         let connector = self.tls.get_or_try_init(tls_connector).await?;
         let name = ServerName::try_from(origin.host.clone()).map_err(|_| permanent("invalid host name"))?;
-        let stream = connector.connect(name, stream).await.map_err(|error| {
-            let certificate = error
-                .get_ref()
-                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
-                .is_some_and(|inner| matches!(inner, rustls::Error::InvalidCertificate(_)));
-            let message = format!("no secure connection to {}: {error}", origin.host);
-            if certificate { permanent(message) } else { transient(message) }
-        })?;
+        let stream =
+            connector.connect(name, stream).await.map_err(|error| tls_failure(&origin.host, &error))?;
         handshake(stream).await
     }
 }
@@ -158,6 +152,9 @@ impl Transport for HttpTransport {
 async fn tls_connector() -> Result<TlsConnector, TransportError> {
     // Reads the system's certificate store.
     let config = tokio::task::spawn_blocking(|| {
+        // Deprecated for its lack of post-quantum key exchange. The alternative,
+        // aws-lc, makes the engine a third larger.
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
@@ -170,6 +167,25 @@ async fn tls_connector() -> Result<TlsConnector, TransportError> {
     .map_err(|_| permanent("cannot set up TLS"))?
     .map_err(|error| permanent(format!("cannot set up TLS: {error}")))?;
     Ok(TlsConnector::from(Arc::new(config)))
+}
+
+fn tls_failure(host: &str, error: &io::Error) -> TransportError {
+    use rustls::CertificateError as Certificate;
+
+    match error.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
+        Some(rustls::Error::InvalidCertificate(certificate)) => permanent(match certificate {
+            Certificate::Expired | Certificate::ExpiredContext { .. } => {
+                format!("the certificate of {host} has expired")
+            }
+            Certificate::NotValidForName | Certificate::NotValidForNameContext { .. } => {
+                format!("the certificate does not belong to {host}")
+            }
+            Certificate::UnknownIssuer => format!("the certificate of {host} is not trusted"),
+            Certificate::Revoked => format!("the certificate of {host} was revoked"),
+            _ => format!("the certificate of {host} is not valid"),
+        }),
+        _ => transient(format!("no secure connection to {host}: {}", io_text(error))),
+    }
 }
 
 async fn connect_tcp(origin: &Origin) -> Result<TcpStream, TransportError> {
