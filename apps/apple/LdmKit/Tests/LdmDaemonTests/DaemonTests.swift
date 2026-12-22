@@ -165,12 +165,25 @@ struct DaemonTests {
 
     @Test func aBrokenEngineIsQuoted() async throws {
         let script = fixture.root.appending(path: "ldmd")
-        try "#!/bin/sh\necho 'ldmd: the disk is on fire' >&2\nexit 1\n".write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        // Written by another process: a file that this one has open for writing cannot be started,
+        // and engines of other tests inherit what is open.
+        let command = "printf '#!/bin/sh\\necho \"ldmd: the disk is on fire\" >&2\\nexit 1\\n' >\(script.path) && chmod +x \(script.path)"
+        let writer = try DetachedProcess(
+            URL(filePath: "/bin/sh"), arguments: ["-c", command], environment: [:], log: "/dev/null")
+        try await until("the script") { !writer.isRunning }
         let (_, model) = fixture.start(daemon: script)
         try await until("the complaint") { model.connection != .starting }
         guard case .lost(_, let details, _) = model.connection else { return }
         #expect(details == "Cannot start the download engine: the disk is on fire")
+    }
+
+    @Test func theEngineEndsWhenTheUserLogsOut() async throws {
+        let engine = try DetachedProcess(
+            programs!.appending(path: "ldmd"), arguments: ["--detach"],
+            environment: ["LDM_STATE_DIR": fixture.paths.stateDirectory], log: "/dev/null")
+        try await until("the engine") { try fixture.pid() == engine.id }
+        kill(engine.id, SIGTERM)
+        try await until("the end") { !engine.isRunning }
     }
 
     @Test func stateIsPrivate() async throws {

@@ -12,7 +12,7 @@ public final class DaemonEngine: Engine {
 
     private let commands: CallQueue
     private let adds: CallQueue
-    private let follower: Follower
+    let follower: Follower
 
     /// `version` is the one of the engine that came with this app. Another one that is still
     /// running, usually from before an update, is replaced.

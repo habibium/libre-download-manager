@@ -20,12 +20,12 @@ final class DetachedProcess {
             var files: posix_spawn_file_actions_t?
             var attributes: posix_spawnattr_t?
             // The rest of the app's files stay closed to it.
-            let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+            let detaching = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
         #else
             var files = posix_spawn_file_actions_t()
             var attributes = posix_spawnattr_t()
             // POSIX_SPAWN_SETSID, which glibc only shows to C.
-            let flags = 0x80
+            let detaching: Int32 = 0x80
         #endif
         posix_spawn_file_actions_init(&files)
         posix_spawnattr_init(&attributes)
@@ -33,7 +33,16 @@ final class DetachedProcess {
             posix_spawn_file_actions_destroy(&files)
             posix_spawnattr_destroy(&attributes)
         }
-        posix_spawnattr_setflags(&attributes, Int16(flags))
+        // The threads of an app block signals, and a program inherits that. It has to notice when
+        // the user logs out.
+        var none = sigset_t()
+        var all = sigset_t()
+        sigemptyset(&none)
+        sigfillset(&all)
+        posix_spawnattr_setsigmask(&attributes, &none)
+        posix_spawnattr_setsigdefault(&attributes, &all)
+        let signals = Int32(POSIX_SPAWN_SETSIGMASK) | Int32(POSIX_SPAWN_SETSIGDEF)
+        posix_spawnattr_setflags(&attributes, Int16(detaching | signals))
         posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&files, 1, "/dev/null", O_WRONLY, 0)
         posix_spawn_file_actions_addopen(&files, 2, log, O_WRONLY | O_CREAT | O_TRUNC, 0o600)

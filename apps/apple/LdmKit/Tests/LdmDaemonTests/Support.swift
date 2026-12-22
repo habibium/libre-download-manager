@@ -37,8 +37,10 @@ final class Fixture {
         paths = EnginePaths(environment: ["LDM_STATE_DIR": root.path + "/state"])
     }
 
-    deinit {
-        server?.terminate()
+    isolated deinit {
+        // It inherits blocked signals, so nothing weaker would reach it.
+        if let server { kill(server.processIdentifier, SIGKILL) }
+        for engine in started { engine.follower.stopsDeliberately = true }
         if let connection = try? CallConnection(path: paths.socket, timeout: 10) {
             let _: Nothing? = try? connection.call("engine.shutdown", Nothing())
         }
