@@ -18,13 +18,19 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldmd` | Background process: engine plus API server |
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
 | `apps/linux` | GTK 4 and libadwaita app |
+| `apps/android` | Jetpack Compose app with the engine inside, see [android.md](android.md) |
 | `extension` | Browser extension, Manifest V3 |
 | `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |
 
 ## Phones
 
-Phones run the engine inside the app, through `ldm-ffi`. Android lets it work in the background.
+Phones run the engine inside the app, through `ldm-ffi`. Android lets it work in the background, as
+[android.md](android.md) describes.
+
+Phones also lose their network, or have one that costs money. With `hold`, all transfers stop and their
+downloads go back to the queue with their progress; `release` lets them go on. Without it they would use up
+their retries within minutes and fail.
 
 iOS suspends apps, and only its own background `URLSession` goes on. When the app leaves the screen,
 `hand_over` stops the running downloads and lists the byte ranges they lack. The system fetches these
