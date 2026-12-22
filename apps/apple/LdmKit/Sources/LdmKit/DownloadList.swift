@@ -58,6 +58,12 @@ public final class DownloadList {
         didSet { if search != oldValue { refresh() } }
     }
 
+    /// For one switch per filter, as in a menu.
+    public subscript(isFilteredBy filter: DownloadFilter) -> Bool {
+        get { self.filter == filter }
+        set { self.filter = filter }
+    }
+
     @ObservationIgnored private var byID: [DownloadID: DownloadItem] = [:]
 
     public init() {}

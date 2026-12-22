@@ -156,7 +156,7 @@ public final class DownloadsModel {
         case .limitSpeed:
             break
         case .cancel:
-            let run = { [self] in
+            let run: @MainActor () -> Void = { [self] in
                 send(targets) { engine, id throws(EngineError) in try await engine.cancel(id) }
             }
             if downloads.contains(where: { $0.downloaded > 0 }) {
@@ -165,7 +165,7 @@ public final class DownloadsModel {
                 run()
             }
         case .remove:
-            let run = { [self] in
+            let run: @MainActor () -> Void = { [self] in
                 send(targets) { engine, id throws(EngineError) in try await engine.remove(id, deleteFile: false) }
             }
             if downloads.contains(where: { !$0.state.isFinished || $0.hasPartialData }) {
@@ -199,7 +199,7 @@ public final class DownloadsModel {
     }
 
     public func clearFinished() {
-        let run = { [self] in send { engine throws(EngineError) in try await engine.clearFinished() } }
+        let run: @MainActor () -> Void = { [self] in send { engine throws(EngineError) in try await engine.clearFinished() } }
         if list.items.contains(where: { $0.download.hasPartialData }) {
             confirmation = .clearing(run: run)
         } else {

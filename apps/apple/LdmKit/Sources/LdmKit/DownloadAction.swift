@@ -38,16 +38,16 @@ public struct Confirmation: Identifiable {
     public var message: String
     public var keep = "Keep"
     public var goOn: String
-    public var run: () -> Void
+    public var run: @MainActor () -> Void
 
-    init(title: String, message: String, goOn: String, run: @escaping () -> Void) {
+    init(title: String, message: String, goOn: String, run: @escaping @MainActor () -> Void) {
         self.title = title
         self.message = message
         self.goOn = goOn
         self.run = run
     }
 
-    static func cancelling(_ downloads: [Download], run: @escaping () -> Void) -> Self {
+    static func cancelling(_ downloads: [Download], run: @escaping @MainActor () -> Void) -> Self {
         guard downloads.count == 1, let only = downloads.first else {
             return Self(
                 title: "Cancel \(downloads.count) Downloads?",
@@ -58,7 +58,7 @@ public struct Confirmation: Identifiable {
             goOn: "Cancel Download", run: run)
     }
 
-    static func removing(_ downloads: [Download], run: @escaping () -> Void) -> Self {
+    static func removing(_ downloads: [Download], run: @escaping @MainActor () -> Void) -> Self {
         guard downloads.count == 1, let only = downloads.first else {
             return Self(
                 title: "Remove \(downloads.count) Downloads?",
@@ -71,7 +71,7 @@ public struct Confirmation: Identifiable {
             goOn: "Remove", run: run)
     }
 
-    static func deletingFiles(of downloads: [Download], run: @escaping () -> Void) -> Self {
+    static func deletingFiles(of downloads: [Download], run: @escaping @MainActor () -> Void) -> Self {
         guard downloads.count == 1, let only = downloads.first else {
             return Self(
                 title: "Delete \(downloads.count) Files?", message: "They will be permanently deleted.",
@@ -81,7 +81,7 @@ public struct Confirmation: Identifiable {
             title: "Delete File?", message: "“\(only.filename)” will be permanently deleted.", goOn: "Delete", run: run)
     }
 
-    static func clearing(run: @escaping () -> Void) -> Self {
+    static func clearing(run: @escaping @MainActor () -> Void) -> Self {
         Self(
             title: "Clear Failed Downloads Too?",
             message: "Some failed downloads could still be continued. The parts downloaded so far will be deleted.",

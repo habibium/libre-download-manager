@@ -4,7 +4,7 @@ import Observation
 /// What the add dialog holds and does.
 @MainActor
 @Observable
-public final class AddForm {
+public final class AddForm: Identifiable {
     /// One link per line.
     public var text = "" {
         didSet { if text != oldValue { error = nil } }
