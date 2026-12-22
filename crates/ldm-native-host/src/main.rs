@@ -1,6 +1,8 @@
 //! Started by the browser for every single request of the extension. Standard output belongs
 //! to the browser and carries nothing but the one answer.
 
+#[cfg_attr(target_os = "macos", path = "app/macos.rs")]
+mod app;
 mod framing;
 mod requests;
 

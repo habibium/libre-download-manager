@@ -1,15 +1,16 @@
 # Libre Download Manager
 
-A download manager for Linux and Android. It fetches files over several connections at once, pauses and resumes
-them, survives restarts, and takes over downloads from your browser.
+A download manager for Linux, Windows, Mac, iPhone, iPad and Android. It fetches files over several
+connections at once, pauses and resumes them, survives restarts, and takes over downloads from your
+browser. On a computer it consists of:
 
-- `ldm-gtk`, the app
+- the app, `ldm-gtk` on Linux
 - `ldm`, the same for the terminal
 - a browser extension that hands downloads over
 - `ldmd`, a small background engine that does the work. The others start it when they need it, and it
   exits after two minutes with nothing to do. Closing the app does not stop your downloads.
 
-On Android it is a single app, see [Android](#android). Everything else on this page is about Linux.
+On phones and tablets it is a single app.
 
 ## Requirements
 
@@ -30,6 +31,59 @@ This builds everything and installs it to `~/.local`, without root. Use `make in
 for another place. Run it again to upgrade; running downloads continue with the new version.
 
 If `ldm` is not found afterwards, add `~/.local/bin` to your `PATH`.
+
+## Mac
+
+Needs macOS 14 or newer, on Apple silicon or Intel.
+
+1. Open the `.dmg` and drag the app to **Applications**.
+2. Open it from there. If macOS refuses because it cannot check the developer, allow it under **System
+   Settings › Privacy & Security**.
+3. To take over downloads from the browser, open **Settings › Browsers** and follow the three steps. The
+   app registers itself with Chrome, Chromium, Edge, Brave, Vivaldi, Arc and Firefox, and corrects that
+   when it was moved.
+4. For the `ldm` command, choose **Settings › Command Line › Install**. This creates a link in
+   `/usr/local/bin`, or in `~/.local/bin` if the first one belongs to the administrator.
+
+Closing the app does not stop downloads. **Quit and Stop Downloads** in the app menu does.
+
+To uninstall, switch off **Take over downloads from browsers**, remove the command, choose **Quit and Stop
+Downloads** and move the app to the trash. The list and the settings are in
+`~/Library/Application Support/libre-download-manager`.
+
+## iPhone and iPad
+
+Needs iOS or iPadOS 17. Add links in the app, from the share sheet of other apps, or with the **Download
+Link** action in Shortcuts. Files appear in the Files app, in the folder of this app.
+
+When you leave the app, iOS itself continues the downloads. Not possible for files that a server only sends
+in one go, and for links with a password: these run while the app is open, and the list says so. If you
+swipe the app away, everything waits until you open it again.
+
+There is no ready-made package: iOS only installs apps that are signed with an Apple developer account. See
+[Development](#development).
+
+## Android
+
+The app needs Android 11 or newer. To build it, install Rust, a JDK from 17 to 27 and the Android SDK, then:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+sdkmanager "platforms;android-37.2" "build-tools;36.0.0" "ndk;30.0.16248370"
+cd apps/android
+./gradlew assembleRelease
+adb install app/build/outputs/apk/release/app-arm64-v8a-release.apk
+```
+
+Without a signing key of your own, the APK is signed with the debug key of your computer, which is enough to
+install it yourself. [docs/android.md](docs/android.md) explains signing, testing and how the app works.
+
+To add a download, paste its link into the app or share the link from another app. In Firefox for Android,
+switch on **Manage downloads with another app** in the download settings, and Firefox offers the app for each
+download. Files that need a login do not work this way, because Firefox passes on the link only.
+
+Downloads go on when you leave the app and end up in the `Download` folder, or in a folder of your choice
+within `Download` or `Documents`.
 
 ## Capture downloads from the browser
 
@@ -145,28 +199,6 @@ Browsers offer no setting for an external download manager, and the alternatives
 
 Cookies go to the engine on your computer and from there only to the site they belong to.
 
-## Android
-
-The app needs Android 11 or newer. To build it, install Rust, a JDK from 17 to 27 and the Android SDK, then:
-
-```sh
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-sdkmanager "platforms;android-37.2" "build-tools;36.0.0" "ndk;30.0.16248370"
-cd apps/android
-./gradlew assembleRelease
-adb install app/build/outputs/apk/release/app-arm64-v8a-release.apk
-```
-
-Without a signing key of your own, the APK is signed with the debug key of your computer, which is enough to
-install it yourself. [docs/android.md](docs/android.md) explains signing, testing and how the app works.
-
-To add a download, paste its link into the app or share the link from another app. In Firefox for Android,
-switch on **Manage downloads with another app** in the download settings, and Firefox offers the app for each
-download. Files that need a login do not work this way, because Firefox passes on the link only.
-
-Downloads go on when you leave the app and end up in the `Download` folder, or in a folder of your choice
-within `Download` or `Documents`.
-
 ## Command line
 
 ```sh
@@ -219,8 +251,20 @@ make test-install           # installs into a temporary directory
 
 To try a build without touching your own downloads, set `LDM_STATE_DIR` to an empty directory.
 
+The Mac and iPhone apps are in `apps/apple`. On a Mac with Xcode 26 or newer, [Rust](https://rustup.rs) and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+apps/apple/scripts/build.sh        # .dmg in apps/apple/build/dist; signing: see the top of the script
+apps/apple/scripts/test.sh         # packages, Mac app, iPhone and iPad simulators
+open apps/apple/LibreDownloadManager.xcodeproj
+```
+
+Their logic is in two Swift packages that also build and run their tests on Linux.
+
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,
-[docs/protocol.md](docs/protocol.md) the local API.
+[docs/protocol.md](docs/protocol.md) the local API. The Windows app has a
+[README](apps/windows/README.md) of its own.
 
 ## License
 

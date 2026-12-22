@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="LibreDownloadManager.ShortcutsDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager"
+    Title="Keyboard shortcuts"
+    CloseButtonText="Close"
+    DefaultButton="Close">
+    <ContentDialog.Resources>
+        <Style x:Key="GroupTitleStyle" BasedOn="{StaticResource BodyStrongTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,12,0,4" />
+        </Style>
+    </ContentDialog.Resources>
+    <ScrollViewer Margin="0,0,-16,0" Padding="0,0,16,0">
+        <StackPanel MinWidth="300">
+            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Downloads" />
+            <local:ShortcutRow Action="Add download" Keys="Ctrl+N" />
+            <local:ShortcutRow Action="Add the link in the clipboard" Keys="Ctrl+V" />
+            <local:ShortcutRow Action="Search" Keys="Ctrl+F" />
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Selected download" />
+            <local:ShortcutRow Action="Open, pause or resume" Keys="Enter" />
+            <local:ShortcutRow Action="Remove from list" Keys="Del" />
+            <local:ShortcutRow Action="Show more actions" Keys="Shift+F10" />
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="General" />
+            <local:ShortcutRow Action="Settings" Keys="Ctrl+," />
+            <local:ShortcutRow Action="Back" Keys="Alt+Left" />
+            <local:ShortcutRow Action="Keyboard shortcuts" Keys="F1" />
+            <local:ShortcutRow Action="Close the window, downloads continue" Keys="Ctrl+W" />
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

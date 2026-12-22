@@ -531,10 +531,16 @@ impl Transfer {
             record.remote.get_or_insert_default().total = Some(total);
         });
         let file = self.file.clone().expect("a finished download has a file");
-        blocking(move || file.sync_all()).await?;
         let (part, directory, wanted) = self.handle.record(|record| {
             (record.part_path().expect("a partial file"), record.directory.clone(), record.filename.clone())
         });
+        #[cfg(target_os = "macos")]
+        {
+            let part = part.clone();
+            // Not every drive can keep the mark, and the file is worth more than that.
+            let _ = blocking(move || crate::quarantine::apply(&part)).await;
+        }
+        blocking(move || disk::sync(&file)).await?;
         let mut number = 0;
         let renamed = loop {
             // Saved before renaming, so that `recover` finds the file after a crash.
@@ -591,7 +597,7 @@ pub(crate) fn suggested_name(response: &Response) -> String {
 async fn checkpoint(handle: &Handle, session: &Session) -> Result<(), Fault> {
     let spans = session.shared.segments.lock().unwrap().spans();
     let file = session.file.clone();
-    blocking(move || file.sync_data()).await?;
+    blocking(move || disk::sync_data(&file)).await?;
     handle.record(|record| record.spans = spans);
     // If this fails, the older state still holds.
     let _ = handle.save().await;

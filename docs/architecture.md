@@ -19,9 +19,39 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
 | `apps/linux` | GTK 4 and libadwaita app |
 | `apps/android` | Jetpack Compose app with the engine inside, see [android.md](android.md) |
+| `apps/apple` | SwiftUI apps for the Mac, iPhone and iPad |
+| `apps/windows` | WinUI 3 app, see its [README](../apps/windows/README.md) |
 | `extension` | Browser extension, Manifest V3 |
 | `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |
+
+## Mac
+
+The Mac app works like the Linux one. Its bundle holds all programs in `Contents/MacOS` and the browser
+extension in `Contents/Resources`. What an installer does elsewhere, the app does itself:
+
+- At every start it registers `ldm-native-host` with the browsers, corrects entries that point to an old
+  place, and does the same for the link that makes `ldm` a command. Not from a disk image, or from the
+  random folder in which macOS runs a fresh download until it is moved.
+- An engine of another version, still running from before an update, is replaced. It saves its progress and
+  the new one continues.
+- Only apps may show notifications. When a download ends, `ldmd` starts the app with the message in
+  `LDM_NOTIFICATION`; it shows the notification without opening a window and exits.
+
+Finished files get the quarantine mark, as from a browser, so that Gatekeeper checks programs. The link is
+left out of it, because macOS would keep it in a database.
+
+The code for `apps/apple` is divided by what it needs:
+
+| Path | Role |
+|---|---|
+| `LdmKit` | Models and the logic of lists and forms, for both apps |
+| `LdmKit`, product `LdmDaemon` | Client of the local API, engine start, browsers, `ldm` command |
+| `LdmPhone` | The embedded engine and the hand-over to the system |
+| `Shared`, `macOS`, `iOS`, `ShareExtension` | Views and system services |
+
+The packages use neither SwiftUI, AppKit nor UIKit and are tested on Linux, too. Progress changes only the
+entry it belongs to, never the list, so SwiftUI redraws a single row.
 
 ## Phones
 
@@ -38,6 +68,14 @@ as files, `take_back` checks each one against the known version of the file and 
 and `end_hand_over` lets the engine continue with whatever is missing. Until then the downloads keep
 their place among the simultaneous ones. Downloads without range support and those with cookies or
 other credentials are not handed over: the system may send these to the target of a redirect.
+
+The app hands over as soon as it becomes inactive, not when it is in the background: transfers that start
+there are discretionary, and iOS may delay them until the phone is charging on Wi-Fi. Without a network the
+engine holds all downloads; the system still gets the running ones and waits by itself. The app asks for
+pieces of at least 4 MB and at most 128 per download, with `If-Match` instead of `If-Range`. If the file has
+changed, a server answers `If-Range` with the whole file, once per piece, and nobody could stop that while
+the app is suspended. `BGContinuedProcessingTask` is not used: the system may end it at any time, and it
+needs iOS 26.
 
 ## How a download runs
 

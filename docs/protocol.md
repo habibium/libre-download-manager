@@ -9,8 +9,15 @@ Every UI, the `ldm` command and the browser host use this API and nothing else.
 | State | `~/.local/state/libre-download-manager` | `LDM_STATE_DIR` |
 | Engine binary | `ldmd` next to the client, then in `PATH` | `LDM_DAEMON` |
 
+On macOS, both are in `~/Library/Application Support/libre-download-manager`.
+
 Socket and state are accessible to the current user only. The engine also checks the
 user ID of every connecting process.
+
+On Windows the socket is the named pipe `\\.\pipe\libre-download-manager-<SID of the user>`, the state is in
+`%LOCALAPPDATA%\libre-download-manager`, and the engine is `ldmd.exe`. `LDM_SOCKET` takes the full path of a
+pipe and has to be set together with `LDM_STATE_DIR`. Anybody can create a pipe with that name, so a client
+checks that it belongs to the current user before it sends anything.
 
 A client that finds no engine starts `ldmd --detach` and retries. `ldm_ipc::Client::connect_or_start`
 does this. The engine exits by itself after two minutes without clients or unfinished work.
