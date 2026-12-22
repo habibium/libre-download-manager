@@ -9,7 +9,7 @@ const MIN_SPLIT: u64 = 64 * 1024;
 const MIN_BLIND_SPLIT: u64 = 1024 * 1024;
 /// A connection that will finish sooner than this is left alone.
 const MIN_SECONDS_LEFT: f64 = 1.5;
-/// A connection silent for this long loses its whole remaining range.
+/// A connection that has started sending and is silent for this long loses its whole remaining range.
 const STALLED_SECONDS: f64 = 5.0;
 const RATE_WINDOW_SECONDS: f64 = 0.5;
 
@@ -87,6 +87,9 @@ impl Segment {
     /// Where another worker may take over, if that is worthwhile.
     fn split_point(&self) -> Option<u64> {
         let remaining = self.remaining();
+        if !self.confirmed {
+            return (remaining >= MIN_BLIND_SPLIT).then(|| self.claimed + remaining.div_ceil(2));
+        }
         let stalled = !self.throttled && self.last_activity.elapsed().as_secs_f64() >= STALLED_SECONDS;
         if remaining > 0 && stalled {
             return Some(self.claimed);
@@ -223,6 +226,15 @@ impl Segments {
     pub fn confirm(&mut self, index: usize) {
         if let Some(segment) = self.list.get_mut(index) {
             segment.confirmed = true;
+            segment.last_activity = Instant::now();
+            segment.window_start = Instant::now();
+        }
+    }
+
+    /// Gives up waiting for `Progress::Hold` to change.
+    pub fn let_go(&mut self, index: usize) {
+        if let Some(segment) = self.list.get_mut(index) {
+            segment.stream_end = segment.end;
         }
     }
 

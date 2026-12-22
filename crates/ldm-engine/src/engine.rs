@@ -224,6 +224,7 @@ impl Engine {
                 headers,
                 directory: request.directory.unwrap_or_else(|| state.settings.download_dir.clone()),
                 part: None,
+                expected_size: initial.as_ref().and_then(|(_, length)| *length),
                 remote,
                 spans: Vec::new(),
                 connections: request.connections.map(|count| count.clamp(1, Settings::MAX_CONNECTIONS)),
@@ -237,7 +238,11 @@ impl Engine {
             };
             let entry = Entry { record, live: None, initial: initial.map(|(response, _)| response) };
             self.inner.send(EngineEvent::Added(entry.info()));
-            state.downloads.insert(id, entry);
+            let entry = state.downloads.entry(id).insert_entry(entry).into_mut();
+            // A verified link may work only this once, so it does not queue.
+            if verified && entry.record.state == DownloadState::Queued {
+                self.inner.start(entry);
+            }
             self.inner.start_queued(&mut state);
             // Do not keep a server connection waiting for a free slot.
             if let Some(entry) = state.downloads.get_mut(&id) {
@@ -245,7 +250,7 @@ impl Engine {
             }
             id
         };
-        self.inner.save(id).await;
+        let _ = self.inner.save(id).await;
         // With the answer at hand, only the file has to be created now. That
         // settles its name, which callers of a verified add rely on.
         while verified && self.get(id)?.state == DownloadState::Connecting {
@@ -253,7 +258,12 @@ impl Engine {
                 break;
             }
         }
-        self.get(id)
+        let info = self.get(id)?;
+        if verified && info.state == DownloadState::Failed {
+            self.remove(id, false).await?;
+            return Err(Error::Rejected(info.error.unwrap_or_default()));
+        }
+        Ok(info)
     }
 
     async fn verify(
@@ -270,6 +280,11 @@ impl Engine {
             .map_err(|_| Error::Rejected("internal error".into()))?
             .map_err(|error| Error::Rejected(error.message))?;
         let length = announced_length(&response).map_err(|error| Error::Rejected(error.message))?;
+        let encoded = |encoding: &str| !encoding.trim().eq_ignore_ascii_case("identity");
+        if response.header("content-encoding").is_some_and(encoded) {
+            // Whoever asked would unpack it and expects a different file.
+            return Err(Error::Rejected("the server only sends the file compressed".into()));
+        }
         match (request.expected_size, length) {
             (Some(expected), Some(length)) if expected != length => {
                 let message = format!("the server offers {length} instead of {expected} bytes");
@@ -342,7 +357,7 @@ impl Engine {
             self.inner.send(EngineEvent::Updated(entry.info()));
             part
         };
-        self.inner.save(id).await;
+        let _ = self.inner.save(id).await;
         self.inner.delete_files(part.into_iter().collect()).await?;
         self.get(id)
     }
@@ -367,7 +382,7 @@ impl Engine {
             self.inner.send(EngineEvent::Updated(info.clone()));
             info
         };
-        self.inner.save(id).await;
+        let _ = self.inner.save(id).await;
         Ok(info)
     }
 
@@ -548,7 +563,7 @@ impl Inner {
             }
             self.start_queued(&mut state);
         }
-        self.save(id).await;
+        let _ = self.save(id).await;
     }
 
     /// Stops downloads and waits for them. Queued ones change state at once,
@@ -570,7 +585,7 @@ impl Inner {
             }
         }
         self.wait_for(ended).await;
-        self.save_all(ids).await;
+        let _ = self.save_all(ids).await;
     }
 
     async fn enqueue(self: &Arc<Self>, ids: &[DownloadId]) {
@@ -587,7 +602,7 @@ impl Inner {
             }
             self.start_queued(&mut state);
         }
-        self.save_all(ids).await;
+        let _ = self.save_all(ids).await;
     }
 
     async fn remove(self: &Arc<Self>, ids: &[DownloadId], delete_files: bool) -> Result<()> {
@@ -604,7 +619,7 @@ impl Inner {
                 self.send(EngineEvent::Removed(*id));
             }
         }
-        self.save_all(ids).await;
+        let _ = self.save_all(ids).await;
         self.delete_files(files).await
     }
 
@@ -629,12 +644,14 @@ impl Inner {
         }
     }
 
-    async fn save(self: &Arc<Self>, id: DownloadId) {
-        self.save_all(&[id]).await;
+    async fn save(self: &Arc<Self>, id: DownloadId) -> io::Result<()> {
+        self.save_all(&[id]).await
     }
 
     /// Writes the latest version of each download, or deletes its file if it is gone.
-    async fn save_all(self: &Arc<Self>, ids: &[DownloadId]) {
+    /// Problems are logged, so callers that can live with an older state may ignore them.
+    async fn save_all(self: &Arc<Self>, ids: &[DownloadId]) -> io::Result<()> {
+        let mut outcome = Ok(());
         for &id in ids {
             // Cloned while the store is locked, so an older version never replaces a newer one.
             let inner = self.clone();
@@ -649,8 +666,13 @@ impl Inner {
             .await;
             if let Err(error) = result {
                 eprintln!("cannot save the state of download {id}: {error}");
+                outcome = Err(match error {
+                    Error::Io(error) => error,
+                    other => io::Error::other(other),
+                });
             }
         }
+        outcome
     }
 
     async fn delete_files(&self, files: Vec<PathBuf>) -> Result<()> {
@@ -762,8 +784,8 @@ impl Handle {
         }
     }
 
-    pub async fn save(&self) {
-        self.inner.save(self.id).await;
+    pub async fn save(&self) -> io::Result<()> {
+        self.inner.save(self.id).await
     }
 
     pub fn settings(&self) -> Settings {

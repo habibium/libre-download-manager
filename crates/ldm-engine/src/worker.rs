@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep, timeout, timeout_at};
+use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use crate::disk;
 use crate::limiter::Limiter;
@@ -19,6 +19,9 @@ use crate::transport::{Body, Response, TransportError};
 
 const WRITE_BUFFER: usize = 256 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(400);
+/// A server that answers one request at a time needs this connection closed
+/// before it answers the one we are waiting for.
+const MAX_HOLD: Duration = Duration::from_secs(3);
 const IDLE_WORKER_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Live numbers of a running download.
@@ -72,6 +75,7 @@ impl From<io::Error> for Fault {
     fn from(error: io::Error) -> Self {
         Self::Local(match error.kind() {
             io::ErrorKind::StorageFull => "the disk is full".to_owned(),
+            io::ErrorKind::NotConnected => "the download folder is not available".to_owned(),
             io::ErrorKind::PermissionDenied => "no permission to write to the download folder".to_owned(),
             _ => format!("cannot write the file: {error}"),
         })
@@ -92,6 +96,11 @@ pub(crate) async fn blocking<T: Send + 'static>(
     }
 }
 
+fn refused() -> Fault {
+    let error = transient("the server refused an additional connection");
+    Fault::Net { error, crowded: true, progressed: false }
+}
+
 /// What the workers of one session share.
 pub(crate) struct Session {
     pub source: Arc<Source>,
@@ -104,6 +113,8 @@ pub(crate) struct Session {
     pub max_workers: AtomicU32,
     /// A worker beyond the assumed limit of the server got an answer.
     pub probe_accepted: AtomicBool,
+    /// The server has honoured a range request, not just announced it.
+    pub ranges_proven: AtomicBool,
     pub stop: watch::Receiver<bool>,
 }
 
@@ -230,21 +241,27 @@ impl Session {
             .get(Some((start, end)), self.remote.if_range())
             .await
             .map_err(|error| Fault::Net { crowded: error.transient, error, progressed: false })?;
+        let proven = self.ranges_proven.load(Ordering::Relaxed);
         match response.status {
             206 => match content_range(&response) {
                 Some((from, _, total)) if from == start => {
                     if self.remote.is_same_file(&response, total) {
+                        self.ranges_proven.store(true, Ordering::Relaxed);
                         Ok(response)
                     } else {
                         Err(Fault::Changed)
                     }
                 }
+                _ if proven => Err(refused()),
                 _ => Err(Fault::NoRanges),
             },
-            200 | 203 if self.remote.is_same_file(&response, content_length(&response)) => {
+            200 | 203 if self.remote.is_new_version(&response) => Err(Fault::Changed),
+            200 | 203 if !proven && self.remote.is_same_file(&response, content_length(&response)) => {
                 Err(Fault::NoRanges)
             }
-            200 | 203 | 416 => Err(Fault::Changed),
+            // Could be anything, such as a page about too many connections. If
+            // it matters, the first request of the next session finds out.
+            200 | 203 | 416 => Err(refused()),
             _ => Err(status_fault(&response)),
         }
     }
@@ -333,6 +350,7 @@ impl Session {
     /// split. May have to wait until the other half is in safe hands.
     async fn is_cut_off(&self, index: usize) -> Result<bool, Fault> {
         let mut stop = self.stop.clone();
+        let give_up = Instant::now() + MAX_HOLD;
         loop {
             let changed = self.shared.segments_changed.notified();
             let progress = self.shared.segments.lock().unwrap().progress(index);
@@ -342,6 +360,9 @@ impl Session {
                 Progress::Hold => tokio::select! {
                     () = stopped(&mut stop) => return Err(Fault::Stopped),
                     () = changed => {}
+                    () = sleep_until(give_up) => {
+                        self.shared.segments.lock().unwrap().let_go(index);
+                    }
                 },
             }
         }

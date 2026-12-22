@@ -20,13 +20,25 @@ pub(crate) struct Remote {
     pub total: Option<u64>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// Without parameters, in lower case.
+    pub media_type: Option<String>,
     pub ranges: bool,
 }
+
+/// What login pages and error messages come as.
+const MESSAGE_TYPES: [&str; 6] =
+    ["application/json", "application/xhtml+xml", "application/xml", "text/html", "text/plain", "text/xml"];
 
 impl Remote {
     pub fn new(response: &Response, total: Option<u64>, ranges: bool) -> Self {
         let header = |name| response.header(name).map(str::to_owned);
-        Self { total, etag: header("etag"), last_modified: header("last-modified"), ranges }
+        Self {
+            total,
+            etag: header("etag"),
+            last_modified: header("last-modified"),
+            media_type: media_type(response),
+            ranges,
+        }
     }
 
     /// `If-Range` accepts strong validators only.
@@ -38,16 +50,40 @@ impl Remote {
     }
 
     pub fn is_same_file(&self, response: &Response, total: Option<u64>) -> bool {
-        let opaque = |etag: &str| etag.trim_start_matches("W/").to_owned();
-        let same_validator = match (&self.etag, response.header("etag")) {
-            (Some(old), Some(new)) => opaque(old) == opaque(new),
-            _ => match (&self.last_modified, response.header("last-modified")) {
-                (Some(old), Some(new)) => old == new,
-                _ => true,
-            },
-        };
-        same_validator && (self.total.is_none() || total.is_none() || self.total == total)
+        self.same_validator(response) != Some(false)
+            && !self.is_replaced_by_message(response)
+            && (self.total.is_none() || total.is_none() || self.total == total)
     }
+
+    /// The server says itself that this is another version of the file.
+    pub fn is_new_version(&self, response: &Response) -> bool {
+        self.same_validator(response) == Some(false) && !self.is_replaced_by_message(response)
+    }
+
+    /// The answer is a page or message about the file rather than the file.
+    pub fn is_replaced_by_message(&self, response: &Response) -> bool {
+        let new = media_type(response);
+        new != self.media_type
+            && new.is_some_and(|new| MESSAGE_TYPES.contains(&new.as_str()))
+            && self.same_validator(response) != Some(true)
+    }
+
+    /// `None` if there is nothing to compare.
+    fn same_validator(&self, response: &Response) -> Option<bool> {
+        let opaque = |etag: &str| etag.trim_start_matches("W/").to_owned();
+        match (&self.etag, response.header("etag")) {
+            (Some(old), Some(new)) => Some(opaque(old) == opaque(new)),
+            _ => match (&self.last_modified, response.header("last-modified")) {
+                (Some(old), Some(new)) => Some(old == new),
+                _ => None,
+            },
+        }
+    }
+}
+
+fn media_type(response: &Response) -> Option<String> {
+    let essence = response.header("content-type")?.split(';').next()?.trim();
+    (!essence.is_empty()).then(|| essence.to_ascii_lowercase())
 }
 
 /// Holds cookies until the download is finished, so there is no `Debug`.
@@ -63,6 +99,8 @@ pub(crate) struct Record {
     /// Name of the partial file in `directory`.
     pub part: Option<String>,
     pub remote: Option<Remote>,
+    /// Length of the file that a client has verified. Nothing else will do.
+    pub expected_size: Option<u64>,
     pub spans: Vec<Span>,
     pub connections: Option<u32>,
     pub speed_limit: u64,
@@ -84,6 +122,7 @@ impl Record {
     pub fn forget_progress(&mut self) {
         self.part = None;
         self.remote = None;
+        self.expected_size = None;
         self.spans.clear();
         self.finalizing = false;
     }

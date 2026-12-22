@@ -62,8 +62,21 @@ pub(crate) fn content_range(response: &Response) -> Option<(u64, u64, Option<u64
     (start <= last && total.is_none_or(|total| last < total)).then_some((start, last + 1, total))
 }
 
+/// The length a 416 answer reports: `bytes */total`.
+pub(crate) fn unsatisfied_total(response: &Response) -> Option<u64> {
+    response.header("content-range")?.trim().strip_prefix("bytes")?.trim().strip_prefix("*/")?.parse().ok()
+}
+
 pub(crate) fn content_length(response: &Response) -> Option<u64> {
     response.header("content-length")?.trim().parse().ok()
+}
+
+/// The length of the whole file, whichever part of it this is.
+pub(crate) fn total_length(response: &Response) -> Option<u64> {
+    match response.status {
+        206 => content_range(response).and_then(|(_, _, total)| total),
+        _ => content_length(response),
+    }
 }
 
 pub(crate) fn accepts_ranges(response: &Response) -> bool {
@@ -73,12 +86,9 @@ pub(crate) fn accepts_ranges(response: &Response) -> bool {
 /// The file length a first response announces. `Err` if it is no download at all.
 pub(crate) fn announced_length(response: &Response) -> Result<Option<u64>, TransportError> {
     match response.status {
-        200 | 203 => Ok(content_length(response)),
-        206 => Ok(content_range(response).and_then(|(_, _, total)| total)),
+        200 | 203 | 206 => Ok(total_length(response)),
         // Some servers answer this way when an empty file is requested from byte 0.
-        416 if response.header("content-range").is_some_and(|value| value.trim() == "bytes */0") => {
-            Ok(Some(0))
-        }
+        416 if unsatisfied_total(response) == Some(0) => Ok(Some(0)),
         _ => Err(status_error(response).0),
     }
 }
@@ -103,6 +113,10 @@ pub(crate) fn status_error(response: &Response) -> (TransportError, bool) {
 pub(crate) fn status_fault(response: &Response) -> Fault {
     let (error, crowded) = status_error(response);
     Fault::Net { error, crowded, progressed: false }
+}
+
+pub(crate) fn permanent(message: &str) -> TransportError {
+    TransportError { message: message.to_owned(), transient: false, retry_after: None }
 }
 
 pub(crate) fn transient(message: &str) -> TransportError {

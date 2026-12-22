@@ -47,6 +47,9 @@ order, so the saved state never claims bytes that could be lost. After a restart
 there. Requests carry `If-Range`; if the file has changed on the server, the download starts over
 instead of mixing versions. Without `ETag` and `Last-Modified` only a changed length can be noticed.
 
+A login page or error message sent in place of the file never replaces it: the download fails, keeps its
+data and can be resumed.
+
 ## Privacy
 
 Cookies and other headers are stored with the download, because a resume needs them, and are deleted

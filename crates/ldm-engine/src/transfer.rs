@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
@@ -15,7 +16,10 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until};
 use crate::engine::Handle;
 use crate::limiter::Limiter;
 use crate::segments::{Next, Segments, UNKNOWN_END};
-use crate::source::{Source, accepts_ranges, content_length, content_range, status_fault, transient};
+use crate::source::{
+    Source, accepts_ranges, content_length, content_range, permanent, status_fault, total_length, transient,
+    unsatisfied_total,
+};
 use crate::store::Remote;
 use crate::transport::Response;
 use crate::worker::{Fault, Session, Shared, blocking, stopped};
@@ -24,7 +28,7 @@ use crate::{disk, filename};
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(300);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
 const SPEED_WINDOW: Duration = Duration::from_secs(4);
-/// Fresh starts within one run because the remote file did not stay the same.
+/// How often one run may start over because the server does not stick to one file.
 const MAX_RESTARTS: u32 = 3;
 
 pub(crate) enum Outcome {
@@ -45,6 +49,10 @@ pub(crate) struct Transfer {
     ranges_broken: bool,
     /// Set once parallel connections have seen different versions of the file.
     single: bool,
+    /// How often resumable progress was thrown away.
+    restarts: u32,
+    /// Answers with the whole file, unchanged, where only the rest was wanted.
+    ignored_ranges: u32,
 }
 
 impl Transfer {
@@ -66,12 +74,13 @@ impl Transfer {
             remote,
             ranges_broken: false,
             single: false,
+            restarts: 0,
+            ignored_ranges: 0,
         }
     }
 
     pub async fn run(mut self, mut initial: Option<Response>) -> Outcome {
         let mut failures = 0;
-        let mut restarts = 0;
         loop {
             let before = self.shared.received.load(Ordering::Relaxed);
             let fault = match self.session(initial.take()).await {
@@ -86,13 +95,14 @@ impl Transfer {
                 Fault::Stopped => return Outcome::Stopped,
                 Fault::Local(message) => return Outcome::Failed(message),
                 Fault::Changed | Fault::NoRanges => {
-                    restarts += 1;
-                    if restarts > MAX_RESTARTS {
-                        return Outcome::Failed("the file keeps changing on the server".to_owned());
+                    let counted = self.restarts + 1;
+                    if let Err(Fault::Net { error, .. }) = self.discard_progress() {
+                        return Outcome::Failed(error.message);
                     }
+                    // Also if it happened before any data had arrived.
+                    self.restarts = counted;
                     self.ranges_broken |= matches!(fault, Fault::NoRanges);
-                    self.single = restarts > 1;
-                    self.forget_progress();
+                    self.single = self.restarts > 1;
                 }
                 Fault::Net { error, .. } => {
                     if !error.transient {
@@ -124,6 +134,7 @@ impl Transfer {
         }
         self.handle.set_state(DownloadState::Connecting, None);
         let first = self.open(initial).await?;
+        let ranges_proven = first.1.status == 206;
         self.handle.set_state(DownloadState::Downloading, None);
 
         let (stop_workers, workers_stop) = watch::channel(false);
@@ -136,6 +147,7 @@ impl Transfer {
             workers: AtomicU32::new(0),
             max_workers: AtomicU32::new(u32::MAX),
             probe_accepted: AtomicBool::new(false),
+            ranges_proven: AtomicBool::new(ranges_proven),
             stop: workers_stop,
         });
         let checkpoints = session
@@ -288,7 +300,13 @@ impl Transfer {
         let Some(path) = path else { return Ok(false) };
         let file = blocking(move || match disk::open_part(&path) {
             Ok(file) => Ok((file.metadata()?.len() >= needed.unwrap_or(0)).then_some(file)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // Most likely on a drive that is not plugged in right now.
+                if needed.is_some() && !path.parent().is_some_and(Path::is_dir) {
+                    return Err(io::ErrorKind::NotConnected.into());
+                }
+                Ok(None)
+            }
             Err(error) => Err(error),
         })
         .await?;
@@ -301,57 +319,88 @@ impl Transfer {
     async fn open(&mut self, mut initial: Option<Response>) -> Result<(usize, Response), Fault> {
         let has_part = self.open_existing_part().await?;
         if !has_part || !self.is_resumable() {
-            self.forget_progress();
+            self.discard_progress()?;
         }
         let mut whole_file = self.ranges_broken;
-        for _ in 0..4 {
+        let mut use_if_range = true;
+        for _ in 0..6 {
             let resumed = match self.shared.segments.lock().unwrap().next() {
                 Next::Segment(index) => Some(index),
                 _ => None,
             };
-            let response = match (initial.take(), resumed) {
-                (Some(response), None) => response,
-                (_, Some(index)) => {
+            let request = match resumed {
+                Some(index) => {
                     let range = self.shared.segments.lock().unwrap().request(index);
-                    let validator = self.remote.as_ref().and_then(Remote::if_range).map(str::to_owned);
-                    let response = self.request(Some(range), validator.as_deref()).await;
-                    if response.is_err() {
-                        self.shared.segments.lock().unwrap().release(index);
-                    }
-                    response?
+                    let validator = self.remote.as_ref().and_then(Remote::if_range).filter(|_| use_if_range);
+                    (Some(range), validator.map(str::to_owned))
                 }
-                (None, None) => self.request((!whole_file).then_some((0, UNKNOWN_END)), None).await?,
+                None => ((!whole_file).then_some((0, UNKNOWN_END)), None),
             };
+            let answer = match initial.take().filter(|_| resumed.is_none()) {
+                Some(response) => Ok(response),
+                None => self.request(request.0, request.1.as_deref()).await,
+            };
+            let answer = answer.and_then(|response| self.refuse_replacement(response));
+            let response = match (answer, resumed) {
+                (Ok(response), _) => response,
+                (Err(fault), Some(index)) => {
+                    self.shared.segments.lock().unwrap().release(index);
+                    return Err(fault);
+                }
+                (Err(fault), None) => return Err(fault),
+            };
+            let same_file =
+                self.remote.as_ref().is_some_and(|r| r.is_same_file(&response, total_length(&response)));
             match (response.status, resumed) {
                 (206, Some(index)) => {
                     let start = self.shared.segments.lock().unwrap().range(index).0;
-                    let remote = self.remote.as_ref().expect("resuming needs a remote");
                     match content_range(&response) {
-                        Some((from, _, total)) if from == start && remote.is_same_file(&response, total) => {
+                        Some((from, _, _)) if from == start && same_file => {
+                            self.ignored_ranges = 0;
                             self.shared.segments.lock().unwrap().confirm(index);
                             return Ok((index, response));
                         }
-                        _ => self.forget_progress(),
+                        _ => self.discard_progress()?,
                     }
                 }
                 (206, None) => match content_range(&response) {
-                    Some((0, _, total)) => {
-                        let remote = Remote::new(&response, total, total.is_some());
+                    Some((0, _, Some(total))) => {
+                        let remote = Remote::new(&response, Some(total), true);
                         self.start_over(remote, suggested_name(&response)).await?;
                         return Ok((0, response));
                     }
+                    // Without a total nobody can tell whether this is all of it.
                     _ => whole_file = true,
                 },
-                // Also the answer to `If-Range` when the file has changed: this
-                // is already the new content from its beginning.
+                (200 | 203, Some(index)) if same_file && self.ignored_ranges < 2 => {
+                    self.shared.segments.lock().unwrap().release(index);
+                    self.ignored_ranges += 1;
+                    if self.ignored_ranges == 1 && request.1.is_some() {
+                        // Some servers do not understand their own validators.
+                        use_if_range = false;
+                    } else {
+                        self.ignored_ranges = 2;
+                        return Err(transient("the server did not continue where it was asked to").into());
+                    }
+                }
+                // The answer to `If-Range` when the file has changed: this is
+                // already the new content from its beginning.
                 (200 | 203, _) => {
                     let total = content_length(&response);
+                    self.ranges_broken |= resumed.is_some() && same_file;
                     let ranges = total.is_some() && accepts_ranges(&response) && !self.ranges_broken;
                     let remote = Remote::new(&response, total, ranges);
                     self.start_over(remote, suggested_name(&response)).await?;
                     return Ok((0, response));
                 }
-                (416, Some(_)) => self.forget_progress(),
+                (416, Some(index)) => {
+                    let known = self.remote.as_ref().and_then(|remote| remote.total);
+                    if known.is_some() && unsatisfied_total(&response) == known {
+                        self.shared.segments.lock().unwrap().release(index);
+                        return Err(transient("the server did not continue where it was asked to").into());
+                    }
+                    self.discard_progress()?;
+                }
                 (416, None) if !whole_file => whole_file = true,
                 (_, resumed) => {
                     if let Some(index) = resumed {
@@ -364,6 +413,24 @@ impl Transfer {
         Err(transient("the server gives contradictory answers").into())
     }
 
+    /// A login page or an error message must never replace what is already
+    /// known to be a file. Progress is kept, so a later attempt can continue.
+    fn refuse_replacement(&self, response: Response) -> Result<Response, Fault> {
+        if !matches!(response.status, 200 | 203 | 206) {
+            return Ok(response);
+        }
+        let expected = self.handle.record(|record| record.expected_size);
+        // `open` asks such a server again, for the whole file.
+        let unknown_total = response.status == 206 && total_length(&response).is_none();
+        if self.remote.as_ref().is_some_and(|remote| remote.is_replaced_by_message(&response)) {
+            Err(permanent("the server returned a web page instead of the file").into())
+        } else if expected.is_some() && total_length(&response) != expected && !unknown_total {
+            Err(permanent("the server now offers a different file").into())
+        } else {
+            Ok(response)
+        }
+    }
+
     async fn request(&self, range: Option<(u64, u64)>, if_range: Option<&str>) -> Result<Response, Fault> {
         let mut stop = self.stop.clone();
         tokio::select! {
@@ -372,21 +439,30 @@ impl Transfer {
         }
     }
 
-    fn forget_progress(&mut self) {
+    /// The next request starts from zero. What the server said about the file
+    /// so far stays known, to recognise answers that are not the file.
+    fn discard_progress(&mut self) -> Result<(), Fault> {
+        let had_progress = self.shared.segments.lock().unwrap().received() > 0;
+        if had_progress && self.is_resumable() {
+            self.restarts += 1;
+            if self.restarts > MAX_RESTARTS {
+                return Err(permanent("the file keeps changing on the server").into());
+            }
+        }
         *self.shared.segments.lock().unwrap() = Segments::default();
-        self.remote = None;
-        self.handle.record(|record| {
-            record.remote = None;
-            record.spans.clear();
-        });
+        self.handle.record(|record| record.spans.clear());
+        Ok(())
     }
 
     /// Prepares an empty partial file, named `suggested` unless the user chose a name.
     async fn start_over(&mut self, remote: Remote, suggested: String) -> Result<(), Fault> {
+        self.discard_progress()?;
         let end = remote.total.unwrap_or(UNKNOWN_END);
         let length = remote.total.unwrap_or(0);
         match self.file.clone() {
             Some(file) => {
+                // The saved state must not claim ranges that are about to vanish.
+                self.handle.save().await?;
                 blocking(move || {
                     file.set_len(0)?;
                     file.set_len(length)
@@ -408,7 +484,7 @@ impl Transfer {
             record.remote = Some(remote);
             record.spans = spans;
         });
-        self.handle.save().await;
+        let _ = self.handle.save().await;
         Ok(())
     }
 
@@ -429,7 +505,7 @@ impl Transfer {
             if !self.handle.claim_part(name, part.clone()) {
                 continue;
             }
-            self.handle.save().await;
+            let _ = self.handle.save().await;
             let path = directory.join(part);
             let created = blocking(move || match disk::create(&path) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
@@ -467,11 +543,11 @@ impl Transfer {
                 record.finalizing = true;
                 record.filename = name.clone();
             });
-            self.handle.save().await;
+            let _ = self.handle.save().await;
             let (part, target) = (part.clone(), directory.join(name));
             let renamed = blocking(move || match disk::rename_new(&part, &target) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-                renamed => renamed.map(|()| true),
+                renamed => renamed.and_then(|()| disk::sync_parent(&target)).map(|()| true),
             });
             match renamed.await {
                 Ok(true) => break Ok(()),
@@ -495,11 +571,19 @@ impl Transfer {
 }
 
 pub(crate) fn suggested_name(response: &Response) -> String {
-    filename::from_response(
+    let name = filename::from_response(
         response.header("content-disposition"),
         &response.url,
         response.header("content-type"),
-    )
+    );
+    // Some servers compress although they were asked not to. The bytes are kept as they come.
+    let extension = match response.header("content-encoding").map(str::trim) {
+        Some("gzip" | "x-gzip") if !name.ends_with(".gz") && !name.ends_with(".tgz") => ".gz",
+        Some("br") if !name.ends_with(".br") => ".br",
+        Some("zstd") if !name.ends_with(".zst") => ".zst",
+        _ => "",
+    };
+    name + extension
 }
 
 /// Records on disk what is on disk. The order matters: the state must never
@@ -509,7 +593,8 @@ async fn checkpoint(handle: &Handle, session: &Session) -> Result<(), Fault> {
     let file = session.file.clone();
     blocking(move || file.sync_data()).await?;
     handle.record(|record| record.spans = spans);
-    handle.save().await;
+    // If this fails, the older state still holds.
+    let _ = handle.save().await;
     Ok(())
 }
 

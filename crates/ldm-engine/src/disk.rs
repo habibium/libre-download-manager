@@ -54,6 +54,19 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
+/// Makes a rename survive a power failure.
+pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some(directory) = path.parent() {
+        match File::open(directory)?.sync_all() {
+            // Not every file system can sync a directory.
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+            result => return result,
+        }
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 pub(crate) fn write_at(file: &File, bytes: &[u8], offset: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::write_all_at(file, bytes, offset)
