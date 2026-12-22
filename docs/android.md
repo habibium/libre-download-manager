@@ -30,7 +30,7 @@ This compiles the engine for each ABI, generates its Kotlin side and puts the AP
 | `app-arm64-v8a-release.apk` | nearly every phone and tablet |
 | `app-armeabi-v7a-release.apk` | old 32-bit devices |
 | `app-x86_64-release.apk` | emulators and Chromebooks |
-| `app-universal-release.apk` | all of them, at three times the size |
+| `app-universal-release.apk` | all of them, at nearly twice the size |
 
 `-Pldm.abis=arm64-v8a` builds for one ABI only, which is quicker.
 
