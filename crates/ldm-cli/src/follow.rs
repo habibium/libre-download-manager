@@ -20,19 +20,20 @@ pub fn follow(client: Client, ids: &[DownloadId]) -> Result<bool, Error> {
     let mut tracker: Option<Tracker> = None;
     let mut view = View::new();
     loop {
-        let notification = events.wait().map_err(|error| match error {
-            IpcError::Disconnected => {
-                Error::Failed("the download engine stopped; downloads continue the next time it runs".into())
+        let notification = match events.wait() {
+            Ok(Notification::Shutdown) | Err(IpcError::Disconnected) => {
+                let message = "the download engine stopped; downloads continue the next time it runs";
+                return Err(Error::Failed(message.into()));
             }
-            other => other.into(),
-        })?;
+            notification => notification?,
+        };
         match (notification, &mut tracker) {
             (Notification::Snapshot(snapshot), None) => {
                 tracker = Some(Tracker::new(snapshot.downloads, ids)?);
             }
             (Notification::Snapshot(snapshot), Some(tracker)) => tracker.replace(snapshot.downloads),
             (Notification::Event(event), Some(tracker)) => tracker.apply(event),
-            (Notification::Event(_), None) => {}
+            (Notification::Event(_), None) | (Notification::Shutdown, _) => {}
         }
         let Some(tracker) = &tracker else { continue };
         if tracker.items.is_empty() {
