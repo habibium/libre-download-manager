@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/habibium/LibreDownloadManager/icons">
+    <file compressed="true" alias="scalable/apps/io.github.habibium.LibreDownloadManager.svg">icons/hicolor/scalable/apps/io.github.habibium.LibreDownloadManager.svg</file>
+    <file compressed="true" alias="symbolic/apps/io.github.habibium.LibreDownloadManager-symbolic.svg">icons/hicolor/symbolic/apps/io.github.habibium.LibreDownloadManager-symbolic.svg</file>
+  </gresource>
+</gresources>
