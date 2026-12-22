@@ -1,0 +1,220 @@
+//! Blocking client. UIs run it on a background thread, the CLI uses it directly.
+
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use std::{fmt, thread};
+
+use ldm_types::{EngineEvent, Snapshot};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::paths::{self, Paths};
+use crate::protocol::{Empty, Method, NOTIFY_EVENT, NOTIFY_SNAPSHOT, Request, Response, RpcError, Subscribe};
+use crate::transport::{self, Stream};
+
+const START_TIMEOUT: Duration = Duration::from_secs(5);
+const START_POLL: Duration = Duration::from_millis(20);
+
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    /// The engine closed the connection.
+    Disconnected,
+    Protocol(String),
+    /// The engine refused the call; the message is fit for the user.
+    Rpc(RpcError),
+    CannotStart(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "cannot talk to the download engine: {error}"),
+            Self::Disconnected => f.write_str("the download engine closed the connection"),
+            Self::Protocol(detail) => write!(f, "unexpected answer from the download engine: {detail}"),
+            Self::Rpc(error) => f.write_str(&error.message),
+            Self::CannotStart(detail) => write!(f, "cannot start the download engine: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+pub struct Client {
+    stream: BufReader<Stream>,
+    next_id: u64,
+}
+
+impl Client {
+    pub fn connect(socket: &Path) -> io::Result<Self> {
+        Ok(Self { stream: BufReader::new(transport::connect(socket)?), next_id: 1 })
+    }
+
+    /// Connects to the running engine, starting it first if necessary.
+    pub fn connect_or_start(paths: &Paths) -> Result<Self, Error> {
+        if let Ok(client) = Self::connect(&paths.socket) {
+            return Ok(client);
+        }
+        let deadline = Instant::now() + START_TIMEOUT;
+        let mut child = spawn_daemon(paths)?;
+        loop {
+            thread::sleep(START_POLL);
+            if let Ok(client) = Self::connect(&paths.socket) {
+                // Reaps the engine should it exit before this process does.
+                thread::spawn(move || child.wait());
+                return Ok(client);
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::CannotStart(format!(
+                    "no answer within {} s, see {}",
+                    START_TIMEOUT.as_secs(),
+                    paths.log_file().display()
+                )));
+            }
+            // The previous engine may still be shutting down and hold the lock.
+            if child.try_wait()?.is_some() {
+                child = spawn_daemon(paths)?;
+            }
+        }
+    }
+
+    /// `None` waits forever, which is the default.
+    pub fn set_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.get_ref().set_read_timeout(timeout)
+    }
+
+    pub fn call<M: Method>(&mut self, params: M::Params) -> Result<M::Output, Error> {
+        let id = Value::from(self.next_id);
+        self.next_id += 1;
+        let request = Request {
+            jsonrpc: "2.0".into(),
+            id: Some(id.clone()),
+            method: M::NAME.into(),
+            params: to_value(params)?,
+        };
+        let mut line = serde_json::to_vec(&request).map_err(protocol_error)?;
+        line.push(b'\n');
+        self.stream.get_mut().write_all(&line)?;
+
+        let response: Response = read_message(&mut self.stream)?.ok_or(Error::Disconnected)?;
+        if response.id != id {
+            return Err(Error::Protocol("response does not match the request".into()));
+        }
+        match response.error {
+            Some(error) => Err(Error::Rpc(error)),
+            None => serde_json::from_value(response.result.unwrap_or_default()).map_err(protocol_error),
+        }
+    }
+
+    /// Turns this connection into an event stream. The first notification is
+    /// always a snapshot.
+    pub fn subscribe(mut self) -> Result<Subscription, Error> {
+        self.call::<Subscribe>(Empty {})?;
+        Ok(Subscription { stream: self.stream })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Notification {
+    /// Replaces everything received before. Sent first, and again whenever this
+    /// client read too slowly and missed events.
+    Snapshot(Snapshot),
+    Event(EngineEvent),
+}
+
+pub struct Subscription {
+    stream: BufReader<Stream>,
+}
+
+impl Subscription {
+    /// Blocks until the next notification. `Error::Disconnected` ends the stream.
+    pub fn wait(&mut self) -> Result<Notification, Error> {
+        #[derive(Deserialize)]
+        struct Message {
+            method: String,
+            params: Value,
+        }
+        loop {
+            let message: Message = read_message(&mut self.stream)?.ok_or(Error::Disconnected)?;
+            match message.method.as_str() {
+                NOTIFY_SNAPSHOT => {
+                    return serde_json::from_value(message.params)
+                        .map(Notification::Snapshot)
+                        .map_err(protocol_error);
+                }
+                NOTIFY_EVENT => {
+                    return serde_json::from_value(message.params)
+                        .map(Notification::Event)
+                        .map_err(protocol_error);
+                }
+                // From a newer engine.
+                _ => {}
+            }
+        }
+    }
+}
+
+fn read_message<T: serde::de::DeserializeOwned>(stream: &mut BufReader<Stream>) -> Result<Option<T>, Error> {
+    let mut line = Vec::new();
+    if stream.read_until(b'\n', &mut line)? == 0 {
+        return Ok(None);
+    }
+    serde_json::from_slice(&line).map(Some).map_err(protocol_error)
+}
+
+fn to_value(params: impl serde::Serialize) -> Result<Value, Error> {
+    serde_json::to_value(params).map_err(protocol_error)
+}
+
+fn protocol_error(error: serde_json::Error) -> Error {
+    Error::Protocol(error.to_string())
+}
+
+fn spawn_daemon(paths: &Paths) -> Result<std::process::Child, Error> {
+    let binary = paths::daemon_binary();
+    let start = || -> io::Result<std::process::Child> {
+        create_private_dir(&paths.state_dir)?;
+        let log = private_file(&paths.log_file())?;
+        Command::new(&binary)
+            .arg("--detach")
+            .env("LDM_STATE_DIR", &paths.state_dir)
+            .env("LDM_SOCKET", &paths.socket)
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+    };
+    start().map_err(|error| Error::CannotStart(format!("{}: {error}", binary.display())))
+}
+
+/// Creates `dir` readable by the current user only, tightening it if it exists.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        builder.mode(0o700).create(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    builder.create(dir)
+}
+
+fn private_file(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}

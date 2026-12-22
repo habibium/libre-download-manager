@@ -1,0 +1,51 @@
+//! Where the engine keeps its socket and state.
+
+use std::env;
+use std::path::{Path, PathBuf};
+
+const APP: &str = "libre-download-manager";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paths {
+    pub socket: PathBuf,
+    /// Holds cookies of unfinished downloads: must stay private to the user.
+    pub state_dir: PathBuf,
+}
+
+impl Paths {
+    /// `LDM_STATE_DIR` and `LDM_SOCKET` override the defaults, e.g. for tests.
+    pub fn from_env() -> Self {
+        let state_dir = dir_from("LDM_STATE_DIR").unwrap_or_else(|| {
+            dir_from("XDG_STATE_HOME")
+                .or_else(|| dir_from("HOME").map(|home| home.join(".local/state")))
+                .unwrap_or_else(env::temp_dir)
+                .join(APP)
+        });
+        let socket = dir_from("LDM_SOCKET").unwrap_or_else(|| match dir_from("XDG_RUNTIME_DIR") {
+            // An isolated state directory must not end up talking to the regular engine.
+            Some(runtime) if env::var_os("LDM_STATE_DIR").is_none() => runtime.join(APP).join("engine.sock"),
+            _ => state_dir.join("engine.sock"),
+        });
+        Self { socket, state_dir }
+    }
+
+    pub fn log_file(&self) -> PathBuf {
+        self.state_dir.join("engine.log")
+    }
+}
+
+fn dir_from(variable: &str) -> Option<PathBuf> {
+    env::var_os(variable).map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
+/// `LDM_DAEMON`, then next to the running program, then `PATH`.
+pub fn daemon_binary() -> PathBuf {
+    if let Some(path) = dir_from("LDM_DAEMON") {
+        return path;
+    }
+    env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("ldmd")))
+        .filter(|path| Path::is_file(path))
+        .unwrap_or_else(|| PathBuf::from("ldmd"))
+}

@@ -1,0 +1,75 @@
+//! The replaceable network layer.
+//!
+//! The engine only ever asks for "this URL, these headers, optionally this byte
+//! range". The built-in implementation opens one HTTP/1.1 connection per
+//! request; a platform such as iOS can plug in its own stack.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+use bytes::Bytes;
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub trait Transport: Send + Sync + 'static {
+    /// Sends a GET request, follows redirects and returns as soon as the final
+    /// response headers are there. Simultaneous calls must use separate
+    /// connections, otherwise segmenting a download gains nothing.
+    fn get<'a>(&'a self, request: Request) -> BoxFuture<'a, Result<Response, TransportError>>;
+}
+
+/// `Debug` hides header values; keep it that way.
+#[derive(Clone)]
+pub struct Request {
+    pub url: String,
+    /// Complete list, including `Cookie` and `Range`. Credentials must not
+    /// follow a redirect to another origin.
+    pub headers: Vec<(String, String)>,
+}
+
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("Request").field("url", &self.url).field("header_names", &names).finish()
+    }
+}
+
+pub struct Response {
+    pub status: u16,
+    /// After redirects.
+    pub url: String,
+    /// Lower-case names.
+    pub headers: Vec<(String, String)>,
+    pub body: Box<dyn Body>,
+}
+
+impl Response {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
+}
+
+pub trait Body: Send {
+    /// The next piece, at most a few hundred kilobytes, or `None` at the
+    /// regular end. A connection that breaks early must yield an error.
+    fn chunk(&mut self) -> BoxFuture<'_, Result<Option<Bytes>, TransportError>>;
+}
+
+#[derive(Debug, Clone)]
+pub struct TransportError {
+    /// Shown to the user; must not contain credentials.
+    pub message: String,
+    /// Worth another attempt, optionally not before some time has passed.
+    pub transient: bool,
+    pub retry_after: Option<Duration>,
+}
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for TransportError {}
