@@ -17,6 +17,7 @@ use crate::transport::{self, Stream};
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const START_POLL: Duration = Duration::from_millis(20);
+const RESTART_PAUSE: Duration = Duration::from_millis(300);
 
 #[derive(Debug)]
 pub enum Error {
@@ -74,14 +75,11 @@ impl Client {
                 return Ok(client);
             }
             if Instant::now() >= deadline {
-                return Err(Error::CannotStart(format!(
-                    "no answer within {} s, see {}",
-                    START_TIMEOUT.as_secs(),
-                    paths.log_file().display()
-                )));
+                return Err(Error::CannotStart(start_failure(paths)));
             }
             // The previous engine may still be shutting down and hold the lock.
             if child.try_wait()?.is_some() {
+                thread::sleep(RESTART_PAUSE);
                 child = spawn_daemon(paths)?;
             }
         }
@@ -179,13 +177,27 @@ fn protocol_error(error: serde_json::Error) -> Error {
     Error::Protocol(error.to_string())
 }
 
+/// The last thing the engine said before it gave up.
+fn start_failure(paths: &Paths) -> String {
+    let log = fs::read_to_string(paths.log_file()).unwrap_or_default();
+    match log.lines().rfind(|line| !line.trim().is_empty()) {
+        Some(line) => line.trim_start_matches("ldmd: ").to_owned(),
+        None => format!("no answer within {} s", START_TIMEOUT.as_secs()),
+    }
+}
+
 fn spawn_daemon(paths: &Paths) -> Result<std::process::Child, Error> {
     let binary = paths::daemon_binary();
     let start = || -> io::Result<std::process::Child> {
         create_private_dir(&paths.state_dir)?;
         let log = private_file(&paths.log_file())?;
-        Command::new(&binary)
-            .arg("--detach")
+        let mut command = Command::new(&binary);
+        command.arg("--detach");
+        // An engine with its own state directory is a test or a script.
+        if std::env::var_os("LDM_STATE_DIR").is_none() {
+            command.arg("--notify");
+        }
+        command
             .env("LDM_STATE_DIR", &paths.state_dir)
             .env("LDM_SOCKET", &paths.socket)
             .current_dir("/")
@@ -213,7 +225,7 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
 
 fn private_file(path: &Path) -> io::Result<fs::File> {
     let mut options = OpenOptions::new();
-    options.create(true).append(true);
+    options.create(true).write(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)

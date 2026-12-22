@@ -9,5 +9,7 @@ publish.workspace = true
 [dependencies]
 ldm-engine.workspace = true
 ldm-ipc.workspace = true
+lexopt.workspace = true
+rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

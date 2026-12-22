@@ -1,0 +1,245 @@
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ldm_engine::types::EngineEvent;
+use ldm_engine::{Engine, Error};
+use ldm_ipc::protocol::*;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::Notify;
+use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast::error::RecvError;
+
+pub struct Server {
+    engine: Engine,
+    socket: PathBuf,
+    clients: AtomicUsize,
+    /// Fires once the engine has stopped on a client's request.
+    pub shut_down: Notify,
+}
+
+impl Server {
+    pub fn new(engine: Engine, socket: PathBuf) -> Self {
+        Self { engine, socket, clients: AtomicUsize::new(0), shut_down: Notify::new() }
+    }
+
+    pub fn has_clients(&self) -> bool {
+        self.clients.load(Ordering::Relaxed) > 0
+    }
+
+    pub async fn stop_engine(&self) {
+        // New clients shall start a new engine instead of waiting for this one.
+        let _ = fs::remove_file(&self.socket);
+        self.engine.shutdown().await;
+    }
+
+    pub fn serve(self: Arc<Self>, stream: UnixStream) {
+        self.clients.fetch_add(1, Ordering::Relaxed);
+        tokio::spawn(async move {
+            // Clients come and go; a broken connection is not worth a message.
+            let _ = Connection::new(&self, stream).run().await;
+            self.clients.fetch_sub(1, Ordering::Relaxed);
+        });
+    }
+}
+
+struct Connection<'a> {
+    server: &'a Server,
+    reader: BufReader<OwnedReadHalf>,
+    writer: OwnedWriteHalf,
+    /// Incomplete line. Lives here because reading is cancelled by events.
+    line: Vec<u8>,
+    events: Option<Receiver<EngineEvent>>,
+}
+
+enum Input {
+    Line,
+    TooLong,
+    Closed,
+}
+
+impl<'a> Connection<'a> {
+    fn new(server: &'a Server, stream: UnixStream) -> Self {
+        let (reader, writer) = stream.into_split();
+        Self { server, reader: BufReader::new(reader), writer, line: Vec::new(), events: None }
+    }
+
+    async fn run(mut self) -> io::Result<()> {
+        loop {
+            tokio::select! {
+                input = read_line(&mut self.reader, &mut self.line) => match input? {
+                    Input::Line => {
+                        let line = std::mem::take(&mut self.line);
+                        if !line.trim_ascii().is_empty() {
+                            self.handle(&line).await?;
+                        }
+                    }
+                    Input::TooLong => {
+                        let error = rpc_error(error_code::INVALID_REQUEST, "the message is too long");
+                        return self.respond(Value::Null, Err(error)).await;
+                    }
+                    Input::Closed => return Ok(()),
+                },
+                event = next_event(&mut self.events) => match event {
+                    Ok(event) => self.notify(NOTIFY_EVENT, json!(event)).await?,
+                    Err(RecvError::Lagged(_)) => self.send_snapshot().await?,
+                    Err(RecvError::Closed) => return Ok(()),
+                },
+            }
+        }
+    }
+
+    async fn handle(&mut self, line: &[u8]) -> io::Result<()> {
+        let value: Value = match serde_json::from_slice(line) {
+            Ok(value) => value,
+            Err(_) => {
+                return self.respond(Value::Null, Err(rpc_error(error_code::PARSE, "invalid JSON"))).await;
+            }
+        };
+        let id = value.get("id").cloned();
+        let request: Request = match serde_json::from_value(value) {
+            Ok(request) => request,
+            Err(_) => {
+                let error = rpc_error(error_code::INVALID_REQUEST, "not a JSON-RPC request");
+                return self.respond(id.unwrap_or_default(), Err(error)).await;
+            }
+        };
+        let subscribes = request.method == Subscribe::NAME;
+        let stops = request.method == Shutdown::NAME;
+        let result = self.dispatch(request).await;
+        let succeeded = result.is_ok();
+        if let Some(id) = id {
+            self.respond(id, result).await?;
+        }
+        if subscribes && succeeded {
+            self.send_snapshot().await?;
+        }
+        if stops {
+            self.server.shut_down.notify_one();
+        }
+        Ok(())
+    }
+
+    async fn dispatch(&self, request: Request) -> Result<Value, RpcError> {
+        let engine = &self.server.engine;
+        let params = request.params;
+        match request.method.as_str() {
+            Info::NAME => answer::<Info>(Ok(EngineInfo {
+                version: env!("CARGO_PKG_VERSION").into(),
+                protocol: PROTOCOL_VERSION,
+                pid: std::process::id(),
+            })),
+            Shutdown::NAME => {
+                self.server.stop_engine().await;
+                answer::<Shutdown>(Ok(Empty {}))
+            }
+            Add::NAME => answer::<Add>(engine.add(parse::<Add>(params)?).await),
+            List::NAME => answer::<List>(Ok(engine.list())),
+            Get::NAME => answer::<Get>(engine.get(parse::<Get>(params)?.id)),
+            Pause::NAME => answer::<Pause>(engine.pause(parse::<Pause>(params)?.id).await),
+            Resume::NAME => answer::<Resume>(engine.resume(parse::<Resume>(params)?.id).await),
+            Cancel::NAME => answer::<Cancel>(engine.cancel(parse::<Cancel>(params)?.id).await),
+            RemoveDownload::NAME => {
+                let Remove { id, delete_file } = parse::<RemoveDownload>(params)?;
+                answer::<RemoveDownload>(engine.remove(id, delete_file).await.map(|()| Empty {}))
+            }
+            SetSpeedLimit::NAME => {
+                let SpeedLimit { id, speed_limit } = parse::<SetSpeedLimit>(params)?;
+                answer::<SetSpeedLimit>(engine.set_speed_limit(id, speed_limit).await)
+            }
+            PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
+            ResumeAll::NAME => answer::<ResumeAll>(engine.resume_all().await.map(|()| Empty {})),
+            ClearFinished::NAME => answer::<ClearFinished>(engine.clear_finished().await.map(|()| Empty {})),
+            GetSettings::NAME => answer::<GetSettings>(Ok(engine.settings())),
+            UpdateSettings::NAME => {
+                answer::<UpdateSettings>(engine.update_settings(parse::<UpdateSettings>(params)?).await)
+            }
+            Subscribe::NAME => answer::<Subscribe>(Ok(Empty {})),
+            method => Err(rpc_error(error_code::METHOD_NOT_FOUND, format!("unknown method {method}"))),
+        }
+    }
+
+    async fn send_snapshot(&mut self) -> io::Result<()> {
+        let (snapshot, events) = self.server.engine.subscribe();
+        self.events = Some(events);
+        self.notify(NOTIFY_SNAPSHOT, json!(snapshot)).await
+    }
+
+    async fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
+        self.write(&json!({ "jsonrpc": "2.0", "method": method, "params": params })).await
+    }
+
+    async fn respond(&mut self, id: Value, result: Result<Value, RpcError>) -> io::Result<()> {
+        let (result, error) = match result {
+            Ok(result) => (Some(result), None),
+            Err(error) => (None, Some(error)),
+        };
+        self.write(&json!(Response { jsonrpc: "2.0".into(), id, result, error })).await
+    }
+
+    async fn write(&mut self, message: &Value) -> io::Result<()> {
+        let mut line = serde_json::to_vec(message)?;
+        line.push(b'\n');
+        self.writer.write_all(&line).await
+    }
+}
+
+/// Appends to `line` until it is complete. Safe to cancel and call again.
+async fn read_line(reader: &mut BufReader<OwnedReadHalf>, line: &mut Vec<u8>) -> io::Result<Input> {
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(Input::Closed);
+        }
+        let end = available.iter().position(|&byte| byte == b'\n');
+        let used = end.map_or(available.len(), |end| end + 1);
+        line.extend_from_slice(&available[..used]);
+        reader.consume(used);
+        if line.len() > MAX_MESSAGE_BYTES {
+            return Ok(Input::TooLong);
+        }
+        if end.is_some() {
+            return Ok(Input::Line);
+        }
+    }
+}
+
+async fn next_event(events: &mut Option<Receiver<EngineEvent>>) -> Result<EngineEvent, RecvError> {
+    match events {
+        Some(events) => events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn parse<M: Method>(params: Value) -> Result<M::Params, RpcError> {
+    // The details could quote a cookie, so they stay out of the message.
+    serde_json::from_value(params)
+        .map_err(|_| rpc_error(error_code::INVALID_PARAMS, format!("invalid parameters for {}", M::NAME)))
+}
+
+fn answer<M: Method>(result: Result<M::Output, Error>) -> Result<Value, RpcError> {
+    match result {
+        Ok(output) => {
+            serde_json::to_value(output).map_err(|error| rpc_error(error_code::INTERNAL, error.to_string()))
+        }
+        Err(error) => {
+            let code = match &error {
+                Error::NotFound(_) => error_code::NOT_FOUND,
+                Error::Invalid(_) => error_code::INVALID,
+                Error::Rejected(_) => error_code::REJECTED,
+                Error::WrongState(_) => error_code::WRONG_STATE,
+                Error::Io(_) => error_code::INTERNAL,
+            };
+            Err(rpc_error(code, error.to_string()))
+        }
+    }
+}
+
+fn rpc_error(code: i64, message: impl Into<String>) -> RpcError {
+    RpcError { code, message: message.into() }
+}
