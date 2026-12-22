@@ -63,6 +63,8 @@ export const env = {
 // Web server
 
 export const file = randomBytes(300_000);
+/** Value of the `session` cookie, which must not turn up anywhere else. */
+export const secret = randomBytes(12).toString("hex");
 export const log = [];
 const seen = new Set();
 
@@ -111,7 +113,7 @@ export const routes = {
   "/": (_, response) => sendPage(response, "<!doctype html><title>Test</title><p>Test"),
   "/redirect": (_, response) => response.writeHead(302, { location: "/target/redirected.bin" }).end(),
   "/cookie.bin": (request, response) =>
-    /\bsession=secret\b/.test(request.headers.cookie ?? "")
+    request.headers.cookie?.includes(`session=${secret}`)
       ? sendFile(request, response, "cookie.bin")
       : response.writeHead(403).end(),
   "/post.bin": (request, response) =>
@@ -273,17 +275,85 @@ export async function until(description, check, timeout = 8_000) {
   }
 }
 
-/** Runs this process's share of `checks`, then `finish`, and exits. */
-export async function run(checks, { reset, finish }) {
+export const hostManifest = "io.github.habibium.libre_download_manager.json";
+
+/**
+ * `open` returns the popup as a page with `evaluate`, `close` and `isOpen`; `badge` its badge;
+ * `manifest` is where the browser finds the native host.
+ */
+export function popupChecks({ open, badge, manifest, takeScreenshots }) {
+  const statusOf = (popup) => popup.evaluate(`document.querySelector("#status").textContent`);
+  return {
+    async "the popup switches capturing and shows the connection"() {
+      const popup = await open();
+      await until("the status", async () => (await statusOf(popup)) === "Connected");
+      assert.equal(await popup.evaluate(`document.querySelector("#access").hidden`), true);
+      await takeScreenshots(popup, "popup");
+      await popup.evaluate(`document.querySelector("#capture").click()`);
+      await until("the badge", async () => (await badge()) === "off");
+      const reopened = await open();
+      await until("the saved state", () => reopened.evaluate(
+        `!document.querySelector("#capture").disabled && !document.querySelector("#capture").checked`,
+      ));
+      await reopened.evaluate(`document.querySelector("#capture").click()`);
+      await until("the badge", async () => (await badge()) === "");
+      await reopened.close();
+      await popup.close();
+    },
+
+    async "the popup opens the app"() {
+      const app = path.join(dirs.bin, "ldm-gtk");
+      const opened = path.join(temp, "opened");
+      const popup = await open();
+      const openApp = () => popup.evaluate(`document.querySelector("#open").click()`);
+
+      fs.writeFileSync(app, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      await openApp();
+      await until("the failure", async () => /cannot open the app/.test(await statusOf(popup)));
+
+      fs.writeFileSync(app, `#!/bin/sh\ntouch "${opened}"\n`);
+      await until("the button", () => popup.evaluate(`!document.querySelector("#open").disabled`));
+      await openApp();
+      await until("the app", () => fs.existsSync(opened));
+      await until("the popup to close", async () => !(await popup.isOpen()));
+    },
+
+    async "the popup says when the app is missing"() {
+      fs.rmSync(manifest);
+      try {
+        const popup = await open();
+        await until("the message", async () => (await statusOf(popup)) === "The app is not installed for this browser.");
+        await takeScreenshots(popup, "popup-missing");
+        await popup.close();
+      } finally {
+        registerHost();
+      }
+    },
+  };
+}
+
+/** Files of the test that hold the cookie, except those of the browser itself. */
+export function filesWithSecret(...ownedByBrowser) {
+  return fs
+    .readdirSync(temp, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .filter((name) => !ownedByBrowser.some((directory) => name.startsWith(directory)))
+    .filter((name) => fs.readFileSync(name).includes(secret));
+}
+
+/** Runs this process's share of `checks`, then `last` in every process, and exits. */
+export async function run(checks, { reset, last = {}, finish }) {
   const selected = Object.entries(checks)
     .filter((_, index) => index % SHARDS === shard)
-    .filter(([name]) => name.includes(options.only));
+    .filter(([name]) => name.includes(options.only))
+    .concat(Object.entries(last));
   let failures = 0;
   const started = Date.now();
   for (const [name, check] of selected) {
     const start = Date.now();
     try {
-      await reset();
+      if (!(name in last)) await reset();
       await check();
       console.log(`ok    ${name} (${Date.now() - start} ms)`);
     } catch (error) {

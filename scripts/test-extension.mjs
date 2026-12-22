@@ -15,13 +15,17 @@ import {
   env,
   extension,
   file,
+  filesWithSecret,
+  hostManifest,
   ldm,
   log,
   options,
+  popupChecks,
   port,
   prepare,
   registerHost,
   run,
+  secret,
   setEngine,
   site,
   startBrowser,
@@ -31,10 +35,7 @@ import {
 
 const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
 const profile = path.join(env.XDG_CONFIG_HOME, "chromium");
-const manifestFile = path.join(
-  profile,
-  "NativeMessagingHosts/io.github.habibium.libre_download_manager.json",
-);
+const manifestFile = path.join(profile, "NativeMessagingHosts", hostManifest);
 
 const ID = extensionId(JSON.parse(fs.readFileSync(path.join(extension, "manifest.json"))).key);
 
@@ -444,52 +445,39 @@ const checks = {
     assert.deepEqual(engineList(), []);
   },
 
-  async "the popup switches capturing and shows the connection"() {
-    const popup = await openPage(`chrome-extension://${ID}/popup.html`);
-    await until("the status", () => popup.evaluate(`document.querySelector("#status").textContent === "Connected"`));
-    await takeScreenshots(popup, "popup");
-    await popup.evaluate(`document.querySelector("#capture").click()`);
-    await until("the badge", async () => (await worker.evaluate("chrome.action.getBadgeText({})")) === "off");
-    await popup.evaluate("location.reload()");
-    await until("the saved state", () => popup.evaluate(`{
-      const input = document.querySelector("#capture");
-      document.readyState === "complete" && !input.disabled && !input.checked;
-    }`));
-    await popup.evaluate(`document.querySelector("#capture").click()`);
-    await devtools.send("Target.closeTarget", { targetId: popup.targetId });
-  },
-
-  async "the popup opens the app"() {
-    const app = path.join(dirs.bin, "ldm-gtk");
-    const opened = path.join(temp, "opened");
-    const popup = await openPage(`chrome-extension://${ID}/popup.html`);
-    const status = () => popup.evaluate(`document.querySelector("#status").textContent`);
-    const open = () => popup.evaluate(`document.querySelector("#open").click()`);
-
-    fs.writeFileSync(app, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    await open();
-    await until("the failure", async () => /cannot open the app/.test(await status()));
-
-    fs.writeFileSync(app, `#!/bin/sh\ntouch "${opened}"\n`);
-    await until("the button", () => popup.evaluate(`!document.querySelector("#open").disabled`));
-    await open();
-    await until("the app", () => fs.existsSync(opened));
-    await until("the popup to close", async () =>
-      (await devtools.targets()).every(({ targetId }) => targetId !== popup.targetId));
-  },
-
-  async "the popup says when the app is missing"() {
-    fs.rmSync(manifestFile);
+  async "says so and leaves everything to the browser without access to websites"() {
+    const settings = await openPage(`chrome://extensions/?id=${ID}`);
+    const setAccess = (hostAccess) =>
+      settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration({ extensionId: "${ID}", hostAccess: "${hostAccess}" })`);
+    await setAccess("ON_CLICK");
     try {
+      await until("the badge", async () => (await worker.evaluate("chrome.action.getBadgeText({})")) === "!");
+      await click("/withheld.bin");
+      await expectLeftToBrowser("withheld.bin");
       const popup = await openPage(`chrome-extension://${ID}/popup.html`);
-      const status = () => popup.evaluate(`document.querySelector("#status").textContent`);
-      await until("the message", async () => (await status()) === "The app is not installed for this browser.");
-      await takeScreenshots(popup, "popup-missing");
+      await until("the hint", () => popup.evaluate(`!document.querySelector("#access").hidden`));
+      await takeScreenshots(popup, "popup-access");
       await devtools.send("Target.closeTarget", { targetId: popup.targetId });
     } finally {
-      registerHost();
+      await setAccess("ON_ALL_SITES");
     }
+    await until("the badge", async () => (await worker.evaluate("chrome.action.getBadgeText({})")) === "");
+    await devtools.send("Target.closeTarget", { targetId: settings.targetId });
   },
+
+  ...popupChecks({
+    async open() {
+      const popup = await openPage(`chrome-extension://${ID}/popup.html`);
+      const { targetId } = popup;
+      return Object.assign(popup, {
+        close: () => devtools.send("Target.closeTarget", { targetId }),
+        isOpen: async () => (await devtools.targets()).some((target) => target.targetId === targetId),
+      });
+    },
+    badge: () => worker.evaluate("chrome.action.getBadgeText({})"),
+    manifest: manifestFile,
+    takeScreenshots,
+  }),
 };
 
 async function clickMenu(menuItemId, info) {
@@ -514,9 +502,15 @@ async function takeScreenshots(popup, name) {
 
 worker = await extensionWorker(ID);
 page = await openPage(site);
-await worker.evaluate(`chrome.cookies.set({ url: "${site}", name: "session", value: "secret", httpOnly: true })`);
+await worker.evaluate(`chrome.cookies.set({ url: "${site}", name: "session", value: "${secret}", httpOnly: true })`);
 await run(checks, {
   reset,
+  last: {
+    async "leaves the cookie nowhere"() {
+      assert.deepEqual(filesWithSecret(profile), []);
+      assert.ok(!browser.output.includes(secret));
+    },
+  },
   async finish() {
     const exited = once(browser, "exit");
     // The browser may be gone before it answers.
