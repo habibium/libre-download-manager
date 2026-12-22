@@ -13,4 +13,6 @@ path = "src/main.rs"
 [dependencies]
 ldm-ipc.workspace = true
 lexopt.workspace = true
+rustix = { workspace = true, features = ["process", "termios"] }
 serde_json.workspace = true
+unicode-width = { version = "0.2", default-features = false }
