@@ -63,10 +63,12 @@ their place among the simultaneous ones. Downloads without range support and tho
 other credentials are not handed over: the system may send these to the target of a redirect.
 
 The app hands over as soon as it becomes inactive, not when it is in the background: transfers that start
-there are discretionary, and iOS may delay them until the phone is charging on Wi-Fi. It asks for pieces of
-at least 4 MB and at most 128 per download, with `If-Match` instead of `If-Range`. If the file has changed, a
-server answers `If-Range` with the whole file, once per piece, and nobody could stop that while the app is
-suspended. `BGContinuedProcessingTask` is not used: the system may end it at any time, and it needs iOS 26.
+there are discretionary, and iOS may delay them until the phone is charging on Wi-Fi. Without a network the
+engine holds all downloads; the system still gets the running ones and waits by itself. The app asks for
+pieces of at least 4 MB and at most 128 per download, with `If-Match` instead of `If-Range`. If the file has
+changed, a server answers `If-Range` with the whole file, once per piece, and nobody could stop that while
+the app is suspended. `BGContinuedProcessingTask` is not used: the system may end it at any time, and it
+needs iOS 26.
 
 ## How a download runs
 

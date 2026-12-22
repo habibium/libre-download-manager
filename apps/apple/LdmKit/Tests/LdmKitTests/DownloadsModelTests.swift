@@ -75,7 +75,9 @@ struct DownloadsModelTests {
     }
 
     @Test func asksBeforeDataIsLost() async throws {
-        show(download(1, .downloading, downloaded: 5), download(2, .queued), download(3, .completed), download(4, .failed))
+        show(
+            download(1, .downloading, downloaded: 5), download(2, .queued), download(3, .completed),
+            download(4, .failed))
         model.perform(.cancel, on: [2])
         #expect(await eventually { engine.calls == ["cancel 2"] })
         model.perform(.remove, on: [3, 4])

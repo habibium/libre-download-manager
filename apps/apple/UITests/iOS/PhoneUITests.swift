@@ -36,7 +36,7 @@ final class PhoneUITests: XCTestCase {
         app.buttons["Resume"].firstMatch.appears()
         app.element(with: "Paused").appears()
         try add("/small.bin")
-        app.buttons["Share"].firstMatch.appears()
+        app.element(with: "Share").appears()
         try add("/no-range.bin")
         app.element(with: "Continues only while this app is open").appears()
         app.buttons["Resume"].firstMatch.tap()

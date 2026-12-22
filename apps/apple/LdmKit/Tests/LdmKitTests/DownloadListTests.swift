@@ -34,8 +34,12 @@ struct DownloadListTests {
             _ = (first.state, first.filename, second.download)
         }
         #expect(changes(of: shape, during: progress) == 0)
-        #expect(changes(of: { _ = first.download }, during: { list.upsert(download(1, .downloading, downloaded: 60)) }) == 1)
-        #expect(changes(of: { _ = first.download }, during: { list.upsert(download(1, .downloading, downloaded: 60)) }) == 0)
+        #expect(
+            changes(of: { _ = first.download }, during: { list.upsert(download(1, .downloading, downloaded: 60)) }) == 1
+        )
+        #expect(
+            changes(of: { _ = first.download }, during: { list.upsert(download(1, .downloading, downloaded: 60)) }) == 0
+        )
         #expect(first.download.downloaded == 60)
     }
 

@@ -57,7 +57,9 @@ final class Fixture {
         try process.run()
         server = process
         var text = ""
-        while !text.contains("\n") { text += String(decoding: output.fileHandleForReading.availableData, as: UTF8.self) }
+        while !text.contains("\n") {
+            text += String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        }
         address = String(try #require(text.firstMatch(of: /Index: (\S+)\//)).1)
     }
 

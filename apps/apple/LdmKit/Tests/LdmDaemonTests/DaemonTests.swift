@@ -167,7 +167,8 @@ struct DaemonTests {
         let script = fixture.root.appending(path: "ldmd")
         // Written by another process: a file that this one has open for writing cannot be started,
         // and engines of other tests inherit what is open.
-        let command = "printf '#!/bin/sh\\necho \"ldmd: the disk is on fire\" >&2\\nexit 1\\n' >\(script.path) && chmod +x \(script.path)"
+        let command =
+            "printf '#!/bin/sh\\necho \"ldmd: the disk is on fire\" >&2\\nexit 1\\n' >\(script.path) && chmod +x \(script.path)"
         let writer = try DetachedProcess(
             URL(filePath: "/bin/sh"), arguments: ["-c", command], environment: [:], log: "/dev/null")
         try await until("the script") { !writer.isRunning }

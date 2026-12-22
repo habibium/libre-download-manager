@@ -43,10 +43,11 @@ struct BrowserSettings: View {
             Section("Firefox") {
                 Text(
                     """
-                    Firefox keeps unsigned extensions only until it is closed. Open “about:debugging”, \
-                    choose “This Firefox”, click “Load Temporary Add-on” and select “manifest.json” in \
-                    the same folder.
+                    Open “about:debugging”, choose “This Firefox”, click “Load Temporary Add-on” and select \
+                    “manifest.json” in the same folder. Firefox forgets the extension when it is closed, \
+                    because it is not signed by Mozilla yet.
                     """)
+                Link("Ways to Keep It", destination: AppLinks.firefox)
             }
         }
         .formStyle(.grouped)

@@ -7,25 +7,13 @@ struct SettingsScreen: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Group {
                 if let settings = phone.downloads.settings {
-                    EngineSection(
+                    SettingsForm(
                         editor: SettingsEditor(engine: phone.engine, settings: settings), downloads: phone.downloads)
-                }
-                Section("Background") {
-                    Text(
-                        """
-                        When you leave the app, the system goes on with your downloads. It decides itself how fast, \
-                        and speed limits do not apply. Downloads that a server cannot continue, and links with a \
-                        password, only run while the app is open. If you swipe the app away, everything waits \
-                        until you open it again.
-                        """)
-                }
-                Section {
-                    LabeledContent("Version", value: Self.version)
-                    Link("Source Code and Help", destination: Self.website)
-                } footer: {
-                    Text("Free software under the GNU General Public License, version 3 or later")
+                } else {
+                    // The engine could not be opened; the list says why.
+                    Form { GeneralSections() }
                 }
             }
             .navigationTitle("Settings")
@@ -37,24 +25,46 @@ struct SettingsScreen: View {
             }
         }
     }
-
-    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-    private static let website = URL(string: "https://github.com/habibium/libre-download-manager")!
 }
 
-private struct EngineSection: View {
+private struct SettingsForm: View {
     @State var editor: SettingsEditor
     let downloads: DownloadsModel
 
     var body: some View {
-        Section {
-            EngineNumberRows(editor: editor)
+        Form {
+            Section {
+                EngineNumberRows(editor: editor)
+            }
+            Section {
+                SpeedLimitRows(limit: $editor.limit, commit: editor.applyLimit)
+            } footer: {
+                Text("Applies to all downloads together")
+            }
+            GeneralSections()
         }
         .followsSettings(of: downloads, in: editor)
+    }
+}
+
+private struct GeneralSections: View {
+    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    private static let website = URL(string: "https://github.com/habibium/libre-download-manager")!
+
+    var body: some View {
+        Section("Background") {
+            Text(
+                """
+                When you leave the app, the system goes on with your downloads. It decides itself how fast, and speed \
+                limits do not apply. Downloads that a server cannot continue, and links with a password, only run \
+                while the app is open. If you swipe the app away, everything waits until you open it again.
+                """)
+        }
         Section {
-            SpeedLimitRows(limit: $editor.limit, commit: editor.applyLimit)
+            LabeledContent("Version", value: Self.version)
+            Link("Source Code and Help", destination: Self.website)
         } footer: {
-            Text("Applies to all downloads together")
+            Text("Free software under the GNU General Public License, version 3 or later")
         }
     }
 }

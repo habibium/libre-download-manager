@@ -15,7 +15,9 @@ struct PathTests {
     @Test func bothCanBeOverridden() {
         let state = EnginePaths(environment: ["HOME": "/Users/ada", "LDM_STATE_DIR": "/tmp/x"])
         #expect((state.stateDirectory, state.socket, state.isIsolated) == ("/tmp/x", "/tmp/x/engine.sock", true))
-        let socket = EnginePaths(environment: ["HOME": "/Users/ada", "LDM_SOCKET": "/tmp/s", "LDM_STATE_DIR": "relative"])
+        let socket = EnginePaths(environment: [
+            "HOME": "/Users/ada", "LDM_SOCKET": "/tmp/s", "LDM_STATE_DIR": "relative",
+        ])
         #expect((socket.socket, socket.isIsolated) == ("/tmp/s", false))
         #expect(socket.stateDirectory.hasPrefix("/Users/ada/"))
     }
@@ -60,8 +62,9 @@ struct NotificationTests {
     }
 
     @Test func events() throws {
-        guard case .message(.updated(let download)) = try read(
-            #"{"method":"event","params":{"type":"updated","data":\#(full)}}"#)
+        guard
+            case .message(.updated(let download)) = try read(
+                #"{"method":"event","params":{"type":"updated","data":\#(full)}}"#)
         else { throw WaitedInVain(what: "") }
         #expect((download.state, download.text.summary) == (.downloading, "m"))
         guard case .message(.removed(7)) = try read(#"{"method":"event","params":{"type":"removed","data":7}}"#)

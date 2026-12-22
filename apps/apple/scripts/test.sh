@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests the Apple apps on a Mac, after build-rust.sh.
-# Usage: test.sh [packages] [macos] [ios]     (all without an argument)
+# Usage: test.sh [rust] [packages] [macos] [ios]     (all without an argument)
 #
+#   rust       the engine and the programs
 #   packages   the Swift packages against the real engine
 #   macos      the Mac app, driven like a user would, against an engine of its own
 #   ios        the iOS app in a new iPhone and a new iPad simulator
@@ -12,7 +13,7 @@ cd "$(dirname "$0")/.."
 root=$(cd ../.. && pwd)
 programs=${CARGO_TARGET_DIR:-$root/target}/debug
 
-if [ $# -eq 0 ]; then set -- packages macos ios; fi
+if [ $# -eq 0 ]; then set -- rust packages macos ios; fi
 
 work=$(mktemp -d /tmp/ldm-test.XXXX)
 server=""
@@ -42,6 +43,11 @@ ui_test() {
         -derivedDataPath build/derived -resultBundlePath "$results" || status=$?
     xcrun xcresulttool export attachments --path "$results" --output-path "build/screenshots/$1" || true
     return $status
+}
+
+test_rust() {
+    (cd "$root" && cargo test --locked -p ldm-types -p ldm-engine -p ldm-ipc -p ldmd -p ldm-cli \
+        -p ldm-native-host -p ldm-ffi)
 }
 
 test_packages() {
@@ -88,11 +94,12 @@ test_phone() {
 scripts/generate.sh
 for part in "$@"; do
     case $part in
+        rust) test_rust ;;
         packages) test_packages ;;
         macos) test_mac ;;
         ios) test_phone ;;
         *)
-            echo "usage: $0 [packages] [macos] [ios]" >&2
+            echo "usage: $0 [rust] [packages] [macos] [ios]" >&2
             exit 2
             ;;
     esac

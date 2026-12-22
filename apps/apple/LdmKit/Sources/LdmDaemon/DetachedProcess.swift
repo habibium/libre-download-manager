@@ -54,7 +54,7 @@ final class DetachedProcess {
         var id: pid_t = 0
         let words = ([program.path] + arguments).map { strdup($0) } + [nil]
         let variables = environment.map { strdup("\($0)=\($1)") } + [nil]
-        defer { (words + variables).forEach { free($0) } }
+        defer { for text in words + variables { free(text) } }
         let code = posix_spawn(&id, program.path, &files, &attributes, words, variables)
         guard code == 0 else { throw .cannotStart("\(program.path): \(String(cString: strerror(code)))") }
         self.id = id

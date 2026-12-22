@@ -13,9 +13,13 @@ struct PhoneRow: View {
     var body: some View {
         HStack(spacing: 12) {
             if item.state == .completed {
-                Button { open(item.download) } label: { details }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens the file")
+                Button {
+                    open(item.download)
+                } label: {
+                    details
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the file")
             } else {
                 details
             }

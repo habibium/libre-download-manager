@@ -199,7 +199,9 @@ public final class DownloadsModel {
     }
 
     public func clearFinished() {
-        let run: @MainActor () -> Void = { [self] in send { engine throws(EngineError) in try await engine.clearFinished() } }
+        let run: @MainActor () -> Void = { [self] in
+            send { engine throws(EngineError) in try await engine.clearFinished() }
+        }
         if list.items.contains(where: { $0.download.hasPartialData }) {
             confirmation = .clearing(run: run)
         } else {

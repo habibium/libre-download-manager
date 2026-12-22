@@ -7,6 +7,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before the launch has finished, or a click on a notification that started the app is lost.
         UNUserNotificationCenter.current().delegate = self
+        // They would turn "--" in a link into a dash.
+        for key in [
+            "NSAutomaticDashSubstitutionEnabled", "NSAutomaticQuoteSubstitutionEnabled",
+            "NSAutomaticPeriodSubstitutionEnabled", "NSAutomaticTextReplacementEnabled",
+            "NSAutomaticSpellingCorrectionEnabled",
+        ] {
+            UserDefaults.standard.set(false, forKey: key)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

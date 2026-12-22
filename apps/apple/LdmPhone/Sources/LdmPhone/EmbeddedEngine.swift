@@ -16,7 +16,8 @@ public struct AppFolders: Sendable {
     public init(home: URL = URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)) {
         self.home = home
         documents = home.appending(path: "Documents", directoryHint: .isDirectory)
-        let own = home.appending(path: "Library/Application Support/libre-download-manager", directoryHint: .isDirectory)
+        let own = home.appending(
+            path: "Library/Application Support/libre-download-manager", directoryHint: .isDirectory)
         state = own.appending(path: "state", directoryHint: .isDirectory)
         pieces = own.appending(path: "pieces", directoryHint: .isDirectory)
     }

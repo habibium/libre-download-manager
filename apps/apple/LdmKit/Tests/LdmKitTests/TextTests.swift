@@ -11,7 +11,8 @@ struct LinksTests {
     }
 
     @Test(arguments: [
-        "", "example.com/a", "ftp://example.com/a", "https://", "https:///a", "https://a b", "https://?a", "file:///etc",
+        "", "example.com/a", "ftp://example.com/a", "https://", "https:///a", "https://a b", "https://?a",
+        "file:///etc",
     ])
     func otherText(_ text: String) {
         #expect(!Links.isLink(text))
@@ -33,7 +34,8 @@ struct LinksTests {
     }
 
     @Test func linesKeepWhatWasTyped() {
-        #expect(Links.lines(of: " ftp://a.test/1\r\n\r\nhello world \nftp://a.test/1") == ["ftp://a.test/1", "hello world"])
+        #expect(
+            Links.lines(of: " ftp://a.test/1\r\n\r\nhello world \nftp://a.test/1") == ["ftp://a.test/1", "hello world"])
     }
 }
 

@@ -9,8 +9,8 @@ import Foundation
 #endif
 
 /// A Unix socket that carries one message per line. Blocks, so it belongs on a thread or queue of
-/// its own; only `hangUp` may be called from elsewhere.
-final class LineSocket: @unchecked Sendable {
+/// its own.
+final class LineSocket {
     private let descriptor: Int32
     private var received = Data()
     private var searched = 0
@@ -57,11 +57,6 @@ final class LineSocket: @unchecked Sendable {
 
     deinit {
         close(descriptor)
-    }
-
-    /// Ends a `receive` that is waiting on another thread.
-    func hangUp() {
-        _ = shutdown(descriptor, Int32(SHUT_RDWR))
     }
 
     func send(_ message: Data) throws(DaemonError) {

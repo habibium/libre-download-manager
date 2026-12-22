@@ -2,6 +2,9 @@ import Foundation
 import LdmKit
 import Testing
 
+#if canImport(CryptoKit)
+    import CryptoKit
+#endif
 #if canImport(FoundationNetworking)
     import FoundationNetworking
 #endif
@@ -83,7 +86,9 @@ struct HandOverTests {
         server.standardOutput = output
         try server.run()
         var text = ""
-        while !text.contains("\n") { text += String(decoding: output.fileHandleForReading.availableData, as: UTF8.self) }
+        while !text.contains("\n") {
+            text += String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        }
         address = String(try #require(text.firstMatch(of: /Index: (\S+)\//)).1)
     }
 
@@ -93,7 +98,12 @@ struct HandOverTests {
     }
 
     private func expectIntact(_ file: URL, _ path: String) throws {
-        #expect(try output("/usr/bin/sha256sum", file.path) == output(programs!.path + "/ldm-testserver", "--sha256", path))
+        #if canImport(CryptoKit)
+            let sum = try SHA256.hash(data: Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined()
+        #else
+            let sum = try output("/usr/bin/sha256sum", file.path)
+        #endif
+        #expect(try sum == output(programs!.path + "/ldm-testserver", "--sha256", path))
     }
 
     private func output(_ program: String, _ arguments: String...) throws -> String {
@@ -103,7 +113,8 @@ struct HandOverTests {
         let pipe = Pipe()
         process.standardOutput = pipe
         try process.run()
-        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).prefix { $0 != " " }.description
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).prefix { $0 != " " }
+            .description
     }
 
     @Test func theSystemFetchesTheRest() async throws {

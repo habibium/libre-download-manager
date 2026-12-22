@@ -18,7 +18,7 @@ final class MacUITests: XCTestCase {
 
     private func add(_ path: String) throws {
         app.typeKey("n", modifierFlags: .command)
-        let links = app.textViews["links"].appears()
+        let links = app.descendants(matching: .any)["links"].firstMatch.appears()
         links.click()
         links.typeKey("a", modifierFlags: .command)
         links.typeText(try setting("LDM_TEST_SERVER") + path)
@@ -54,7 +54,7 @@ final class MacUITests: XCTestCase {
         keepScreenshot("mac-dark-list", of: app.windows.firstMatch)
 
         app.typeKey("n", modifierFlags: .command)
-        app.textViews["links"].appears()
+        app.descendants(matching: .any)["links"].firstMatch.appears()
         keepScreenshot("mac-dark-add", of: app.windows.firstMatch)
         app.sheets.buttons["Cancel"].click()
 

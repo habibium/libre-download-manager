@@ -23,6 +23,7 @@ struct AppCommands: Commands {
 
 enum AppLinks {
     static let help = URL(string: "https://github.com/habibium/libre-download-manager#readme")!
+    static let firefox = URL(string: "https://github.com/habibium/libre-download-manager#firefox")!
 }
 
 // Views of their own, because only those are sure to follow the model.

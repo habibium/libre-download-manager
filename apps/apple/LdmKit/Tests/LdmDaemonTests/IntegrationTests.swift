@@ -22,7 +22,8 @@ struct BrowserIntegrationTests {
     }
 
     private func manifest(_ folder: String) throws -> [String: Any] {
-        let file = support.appending(path: "\(folder)/NativeMessagingHosts/io.github.habibium.libre_download_manager.json")
+        let file = support.appending(
+            path: "\(folder)/NativeMessagingHosts/io.github.habibium.libre_download_manager.json")
         return try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
     }
 
@@ -35,7 +36,8 @@ struct BrowserIntegrationTests {
         #expect(chrome["type"] as? String == "stdio")
         #expect(chrome["allowed_origins"] as? [String] == ["chrome-extension://ipjajhlephhomffpfadnlfekakjcjiab/"])
         #expect(chrome["allowed_extensions"] == nil)
-        #expect(try manifest("Mozilla")["allowed_extensions"] as? [String] == ["libre-download-manager@habibium.github.io"])
+        #expect(
+            try manifest("Mozilla")["allowed_extensions"] as? [String] == ["libre-download-manager@habibium.github.io"])
         #expect(try manifest("Arc/User Data").count == 5)
         #expect(!files.fileExists(atPath: support.appending(path: "Chromium").path))
     }
@@ -46,7 +48,8 @@ struct BrowserIntegrationTests {
         #expect(integration.installed.allSatisfy { !integration.isRegistered(with: $0) })
         try integration.register()
         #expect(integration.installed.allSatisfy { integration.isRegistered(with: $0) })
-        #expect(try manifest("Google/Chrome")["path"] as? String == "/Applications/X.app/Contents/MacOS/ldm-native-host")
+        #expect(
+            try manifest("Google/Chrome")["path"] as? String == "/Applications/X.app/Contents/MacOS/ldm-native-host")
     }
 
     @Test func removalLeavesOtherProgramsAlone() throws {

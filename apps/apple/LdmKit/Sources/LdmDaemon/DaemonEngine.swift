@@ -37,7 +37,7 @@ public final class DaemonEngine: Engine {
         follower.stopsDeliberately = true
         do {
             let _: Nothing = try await commands.call("engine.shutdown", Nothing())
-        } catch where !error.isGone {
+        } catch  where !error.isGone {
             follower.stopsDeliberately = false
             throw error.forUser
         } catch {}
@@ -154,7 +154,8 @@ private final class CallQueue: @unchecked Sendable {
         return callOnce(method, params)
     }
 
-    private func callOnce<Output: Decodable>(_ method: String, _ params: some Encodable) -> Result<Output, DaemonError> {
+    private func callOnce<Output: Decodable>(_ method: String, _ params: some Encodable) -> Result<Output, DaemonError>
+    {
         do throws(DaemonError) {
             if connection == nil { connection = try CallConnection(path: path, timeout: timeout) }
             return .success(try connection!.call(method, params))
