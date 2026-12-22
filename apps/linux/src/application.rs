@@ -118,6 +118,7 @@ impl Application {
     fn open_links(&self, links: Vec<String>) {
         let window = self.window();
         window.present();
+        window.reconnect_if_lost();
         renderer::forget_preference();
         if !links.is_empty() {
             window.open_add_dialog(links);

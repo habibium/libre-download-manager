@@ -147,6 +147,13 @@ impl Window {
         window
     }
 
+    /// Opening the app again is a request to have the engine back.
+    pub fn reconnect_if_lost(&self) {
+        if self.imp().connection.get() == Connection::Lost {
+            self.engine().retry_now();
+        }
+    }
+
     fn engine(&self) -> &Rc<Engine> {
         self.imp().engine.get().expect("set by new()")
     }
