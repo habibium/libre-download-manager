@@ -3,27 +3,20 @@ import SwiftUI
 
 /// The numbers among the engine's settings.
 struct EngineNumberRows: View {
-    let editor: SettingsEditor
+    @Bindable var editor: SettingsEditor
 
     var body: some View {
-        row(
-            "Simultaneous downloads", "Further downloads wait in the queue", editor.values.maxConcurrent,
-            in: EngineSettings.concurrentRange, set: editor.setMaxConcurrent)
-        row(
-            "Connections per download", "More can be faster, but some servers allow only a few",
-            editor.values.connections, in: EngineSettings.connectionRange, set: editor.setConnections)
-        row(
-            "Retries", "Attempts without progress before a download fails", editor.values.maxRetries,
-            in: EngineSettings.retryRange, set: editor.setMaxRetries)
-    }
-
-    private func row(
-        _ title: LocalizedStringKey, _ explanation: LocalizedStringKey, _ value: Int, in range: ClosedRange<Int>,
-        set: @escaping @MainActor (Int) -> Void
-    ) -> some View {
-        NumberRow(value: Binding(get: { value }, set: { @MainActor in set($0) }), range: range) {
-            Text(title)
-            Text(explanation)
+        NumberRow(value: $editor.maxConcurrent, range: EngineSettings.concurrentRange) {
+            Text("Simultaneous downloads")
+            Text("Further downloads wait in the queue")
+        }
+        NumberRow(value: $editor.connections, range: EngineSettings.connectionRange) {
+            Text("Connections per download")
+            Text("More can be faster, but some servers allow only a few")
+        }
+        NumberRow(value: $editor.maxRetries, range: EngineSettings.retryRange) {
+            Text("Retries")
+            Text("Attempts without progress before a download fails")
         }
     }
 }
@@ -44,14 +37,21 @@ struct NumberRow<Label: View>: View {
                 }
             }
         #else
-            // Only floating-point numbers can be typed into a stepper.
             Stepper(
-                value: Binding(get: { @MainActor in Double(value) }, set: { @MainActor in value = Int($0) }),
-                in: Double(range.lowerBound)...Double(range.upperBound), format: .number.precision(.fractionLength(0))
+                value: $value.floating, in: Double(range.lowerBound)...Double(range.upperBound),
+                format: .number.precision(.fractionLength(0))
             ) {
                 label
             }
         #endif
+    }
+}
+
+extension Int {
+    /// Only floating-point numbers can be typed into a stepper.
+    fileprivate var floating: Double {
+        get { Double(self) }
+        set { self = Int(newValue) }
     }
 }
 

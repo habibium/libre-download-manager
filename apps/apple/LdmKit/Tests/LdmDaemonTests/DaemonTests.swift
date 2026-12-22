@@ -66,8 +66,8 @@ struct DaemonTests {
     @Test func settingsReachEveryone() async throws {
         let (_, model) = try await fixture.startConnected()
         let editor = SettingsEditor(engine: model.engine, settings: try #require(model.settings))
-        editor.setConnections(5)
-        editor.setMaxConcurrent(7)
+        editor.connections = 5
+        editor.maxConcurrent = 7
         await editor.flush()
         try await until("the settings") { model.settings?.connections == 5 }
         #expect(model.settings?.maxConcurrent == 7)

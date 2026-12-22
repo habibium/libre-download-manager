@@ -32,19 +32,28 @@ public final class SettingsEditor {
         change { $0.downloadDirectory = path }
     }
 
-    public func setConnections(_ number: Int) {
-        values.connections = number
-        change { $0.connections = number }
+    public var connections: Int {
+        get { values.connections }
+        set {
+            values.connections = newValue
+            change { $0.connections = newValue }
+        }
     }
 
-    public func setMaxConcurrent(_ number: Int) {
-        values.maxConcurrent = number
-        change { $0.maxConcurrent = number }
+    public var maxConcurrent: Int {
+        get { values.maxConcurrent }
+        set {
+            values.maxConcurrent = newValue
+            change { $0.maxConcurrent = newValue }
+        }
     }
 
-    public func setMaxRetries(_ number: Int) {
-        values.maxRetries = number
-        change { $0.maxRetries = number }
+    public var maxRetries: Int {
+        get { values.maxRetries }
+        set {
+            values.maxRetries = newValue
+            change { $0.maxRetries = newValue }
+        }
     }
 
     /// Call when the user has finished typing or used the switch.

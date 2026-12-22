@@ -4,7 +4,8 @@ import UIKit
 import UserNotifications
 
 final class PhoneDelegate: NSObject, UIApplicationDelegate {
-    let phone = PhoneModel()
+    // Lazy, because the initialiser inherited from NSObject belongs to no actor.
+    private(set) lazy var phone = PhoneModel()
 
     func application(
         _ application: UIApplication,
