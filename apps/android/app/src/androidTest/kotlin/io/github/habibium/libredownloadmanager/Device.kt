@@ -28,7 +28,7 @@ suspend fun awaitDownload(id: ULong, what: String, condition: (Download) -> Bool
         return withTimeout(30.seconds) {
             while (true) {
                 last = app.downloads.engine().get(id)
-                last?.takeIf(condition)?.let { return@withTimeout it }
+                last.takeIf(condition)?.let { return@withTimeout it }
                 delay(20.milliseconds)
             }
             error("unreachable")

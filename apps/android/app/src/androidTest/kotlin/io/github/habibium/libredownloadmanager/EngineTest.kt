@@ -10,7 +10,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +49,8 @@ class EngineTest {
 
     private suspend fun failure(url: String): String =
         awaitState(add(url), DownloadState.FAILED).error.orEmpty()
+
+    private suspend fun awaitWaiting(reason: Waiting?) = withTimeout(30.seconds) { app.waiting.first { it == reason } }
 
     @Test
     fun savesToThePublicDownloadFolder() = runBlocking {
@@ -167,12 +171,16 @@ class EngineTest {
     @Test
     fun meteredNetworksAreAvoidedOnRequest() = runBlocking {
         shell("svc wifi disable")
-        while (app.waiting.value != null) delay(50)
+        // Returns before Wi-Fi is off, and mobile data takes another moment.
+        app.preferences.setUnmeteredOnly(true)
+        awaitWaiting(Waiting.Unmetered)
+        app.preferences.setUnmeteredOnly(false)
+        awaitWaiting(null)
         val id = add("$SERVER/plain.bin", limit = 10_000_000)
         awaitDownload(id, "progress") { it.downloaded > 1_000_000uL }
         app.preferences.setUnmeteredOnly(true)
+        awaitWaiting(Waiting.Unmetered)
         awaitState(id, DownloadState.QUEUED)
-        assertEquals(Waiting.Unmetered, app.waiting.value)
         shell("svc wifi enable")
         app.downloads.engine().setSpeedLimit(id, 0u)
         assertEquals(PLAIN, sha256(File(awaitState(id, DownloadState.COMPLETED).path)))
