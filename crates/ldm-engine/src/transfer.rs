@@ -531,10 +531,18 @@ impl Transfer {
             record.remote.get_or_insert_default().total = Some(total);
         });
         let file = self.file.clone().expect("a finished download has a file");
-        blocking(move || file.sync_all()).await?;
         let (part, directory, wanted) = self.handle.record(|record| {
             (record.part_path().expect("a partial file"), record.directory.clone(), record.filename.clone())
         });
+        let (url, referrer) =
+            self.handle.record(|record| (record.url.clone(), record.referrer().map(str::to_owned)));
+        let path = part.clone();
+        blocking(move || {
+            file.sync_all()?;
+            disk::finalize(&file, &path, &url, referrer.as_deref());
+            Ok(())
+        })
+        .await?;
         let mut number = 0;
         let renamed = loop {
             // Saved before renaming, so that `recover` finds the file after a crash.

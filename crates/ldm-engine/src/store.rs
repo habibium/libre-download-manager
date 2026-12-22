@@ -1,6 +1,6 @@
 //! Saved state: `settings.json` and one `downloads/<id>.json` per download.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use ldm_types::{DownloadId, DownloadState, Settings};
 use serde::{Deserialize, Serialize};
 
+use crate::disk;
 use crate::segments::Span;
 use crate::transport::Response;
 
@@ -117,6 +118,11 @@ pub(crate) struct Record {
 impl Record {
     pub fn part_path(&self) -> Option<PathBuf> {
         self.part.as_ref().map(|part| self.directory.join(part))
+    }
+
+    pub fn referrer(&self) -> Option<&str> {
+        let is_referrer = |(name, _): &&(String, String)| name.eq_ignore_ascii_case("referer");
+        self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
     }
 
     pub fn forget_progress(&mut self) {
@@ -242,7 +248,8 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let mut file = private_file(&temporary, OpenOptions::new().create(true).truncate(true))?;
     file.write_all(&serde_json::to_vec(value)?)?;
     file.sync_data()?;
-    fs::rename(&temporary, path)
+    drop(file);
+    disk::replace(&temporary, path)
 }
 
 fn private_file(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
@@ -251,15 +258,13 @@ fn private_file(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     options.write(true).open(path)
 }
 
+#[cfg(unix)]
 fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        builder.mode(0o700).create(dir)?;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-    }
-    #[cfg(not(unix))]
-    builder.create(dir)
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
+
+/// Files in there inherit its access rights.
+#[cfg(windows)]
+use ldm_windows::security::create_private_dir;

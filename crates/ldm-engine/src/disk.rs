@@ -1,5 +1,8 @@
 //! The partial file and its way to the final name.
 
+#[cfg(windows)]
+mod windows;
+
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
@@ -7,6 +10,8 @@ use std::path::Path;
 use crate::filename;
 
 const MAX_NUMBER: u32 = 9999;
+/// Windows tells only readers which parts of a file are allocated.
+const READ: bool = cfg!(windows);
 
 pub(crate) fn part_name(name: &str) -> String {
     format!("{name}.part")
@@ -27,11 +32,14 @@ pub(crate) fn free_number(directory: &Path, wanted: &str, from: u32) -> io::Resu
 
 /// Fails if something with this name exists, even a dangling link.
 pub(crate) fn create(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
+    let file = OpenOptions::new().read(READ).write(true).create_new(true).open(path)?;
+    #[cfg(windows)]
+    windows::allow_holes(&file);
+    Ok(file)
 }
 
 pub(crate) fn open_part(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).open(path)
+    OpenOptions::new().read(READ).write(true).open(path)
 }
 
 /// Renames without ever replacing an existing file.
@@ -47,16 +55,36 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
             result => return Ok(result?),
         }
     }
+    #[cfg(windows)]
+    return windows::rename_new(from, to);
     // Claim the name first; what `rename` then replaces is our own empty file.
-    create(to)?;
-    fs::rename(from, to).inspect_err(|_| {
-        let _ = fs::remove_file(to);
-    })
+    #[cfg(not(windows))]
+    {
+        create(to)?;
+        fs::rename(from, to).inspect_err(|_| {
+            let _ = fs::remove_file(to);
+        })
+    }
+}
+
+/// Puts a file in the place of another one, which exists until the very moment.
+pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return windows::replace(from, to);
+    #[cfg(not(windows))]
+    fs::rename(from, to)
+}
+
+/// What the system wants to have done to a complete file before it gets its final name.
+#[cfg_attr(not(windows), expect(unused_variables))]
+pub(crate) fn finalize(file: &File, path: &Path, url: &str, referrer: Option<&str>) {
+    #[cfg(windows)]
+    windows::finalize(file, path, url, referrer);
 }
 
 /// Makes a rename survive a power failure.
+#[cfg(unix)]
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
     if let Some(directory) = path.parent() {
         match File::open(directory)?.sync_all() {
             // Not every file system can sync a directory.
@@ -64,6 +92,12 @@ pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
             result => return result,
         }
     }
+    Ok(())
+}
+
+/// Renaming itself does.
+#[cfg(windows)]
+pub(crate) fn sync_parent(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
