@@ -49,6 +49,19 @@ impl Response {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
+
+    /// The whole body, for small answers. An error if it is longer than `limit`.
+    pub async fn read_all(mut self, limit: usize) -> Result<Vec<u8>, TransportError> {
+        let mut content = Vec::new();
+        while let Some(chunk) = self.body.chunk().await? {
+            if content.len() + chunk.len() > limit {
+                let message = "the answer of the server is too long".to_owned();
+                return Err(TransportError { message, transient: false, retry_after: None });
+            }
+            content.extend_from_slice(&chunk);
+        }
+        Ok(content)
+    }
 }
 
 pub trait Body: Send {
