@@ -238,7 +238,8 @@ open apps/apple/LibreDownloadManager.xcodeproj
 Their logic is in two Swift packages that also build and run their tests on Linux.
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,
-[docs/protocol.md](docs/protocol.md) the local API.
+[docs/protocol.md](docs/protocol.md) the local API. The Windows app has a
+[README](apps/windows/README.md) of its own.
 
 ## License
 

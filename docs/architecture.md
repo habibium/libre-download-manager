@@ -19,6 +19,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
 | `apps/linux` | GTK 4 and libadwaita app |
 | `apps/apple` | SwiftUI apps for the Mac, iPhone and iPad |
+| `apps/windows` | WinUI 3 app, see its [README](../apps/windows/README.md) |
 | `extension` | Browser extension, Manifest V3 |
 | `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |

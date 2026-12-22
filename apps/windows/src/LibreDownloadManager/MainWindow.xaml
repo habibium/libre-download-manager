@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="LibreDownloadManager.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager"
+    Title="Libre Download Manager">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid
+        x:Name="Root"
+        AllowDrop="True"
+        Background="Transparent"
+        DragOver="Root_DragOver"
+        Drop="Root_Drop"
+        KeyboardAcceleratorPlacementMode="Hidden"
+        Loaded="Root_Loaded">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TitleBar
+            x:Name="AppTitleBar"
+            Title="Libre Download Manager"
+            BackRequested="AppTitleBar_BackRequested">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/AppIcon.png" />
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <local:MainPage x:Name="Main" Grid.Row="1" />
+        <Border x:Name="SettingsHost" Grid.Row="1" />
+
+        <!-- The brushes of an InfoBar are translucent, so it needs a ground of its own above the list. -->
+        <Border
+            Grid.Row="1"
+            MaxWidth="560"
+            Margin="16"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+            CornerRadius="{ThemeResource ControlCornerRadius}">
+            <InfoBar x:Name="Notice" AutomationProperties.AutomationId="Notice" />
+        </Border>
+    </Grid>
+</Window>

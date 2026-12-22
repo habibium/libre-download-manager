@@ -1,0 +1,13 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="ARM64" />
+  </Configurations>
+  <Project Path="src/LibreDownloadManager.Core/LibreDownloadManager.Core.csproj">
+    <Platform Project="AnyCPU" />
+  </Project>
+  <Project Path="src/LibreDownloadManager/LibreDownloadManager.csproj" />
+  <Project Path="tests/LibreDownloadManager.Core.Tests/LibreDownloadManager.Core.Tests.csproj">
+    <Platform Project="AnyCPU" />
+  </Project>
+</Solution>
