@@ -7,6 +7,8 @@ mod headers;
 mod impostors;
 mod limits;
 mod names;
+#[cfg(target_os = "macos")]
+mod quarantine;
 mod queue;
 mod remove;
 mod resume;

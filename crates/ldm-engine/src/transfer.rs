@@ -534,6 +534,12 @@ impl Transfer {
         let (part, directory, wanted) = self.handle.record(|record| {
             (record.part_path().expect("a partial file"), record.directory.clone(), record.filename.clone())
         });
+        #[cfg(target_os = "macos")]
+        {
+            let part = part.clone();
+            // Not every drive can keep the mark, and the file is worth more than that.
+            let _ = blocking(move || crate::quarantine::apply(&part)).await;
+        }
         blocking(move || disk::sync(&file)).await?;
         let mut number = 0;
         let renamed = loop {

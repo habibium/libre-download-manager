@@ -9,6 +9,8 @@ mod error;
 mod filename;
 mod http;
 mod limiter;
+#[cfg(target_os = "macos")]
+mod quarantine;
 mod segments;
 mod source;
 mod store;

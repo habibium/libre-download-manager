@@ -1050,6 +1050,7 @@ name = "ldm-engine"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "core-foundation",
  "http-body-util",
  "hyper",
  "hyper-util",
