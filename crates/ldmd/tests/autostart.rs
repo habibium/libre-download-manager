@@ -5,6 +5,7 @@ mod support;
 
 use std::collections::HashSet;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use ldm_ipc::Client;
 use ldm_ipc::protocol::{Empty, Info, List, Shutdown};
@@ -13,12 +14,15 @@ use support::*;
 #[test]
 fn clients_start_exactly_one_engine() {
     let home = Home::new();
+    let paths = home.paths();
     // SAFETY: nothing else runs in this process yet.
     unsafe {
         std::env::set_var("LDM_DAEMON", env!("CARGO_BIN_EXE_ldmd"));
         std::env::set_var("HOME", home.path());
+        // Also keeps the engine from showing desktop notifications.
+        std::env::set_var("LDM_STATE_DIR", &paths.state_dir);
+        std::env::set_var("LDM_SOCKET", &paths.socket);
     }
-    let paths = home.paths();
     let mut seen = HashSet::new();
     for _ in 0..5 {
         let pids: HashSet<u32> = thread::scope(|scope| {
@@ -39,5 +43,17 @@ fn clients_start_exactly_one_engine() {
         // The next round starts while this engine is still shutting down.
         call::<Shutdown>(&mut Client::connect(&paths.socket).unwrap(), Empty {});
     }
-    eventually("the end of the last engine", || !paths.socket.exists());
+
+    // Engines that lost the race to start must not take over once the user has quit.
+    let quit = Instant::now();
+    let mut returned = 0;
+    while quit.elapsed() < Duration::from_secs(4) {
+        if let Ok(mut client) = Client::connect(&paths.socket)
+            && client.call::<Shutdown>(Empty {}).is_ok()
+        {
+            returned += 1;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(returned, 0, "engines appeared after the shutdown");
 }

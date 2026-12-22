@@ -124,28 +124,31 @@ fn a_killed_engine_continues() {
 }
 
 #[test]
-fn several_kills_in_a_row() {
+fn progress_adds_up_over_several_kills() {
     let (home, server) = (Home::new(), TestServer::start_blocking());
     let content = content_for("/a.bin", 24 * MB);
-    let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+    let file = server.mount("/a.bin", Resource::new(content).throttle(500 * KB));
     let mut daemon = home.start();
-    let mut client = daemon.client();
-    set_connections(&mut client, 6);
-    let id = add(&mut client, file.url());
-    let mut reached = 0;
-    // The short runs do not even get around to a regular save.
-    for milliseconds in [1500, 20, 900, 200, 1200] {
+    set_connections(&mut daemon.client(), 6);
+    let id = add(&mut daemon.client(), file.url());
+    let mut saved = 0;
+    // The state is saved every two seconds, so the short runs may add nothing.
+    for milliseconds in [2400, 20, 2400, 200, 2400] {
         thread::sleep(Duration::from_millis(milliseconds));
-        reached = reached.max(call::<Get>(&mut daemon.client(), Id { id }).downloaded);
         daemon.kill();
         daemon = home.start();
+        // Already includes a little of what the new engine has fetched.
+        let now = call::<Get>(&mut daemon.client(), Id { id }).downloaded;
+        assert!(now + MB >= saved, "went back from {saved} to {now}");
+        saved = now;
     }
-    let after = call::<Get>(&mut daemon.client(), Id { id });
-    assert!(after.downloaded > 0 && reached > 6 * MB, "{} of {reached}", after.downloaded);
-    file.update(|resource| resource.throttle = 0);
+    // Three long runs at 3 MB/s.
+    assert!(saved > 10 * MB, "only {saved} bytes survived");
+    file.update(|resource| resource.throttle = FAST);
     let info = completed(&mut daemon.client(), id);
     content.assert_file(&info.path());
     assert_eq!(files_in(&home.downloads()), ["a.bin"]);
+    assert!(file.sent() < content.size + 10 * MB, "sent {}", file.sent());
 }
 
 /// Kills the engine as soon as another file, whose name ends in `suffix`, appears.
@@ -157,7 +160,11 @@ fn kill_when_a_file_appears(suffix: &str) {
         let daemon = home.start();
         let id = add(&mut daemon.client(), file.url());
         let appeared = home.downloads().join(format!("{index:02}{suffix}"));
-        while !appeared.exists() {
+        let finished = home.downloads().join(format!("{index:02}.bin"));
+        let start = Instant::now();
+        // The partial file may be gone again before anybody has seen it.
+        while !appeared.exists() && !finished.exists() {
+            assert!(start.elapsed() < Duration::from_secs(20), "no file appeared");
             thread::yield_now();
         }
         daemon.kill();
@@ -423,6 +430,24 @@ fn a_connected_client_keeps_an_idle_engine_running() {
     daemon.assert_alive();
     drop(subscription);
     assert!(daemon.wait().success());
+}
+
+/// The browser has given up waiting and keeps its own download.
+#[test]
+fn a_verified_download_is_dropped_if_its_client_has_gone() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let resource = Resource::new(content_for("/a.bin", MB)).delay(Duration::from_millis(500));
+    let file = server.mount("/a.bin", resource);
+    let daemon = home.start();
+    let mut raw = daemon.raw();
+    let params = json!({"url": file.url(), "verify": true});
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "download.add", "params": params});
+    raw.send(format!("{request}\n").as_bytes()).unwrap();
+    eventually("the request", || file.active() == 1);
+    drop(raw);
+    thread::sleep(Duration::from_secs(1));
+    assert!(call::<List>(&mut daemon.client(), Empty {}).is_empty());
+    assert!(!home.downloads().exists() || files_in(&home.downloads()).is_empty());
 }
 
 #[test]
