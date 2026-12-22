@@ -26,6 +26,9 @@ pub(crate) fn sanitize(name: &str) -> Option<String> {
     if is_reserved_on_windows(&name) {
         name.insert(0, '_');
     }
+    if cfg!(windows) && acts_when_shown_on_windows(&name) {
+        name.push_str(".download");
+    }
     Some(truncate(&name))
 }
 
@@ -36,10 +39,23 @@ fn is_invisible_direction_mark(c: char) -> bool {
 
 fn is_reserved_on_windows(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit())
+    let is_numbered = |device: &str| {
+        let number = stem.strip_prefix(device).unwrap_or_default();
+        matches!(number.as_bytes(), [b'0'..=b'9']) || matches!(number, "¹" | "²" | "³")
+    };
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$")
+        || is_numbered("COM")
+        || is_numbered("LPT")
+        // Changes how its folder looks.
+        || name.eq_ignore_ascii_case("desktop.ini")
+}
+
+/// The Explorer reads these as soon as it shows their folder, and may contact a server that
+/// they name. Browsers rename them as well.
+fn acts_when_shown_on_windows(name: &str) -> bool {
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension).to_ascii_lowercase();
+    matches!(extension.as_str(), "library-ms" | "lnk" | "local" | "scf" | "search-ms" | "url")
+        || (extension.starts_with('{') && extension.ends_with('}'))
 }
 
 fn truncate(name: &str) -> String {
@@ -51,7 +67,8 @@ fn truncate(name: &str) -> String {
     while !stem.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}{extension}", stem[..end].trim_end())
+    // Without an extension, the end has to be as harmless as that of the whole name was.
+    format!("{}{extension}", stem[..end].trim_end_matches(['.', ' ']))
 }
 
 /// Splits "a.tar.gz" into "a" and ".tar.gz". The extension includes its dot.
@@ -222,6 +239,11 @@ mod tests {
         assert_eq!(sanitize(".bashrc").as_deref(), Some("_bashrc"));
         assert_eq!(sanitize("what?.txt. ").as_deref(), Some("what_.txt"));
         assert_eq!(sanitize("nul.txt").as_deref(), Some("_nul.txt"));
+        assert_eq!(sanitize("COM1").as_deref(), Some("_COM1"));
+        assert_eq!(sanitize("lpt² .txt").as_deref(), Some("_lpt² .txt"));
+        assert_eq!(sanitize("com10.txt").as_deref(), Some("com10.txt"));
+        assert_eq!(sanitize("a.txt:evil.exe").as_deref(), Some("a.txt_evil.exe"));
+        assert_eq!(sanitize("Desktop.ini").as_deref(), Some("_Desktop.ini"));
         assert_eq!(sanitize("photo\u{202e}gpj.exe").as_deref(), Some("photogpj.exe"));
         assert_eq!(sanitize("Überraschung 日本.pdf").as_deref(), Some("Überraschung 日本.pdf"));
     }
@@ -231,6 +253,17 @@ mod tests {
         let name = sanitize(&format!("{}.tar.gz", "ü".repeat(300))).unwrap();
         assert!(name.len() <= MAX_BYTES, "{}", name.len());
         assert!(name.ends_with("ü.tar.gz"));
+        let dots = sanitize(&format!("a{}b{}", ".".repeat(250), "c".repeat(20))).unwrap();
+        assert_eq!(dots, "a");
+    }
+
+    #[test]
+    fn shortcuts_do_not_act_on_their_own() {
+        let expected = |name: &str| if cfg!(windows) { format!("{name}.download") } else { name.to_owned() };
+        for name in ["a.lnk", "A.URL", "a.scf", "a.{20D04FE0-3AEA-1069-A2D8-08002B30309D}"] {
+            assert_eq!(sanitize(name), Some(expected(name)));
+        }
+        assert_eq!(sanitize("url").as_deref(), Some("url"));
     }
 
     #[test]
