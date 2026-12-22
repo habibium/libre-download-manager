@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.System;
+using WinRT;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace LibreDownloadManager;
@@ -67,6 +68,7 @@ public sealed partial class MainWindow : Window, IShell
     }
 
     /// <summary>The user has opened the app again.</summary>
+    [DynamicWindowsRuntimeCast(typeof(OverlappedPresenter))]
     public void ComeBack(IReadOnlyList<string> links)
     {
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
@@ -97,6 +99,7 @@ public sealed partial class MainWindow : Window, IShell
         Main.FocusContent();
     }
 
+    [DynamicWindowsRuntimeCast(typeof(OverlappedPresenter))]
     private void LimitSize()
     {
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -136,7 +139,7 @@ public sealed partial class MainWindow : Window, IShell
             {
                 var isDialogOpen = dialogTurn.CurrentCount == 0;
                 // Text fields paste by themselves.
-                var isTextPaste = key == VirtualKey.V && FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox;
+                var isTextPaste = key == VirtualKey.V && IsTyping();
                 if (isDialogOpen || isTextPaste || applies?.Invoke() == false)
                 {
                     return;
@@ -147,6 +150,9 @@ public sealed partial class MainWindow : Window, IShell
             Root.KeyboardAccelerators.Add(shortcut);
         }
     }
+
+    [DynamicWindowsRuntimeCast(typeof(TextBox))]
+    private bool IsTyping() => FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox;
 
     private void AddDownload()
     {
@@ -256,7 +262,7 @@ public sealed partial class MainWindow : Window, IShell
         try
         {
             dialog.XamlRoot = Root.XamlRoot;
-            dialog.Style ??= (Style)Application.Current.Resources["DefaultContentDialogStyle"];
+            dialog.Style ??= App.StyleOf("DefaultContentDialogStyle");
             return await dialog.ShowAsync();
         }
         finally

@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
+using WinRT;
 
 namespace LibreDownloadManager;
 
@@ -50,7 +51,7 @@ public sealed partial class MainPage : UserControl
     }
 
     public static Style SummaryStyle(bool hasFailed) =>
-        (Style)Application.Current.Resources[hasFailed ? "FailedSummaryStyle" : "SummaryStyle"];
+        App.StyleOf(hasFailed ? "FailedSummaryStyle" : "SummaryStyle");
 
     // What the area below the toolbar shows
 
@@ -155,14 +156,20 @@ public sealed partial class MainPage : UserControl
         }
     }
 
+    /// <summary>Only a name that does not fit needs a tooltip.</summary>
+    [DynamicWindowsRuntimeCast(typeof(ToolTip))]
+    private void Name_IsTextTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args) =>
+        ((ToolTip)ToolTipService.GetToolTip(sender)).IsEnabled = sender.IsTextTrimmed;
+
     private void List_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (Find<ButtonBase>(e.OriginalSource) is null && DownloadAt(e.OriginalSource) is { } download)
+        if (!IsInButton(e.OriginalSource) && DownloadAt(e.OriginalSource) is { } download)
         {
             Run(download, download.DefaultCommand);
         }
     }
 
+    [DynamicWindowsRuntimeCast(typeof(ListViewItem))]
     private void List_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         // A button inside the row handles its own keys.
@@ -187,7 +194,7 @@ public sealed partial class MainPage : UserControl
     /// <summary>A right click, a long press, the menu key or Shift+F10.</summary>
     private void List_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        if (Find<ListViewItem>(args.OriginalSource) is not { } container
+        if (RowAt(args.OriginalSource) is not { } container
             || List.ItemFromContainer(container) is not DownloadViewModel download)
         {
             return;
@@ -202,12 +209,13 @@ public sealed partial class MainPage : UserControl
         args.Handled = true;
     }
 
+    [DynamicWindowsRuntimeCast(typeof(Button))]
     private void MoreButton_Click(object sender, RoutedEventArgs e)
     {
         if (DownloadAt(sender) is { } download)
         {
             var options = new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
-            MenuFor(download).ShowAt((FrameworkElement)sender, options);
+            MenuFor(download).ShowAt((Button)sender, options);
         }
     }
 
@@ -263,20 +271,23 @@ public sealed partial class MainPage : UserControl
         await ViewModel!.RunAsync(download, command);
 
     private DownloadViewModel? DownloadAt(object element) =>
-        Find<ListViewItem>(element) is { } container
-            ? List.ItemFromContainer(container) as DownloadViewModel
-            : null;
+        RowAt(element) is { } row ? List.ItemFromContainer(row) as DownloadViewModel : null;
 
-    private static T? Find<T>(object element) where T : DependencyObject
+    [DynamicWindowsRuntimeCast(typeof(ListViewItem))]
+    private static ListViewItem? RowAt(object element) =>
+        Ancestors(element).Select(ancestor => ancestor as ListViewItem).FirstOrDefault(row => row is not null);
+
+    [DynamicWindowsRuntimeCast(typeof(Button))]
+    private static bool IsInButton(object element) => Ancestors(element).Any(ancestor => ancestor is Button);
+
+    /// <summary>The element itself comes first.</summary>
+    [DynamicWindowsRuntimeCast(typeof(DependencyObject))]
+    private static IEnumerable<DependencyObject> Ancestors(object element)
     {
         for (var current = element as DependencyObject; current is not null; current = VisualTreeHelper.GetParent(current))
         {
-            if (current is T found)
-            {
-                return found;
-            }
+            yield return current;
         }
-        return null;
     }
 
     private sealed partial class RowDescription : IDisposable

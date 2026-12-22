@@ -12,7 +12,7 @@ public sealed partial class SpeedBox : TextBox
     public SpeedBox()
     {
         // Otherwise a derived control looks for a style of its own.
-        Style = (Style)Application.Current.Resources["DefaultTextBoxStyle"];
+        Style = App.StyleOf("DefaultTextBoxStyle");
         MinWidth = 160;
         IsSpellCheckEnabled = false;
         ToolTipService.SetToolTip(this, "For example 800 kB/s or 2.5 MB/s");

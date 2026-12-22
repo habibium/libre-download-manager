@@ -2,6 +2,7 @@ using LibreDownloadManager.Core;
 using LibreDownloadManager.Core.Engine;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using WinRT;
 
 namespace LibreDownloadManager;
 
@@ -19,6 +20,9 @@ public sealed partial class App : Application
         this.links = links;
         InitializeComponent();
     }
+
+    [DynamicWindowsRuntimeCast(typeof(Style))]
+    public static Style StyleOf(string key) => (Style)Current.Resources[key];
 
     /// <summary>Opening the app again shows the window it has. Called on any thread.</summary>
     public void ActivateAgain(string commandLine) => dispatcher.TryEnqueue(() =>

@@ -21,12 +21,19 @@
                     Grid.Column="1"
                     VerticalAlignment="Center"
                     Spacing="4">
-                    <Grid HorizontalAlignment="Left" ToolTipService.ToolTip="{x:Bind Filename, Mode=OneWay}">
+                    <Grid HorizontalAlignment="Left">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{x:Bind NameStart, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            IsTextTrimmedChanged="Name_IsTextTrimmedChanged"
+                            Text="{x:Bind NameStart, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis">
+                            <ToolTipService.ToolTip>
+                                <ToolTip Content="{x:Bind Filename, Mode=OneWay}" IsEnabled="False" />
+                            </ToolTipService.ToolTip>
+                        </TextBlock>
                         <TextBlock Grid.Column="1" Text="{x:Bind NameEnd, Mode=OneWay}" />
                     </Grid>
                     <ProgressBar

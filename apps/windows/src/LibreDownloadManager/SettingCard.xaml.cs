@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
+using WinRT;
 
 namespace LibreDownloadManager;
 
@@ -48,6 +49,7 @@ public sealed partial class SettingCard : UserControl
 
     public UIElement? Editor
     {
+        [DynamicWindowsRuntimeCast(typeof(UIElement))]
         get => (UIElement?)GetValue(EditorProperty);
         set => SetValue(EditorProperty, value);
     }

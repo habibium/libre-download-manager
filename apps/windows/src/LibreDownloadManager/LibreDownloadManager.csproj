@@ -23,6 +23,9 @@
     <EnableMsixTooling>true</EnableMsixTooling>
 
     <PublishAot>true</PublishAot>
+    <!-- Reports casts that trimming would break. The version that comes with the .NET SDK cannot. -->
+    <WindowsSdkPackageVersion>10.0.26100.87</WindowsSdkPackageVersion>
+    <CsWinRTAotWarningLevel>3</CsWinRTAotWarningLevel>
     <SelfContained>true</SelfContained>
     <OptimizationPreference>Size</OptimizationPreference>
   </PropertyGroup>
