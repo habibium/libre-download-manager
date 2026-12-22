@@ -12,7 +12,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::paths::{self, Paths};
-use crate::protocol::{Empty, Method, NOTIFY_EVENT, NOTIFY_SNAPSHOT, Request, Response, RpcError, Subscribe};
+use crate::protocol::{
+    Empty, Info, Method, NOTIFY_EVENT, NOTIFY_SNAPSHOT, Request, Response, RpcError, Subscribe,
+};
 use crate::transport::{self, Stream};
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -72,7 +74,12 @@ impl Client {
         let mut child = spawn_daemon(paths)?;
         loop {
             thread::sleep(START_POLL);
-            if let Ok(client) = Self::connect(&paths.socket) {
+            if let Ok(mut client) = Self::connect(&paths.socket) {
+                // Another client was faster. Our engine would wait for the lock
+                // and take over as soon as the user stops the other one.
+                if client.call::<Info>(Empty {}).is_ok_and(|info| info.pid != child.id()) {
+                    child.kill()?;
+                }
                 // Reaps the engine should it exit before this process does.
                 thread::spawn(move || child.wait());
                 return Ok(client);
@@ -125,6 +132,7 @@ impl Client {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::large_enum_variant, reason = "handled one at a time, never collected")]
 pub enum Notification {
     /// Replaces everything received before. Sent first, and again whenever this
     /// client read too slowly and missed events.
