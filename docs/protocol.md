@@ -9,6 +9,8 @@ Every UI, the `ldm` command and the browser host use this API and nothing else.
 | State | `~/.local/state/libre-download-manager` | `LDM_STATE_DIR` |
 | Engine binary | `ldmd` next to the client, then in `PATH` | `LDM_DAEMON` |
 
+On macOS, both are in `~/Library/Application Support/libre-download-manager`.
+
 Socket and state are accessible to the current user only. The engine also checks the
 user ID of every connecting process.
 
