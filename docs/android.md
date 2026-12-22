@@ -88,10 +88,12 @@ adb reverse tcp:8800 tcp:8800
 ## How it works
 
 **Background.** While something is running or queued, a job started by the user (Android 14 and newer) or a
-foreground service of the type `dataSync` (before) keeps the process alive, without the short limits of other background work. The job
-is restored by the system after a restart of the device or an update of the app; the service has a receiver
-for that. If neither may run and no window is open, the engine is put on hold: it saves its progress and
-waits. Should the system end the process all the same, the engine continues from its saved state.
+foreground service of the type `dataSync` (before) keeps the process alive, without the short limits of
+other background work. The system starts the job again after a restart of the device or an update of the
+app; the service has a receiver for that. If neither may run and no window is open, the engine is put on
+hold: it saves its progress and waits. Should the system end the process all the same, the engine continues
+from its saved state as soon as the system starts the job again or the user opens the app. After **Stop** in
+Android's list of active apps, only the latter helps.
 
 **Network.** The app watches the default network. Without one, or on a metered one if only Wi-Fi is allowed,
 the engine is on hold as well. Its downloads go back to the queue and do not use up their retries.
@@ -106,9 +108,9 @@ project's own Maven repository in the version that `Cargo.lock` names. Certifica
 has installed count, as they do in browsers.
 
 **Links** arrive through the share sheet, the clipboard, or from apps that open a link together with the type
-of its file. Firefox does that for downloads if *Manage downloads with another app* in its download settings is on; it
-passes no cookies, so files behind a login do not work this way. Ordinary links carry no type and stay with
-the browser. Whatever arrives only fills in the form.
+of its file. Firefox does that for downloads if *Manage downloads with another app* is on in its download
+settings; it passes no cookies, so files behind a login do not work this way. Ordinary links carry no type
+and stay with the browser. Whatever arrives only fills in the form.
 
 **Servers at home** need a permission of their own on Android 17 and newer. The app asks for it when a link
 leads to one.

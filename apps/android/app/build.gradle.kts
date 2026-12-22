@@ -200,9 +200,12 @@ abstract class GenerateBindings : CargoTask() {
     @TaskAction
     fun generate() {
         files.delete { delete(output) }
+        val options = listOf("--locked", "--package", "ldm-ffi", "--features", "bindgen")
+        // `cargo run` alone would not put the library, which the generator reads, into its place.
+        cargo(listOf("build") + options)
         val library = File(targetDir, "debug/${System.mapLibraryName("ldm_ffi")}").path
         cargo(
-            listOf("run", "--locked", "--package", "ldm-ffi", "--features", "bindgen", "--bin", "uniffi-bindgen", "--") +
+            listOf("run") + options + listOf("--bin", "uniffi-bindgen", "--") +
                 listOf("generate", library, "--language", "kotlin", "--no-format") +
                 listOf("--out-dir", output.get().asFile.path),
         )
