@@ -533,7 +533,7 @@ fn a_vanished_socket_comes_back() {
 #[cfg(windows)]
 mod windows {
     use std::ffi::OsStr;
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::process::Stdio;
 
     use ldm_ipc::{Paths, transport};
@@ -599,14 +599,68 @@ mod windows {
         assert_eq!(fs::read_to_string(paths.log_file()).unwrap(), "");
     }
 
+    /// Firefox puts native hosts in a job and ends all of it when it is done with them.
+    #[test]
+    fn a_detached_engine_outlives_the_job_of_its_caller() {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+        };
+
+        let home = Home::new();
+        let paths = home.paths();
+        // SAFETY: a new job with limits of the stated size.
+        let job = unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            assert!(!job.is_null());
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            let size = size_of_val(&limits) as u32;
+            let limits = (&raw const limits).cast();
+            assert_ne!(SetInformationJobObject(job, JobObjectExtendedLimitInformation, limits, size), 0);
+            OwnedHandle::from_raw_handle(job)
+        };
+        // Waits for its input, and thus for the job.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "windows::spawns_an_engine_if_asked_to"])
+            .envs([("LDM_STATE_DIR", paths.state_dir.as_os_str()), ("LDM_SOCKET", paths.socket.as_os_str())])
+            .env("LDM_TEST_SPAWNS", "wait")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        // SAFETY: both handles are valid.
+        assert_ne!(unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) }, 0);
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"\n").unwrap();
+        eventually("the engine", || Client::connect(&paths.socket).is_ok());
+        let pid = call::<Info>(&mut Client::connect(&paths.socket).unwrap(), Empty {}).pid;
+        drop(job);
+        // It still waits for input, so only the job can have ended it.
+        eventually("the end of the caller", || child.try_wait().unwrap().is_some());
+        drop(stdin);
+        let mut client = Client::connect(&paths.socket).unwrap();
+        assert_eq!(call::<Info>(&mut client, Empty {}).pid, pid);
+        call::<Shutdown>(&mut client, Empty {});
+    }
+
     #[test]
     fn spawns_an_engine_if_asked_to() {
-        if std::env::var_os("LDM_TEST_SPAWNS").is_none() {
-            return;
+        let Ok(how) = std::env::var("LDM_TEST_SPAWNS") else { return };
+        let mut line = String::new();
+        if how == "wait" {
+            std::io::stdin().read_line(&mut line).unwrap();
         }
         let engine = std::path::absolute(env!("CARGO_BIN_EXE_ldmd")).unwrap();
         spawn_detached(&engine, &["--detach"], &[]).unwrap();
         let socket = Paths::from_env().socket;
         eventually("the engine", || Client::connect(&socket).is_ok());
+        if how == "wait" {
+            std::io::stdin().read_line(&mut line).unwrap();
+        }
     }
 }
