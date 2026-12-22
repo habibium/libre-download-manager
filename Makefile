@@ -12,6 +12,11 @@ DATA := apps/linux/data
 PROGRAMS := ldm ldmd ldm-gtk ldm-native-host
 ICONS := scalable/apps/$(APP_ID).svg symbolic/apps/$(APP_ID)-symbolic.svg
 EXTENSION := $(patsubst extension/%,%,$(wildcard extension/*.* extension/icons/*.png))
+VERSION := $(shell sed -n 's/^  "version": "\(.*\)",$$/\1/p' extension/manifest.json)
+XPI := target/libre-download-manager-$(VERSION).xpi
+
+# A Firefox binary; an archive from mozilla.org will do.
+FIREFOX ?= firefox
 
 INSTALLED := \
 	$(PROGRAMS:%=$(BINDIR)/%) \
@@ -29,12 +34,21 @@ if [ -f "$(DATADIR)/applications/mimeinfo.cache" ]; then \
 	update-desktop-database -q "$(DATADIR)/applications" || true; fi
 endef
 
-.PHONY: all build install uninstall test test-rust test-extension test-install
+.PHONY: all build xpi install uninstall test test-rust test-extension test-extension-firefox test-install
 
 all: build
 
 build:
 	$(CARGO) build --release --locked -p ldm-cli -p ldmd -p ldm-gtk -p ldm-native-host
+
+# The extension as one file for Firefox. Unsigned, so only some editions keep it; see README.md.
+xpi: $(XPI)
+
+$(XPI): $(addprefix extension/,$(EXTENSION))
+	mkdir -p target
+	rm -f "$@"
+	cd extension && zip -qX "../$@" $(EXTENSION)
+	@echo "Built $@"
 
 install: build
 	for program in $(PROGRAMS); do \
@@ -88,6 +102,11 @@ test-rust:
 test-extension:
 	$(CARGO) build -p ldm-cli -p ldmd -p ldm-native-host
 	node scripts/test-extension.mjs
+
+# Needs Node.js 22, openssl and Firefox: make test-extension-firefox FIREFOX=/path/to/firefox
+test-extension-firefox: xpi
+	$(CARGO) build -p ldm-cli -p ldmd -p ldm-native-host
+	FIREFOX="$(FIREFOX)" node scripts/test-extension-firefox.mjs --extension "$(XPI)"
 
 test-install:
 	scripts/test-install.sh

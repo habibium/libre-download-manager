@@ -72,15 +72,42 @@ Install the app first, then load the extension.
    hidden; in the file dialog, press Ctrl+L and type the path.
 4. Click the extension's icon. It should say "Connected".
 
-After an upgrade, click the reload arrow of the extension on the same page.
+After an upgrade, click the reload arrow of the extension on the same page. The **Errors** button
+there lists two entries that only Firefox understands; they are harmless.
 
 ### Firefox
 
-Not tested yet. Firefox loads unsigned extensions only until it is closed.
+Needs Firefox 140 or newer. The normal edition of Firefox keeps only extensions signed by Mozilla,
+and this one is not signed yet. So for now there are these ways:
+
+**Until Firefox is closed**, in every edition:
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on** and choose `manifest.json` in
    `~/.local/share/libre-download-manager/extension`.
+
+**For good, in Firefox ESR, Developer Edition or Nightly:**
+
+1. Run `make xpi`. It creates `target/libre-download-manager-0.1.0.xpi` and needs `zip`.
+2. Open `about:config` and set `xpinstall.signatures.required` to `false`. Firefox then accepts
+   unsigned extensions in general, so be careful what you install.
+3. Open `about:addons`, click the gear, then **Install Add-on From File**, and choose the `.xpi`.
+
+**For good, in every edition, with your own signature.** Mozilla signs extensions for anyone with an
+account on [addons.mozilla.org](https://addons.mozilla.org/developers/) without listing them there. Its
+validator finds no errors in this one, but nobody has submitted it yet.
+
+1. An ID belongs to one account. Choose your own in `extension/manifest.json` (`gecko`, `id`), put the
+   same one into `scripts/register-browsers.sh` (`firefox_extension`), and run `make install` and
+   `make xpi`.
+2. Submit the `.xpi` as a new add-on and choose to distribute it on your own. Signing can take a day.
+3. Open the signed file in Firefox. A later version needs a higher `version` in the manifest and a new
+   signature.
+
+Afterwards, click the puzzle piece in the toolbar and then the extension. It should say "Connected".
+
+While installing, Firefox may say that the extension collects browsing activity and website content.
+That is how Mozilla calls handing addresses and cookies to a program outside the browser, here the app.
 
 ### If it says that the app is not installed for this browser
 
@@ -101,9 +128,24 @@ the browser's own copy. If anything goes wrong, the browser downloads the file a
 The browser always keeps downloads from private windows, results of submitted forms, files that a
 page generates, and downloads started by other extensions.
 
+Firefox decides later than other browsers what becomes a download. There the extension only takes
+over what Firefox is certain to save, and it leaves these to Firefox as well:
+
+- files that Firefox can show, such as PDFs, pictures and videos, unless the server marks them as a
+  download
+- files for which neither the server nor the address gives a complete name
+- downloads that an embedded page starts without a click, or over an unencrypted connection
+- unencrypted downloads from an encrypted page, which Firefox blocks
+- whatever you save yourself with **Save Link As** and the like
+
+The browser's malware check of finished downloads does not cover the files that the app fetches.
+
 Click the icon to switch capturing off, or to skip files under 1 MB. **Download link with Libre
 Download Manager** in the context menu of links, images, audio and video works even when capturing is
 off.
+
+A "!" on the icon means that the browser withholds access to websites from the extension, so it sees no
+downloads. Click the icon to allow it.
 
 ### Why an extension?
 
@@ -122,7 +164,8 @@ Browsers offer no setting for an external download manager, and the alternatives
 |---|---|
 | `downloads` | notice downloads and cancel the browser's copy |
 | `cookies` | fetch files that need you to be logged in |
-| `webRequest` | tell form submissions from links. It only observes and changes nothing |
+| `webRequest` | tell form submissions from links and, in Firefox, repeat a request with the same cookies |
+| `webRequestBlocking` | hold a download back until the app has answered. Only Firefox grants it |
 | Access to all websites | read those cookies and requests, whichever site a download comes from |
 | `nativeMessaging` | talk to the app |
 | `contextMenus` | add the context menu entries |
@@ -160,7 +203,7 @@ ldm settings download-dir ~/Downloads
 | Settings, list, log | `~/.local/state/libre-download-manager` |
 | Programs | `~/.local/bin/ldm`, `ldmd`, `ldm-gtk`, `ldm-native-host` |
 | Extension | `~/.local/share/libre-download-manager/extension` |
-| Browser registration | `NativeMessagingHosts/io.github.habibium.libre_download_manager.json` in the browser's profile directory |
+| Browser registration | `NativeMessagingHosts/io.github.habibium.libre_download_manager.json` in the browser's profile directory; for Firefox, the same file in `~/.mozilla/native-messaging-hosts` |
 
 ## Uninstall
 
@@ -177,6 +220,7 @@ of the latter two. Remove the extension on the browser's extension page.
 cargo build                 # programs in target/debug
 make test-rust              # unit and integration tests
 make test-extension         # needs Node.js 22 and Chromium; uses a throwaway profile
+make test-extension-firefox FIREFOX=/path/to/firefox   # also needs openssl and zip
 make test-install           # installs into a temporary directory
 ```
 

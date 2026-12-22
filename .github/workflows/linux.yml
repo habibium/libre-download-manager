@@ -46,5 +46,7 @@ jobs:
           # Chromium's sandbox needs user namespaces, which Ubuntu restricts.
           sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
           make test-extension
+      - name: Test the extension in Firefox
+        run: make test-extension-firefox FIREFOX=/usr/bin/firefox
       - name: Test installing and uninstalling
         run: make test-install

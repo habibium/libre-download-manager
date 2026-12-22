@@ -81,6 +81,22 @@ suspended. `BGContinuedProcessingTask` is not used: the system may end it at any
 5. Data goes to `<name>.part`. When everything is there, the file is synced and renamed. A name that
    is already taken gets a number.
 
+## How a browser download is taken over
+
+The browser gives up its own copy only after the engine has accepted the job, see
+[verified adds](protocol.md#verified-adds). Until then the browser waits, and when anything fails it goes on.
+
+- **Chromium** asks the extension through `downloads.onDeterminingFilename`, before any "Save as"
+  dialog. By then it is clear that this is a download.
+- **Firefox** has no such event. Its `downloads.onCreated` comes too late: a download cancelled then
+  stays in the downloads panel, and its placeholder has taken the file name. So the extension holds the
+  response back with a blocking `webRequest` listener, but only where the headers leave no doubt that
+  Firefox would save it. If the page is left meanwhile, Firefox drops the held response; when the engine
+  refuses it as well, the extension starts the download again in Firefox.
+
+In Firefox the engine gets the request headers that the browser has sent. In Chromium the cookies come
+from the cookies API, as they do in both browsers for the context menu.
+
 ## Surviving a crash
 
 Every two seconds the engine syncs the partial file and then saves which ranges are on disk, in this

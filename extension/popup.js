@@ -1,8 +1,13 @@
+import { hasWebsiteAccess, requestWebsiteAccess } from "./access.js";
 import { callHost } from "./host.js";
 import { loadSettings, saveSettings } from "./settings.js";
 
 const status = document.querySelector("#status");
 const openButton = document.querySelector("#open");
+
+async function showAccess() {
+  document.querySelector("#access").hidden = await hasWebsiteAccess();
+}
 
 function showProblem(error) {
   status.textContent = error.message;
@@ -30,6 +35,9 @@ openButton.addEventListener("click", async () => {
   }
 });
 
+document.querySelector("#allow").addEventListener("click", () => requestWebsiteAccess().finally(showAccess));
+
+showAccess();
 bindSwitches();
 callHost({ type: "ping" }).then(() => {
   status.textContent = "Connected";

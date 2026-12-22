@@ -3,210 +3,45 @@
 // Usage: node scripts/test-extension.mjs [--release] [--screenshots DIR] [--only TEXT]
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { parseArgs } from "node:util";
-import { gzipSync } from "node:zlib";
 
-const { values: options } = parseArgs({
-  options: {
-    release: { type: "boolean" },
-    screenshots: { type: "string" },
-    only: { type: "string", default: "" },
-    shard: { type: "string" },
-  },
-});
+import {
+  dirs,
+  engineList,
+  engineRequests,
+  env,
+  extension,
+  file,
+  filesWithSecret,
+  hostManifest,
+  ldm,
+  log,
+  options,
+  popupChecks,
+  port,
+  prepare,
+  registerHost,
+  run,
+  secret,
+  setEngine,
+  site,
+  startBrowser,
+  temp,
+  until,
+} from "./test-extension-shared.mjs";
 
-const SHARDS = 3;
-if (options.shard === undefined) {
-  const shards = Array.from({ length: SHARDS }, (_, shard) => {
-    const args = [import.meta.filename, ...process.argv.slice(2), `--shard=${shard}`];
-    return new Promise((resolve) => {
-      spawn(process.execPath, args, { stdio: ["ignore", "inherit", "inherit"] }).on("exit", resolve);
-    });
-  });
-  const codes = await Promise.all(shards);
-  process.exit(codes.every((code) => code === 0) ? 0 : 1);
-}
-
-const root = path.resolve(import.meta.dirname, "..");
-const extension = path.join(root, "extension");
-const programs = path.join(root, "target", options.release ? "release" : "debug");
-const engineProgram = process.env.LDM_DAEMON ?? path.join(programs, "ldmd");
 const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
+const profile = path.join(env.XDG_CONFIG_HOME, "chromium");
+const manifestFile = path.join(profile, "NativeMessagingHosts", hostManifest);
 
 const ID = extensionId(JSON.parse(fs.readFileSync(path.join(extension, "manifest.json"))).key);
-
-// Short, because a socket path may not exceed 108 bytes.
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ldm-"));
-const dirs = {
-  profile: path.join(temp, "config/chromium"),
-  browser: path.join(temp, "browser"),
-  engine: path.join(temp, "engine"),
-  bin: path.join(temp, "bin"),
-  other: path.join(temp, "other-extension"),
-};
-const env = {
-  ...process.env,
-  HOME: temp,
-  XDG_CONFIG_HOME: path.join(temp, "config"),
-  // Keeps notifications off the desktop of whoever runs this.
-  XDG_RUNTIME_DIR: temp,
-  DBUS_SESSION_BUS_ADDRESS: "disabled:",
-  LDM_STATE_DIR: path.join(temp, "state"),
-  LDM_SOCKET: path.join(temp, "socket"),
-  LDM_DAEMON: path.join(dirs.bin, "ldmd"),
-};
-const manifestFile = path.join(
-  dirs.profile,
-  "NativeMessagingHosts/io.github.habibium.libre_download_manager.json",
-);
 
 function extensionId(key) {
   const hash = createHash("sha256").update(Buffer.from(key, "base64")).digest("hex");
   return hash.slice(0, 32).replace(/./g, (digit) => "abcdefghijklmnop"[parseInt(digit, 16)]);
-}
-
-// Test server
-
-const file = randomBytes(300_000);
-const log = [];
-const seen = new Set();
-
-function attachment(name, extra = {}) {
-  return {
-    "content-type": "application/octet-stream",
-    "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
-    ...extra,
-  };
-}
-
-function sendFile(request, response, name, headers = {}) {
-  const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
-  const common = attachment(name, { "accept-ranges": "bytes", etag: '"1"', ...headers });
-  if (!range) {
-    response.writeHead(200, { ...common, "content-length": file.length }).end(file);
-    return;
-  }
-  const start = Number(range[1]);
-  const end = Math.min(range[2] ? Number(range[2]) : Infinity, file.length - 1);
-  response
-    .writeHead(206, {
-      ...common,
-      "content-length": end - start + 1,
-      "content-range": `bytes ${start}-${end}/${file.length}`,
-    })
-    .end(file.subarray(start, end + 1));
-}
-
-function sendPage(response, body, headers = {}) {
-  response.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headers }).end(body);
-}
-
-function sendUnsized(response, headers, body) {
-  response.writeHead(200, headers);
-  response.write(body.subarray(0, 1000));
-  response.end(body.subarray(1000));
-}
-
-/** Hands the file out once, like links that hold a single-use token. */
-function singleUse(url, first, later) {
-  return seen.has(url) ? later() : (seen.add(url), first());
-}
-
-const routes = {
-  "/": (_, response) => sendPage(response, "<!doctype html><title>Test</title><p>Test"),
-  "/redirect": (_, response) => response.writeHead(302, { location: "/target/redirected.bin" }).end(),
-  "/cookie.bin": (request, response) =>
-    /\bsession=secret\b/.test(request.headers.cookie ?? "")
-      ? sendFile(request, response, "cookie.bin")
-      : response.writeHead(403).end(),
-  "/post.bin": (request, response) =>
-    request.method === "POST"
-      ? sendFile(request, response, "post.bin")
-      : sendPage(response, "<p>This is not what the form returns"),
-  "/once-403.bin": (request, response) =>
-    singleUse(
-      request.url,
-      () => sendFile(request, response, "once-403.bin"),
-      () => response.writeHead(403).end(),
-    ),
-  "/once-page.bin": (request, response) =>
-    singleUse(
-      request.url,
-      () => sendFile(request, response, "once-page.bin"),
-      () => sendPage(response, "<p>This link has expired"),
-    ),
-  "/once-unsized": (request, response) =>
-    singleUse(
-      request.url,
-      () => sendUnsized(response, attachment("once-unsized"), file),
-      () => sendPage(response, "<p>Please log in"),
-    ),
-  "/stalled.bin": (request, response) =>
-    singleUse(
-      request.url,
-      () => sendFile(request, response, "stalled.bin"),
-      () => {},
-    ),
-  "/unsized.zip": (_, response) => sendUnsized(response, attachment("unsized.zip"), file),
-  "/compressed.csv": (request, response) => {
-    const accepts = (request.headers["accept-encoding"] ?? "").includes("gzip");
-    const body = accepts ? gzipSync(file) : file;
-    response
-      .writeHead(200, {
-        ...attachment("compressed.csv"),
-        "content-length": body.length,
-        ...(accepts && { "content-encoding": "gzip" }),
-      })
-      .end(body);
-  },
-  "/frame": (_, response) =>
-    sendPage(response, '<a href="/partitioned.bin">x</a>', {
-      "set-cookie": "part=itioned; Path=/; Secure; SameSite=None; HttpOnly; Partitioned",
-    }),
-  "/partitioned.bin": (request, response) =>
-    /\bpart=itioned\b/.test(request.headers.cookie ?? "")
-      ? sendFile(request, response, "partitioned.bin")
-      : response.writeHead(403).end(),
-  "/worker.js": (_, response) =>
-    response
-      .writeHead(200, { "content-type": "text/javascript" })
-      .end(
-        `addEventListener("install", () => skipWaiting());
-         addEventListener("activate", (event) => event.waitUntil(clients.claim()));
-         addEventListener("fetch", (event) => {
-           if (event.request.url.endsWith("/generated.bin")) {
-             event.respondWith(new Response("made by the page", {
-               headers: { "content-disposition": "attachment", "content-type": "application/octet-stream" },
-             }));
-           }
-         });`,
-      ),
-  "/generated.bin": (_, response) => sendPage(response, "<p>The app shell, whatever the address"),
-};
-
-const server = http.createServer((request, response) => {
-  const { pathname } = new URL(request.url, "http://localhost");
-  log.push({ path: pathname, method: request.method, headers: request.headers });
-  const route = routes[pathname];
-  if (route) route(request, response);
-  else if (pathname.endsWith(".bin")) sendFile(request, response, decodeURIComponent(path.basename(pathname)));
-  else response.writeHead(404).end();
-});
-server.keepAliveTimeout = 500;
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const { port } = server.address();
-const site = `http://127.0.0.1:${port}`;
-
-function engineRequests(pathname) {
-  return log.filter((entry) => entry.path === pathname && !("sec-fetch-mode" in entry.headers));
 }
 
 // DevTools protocol
@@ -277,34 +112,7 @@ class Session {
   }
 }
 
-async function until(description, check, timeout = 8_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
-    await sleep(40);
-  }
-}
-
 // Set-up
-
-function ldm(...args) {
-  const { status, stdout, stderr } = spawnSync(path.join(programs, "ldm"), args, { env, encoding: "utf8" });
-  assert.equal(status, 0, stderr);
-  return stdout;
-}
-
-function setEngine(available) {
-  fs.rmSync(env.LDM_DAEMON, { force: true });
-  if (available) fs.symlinkSync(engineProgram, env.LDM_DAEMON);
-}
-
-function registerHost() {
-  const args = ["register", path.join(dirs.bin, "ldm-native-host")];
-  const { status, stderr } = spawnSync(path.join(root, "scripts/register-browsers.sh"), args, { env, encoding: "utf8" });
-  assert.equal(status, 0, stderr);
-}
 
 function writeOtherExtension() {
   const manifest = {
@@ -318,67 +126,37 @@ function writeOtherExtension() {
   fs.writeFileSync(path.join(dirs.other, "worker.js"), "chrome.runtime.onInstalled.addListener(() => {});");
 }
 
-async function startBrowser() {
-  for (const dir of [...Object.values(dirs), path.join(dirs.profile, "Default")]) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+async function start() {
+  fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
   const preferences = {
     download: { default_directory: dirs.browser, prompt_for_download: false },
     // Otherwise every download of a page after its first needs real mouse input.
     profile: { default_content_setting_values: { automatic_downloads: 1 } },
   };
-  fs.writeFileSync(path.join(dirs.profile, "Default", "Preferences"), JSON.stringify(preferences));
+  fs.writeFileSync(path.join(profile, "Default", "Preferences"), JSON.stringify(preferences));
+  prepare();
   writeOtherExtension();
-  // A copy, so that the app next to it can be a stand-in that opens no window.
-  fs.copyFileSync(path.join(programs, "ldm-native-host"), path.join(dirs.bin, "ldm-native-host"));
-  registerHost();
-  setEngine(true);
-  ldm("settings", "download-dir", dirs.engine);
-
-  browser = spawn(
-    chromium,
-    [
-      "--headless=new",
-      `--user-data-dir=${dirs.profile}`,
-      "--remote-debugging-port=0",
-      `--load-extension=${extension},${dirs.other}`,
-      "--disable-features=DisableLoadExtensionCommandLineSwitch",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--password-store=basic",
-      "about:blank",
-    ],
-    { env, stdio: ["ignore", "ignore", "pipe"], detached: true },
+  const browser = startBrowser(chromium, [
+    "--headless=new",
+    `--user-data-dir=${profile}`,
+    "--remote-debugging-port=0",
+    `--load-extension=${extension},${dirs.other}`,
+    "--disable-features=DisableLoadExtensionCommandLineSwitch",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--password-store=basic",
+    "about:blank",
+  ]);
+  const url = await until(
+    "Chromium to start",
+    () => /DevTools listening on (ws:\S+)/.exec(browser.output)?.[1],
+    15_000,
   );
-  let output = "";
-  browser.stderr.on("data", (data) => (output += data));
-  const url = await until("Chromium to start", () => /DevTools listening on (ws:\S+)/.exec(output)?.[1], 15_000);
-  return DevTools.connect(url);
+  return { browser, devtools: await DevTools.connect(url) };
 }
 
-function cleanUp() {
-  try {
-    // The group, because helper processes outlive the browser and recreate the profile.
-    if (browser) process.kill(-browser.pid, "SIGKILL");
-  } catch {}
-  spawnSync(path.join(programs, "ldm"), ["stop"], { env, timeout: 5_000 });
-  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-}
-
-function abort(reason) {
-  console.log(`FAIL  ${reason}`);
-  cleanUp();
-  process.exit(1);
-}
-
-let browser;
-process.on("SIGINT", () => abort("interrupted"));
-process.on("SIGTERM", () => abort("interrupted"));
-process.on("uncaughtException", (error) => abort(error.stack));
-setTimeout(() => abort("the checks take too long"), 60_000).unref();
-
-const devtools = await startBrowser();
+const { browser, devtools } = await start();
 
 async function extensionWorker(id) {
   const target = await until(`the worker of ${id}`, async () =>
@@ -412,7 +190,6 @@ const click = (href, attributes = "") =>
     link.click();
   }`);
 
-const engineList = () => JSON.parse(ldm("list", "--json"));
 const browserItems = () => worker.evaluate("chrome.downloads.search({})");
 const setSettings = (changes) => worker.evaluate(`chrome.storage.local.set(${JSON.stringify(changes)})`);
 
@@ -465,6 +242,19 @@ const checks = {
   async "passes on httpOnly cookies"() {
     await click("/cookie.bin");
     await expectCaptured("cookie.bin");
+  },
+
+  async "keeps cookies back that the browser keeps back from other sites"() {
+    const target = `http://localhost:${port}`;
+    for (const sameSite of ["strict", "lax"]) {
+      const cookie = JSON.stringify({ url: target, name: sameSite, value: "1", sameSite });
+      await worker.evaluate(`chrome.cookies.set(${cookie})`);
+    }
+    await click(`${target}/samesite.bin`);
+    await expectCaptured("samesite.bin");
+    const [own] = log.filter(({ path }) => path === "/samesite.bin");
+    assert.equal(own.headers.cookie, "lax=1");
+    assert.equal(engineRequests("/samesite.bin")[0].headers.cookie, own.headers.cookie);
   },
 
   async "passes on the partitioned cookies of a frame"() {
@@ -668,52 +458,39 @@ const checks = {
     assert.deepEqual(engineList(), []);
   },
 
-  async "the popup switches capturing and shows the connection"() {
-    const popup = await openPage(`chrome-extension://${ID}/popup.html`);
-    await until("the status", () => popup.evaluate(`document.querySelector("#status").textContent === "Connected"`));
-    await takeScreenshots(popup, "popup");
-    await popup.evaluate(`document.querySelector("#capture").click()`);
-    await until("the badge", async () => (await worker.evaluate("chrome.action.getBadgeText({})")) === "off");
-    await popup.evaluate("location.reload()");
-    await until("the saved state", () => popup.evaluate(`{
-      const input = document.querySelector("#capture");
-      document.readyState === "complete" && !input.disabled && !input.checked;
-    }`));
-    await popup.evaluate(`document.querySelector("#capture").click()`);
-    await devtools.send("Target.closeTarget", { targetId: popup.targetId });
-  },
-
-  async "the popup opens the app"() {
-    const app = path.join(dirs.bin, "ldm-gtk");
-    const opened = path.join(temp, "opened");
-    const popup = await openPage(`chrome-extension://${ID}/popup.html`);
-    const status = () => popup.evaluate(`document.querySelector("#status").textContent`);
-    const open = () => popup.evaluate(`document.querySelector("#open").click()`);
-
-    fs.writeFileSync(app, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    await open();
-    await until("the failure", async () => /cannot open the app/.test(await status()));
-
-    fs.writeFileSync(app, `#!/bin/sh\ntouch "${opened}"\n`);
-    await until("the button", () => popup.evaluate(`!document.querySelector("#open").disabled`));
-    await open();
-    await until("the app", () => fs.existsSync(opened));
-    await until("the popup to close", async () =>
-      (await devtools.targets()).every(({ targetId }) => targetId !== popup.targetId));
-  },
-
-  async "the popup says when the app is missing"() {
-    fs.rmSync(manifestFile);
+  async "says so and leaves everything to the browser without access to websites"() {
+    const settings = await openPage(`chrome://extensions/?id=${ID}`);
+    const setAccess = (hostAccess) =>
+      settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration({ extensionId: "${ID}", hostAccess: "${hostAccess}" })`);
+    await setAccess("ON_CLICK");
     try {
+      await until("the badge", async () => (await worker.evaluate("chrome.action.getBadgeText({})")) === "!");
+      await click("/withheld.bin");
+      await expectLeftToBrowser("withheld.bin");
       const popup = await openPage(`chrome-extension://${ID}/popup.html`);
-      const status = () => popup.evaluate(`document.querySelector("#status").textContent`);
-      await until("the message", async () => (await status()) === "The app is not installed for this browser.");
-      await takeScreenshots(popup, "popup-missing");
+      await until("the hint", () => popup.evaluate(`!document.querySelector("#access").hidden`));
+      await takeScreenshots(popup, "popup-access");
       await devtools.send("Target.closeTarget", { targetId: popup.targetId });
     } finally {
-      registerHost();
+      await setAccess("ON_ALL_SITES");
     }
+    await until("the badge", async () => (await worker.evaluate("chrome.action.getBadgeText({})")) === "");
+    await devtools.send("Target.closeTarget", { targetId: settings.targetId });
   },
+
+  ...popupChecks({
+    async open() {
+      const popup = await openPage(`chrome-extension://${ID}/popup.html`);
+      const { targetId } = popup;
+      return Object.assign(popup, {
+        close: () => devtools.send("Target.closeTarget", { targetId }),
+        isOpen: async () => (await devtools.targets()).some((target) => target.targetId === targetId),
+      });
+    },
+    badge: () => worker.evaluate("chrome.action.getBadgeText({})"),
+    manifest: manifestFile,
+    takeScreenshots,
+  }),
 };
 
 async function clickMenu(menuItemId, info) {
@@ -736,28 +513,20 @@ async function takeScreenshots(popup, name) {
   }
 }
 
-const selected = Object.entries(checks)
-  .filter((_, index) => index % SHARDS === Number(options.shard))
-  .filter(([name]) => name.includes(options.only));
-let failures = 0;
-const started = Date.now();
 worker = await extensionWorker(ID);
 page = await openPage(site);
-await worker.evaluate(`chrome.cookies.set({ url: "${site}", name: "session", value: "secret", httpOnly: true })`);
-for (const [name, check] of selected) {
-  const start = Date.now();
-  try {
-    await reset();
-    await check();
-    console.log(`ok    ${name} (${Date.now() - start} ms)`);
-  } catch (error) {
-    failures += 1;
-    console.log(`FAIL  ${name}\n${error.stack}`);
-  }
-}
-const exited = once(browser, "exit");
-// The browser may be gone before it answers.
-await Promise.race([exited, devtools.send("Browser.close").then(() => exited)]);
-cleanUp();
-console.log(`${selected.length - failures} of ${selected.length} passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-process.exit(failures === 0 ? 0 : 1);
+await worker.evaluate(`chrome.cookies.set({ url: "${site}", name: "session", value: "${secret}", httpOnly: true })`);
+await run(checks, {
+  reset,
+  last: {
+    async "leaves the cookie nowhere"() {
+      assert.deepEqual(filesWithSecret(profile), []);
+      assert.ok(!browser.output.includes(secret));
+    },
+  },
+  async finish() {
+    const exited = once(browser, "exit");
+    // The browser may be gone before it answers.
+    await Promise.race([exited, devtools.send("Browser.close").then(() => exited)]);
+  },
+});

@@ -40,7 +40,7 @@ engine_pid() {
     pgrep -u "$(id -u)" -f "^$HOME/.local/bin/ldmd" || true
 }
 
-mkdir -p "$HOME/.config/chromium" "$HOME/.mozilla" "$XDG_RUNTIME_DIR"
+mkdir -p "$HOME/.config/chromium" "$HOME/.config/mozilla" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 
 run_make install
@@ -56,12 +56,13 @@ grep -q "^Exec=$HOME/.local/bin/ldm-gtk" "$HOME"/.local/share/applications/*.des
 [ -z "$(engine_pid)" ] || fail "installing started an engine"
 echo "ok    installs"
 
-port=$((20000 + $$ % 20000))
-target/release/ldm-testserver --port $port >/dev/null &
+target/release/ldm-testserver --port 0 >"$temp/server.log" &
 server=$!
 sleep 0.3
-"$ldm" add "http://127.0.0.1:$port/small.bin" -f >/dev/null || fail "a small download failed"
-"$ldm" add "http://127.0.0.1:$port/plain.bin" --limit 8M >/dev/null
+site=$(sed -n 's|^Index: \(.*\)/$|\1|p' "$temp/server.log")
+[ -n "$site" ] || fail "the test server did not start"
+"$ldm" add "$site/small.bin" -f >/dev/null || fail "a small download failed"
+"$ldm" add "$site/plain.bin" --limit 8M >/dev/null
 sleep 1.5
 old=$(engine_pid)
 run_make install
@@ -82,6 +83,7 @@ left=$(cd "$HOME" && find . -type f | grep -v '^./.local/state/libre-download-ma
 [ "$left" = ./Downloads/small.bin ] || fail "wrong files are left: $left"
 [ ! -e "$HOME/.local/share/libre-download-manager" ] || fail "an empty directory is left"
 [ -d "$HOME/.local/state/libre-download-manager" ] || fail "the state is gone"
+[ ! -e "$HOME/.mozilla" ] || fail "a directory for Firefox is left"
 echo "ok    uninstalls"
 
 run_make install DESTDIR="$temp/package" PREFIX=/usr
