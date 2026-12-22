@@ -8,7 +8,8 @@ use crate::support::*;
 #[track_caller]
 fn assert_takes(start: Instant, seconds: f64) {
     let elapsed = start.elapsed().as_secs_f64();
-    assert!((seconds * 0.85..seconds * 1.2).contains(&elapsed), "took {elapsed:.2} s instead of {seconds} s");
+    // Nobody waits after the last piece of each connection, so small files are a little faster.
+    assert!((seconds * 0.8..seconds * 1.2).contains(&elapsed), "took {elapsed:.2} s instead of {seconds} s");
 }
 
 #[test]

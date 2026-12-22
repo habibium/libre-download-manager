@@ -140,7 +140,6 @@ public sealed partial class MainWindow : Window, IShell
         Add(comma, control, () => OpenSettings());
         Add(VirtualKey.F1, VirtualKeyModifiers.None, () => _ = ShowAsync(new ShortcutsDialog()));
         Add(VirtualKey.W, control, () => Close());
-        Add(VirtualKey.Left, VirtualKeyModifiers.Menu, () => CloseSettings());
         Add(VirtualKey.Escape, VirtualKeyModifiers.None, () => CloseSettings(), () => settingsPage is not null);
 
         void Add(VirtualKey key, VirtualKeyModifiers modifiers, Action run, Func<bool>? applies = null)
@@ -159,6 +158,16 @@ public sealed partial class MainWindow : Window, IShell
                 run();
             };
             Root.KeyboardAccelerators.Add(shortcut);
+        }
+    }
+
+    /// <summary>A text field would take Alt+Left for itself and move its cursor.</summary>
+    private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Left && e.KeyStatus.IsMenuKeyDown && settingsPage is not null)
+        {
+            e.Handled = true;
+            CloseSettings();
         }
     }
 

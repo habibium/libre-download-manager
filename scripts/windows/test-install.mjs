@@ -214,7 +214,8 @@ await step("uninstalls", async () => {
   succeed(`${folder}\\unins000.exe`, SILENT);
   await eventually("the end of the uninstaller", () => !fs.existsSync(outside(folder)));
   assert.deepEqual(enginePids(), [], "the engine still runs");
-  assert.equal(userPath(), pathBefore);
+  // A separator at the end means nothing, and Setup leaves it out.
+  assert.equal(userPath().replace(/;$/, ""), pathBefore.replace(/;$/, ""));
   assert(!fs.existsSync(outside(`${startMenu}\\Libre Download Manager.lnk`)), "the shortcut is still there");
   assert(exists(other), "removed the entry of another program");
   succeed("reg.exe", ["delete", other, "/f"]);
