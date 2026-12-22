@@ -29,6 +29,8 @@ public sealed partial class MainWindow : Window, IShell
     private readonly DispatcherQueueTimer noticeTimer;
     /// <summary>WinUI shows one dialog at a time and throws at a second one.</summary>
     private readonly SemaphoreSlim dialogTurn = new(1);
+    /// <summary>The engine can answer before there is anything to show a dialog on.</summary>
+    private readonly TaskCompletionSource loaded = new();
     private readonly nint handle;
     private SettingsPage? settingsPage;
 
@@ -102,6 +104,7 @@ public sealed partial class MainWindow : Window, IShell
 
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
+        loaded.TrySetResult();
         LimitSize();
         Root.XamlRoot.Changed += (_, _) => LimitSize();
         Main.FocusContent();
@@ -266,6 +269,7 @@ public sealed partial class MainWindow : Window, IShell
 
     private async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
+        await loaded.Task;
         await dialogTurn.WaitAsync();
         try
         {

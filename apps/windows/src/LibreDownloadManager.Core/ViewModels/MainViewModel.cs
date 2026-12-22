@@ -414,8 +414,14 @@ public sealed class MainViewModel(IEngine engine, IShell shell) : Observable
         }
         var dialog = add = new AddViewModel(engine, Settings);
         dialog.AddLinks(links);
-        await shell.ShowAddDialogAsync(dialog);
-        add = null;
+        try
+        {
+            await shell.ShowAddDialogAsync(dialog);
+        }
+        finally
+        {
+            add = null;
+        }
 
         // The user may have closed the dialog while a slow server was still being asked.
         if (await dialog.CloseAsync() is { } failure)

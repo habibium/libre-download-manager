@@ -305,6 +305,17 @@ public class MainViewModelTests
         closed.SetResult();
     }
 
+    [Fact]
+    public async Task A_dialog_that_failed_does_not_block_the_next_one()
+    {
+        var shown = 0;
+        shell.WhileAdding = _ => shown++ == 0 ? throw new InvalidOperationException() : Task.CompletedTask;
+        main.Receive(Snapshot());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => main.OpenAddDialogAsync([]));
+        await main.OpenAddDialogAsync([]);
+        Assert.Equal(2, shown);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

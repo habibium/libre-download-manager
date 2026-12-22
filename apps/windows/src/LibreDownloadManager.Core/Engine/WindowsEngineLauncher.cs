@@ -8,9 +8,8 @@ using Microsoft.Win32.SafeHandles;
 namespace LibreDownloadManager.Core.Engine;
 
 /// <summary>
-/// Starts an engine that shares nothing with the app and outlives it, like <c>spawn_detached</c> in
-/// <c>crates/ldm-windows</c>. <see cref="System.Diagnostics.Process"/> cannot leave the job object
-/// of the app.
+/// Starts an engine that outlives the app, like <c>spawn_detached</c> in <c>crates/ldm-windows</c>.
+/// <see cref="System.Diagnostics.Process"/> cannot leave the job object of the app.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed partial class WindowsEngineLauncher : IEngineLauncher
