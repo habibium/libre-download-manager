@@ -1,0 +1,36 @@
+import { callHost } from "./host.js";
+import { loadSettings, saveSettings } from "./settings.js";
+
+const status = document.querySelector("#status");
+const openButton = document.querySelector("#open");
+
+function showProblem(error) {
+  status.textContent = error.message;
+  status.classList.add("problem");
+}
+
+async function bindSwitches() {
+  const settings = await loadSettings();
+  for (const [selector, key] of [["#capture", "capture"], ["#skip-small", "skipSmall"]]) {
+    const input = document.querySelector(selector);
+    input.checked = settings[key];
+    input.disabled = false;
+    input.addEventListener("change", () => saveSettings({ [key]: input.checked }));
+  }
+}
+
+openButton.addEventListener("click", async () => {
+  openButton.disabled = true;
+  try {
+    await callHost({ type: "open" });
+    window.close();
+  } catch (error) {
+    showProblem(error);
+    openButton.disabled = false;
+  }
+});
+
+bindSwitches();
+callHost({ type: "ping" }).then(() => {
+  status.textContent = "Connected";
+}, showProblem);

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="color-scheme" content="light dark">
+    <title>Libre Download Manager</title>
+    <link rel="stylesheet" href="popup.css">
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-48.png" width="24" height="24" alt="">
+      <h1>Libre Download Manager</h1>
+    </header>
+    <main>
+      <label>
+        Capture downloads
+        <input id="capture" type="checkbox" role="switch" disabled>
+      </label>
+      <label>
+        Skip files under 1 MB
+        <input id="skip-small" type="checkbox" role="switch" disabled>
+      </label>
+    </main>
+    <footer>
+      <p id="status" role="status">Connecting…</p>
+      <button id="open" type="button">Open app</button>
+    </footer>
+  </body>
+</html>
