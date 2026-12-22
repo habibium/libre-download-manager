@@ -103,6 +103,7 @@ mod imp {
         pub pages: gtk::Stack,
         pub list: OnceCell<gtk::ListView>,
         pub failed_page: adw::StatusPage,
+        pub retry_button: gtk::Button,
         pub no_match_page: adw::StatusPage,
     }
 
@@ -209,7 +210,7 @@ impl Window {
             .sync_create()
             .build();
 
-        let banner = adw::Banner::builder().button_label("Try Again").use_markup(false).build();
+        let banner = adw::Banner::builder().use_markup(false).build();
         banner.connect_button_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -272,20 +273,16 @@ impl Window {
         let starting_page = adw::StatusPage::builder().paintable(&spinner).title("Starting…").build();
         spinner.set_widget(Some(&starting_page));
 
-        let retry_button = gtk::Button::builder()
-            .label("_Try Again")
-            .use_underline(true)
-            .halign(gtk::Align::Center)
-            .css_classes(["pill"])
-            .build();
-        retry_button.connect_clicked(glib::clone!(
+        imp.retry_button.set_use_underline(true);
+        imp.retry_button.set_halign(gtk::Align::Center);
+        imp.retry_button.add_css_class("pill");
+        imp.retry_button.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| window.engine().retry_now()
         ));
         imp.failed_page.set_icon_name(Some("dialog-error-symbolic"));
-        imp.failed_page.set_title("Cannot Reach the Download Engine");
-        imp.failed_page.set_child(Some(&retry_button));
+        imp.failed_page.set_child(Some(&imp.retry_button));
 
         let list_page = gtk::ScrolledWindow::builder()
             .child(&adw::ClampScrollable::builder().child(&self.build_list()).maximum_size(860).build())
@@ -422,16 +419,31 @@ impl Window {
     }
 
     fn receive(&self, message: Message) {
-        let imp = self.imp();
         match message {
             Message::Notification(notification) => self.receive_notification(*notification),
             Message::Lost(error) => {
-                imp.banner.get().unwrap().set_title(&error);
-                imp.failed_page.set_description(Some(&glib::markup_escape_text(&error)));
-                imp.connection.set(Connection::Lost);
-                self.refresh();
+                self.disconnected("Cannot Reach the Download Engine", &error, "_Try Again");
+            }
+            Message::Stopped => {
+                self.disconnected(
+                    "Download Engine Stopped",
+                    "The download engine was stopped",
+                    "_Start Again",
+                );
             }
         }
+    }
+
+    fn disconnected(&self, title: &str, details: &str, action: &str) {
+        let imp = self.imp();
+        let banner = imp.banner.get().unwrap();
+        banner.set_title(details);
+        banner.set_button_label(Some(action));
+        imp.failed_page.set_title(title);
+        imp.failed_page.set_description(Some(&glib::markup_escape_text(details)));
+        imp.retry_button.set_label(action);
+        imp.connection.set(Connection::Lost);
+        self.refresh();
     }
 
     fn receive_notification(&self, notification: Notification) {
@@ -448,6 +460,8 @@ impl Window {
                 }
             }
             Notification::Event(event) => self.receive_event(event),
+            // Arrives as `Message::Stopped`.
+            Notification::Shutdown => {}
         }
     }
 

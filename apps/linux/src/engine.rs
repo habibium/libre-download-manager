@@ -20,12 +20,16 @@ const LAST_RETRY: Duration = Duration::from_secs(30);
 /// A connection that lasted this long was healthy, so the backoff starts over.
 const HEALTHY: Duration = Duration::from_secs(10);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often to look whether somebody else has started the engine again.
+const RETURN_POLL: Duration = Duration::from_secs(3);
 const EXIT_GRACE: Duration = Duration::from_secs(1);
 
 pub enum Message {
     Notification(Box<Notification>),
     /// Trying again by itself; the text is fit for the user.
     Lost(String),
+    /// Stopped on purpose, for example by `ldm stop`. Only `retry_now` starts it again.
+    Stopped,
 }
 
 pub struct Engine {
@@ -100,7 +104,20 @@ fn follow(paths: &Paths, messages: &Sender<Message>, wake: &mpsc::Receiver<()>, 
     let mut delay = FIRST_RETRY;
     while !stop_requested.load(Ordering::Relaxed) {
         let started = Instant::now();
-        let Err(error) = forward_events(paths, messages) else { return };
+        let error = match forward_events(paths, messages) {
+            Ok(Ended::Unheard) => return,
+            Ok(Ended::Stopped) => {
+                if stop_requested.load(Ordering::Relaxed)
+                    || messages.send_blocking(Message::Stopped).is_err()
+                    || !wait_for_return(paths, wake)
+                {
+                    return;
+                }
+                delay = FIRST_RETRY;
+                continue;
+            }
+            Err(error) => error,
+        };
         if stop_requested.load(Ordering::Relaxed)
             || messages.send_blocking(Message::Lost(describe_loss(&error))).is_err()
         {
@@ -117,14 +134,36 @@ fn follow(paths: &Paths, messages: &Sender<Message>, wake: &mpsc::Receiver<()>, 
     }
 }
 
-/// Returns `Ok` once nobody listens any more.
-fn forward_events(paths: &Paths, messages: &Sender<Message>) -> Result<(), Error> {
+/// Returns false if the app is about to exit.
+fn wait_for_return(paths: &Paths, wake: &mpsc::Receiver<()>) -> bool {
+    loop {
+        match wake.recv_timeout(RETURN_POLL) {
+            Ok(()) => return true,
+            Err(mpsc::RecvTimeoutError::Timeout) if Client::connect(&paths.socket).is_ok() => return true,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
+enum Ended {
+    /// The app is about to exit.
+    Unheard,
+    Stopped,
+}
+
+fn forward_events(paths: &Paths, messages: &Sender<Message>) -> Result<Ended, Error> {
     let mut client = Client::connect_or_start(paths)?;
     check_protocol(&client.call::<Info>(Empty {})?)?;
     let mut events = client.subscribe()?;
     loop {
-        if messages.send_blocking(Message::Notification(Box::new(events.wait()?))).is_err() {
-            return Ok(());
+        match events.wait()? {
+            Notification::Shutdown => return Ok(Ended::Stopped),
+            notification => {
+                if messages.send_blocking(Message::Notification(Box::new(notification))).is_err() {
+                    return Ok(Ended::Unheard);
+                }
+            }
         }
     }
 }
