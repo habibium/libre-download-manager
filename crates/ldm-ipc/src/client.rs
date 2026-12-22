@@ -62,8 +62,11 @@ impl Client {
 
     /// Connects to the running engine, starting it first if necessary.
     pub fn connect_or_start(paths: &Paths) -> Result<Self, Error> {
-        if let Ok(client) = Self::connect(&paths.socket) {
-            return Ok(client);
+        match Self::connect(&paths.socket) {
+            Ok(client) => return Ok(client),
+            // The path is too long for a socket, which no engine can change.
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => return Err(error.into()),
+            Err(_) => {}
         }
         let deadline = Instant::now() + START_TIMEOUT;
         let mut child = spawn_daemon(paths)?;
