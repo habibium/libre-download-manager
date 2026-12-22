@@ -100,7 +100,7 @@ jobs:
           target: google_apis
           arch: x86_64
           script: |
-            target/debug/ldm-testserver > /dev/null &
+            target/debug/ldm-testserver > /dev/null 2>&1 &
             adb reverse tcp:8800 tcp:8800
             cd apps/android && ./gradlew -Pldm.abis=x86_64 connectedDebugAndroidTest
       - uses: actions/upload-artifact@v7
