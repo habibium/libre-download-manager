@@ -39,7 +39,7 @@ Windows 10 version 2004 or newer, on x64 or ARM64. There is no download yet:
 administrator rights, and running a newer one upgrades; running downloads continue with the new version.
 
 **Browsers.** The installer registers with Chrome, Chromium, Edge, Brave, Vivaldi and Firefox, also with those
-that you install later. Load the extension as described above. Its folder is
+that you install later. Load the extension as described below. Its folder is
 `%LOCALAPPDATA%\Programs\Libre Download Manager\extension`; paste that into the file dialog.
 If the extension says that the app is not installed for this browser, run
 `ldm-native-host --register` in a new terminal. With your own signature for Firefox, change the ID in
