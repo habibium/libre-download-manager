@@ -100,6 +100,9 @@ class Notifications(private val context: Context) {
                 .setContentText(waiting ?: progress.text)
                 .addAction(action(R.drawable.ic_pause, R.string.pause, NotificationActions.PAUSE, single))
                 .addAction(action(R.drawable.ic_close, R.string.cancel_download, NotificationActions.CANCEL, single))
+        } else if (progress.downloads == 0) {
+            // The engine is still opening.
+            builder.setContentTitle(context.getString(R.string.starting))
         } else {
             val speed = context.getString(R.string.speed, Formatter.formatShortFileSize(context, progress.speed.toLong()))
             val more = context.resources.getQuantityString(R.plurals.queued, progress.queued, progress.queued)

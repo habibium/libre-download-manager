@@ -130,6 +130,7 @@
     <string name="channel_ended">Finished downloads</string>
     <string name="download_finished">Download finished</string>
     <string name="download_failed">Download failed</string>
+    <string name="starting">Starting…</string>
     <string name="downloads_paused">Downloads paused</string>
     <plurals name="downloads">
         <item quantity="one">%1$d download</item>
