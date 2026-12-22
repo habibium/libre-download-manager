@@ -34,7 +34,11 @@ impl Source {
             .unwrap_or_else(|_| Err(transient("the server does not respond")))
     }
 
-    pub fn request_headers(&self, range: Option<(u64, u64)>, if_range: Option<&str>) -> Vec<(String, String)> {
+    pub fn request_headers(
+        &self,
+        range: Option<(u64, u64)>,
+        if_range: Option<&str>,
+    ) -> Vec<(String, String)> {
         let mut headers = self.headers.clone();
         let mut default = |name: &str, value: &str| {
             if !headers.iter().any(|(existing, _)| existing.eq_ignore_ascii_case(name)) {

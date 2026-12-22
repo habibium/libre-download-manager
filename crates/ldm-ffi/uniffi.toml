@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "io.github.habibium.libredownloadmanager.engine"
+
+[bindings.swift]
+module_name = "LDMEngine"

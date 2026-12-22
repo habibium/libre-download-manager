@@ -19,13 +19,19 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
 | `apps/linux` | GTK 4 and libadwaita app |
 | `extension` | Browser extension, Manifest V3 |
+| `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |
 
-## Planned platforms
+## Phones
 
-Windows (WinUI 3) and macOS (SwiftUI) use the same process model; `ldm_ipc::transport` is the place
-for a named pipe. Phones embed `ldm-engine` through UniFFI. iOS only downloads in the background
-through `URLSession`, which is why the engine reaches the network only through the `Transport` trait.
+Phones run the engine inside the app, through `ldm-ffi`. Android lets it work in the background.
+
+iOS suspends apps, and only its own background `URLSession` goes on. When the app leaves the screen,
+`hand_over` stops the running downloads and lists the byte ranges they lack. The system fetches these
+as files, `take_back` checks each one against the known version of the file and copies it into place,
+and `end_hand_over` lets the engine continue with whatever is missing. Until then the downloads keep
+their place among the simultaneous ones. Downloads without range support and those with cookies or
+other credentials are not handed over: the system may send these to the target of a redirect.
 
 ## How a download runs
 
