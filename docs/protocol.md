@@ -9,7 +9,7 @@ message per line. Every UI, the `ldm` command and the browser host use this API 
 | State | `~/.local/state/libre-download-manager` | `LDM_STATE_DIR` |
 | Engine binary | `ldmd` next to the client, then in `PATH` | `LDM_DAEMON` |
 
-On Windows:
+On macOS, both are in `~/Library/Application Support/libre-download-manager`. On Windows:
 
 | | Default | Override |
 |---|---|---|

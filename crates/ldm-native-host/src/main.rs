@@ -2,6 +2,9 @@
 //! to the browser and carries nothing but the one answer.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg_attr(target_os = "macos", path = "app/macos.rs")]
+#[cfg_attr(windows, path = "app/windows.rs")]
+mod app;
 mod framing;
 mod requests;
 #[cfg(windows)]

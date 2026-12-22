@@ -112,6 +112,13 @@ impl Termination {
     }
 }
 
+/// The Finder only translates the name of this folder; on disk it is always the same.
+#[cfg(target_os = "macos")]
+pub fn default_download_dir() -> PathBuf {
+    env::home_dir().unwrap_or_else(|| PathBuf::from("/")).join("Downloads")
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn default_download_dir() -> PathBuf {
     let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
     let config = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
@@ -122,6 +129,7 @@ pub fn default_download_dir() -> PathBuf {
 }
 
 /// Reads `XDG_DOWNLOAD_DIR="$HOME/Downloads"`.
+#[cfg(not(target_os = "macos"))]
 fn download_dir_from(user_dirs: &str, home: &Path) -> Option<PathBuf> {
     let value = user_dirs.lines().find_map(|line| line.trim().strip_prefix("XDG_DOWNLOAD_DIR="))?;
     let value = value.trim_matches('"');
@@ -132,7 +140,7 @@ fn download_dir_from(user_dirs: &str, home: &Path) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
 

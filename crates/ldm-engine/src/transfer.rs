@@ -537,12 +537,7 @@ impl Transfer {
         let (url, referrer) =
             self.handle.record(|record| (record.url.clone(), record.referrer().map(str::to_owned)));
         let path = part.clone();
-        blocking(move || {
-            file.sync_all()?;
-            disk::finalize(&file, &path, &url, referrer.as_deref());
-            Ok(())
-        })
-        .await?;
+        blocking(move || disk::complete(&file, &path, &url, referrer.as_deref())).await?;
         let mut number = 0;
         let renamed = loop {
             // Saved before renaming, so that `recover` finds the file after a crash.
@@ -599,7 +594,7 @@ pub(crate) fn suggested_name(response: &Response) -> String {
 async fn checkpoint(handle: &Handle, session: &Session) -> Result<(), Fault> {
     let spans = session.shared.segments.lock().unwrap().spans();
     let file = session.file.clone();
-    blocking(move || file.sync_data()).await?;
+    blocking(move || disk::sync_data(&file)).await?;
     handle.record(|record| record.spans = spans);
     // If this fails, the older state still holds.
     let _ = handle.save().await;

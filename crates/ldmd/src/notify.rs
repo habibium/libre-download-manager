@@ -1,6 +1,10 @@
+#[cfg_attr(target_os = "macos", path = "notify/macos.rs")]
+#[cfg_attr(windows, path = "notify/windows.rs")]
+mod system;
+
 use std::collections::HashSet;
 #[cfg(not(windows))]
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use ldm_engine::Engine;
@@ -8,8 +12,6 @@ use ldm_engine::types::{DownloadInfo, DownloadState, EngineEvent};
 use tokio::sync::broadcast::error::RecvError;
 
 const WITHDRAWAL_TIME: Duration = Duration::from_millis(500);
-#[cfg(not(windows))]
-const APP_ID: &str = "io.github.habibium.LibreDownloadManager";
 
 /// Announces downloads that end, whether or not the app is open.
 pub async fn run(engine: Engine) {
@@ -50,7 +52,7 @@ async fn announce(engine: Engine, download: DownloadInfo) {
 #[cfg(windows)]
 fn show(title: &'static str, download: DownloadInfo) {
     tokio::task::spawn_blocking(move || {
-        if let Err(error) = crate::platform::toast::show(title, &download) {
+        if let Err(error) = system::show(title, &download) {
             eprintln!("cannot show a notification: {error}");
         }
     });
@@ -58,12 +60,7 @@ fn show(title: &'static str, download: DownloadInfo) {
 
 #[cfg(not(windows))]
 fn show(title: &str, download: DownloadInfo) {
-    // The body may contain markup, and the name comes from a server.
-    let name = download.filename.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let spawned = Command::new("notify-send")
-        .args(["--app-name=Libre Download Manager", &format!("--icon={APP_ID}")])
-        .arg(format!("--hint=string:desktop-entry:{APP_ID}"))
-        .args(["--", title, &name])
+    let spawned = system::notifier(title, &download)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

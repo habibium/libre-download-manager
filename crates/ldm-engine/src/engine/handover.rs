@@ -213,7 +213,7 @@ fn copy_into(piece: &Path, part: &Path, start: u64, end: u64) -> io::Result<()> 
         disk::write_at(&part, &buffer[..read], offset)?;
         offset += read as u64;
     }
-    part.sync_data()
+    disk::sync_data(&part)
 }
 
 struct BodyInFile;

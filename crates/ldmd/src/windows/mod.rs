@@ -1,5 +1,4 @@
 mod session;
-pub mod toast;
 
 use std::fs::{self, OpenOptions};
 use std::io;

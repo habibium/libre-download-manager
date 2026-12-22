@@ -75,18 +75,48 @@ pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// What the system wants to have done to a complete file before it gets its final name.
+/// Returns once the whole file is safely on disk, marked as a download where browsers do that.
+/// Not every drive can keep the mark, and the file is worth more than that.
 #[cfg_attr(not(windows), expect(unused_variables))]
-pub(crate) fn finalize(file: &File, path: &Path, url: &str, referrer: Option<&str>) {
+pub(crate) fn complete(file: &File, path: &Path, url: &str, referrer: Option<&str>) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let _ = crate::quarantine::apply(path);
+    sync(file)?;
     #[cfg(windows)]
     windows::finalize(file, path, url, referrer);
+    Ok(())
+}
+
+/// Returns once the file survives a power failure.
+pub(crate) fn sync(file: &File) -> io::Result<()> {
+    or_plain_sync(file, file.sync_all())
+}
+
+/// Like `sync`, but without metadata that is not needed to read the content.
+pub(crate) fn sync_data(file: &File) -> io::Result<()> {
+    or_plain_sync(file, file.sync_data())
+}
+
+/// On Apple systems the standard library also empties the cache of the drive, which `fsync` leaves
+/// alone. Network drives, among others, refuse that.
+#[cfg_attr(not(target_vendor = "apple"), expect(unused_variables))]
+fn or_plain_sync(file: &File, result: io::Result<()>) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    if let Err(error) = &result {
+        use rustix::io::Errno;
+
+        if matches!(Errno::from_io_error(error), Some(Errno::NOTSUP | Errno::NOTTY | Errno::INVAL)) {
+            return Ok(rustix::fs::fsync(file)?);
+        }
+    }
+    result
 }
 
 /// Makes a rename survive a power failure.
 #[cfg(unix)]
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
     if let Some(directory) = path.parent() {
-        match File::open(directory)?.sync_all() {
+        match sync(&File::open(directory)?) {
             // Not every file system can sync a directory.
             Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
             result => return result,

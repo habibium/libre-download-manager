@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager">
+    <UserControl.Resources>
+        <Style x:Key="GroupTitleStyle" BasedOn="{StaticResource BodyStrongTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,20,0,4" />
+            <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
+        </Style>
+        <x:Double x:Key="FieldWidth">160</x:Double>
+    </UserControl.Resources>
+
+    <ScrollViewer>
+        <StackPanel
+            MaxWidth="{StaticResource ContentMaxWidth}"
+            Padding="16,8,16,24"
+            Spacing="4">
+            <TextBlock
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource TitleTextBlockStyle}"
+                Text="Settings" />
+
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Downloads" />
+            <local:SettingCard
+                Description="{x:Bind ViewModel.DownloadFolder, Mode=OneWay}"
+                Header="Download folder"
+                IsDescriptionSelectable="True">
+                <Button
+                    AutomationProperties.Name="Change download folder"
+                    Click="ChangeFolder_Click"
+                    Content="Change…" />
+            </local:SettingCard>
+            <local:SettingCard Description="Further downloads wait in the queue" Header="Simultaneous downloads">
+                <NumberBox
+                    Width="{StaticResource FieldWidth}"
+                    AutomationProperties.AutomationId="MaxConcurrent"
+                    Maximum="{x:Bind local:Limits.Concurrent}"
+                    Minimum="1"
+                    SpinButtonPlacementMode="Inline"
+                    Value="{x:Bind ViewModel.MaxConcurrent, Mode=TwoWay}" />
+            </local:SettingCard>
+            <local:SettingCard Description="More can be faster, but some servers allow only a few" Header="Connections per download">
+                <NumberBox
+                    Width="{StaticResource FieldWidth}"
+                    Maximum="{x:Bind local:Limits.Connections}"
+                    Minimum="1"
+                    SpinButtonPlacementMode="Inline"
+                    Value="{x:Bind ViewModel.Connections, Mode=TwoWay}" />
+            </local:SettingCard>
+            <local:SettingCard Description="Attempts without progress before a download fails" Header="Retries">
+                <NumberBox
+                    Width="{StaticResource FieldWidth}"
+                    Maximum="{x:Bind local:Limits.Retries}"
+                    Minimum="0"
+                    SpinButtonPlacementMode="Inline"
+                    Value="{x:Bind ViewModel.MaxRetries, Mode=TwoWay}" />
+            </local:SettingCard>
+
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Bandwidth" />
+            <local:SettingCard Description="Applies to all downloads together" Header="Limit speed">
+                <ToggleSwitch IsOn="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=TwoWay}" />
+            </local:SettingCard>
+            <local:SettingCard Description="For example 800 kB/s or 2.5 MB/s" Header="Maximum">
+                <local:SpeedBox
+                    Width="{StaticResource FieldWidth}"
+                    IsEnabled="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=OneWay}"
+                    ViewModel="{x:Bind ViewModel.SpeedLimit}" />
+            </local:SettingCard>
+
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Browser extension" />
+            <Border
+                Padding="16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="{ThemeResource ControlCornerRadius}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="The extension hands downloads of your browser over to this app." TextWrapping="Wrap" />
+                    <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Edge, Chrome, Brave, Vivaldi and Chromium" />
+                    <TextBlock Text="1. Open edge://extensions in Edge, or chrome://extensions in the others." TextWrapping="Wrap" />
+                    <TextBlock Text="2. Switch on “Developer mode”." TextWrapping="Wrap" />
+                    <TextBlock Text="3. Click “Load unpacked” and select the folder below." TextWrapping="Wrap" />
+                    <TextBlock Text="4. Click the icon of the extension. It should say “Connected”." TextWrapping="Wrap" />
+                    <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Firefox 140 or newer" />
+                    <TextBlock Text="1. Open about:debugging#/runtime/this-firefox." TextWrapping="Wrap" />
+                    <TextBlock Text="2. Click “Load Temporary Add-on” and select “manifest.json” in the folder below. Firefox forgets it when it is closed." TextWrapping="Wrap" />
+                    <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Folder of the extension" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        IsTextSelectionEnabled="True"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind local:SettingsPage.ExtensionFolder}"
+                        TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Click="OpenExtensionFolder_Click" Content="Open folder" />
+                        <Button Click="CopyExtensionFolder_Click" Content="Copy path" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="About" />
+            <local:SettingCard Description="{x:Bind local:SettingsPage.Version}" Header="Libre Download Manager">
+                <StackPanel Orientation="Horizontal">
+                    <HyperlinkButton Content="Website" NavigateUri="https://github.com/habibium/libre-download-manager" />
+                    <HyperlinkButton Content="Report a problem" NavigateUri="https://github.com/habibium/libre-download-manager/issues" />
+                </StackPanel>
+            </local:SettingCard>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

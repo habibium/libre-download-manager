@@ -279,7 +279,7 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     let mut file = private_file(&temporary, OpenOptions::new().create(true).truncate(true))?;
     file.write_all(&serde_json::to_vec(value)?)?;
-    file.sync_data()?;
+    disk::sync_data(&file)?;
     drop(file);
     disk::replace(&temporary, path)
 }

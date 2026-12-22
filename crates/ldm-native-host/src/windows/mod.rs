@@ -1,15 +1,9 @@
 mod register;
 
+use std::env;
 use std::process::ExitCode;
-use std::time::Duration;
-use std::{env, io};
 
-use ldm_windows::{console, process};
-use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-
-const APP: &str = "LibreDownloadManager.exe";
-/// An app that cannot start exits within this time.
-const APP_START: Duration = Duration::from_millis(400);
+use ldm_windows::console;
 
 const USAGE: &str = "\
 Usage: ldm-native-host --register | --unregister
@@ -39,19 +33,4 @@ pub fn run_command() -> Option<ExitCode> {
             ExitCode::FAILURE
         }
     })
-}
-
-pub fn open_app() -> io::Result<()> {
-    let program = env::current_exe()?.with_file_name(APP);
-    if !program.is_file() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} is missing", program.display())));
-    }
-    // The click in the browser gives this process the right to come to the front. It has to
-    // hand it on, possibly to an app that is already running and takes over from the new one.
-    // SAFETY: has no preconditions.
-    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    match process::spawn_detached(&program, &[], &[])?.wait_timeout(APP_START)? {
-        Some(status) if !status.success() => Err(io::Error::other("it stopped right after starting")),
-        _ => Ok(()),
-    }
 }

@@ -50,6 +50,7 @@ impl Engine {
             .map_err(ldm_engine::Error::from)?;
         let mut engine_config = EngineConfig::new(config.state_dir, config.default_download_dir);
         engine_config.home = config.home.map(PathBuf::from);
+        engine_config.held = config.held;
         let inner = runtime.block_on(Inner::open(engine_config))?;
         runtime.spawn(forward_events(inner.clone(), listener));
         Ok(Arc::new(Self { inner, runtime: Some(runtime) }))
@@ -116,6 +117,17 @@ impl Engine {
     /// Whether anything is running or queued.
     pub fn is_busy(&self) -> bool {
         self.inner.is_busy()
+    }
+
+    /// For a device that loses its network, or has only one that must not be
+    /// used: all downloads wait in the queue until `release`. They keep their
+    /// progress and do not use up their retries.
+    pub async fn hold(&self) {
+        self.inner.hold().await;
+    }
+
+    pub fn release(&self) {
+        self.inner.release();
     }
 
     /// For systems that suspend the app: stops the running downloads that the
