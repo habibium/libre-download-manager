@@ -244,6 +244,19 @@ const checks = {
     await expectCaptured("cookie.bin");
   },
 
+  async "keeps cookies back that the browser keeps back from other sites"() {
+    const target = `http://localhost:${port}`;
+    for (const sameSite of ["strict", "lax"]) {
+      const cookie = JSON.stringify({ url: target, name: sameSite, value: "1", sameSite });
+      await worker.evaluate(`chrome.cookies.set(${cookie})`);
+    }
+    await click(`${target}/samesite.bin`);
+    await expectCaptured("samesite.bin");
+    const [own] = log.filter(({ path }) => path === "/samesite.bin");
+    assert.equal(own.headers.cookie, "lax=1");
+    assert.equal(engineRequests("/samesite.bin")[0].headers.cookie, own.headers.cookie);
+  },
+
   async "passes on the partitioned cookies of a frame"() {
     const frame = `http://localhost:${port}/frame`;
     await page.evaluate(`new Promise((resolve) => {

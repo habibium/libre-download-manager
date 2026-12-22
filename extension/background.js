@@ -30,6 +30,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       cookies: await cookiesFor(url, {
         storeId: tab?.cookieStoreId,
         embeddedIn: isLink ? undefined : info.pageUrl,
+        from: info.frameUrl || info.pageUrl,
       }),
       referrer: referrerFor(info.frameUrl || info.pageUrl, url),
       userAgent: navigator.userAgent,

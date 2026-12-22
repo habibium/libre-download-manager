@@ -21,7 +21,7 @@ const responses = new Map();
 
 export function captureInChromium() {
   chrome.webRequest.onResponseStarted.addListener(
-    ({ url, method, type, tabId }) => {
+    ({ url, method, type, tabId, initiator }) => {
       const now = Date.now();
       for (const [key, { time }] of responses) {
         if (now - time < REQUEST_MEMORY_MS) break;
@@ -29,7 +29,7 @@ export function captureInChromium() {
       }
       // Deleting first keeps the map ordered by age.
       responses.delete(url);
-      responses.set(url, { method, type, tabId, time: now });
+      responses.set(url, { method, type, tabId, initiator, time: now });
     },
     { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame", "other"] },
   );
@@ -72,6 +72,8 @@ async function takeOver(item, response) {
       filename,
       cookies: await cookiesFor(url, {
         embeddedIn: response.type === "sub_frame" ? await tabUrl(response.tabId) : undefined,
+        // "null" for sandboxed pages.
+        from: /^https?:/.test(response.initiator ?? "") ? response.initiator : undefined,
       }),
       referrer: item.referrer,
       userAgent: navigator.userAgent,
