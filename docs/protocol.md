@@ -36,6 +36,8 @@ The types are defined in `crates/ldm-types`, the method list in `crates/ldm-ipc/
 `resume` also retries failed and restarts cancelled downloads. `cancel` deletes the partial
 data but keeps the entry; `remove` drops the entry too.
 
+Calls on one connection are answered in order. Use a second connection next to a slow `download.add`.
+
 Errors carry a `message` that can be shown to the user. The codes above zero are `1` unknown id,
 `2` unacceptable request, `3` rejected by `verify`, `4` not possible in the current state.
 
@@ -57,5 +59,7 @@ once, progress at most four times a second per download. A client that reads too
 ## Verified adds
 
 With `verify: true` the engine requests the file before it answers. The call fails if the server
-returns an error or, with `expected_size`, announces a different length. The browser extension
+returns an error or, with `expected_size`, announces another length or none. The browser extension
 relies on this and gives up the browser's own download only after the engine has accepted.
+
+If the client disconnects before it has received the answer, the engine drops the download again.

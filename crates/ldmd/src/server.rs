@@ -111,7 +111,10 @@ impl<'a> Connection<'a> {
         };
         let subscribes = request.method == Subscribe::NAME;
         let stops = request.method == Shutdown::NAME;
-        let result = self.dispatch(request).await;
+        if request.method == Add::NAME && request.params["verify"] == true {
+            return self.add_verified(id.unwrap_or_default(), request).await;
+        }
+        let result = dispatch(self.server, request).await;
         let succeeded = result.is_ok();
         if let Some(id) = id {
             self.respond(id, result).await?;
@@ -125,43 +128,20 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    async fn dispatch(&self, request: Request) -> Result<Value, RpcError> {
-        let engine = &self.server.engine;
-        let params = request.params;
-        match request.method.as_str() {
-            Info::NAME => answer::<Info>(Ok(EngineInfo {
-                version: env!("CARGO_PKG_VERSION").into(),
-                protocol: PROTOCOL_VERSION,
-                pid: std::process::id(),
-            })),
-            Shutdown::NAME => {
-                self.server.stop_engine().await;
-                answer::<Shutdown>(Ok(Empty {}))
-            }
-            Add::NAME => answer::<Add>(engine.add(parse::<Add>(params)?).await),
-            List::NAME => answer::<List>(Ok(engine.list())),
-            Get::NAME => answer::<Get>(engine.get(parse::<Get>(params)?.id)),
-            Pause::NAME => answer::<Pause>(engine.pause(parse::<Pause>(params)?.id).await),
-            Resume::NAME => answer::<Resume>(engine.resume(parse::<Resume>(params)?.id).await),
-            Cancel::NAME => answer::<Cancel>(engine.cancel(parse::<Cancel>(params)?.id).await),
-            RemoveDownload::NAME => {
-                let Remove { id, delete_file } = parse::<RemoveDownload>(params)?;
-                answer::<RemoveDownload>(engine.remove(id, delete_file).await.map(|()| Empty {}))
-            }
-            SetSpeedLimit::NAME => {
-                let SpeedLimit { id, speed_limit } = parse::<SetSpeedLimit>(params)?;
-                answer::<SetSpeedLimit>(engine.set_speed_limit(id, speed_limit).await)
-            }
-            PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
-            ResumeAll::NAME => answer::<ResumeAll>(engine.resume_all().await.map(|()| Empty {})),
-            ClearFinished::NAME => answer::<ClearFinished>(engine.clear_finished().await.map(|()| Empty {})),
-            GetSettings::NAME => answer::<GetSettings>(Ok(engine.settings())),
-            UpdateSettings::NAME => {
-                answer::<UpdateSettings>(engine.update_settings(parse::<UpdateSettings>(params)?).await)
-            }
-            Subscribe::NAME => answer::<Subscribe>(Ok(Empty {})),
-            method => Err(rpc_error(error_code::METHOD_NOT_FOUND, format!("unknown method {method}"))),
+    /// The browser goes on with its own copy unless it hears that the engine
+    /// has accepted, so a download it did not hear about must not stay.
+    async fn add_verified(&mut self, id: Value, request: Request) -> io::Result<()> {
+        let result = tokio::select! {
+            biased;
+            () = hung_up(&mut self.reader) => return Err(io::ErrorKind::ConnectionAborted.into()),
+            result = dispatch(self.server, request) => result,
+        };
+        let added = result.as_ref().ok().and_then(|download| download["id"].as_u64());
+        let answered = self.respond(id, result).await;
+        if let (Err(_), Some(added)) = (&answered, added) {
+            let _ = self.server.engine.remove(added, true).await;
         }
+        answered
     }
 
     async fn send_snapshot(&mut self) -> io::Result<()> {
@@ -189,6 +169,45 @@ impl<'a> Connection<'a> {
     }
 }
 
+async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> {
+    let engine = &server.engine;
+    let params = request.params;
+    match request.method.as_str() {
+        Info::NAME => answer::<Info>(Ok(EngineInfo {
+            version: env!("CARGO_PKG_VERSION").into(),
+            protocol: PROTOCOL_VERSION,
+            pid: std::process::id(),
+        })),
+        Shutdown::NAME => {
+            server.stop_engine().await;
+            answer::<Shutdown>(Ok(Empty {}))
+        }
+        Add::NAME => answer::<Add>(engine.add(parse::<Add>(params)?).await),
+        List::NAME => answer::<List>(Ok(engine.list())),
+        Get::NAME => answer::<Get>(engine.get(parse::<Get>(params)?.id)),
+        Pause::NAME => answer::<Pause>(engine.pause(parse::<Pause>(params)?.id).await),
+        Resume::NAME => answer::<Resume>(engine.resume(parse::<Resume>(params)?.id).await),
+        Cancel::NAME => answer::<Cancel>(engine.cancel(parse::<Cancel>(params)?.id).await),
+        RemoveDownload::NAME => {
+            let Remove { id, delete_file } = parse::<RemoveDownload>(params)?;
+            answer::<RemoveDownload>(engine.remove(id, delete_file).await.map(|()| Empty {}))
+        }
+        SetSpeedLimit::NAME => {
+            let SpeedLimit { id, speed_limit } = parse::<SetSpeedLimit>(params)?;
+            answer::<SetSpeedLimit>(engine.set_speed_limit(id, speed_limit).await)
+        }
+        PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
+        ResumeAll::NAME => answer::<ResumeAll>(engine.resume_all().await.map(|()| Empty {})),
+        ClearFinished::NAME => answer::<ClearFinished>(engine.clear_finished().await.map(|()| Empty {})),
+        GetSettings::NAME => answer::<GetSettings>(Ok(engine.settings())),
+        UpdateSettings::NAME => {
+            answer::<UpdateSettings>(engine.update_settings(parse::<UpdateSettings>(params)?).await)
+        }
+        Subscribe::NAME => answer::<Subscribe>(Ok(Empty {})),
+        method => Err(rpc_error(error_code::METHOD_NOT_FOUND, format!("unknown method {method}"))),
+    }
+}
+
 /// Appends to `line` until it is complete. Safe to cancel and call again.
 async fn read_line(reader: &mut BufReader<OwnedReadHalf>, line: &mut Vec<u8>) -> io::Result<Input> {
     loop {
@@ -206,6 +225,13 @@ async fn read_line(reader: &mut BufReader<OwnedReadHalf>, line: &mut Vec<u8>) ->
         if end.is_some() {
             return Ok(Input::Line);
         }
+    }
+}
+
+/// Resolves when the client has closed the connection, not when it sends more.
+async fn hung_up(reader: &mut BufReader<OwnedReadHalf>) {
+    if matches!(reader.fill_buf().await, Ok(available) if !available.is_empty()) {
+        std::future::pending::<()>().await;
     }
 }
 
