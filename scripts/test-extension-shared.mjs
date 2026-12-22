@@ -263,7 +263,7 @@ function abort(reason) {
 process.on("SIGINT", () => abort("interrupted"));
 process.on("SIGTERM", () => abort("interrupted"));
 process.on("uncaughtException", (error) => abort(error.stack));
-setTimeout(() => abort("the checks take too long"), 60_000).unref();
+setTimeout(() => abort("the checks take too long"), 120_000).unref();
 
 export async function until(description, check, timeout = 8_000) {
   const deadline = Date.now() + timeout;

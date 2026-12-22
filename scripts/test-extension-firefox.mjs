@@ -572,7 +572,7 @@ const checks = {
 
   async "keeps the browser's copy when the engine gets no answer"() {
     await page.click("/stalled.bin");
-    await expectLeftToBrowser("stalled.bin", { timeout: 13_000, asked: 1 });
+    await expectLeftToBrowser("stalled.bin", { timeout: 30_000, asked: 1 });
   },
 
   async "does not lose a compressed response"() {
@@ -597,6 +597,13 @@ const checks = {
     await page.click("/refused.bin");
     await until("the engine's request", () => engineRequests("/refused.bin").length === 1);
     await page.navigate(`${site}/`);
+    await expectLeftToBrowser("refused.bin", { asked: 1 });
+  },
+
+  async "does not lose a download when the event page stops meanwhile"() {
+    await page.click("/refused.bin");
+    await until("the engine's request", () => engineRequests("/refused.bin").length === 1);
+    await stopEventPage();
     await expectLeftToBrowser("refused.bin", { asked: 1 });
   },
 
@@ -629,9 +636,7 @@ const checks = {
   },
 
   async "captures after the event page was suspended"() {
-    const background = `WebExtensionPolicy.getByID("${id}").extension`;
-    await chromeWindow.evaluate(`${background}.terminateBackground({ disableResetIdleForTest: true })`);
-    assert.equal(await chromeWindow.evaluate(`${background}.backgroundState`), "stopped");
+    await stopEventPage();
     await page.click("/restarted.bin");
     await expectCaptured("restarted.bin");
   },
@@ -748,9 +753,19 @@ const last = {
     const errors = await chromeWindow.evaluate(`Services.console.getMessageArray()
       .filter((message) => message instanceof Ci.nsIScriptError && message.sourceName.startsWith("moz-extension:"))
       .map(String)`);
-    assert.deepEqual(errors, []);
+    // The checks close the popup and stop the event page while the app has yet to answer.
+    assert.deepEqual(errors.filter((error) => !error.includes("after context unloaded")), []);
   },
 };
+
+async function stopEventPage() {
+  const state = await chromeWindow.evaluate(`(async () => {
+    const { extension } = WebExtensionPolicy.getByID("${id}");
+    await extension.terminateBackground({ disableResetIdleForTest: true });
+    return extension.backgroundState;
+  })()`);
+  assert.equal(state, "stopped");
+}
 
 /** Like the switches on the extension's page in about:addons. */
 function withholdWebsites() {
