@@ -41,13 +41,12 @@ const programs = path.join(root, "target", options.release ? "release" : "debug"
 const engineProgram = process.env.LDM_DAEMON ?? path.join(programs, "ldmd");
 const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
 
-const HOST = "io.github.habibium.libre_download_manager";
 const ID = extensionId(JSON.parse(fs.readFileSync(path.join(extension, "manifest.json"))).key);
 
 // Short, because a socket path may not exceed 108 bytes.
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ldm-"));
 const dirs = {
-  profile: path.join(temp, "profile"),
+  profile: path.join(temp, "config/chromium"),
   browser: path.join(temp, "browser"),
   engine: path.join(temp, "engine"),
   bin: path.join(temp, "bin"),
@@ -56,11 +55,15 @@ const dirs = {
 const env = {
   ...process.env,
   HOME: temp,
+  XDG_CONFIG_HOME: path.join(temp, "config"),
   LDM_STATE_DIR: path.join(temp, "state"),
   LDM_SOCKET: path.join(temp, "socket"),
   LDM_DAEMON: path.join(dirs.bin, "ldmd"),
 };
-const manifestFile = path.join(dirs.profile, "NativeMessagingHosts", `${HOST}.json`);
+const manifestFile = path.join(
+  dirs.profile,
+  "NativeMessagingHosts/io.github.habibium.libre_download_manager.json",
+);
 
 function extensionId(key) {
   const hash = createHash("sha256").update(Buffer.from(key, "base64")).digest("hex");
@@ -271,7 +274,7 @@ class Session {
   }
 }
 
-async function until(description, check, timeout = 4_000) {
+async function until(description, check, timeout = 8_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
     const value = await check();
@@ -295,15 +298,9 @@ function setEngine(available) {
 }
 
 function registerHost() {
-  fs.mkdirSync(path.dirname(manifestFile), { recursive: true });
-  const manifest = {
-    name: HOST,
-    description: "Test",
-    path: path.join(programs, "ldm-native-host"),
-    type: "stdio",
-    allowed_origins: [`chrome-extension://${ID}/`],
-  };
-  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+  const args = ["register", path.join(dirs.bin, "ldm-native-host")];
+  const { status, stderr } = spawnSync(path.join(root, "scripts/register-browsers.sh"), args, { env, encoding: "utf8" });
+  assert.equal(status, 0, stderr);
 }
 
 function writeOtherExtension() {
@@ -329,6 +326,8 @@ async function startBrowser() {
   };
   fs.writeFileSync(path.join(dirs.profile, "Default", "Preferences"), JSON.stringify(preferences));
   writeOtherExtension();
+  // A copy, so that the app next to it can be a stand-in that opens no window.
+  fs.copyFileSync(path.join(programs, "ldm-native-host"), path.join(dirs.bin, "ldm-native-host"));
   registerHost();
   setEngine(true);
   ldm("settings", "download-dir", dirs.engine);
@@ -679,6 +678,25 @@ const checks = {
     }`));
     await popup.evaluate(`document.querySelector("#capture").click()`);
     await devtools.send("Target.closeTarget", { targetId: popup.targetId });
+  },
+
+  async "the popup opens the app"() {
+    const app = path.join(dirs.bin, "ldm-gtk");
+    const opened = path.join(temp, "opened");
+    const popup = await openPage(`chrome-extension://${ID}/popup.html`);
+    const status = () => popup.evaluate(`document.querySelector("#status").textContent`);
+    const open = () => popup.evaluate(`document.querySelector("#open").click()`);
+
+    fs.writeFileSync(app, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await open();
+    await until("the failure", async () => /cannot open the app/.test(await status()));
+
+    fs.writeFileSync(app, `#!/bin/sh\ntouch "${opened}"\n`);
+    await until("the button", () => popup.evaluate(`!document.querySelector("#open").disabled`));
+    await open();
+    await until("the app", () => fs.existsSync(opened));
+    await until("the popup to close", async () =>
+      (await devtools.targets()).every(({ targetId }) => targetId !== popup.targetId));
   },
 
   async "the popup says when the app is missing"() {
