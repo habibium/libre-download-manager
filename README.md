@@ -12,16 +12,13 @@ browser. On a computer it consists of:
 
 On phones and tablets it is a single app.
 
-## Requirements
+## Linux
 
-- Linux with GTK 4 and libadwaita 1.8 or newer
-- Rust 1.96 or newer to build it
-- for browser capture: Chromium, Chrome, Brave, Vivaldi, Edge or Firefox. A browser from Flatpak or
-  Snap usually cannot start programs outside its sandbox, so capture does not work there.
+Needs GTK 4, libadwaita 1.8 or newer, and Rust 1.96 or newer to build it. Taking over downloads works with
+Chromium, Chrome, Brave, Vivaldi, Edge and Firefox. A browser from Flatpak or Snap usually cannot start
+programs outside its sandbox, so it does not work there.
 
 On Arch Linux: `sudo pacman -S --needed base-devel rust gtk4 libadwaita`
-
-## Install
 
 ```sh
 make install
@@ -125,7 +122,8 @@ within `Download` or `Documents`.
 
 ## Capture downloads from the browser
 
-Install the app first, then load the extension.
+Install the app first, then load the extension. The paths below are those on Linux; the sections on Windows
+and the Mac say where the folder is there.
 
 ### Chromium, Chrome, Brave, Vivaldi, Edge
 
@@ -258,7 +256,7 @@ ldm settings download-dir ~/Downloads
 
 `ldm --help` and `ldm add --help` list everything.
 
-## Files
+## Files on Linux
 
 | | |
 |---|---|
@@ -268,7 +266,7 @@ ldm settings download-dir ~/Downloads
 | Extension | `~/.local/share/libre-download-manager/extension` |
 | Browser registration | `NativeMessagingHosts/io.github.habibium.libre_download_manager.json` in the browser's profile directory; for Firefox, the same file in `~/.mozilla/native-messaging-hosts` |
 
-## Uninstall
+## Uninstall on Linux
 
 ```sh
 make uninstall
