@@ -11,6 +11,9 @@ pub struct Config {
     /// does. Download folders inside are then found again.
     #[uniffi(default)]
     pub home: Option<String>,
+    /// Opens as after `hold`, for an app that starts without a network.
+    #[uniffi(default)]
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

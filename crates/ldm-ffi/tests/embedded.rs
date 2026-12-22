@@ -21,6 +21,7 @@ fn open(root: &std::path::Path) -> (Arc<Engine>, Receiver<EngineEvent>) {
         state_dir: text("state"),
         default_download_dir: text("Documents"),
         home: Some(root.to_str().unwrap().to_owned()),
+        held: false,
     };
     let (events, received) = channel();
     (Engine::open(config, Arc::new(Listener(events))).unwrap(), received)
