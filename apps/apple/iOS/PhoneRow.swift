@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct PhoneRow: View {
     let item: DownloadItem
     let downloads: DownloadsModel
+    let isOnline: Bool
     let open: @MainActor (Download) -> Void
     let limit: @MainActor (Download) -> Void
 
@@ -47,14 +48,17 @@ struct PhoneRow: View {
                 Text(item.filename)
                     .lineLimit(2)
                     .truncationMode(.middle)
-                DownloadProgress(item: item) { download in
-                    download.continuesInBackground == false ? "Continues only while this app is open" : nil
-                }
+                DownloadProgress(item: item, note: note)
             }
             Spacer(minLength: 0)
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+
+    private func note(on download: Download) -> LocalizedStringKey? {
+        if !isOnline, download.state == .queued { return "Waiting for a network" }
+        return download.continuesInBackground == false ? "Continues only while this app is open" : nil
     }
 
     @ViewBuilder private var menu: some View {

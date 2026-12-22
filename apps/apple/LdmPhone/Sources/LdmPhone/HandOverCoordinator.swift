@@ -8,6 +8,9 @@ public protocol HandOverEngine: Sendable {
     func handOver(pieceSize: UInt64) async -> [PieceOrder]
     func takeBack(_ piece: FinishedPiece) async throws(EngineError)
     func endHandOver() async
+    /// All downloads wait in the queue until `release`, without using up their retries.
+    func hold() async
+    func release() async
 }
 
 public protocol PieceDownloader: Sendable {
@@ -32,6 +35,7 @@ public actor HandOverCoordinator {
     private let downloader: any PieceDownloader
     private let inbox: PieceInbox
     private var last: Task<Void, Never>?
+    private var isOnline = true
 
     public init(engine: any HandOverEngine, downloader: any PieceDownloader, inbox: PieceInbox) {
         self.engine = engine
@@ -61,6 +65,16 @@ public actor HandOverCoordinator {
         }
     }
 
+    /// Without a network the engine rests instead of failing.
+    public func networkChanged(isOnline: Bool) async {
+        await afterwards { await self.setOnline(isOnline) }
+    }
+
+    private func setOnline(_ isOnline: Bool) async {
+        self.isOnline = isOnline
+        if isOnline { await engine.release() } else { await engine.hold() }
+    }
+
     private func afterwards(_ step: @escaping @Sendable () async -> Void) async {
         let previous = last
         let task = Task {
@@ -72,8 +86,12 @@ public actor HandOverCoordinator {
     }
 
     private func passOn() async {
+        // Only running downloads can be handed over. The system waits for a network by itself.
+        if !isOnline { await engine.release() }
         let size = Self.pieceSize(for: await engine.downloads())
-        await downloader.fetch(await engine.handOver(pieceSize: size))
+        let orders = await engine.handOver(pieceSize: size)
+        if !isOnline { await engine.hold() }
+        await downloader.fetch(orders)
     }
 
     /// Returns how many pieces the engine has accepted. It fetches the others itself.

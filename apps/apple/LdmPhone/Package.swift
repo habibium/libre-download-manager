@@ -12,7 +12,7 @@ import PackageDescription
     let engine = Target.binaryTarget(name: "LDMEngineFFI", path: "Generated/LDMEngineFFI.xcframework")
     // What the Rust libraries in it use.
     let linking: [LinkerSetting] = [
-        .linkedFramework("Security"), .linkedFramework("CoreFoundation"), .linkedFramework("SystemConfiguration"),
+        .linkedFramework("Security"), .linkedFramework("CoreFoundation"),
     ]
 #endif
 

@@ -162,6 +162,14 @@ extension EmbeddedEngine: HandOverEngine {
     public func endHandOver() async {
         try? await opener.engine().endHandOver()
     }
+
+    public func hold() async {
+        try? await opener.engine().hold()
+    }
+
+    public func release() async {
+        try? await opener.engine().release()
+    }
 }
 
 /// Opens the engine once, away from the main thread because it blocks for a moment.

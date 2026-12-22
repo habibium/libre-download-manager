@@ -99,6 +99,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager
         PRODUCT_NAME: LibreDownloadManager
         TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_IDENTITY: "-"
     info:
       path: iOS/Info.plist
       properties:
@@ -145,6 +146,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager.share
         TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_IDENTITY: "-"
         APPLICATION_EXTENSION_API_ONLY: YES
     info:
       path: ShareExtension/Info.plist

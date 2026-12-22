@@ -34,26 +34,6 @@ public struct EndedDownloads: Sendable {
     }
 }
 
-/// Remembers which downloads failed while there was no network, to continue them once it is back.
-public struct OfflineFailures: Sendable {
-    private var isOnline = true
-    private var failed: Set<DownloadID> = []
-
-    public init() {}
-
-    public mutating func add(_ ended: [Download]) {
-        if !isOnline { failed.formUnion(ended.filter { $0.state == .failed }.map(\.id)) }
-    }
-
-    /// Returns what to continue now.
-    public mutating func networkChanged(isOnline: Bool) -> Set<DownloadID> {
-        self.isOnline = isOnline
-        guard isOnline else { return [] }
-        defer { failed = [] }
-        return failed
-    }
-}
-
 extension Download {
     /// Whether the system goes on with this download while the app is suspended. Not known before
     /// the server has answered.

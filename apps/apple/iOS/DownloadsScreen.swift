@@ -52,7 +52,7 @@ private struct DownloadsList: View {
     var body: some View {
         ScrollViewReader { scroller in
             List(downloads.list.visible) { item in
-                PhoneRow(item: item, downloads: downloads, open: open, limit: limit)
+                PhoneRow(item: item, downloads: downloads, isOnline: phone.isOnline, open: open, limit: limit)
             }
             .listStyle(.plain)
             .onChange(of: downloads.revealed, initial: true) { _, id in

@@ -185,6 +185,24 @@ struct HandOverTests {
         try await phone.engine.cancel(second)
     }
 
+    @Test func withoutANetworkDownloadsWait() async throws {
+        defer { finish() }
+        let phone = await Phone(home: home)
+        let id = try await phone.add(address + "/plain.bin")
+        try await phone.reached(2_000_000, id)
+        await phone.handOver.networkChanged(isOnline: false)
+        try await until("the queue") { phone.model.list[id]?.state == .queued }
+
+        // The system waits for the network itself, so it gets the download all the same.
+        await phone.handOver.leave()
+        #expect(await phone.engine.downloads().map(\.state) == [.downloading])
+        try await phone.hasFetchedEverything()
+        await phone.handOver.comeBack()
+        #expect(await phone.engine.downloads().map(\.state) == [.queued])
+        await phone.handOver.networkChanged(isOnline: true)
+        try expectIntact(try await phone.completed(id), "/plain.bin")
+    }
+
     @Test func whatCannotContinueStaysHere() async throws {
         defer { finish() }
         let phone = await Phone(home: home)

@@ -32,16 +32,6 @@ struct BookkeepingTests {
         #expect(ended.update(with: .snapshot([download(1, .completed)], settings)).map(\.id) == [1])
     }
 
-    @Test func whatFailedOfflineContinuesOnline() {
-        var failures = OfflineFailures()
-        failures.add([download(1, .failed)])
-        #expect(failures.networkChanged(isOnline: true).isEmpty)
-        #expect(failures.networkChanged(isOnline: false).isEmpty)
-        failures.add([download(2, .failed), download(3, .completed)])
-        #expect(failures.networkChanged(isOnline: true) == [2])
-        #expect(failures.networkChanged(isOnline: true).isEmpty)
-    }
-
     @Test func knowsWhatNeedsTheApp() {
         #expect(download(1, .downloading, resumable: true).continuesInBackground == true)
         #expect(download(1, .downloading, resumable: false).continuesInBackground == false)

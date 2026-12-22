@@ -15,12 +15,12 @@ final class PhoneModel {
     let downloads: DownloadsModel
     /// The add dialog on screen.
     var form: AddForm?
+    private(set) var isOnline = true
 
     @ObservationIgnored private let handOver: HandOverCoordinator
     @ObservationIgnored private let deliveries: AsyncStream<Void>
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var ended = EndedDownloads()
-    @ObservationIgnored private var offlineFailures = OfflineFailures()
     /// Running downloads that end with the app.
     @ObservationIgnored private var bound: Set<DownloadID> = []
     @ObservationIgnored private var isActive = false
@@ -106,7 +106,6 @@ final class PhoneModel {
 
     private func receive(_ message: EngineMessage) {
         let ended = ended.update(with: message)
-        offlineFailures.add(ended)
         if !isActive { ended.forEach(Notifications.show) }
         switch message {
         case .snapshot(let all, _): bound = Set(all.filter { $0.continuesInBackground == false }.map(\.id))
@@ -130,8 +129,9 @@ final class PhoneModel {
     }
 
     private func networkChanged(isOnline: Bool) {
-        let waiting = offlineFailures.networkChanged(isOnline: isOnline)
-        if !waiting.isEmpty { downloads.perform(.resume, on: waiting) }
+        guard isOnline != self.isOnline else { return }
+        self.isOnline = isOnline
+        Task { await handOver.networkChanged(isOnline: isOnline) }
     }
 
     // MARK: Adding
