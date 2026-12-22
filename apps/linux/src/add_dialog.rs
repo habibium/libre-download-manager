@@ -5,7 +5,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{gdk, glib};
-use ldm_ipc::types::{AddRequest, Settings};
+use ldm_ipc::types::{AddRequest, DownloadId, Settings};
 
 use crate::engine::Engine;
 use crate::preferred_width::PreferredWidth;
@@ -330,25 +330,27 @@ impl AddDialog {
             self,
             async move {
                 let mut failures = Vec::new();
+                let mut newest = None;
                 for request in requests {
                     if dialog.imp().closed.get() {
                         break;
                     }
                     let link = request.url.clone();
-                    if let Err(message) = engine.add(request).await {
-                        failures.push((link, message));
+                    match engine.add(request).await {
+                        Ok(info) => newest = Some(info.id),
+                        Err(message) => failures.push((link, message)),
                     }
                 }
-                dialog.finished(links.len(), &failures);
+                dialog.finished(links.len(), newest, &failures);
             }
         ));
     }
 
-    fn finished(&self, total: usize, failures: &[(String, String)]) {
+    fn finished(&self, total: usize, newest: Option<DownloadId>, failures: &[(String, String)]) {
         let imp = self.imp();
         let window = imp.window.upgrade();
-        if let Some(window) = window.as_ref().filter(|_| failures.len() < total) {
-            window.show_newest();
+        if let (Some(window), Some(id)) = (&window, newest) {
+            window.reveal(id);
         }
         if failures.is_empty() {
             self.force_close();

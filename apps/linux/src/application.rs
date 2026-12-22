@@ -47,10 +47,11 @@ mod imp {
         fn command_line(&self, command_line: &gio::ApplicationCommandLine) -> glib::ExitCode {
             let mut accepted = Vec::new();
             let mut exit_code = glib::ExitCode::SUCCESS;
-            for argument in command_line.arguments().iter().skip(1) {
-                let argument = argument.to_string_lossy();
+            let options = command_line.options_dict();
+            let arguments = options.lookup::<Vec<String>>(glib::OPTION_REMAINING).ok().flatten();
+            for argument in arguments.unwrap_or_default() {
                 if links::is_link(&argument) {
-                    accepted.push(argument.into_owned());
+                    accepted.push(argument);
                 } else {
                     command_line.printerr_literal(&format!("Not an http or https link: {argument}\n"));
                     exit_code = glib::ExitCode::from(2);
@@ -90,7 +91,15 @@ impl Default for Application {
             )
             .build();
         app.set_version(env!("CARGO_PKG_VERSION"));
-        app.set_option_context_parameter_string(Some("[LINK…]"));
+        // Also what makes GLib handle `--help` instead of passing it on.
+        app.add_main_option(
+            glib::OPTION_REMAINING,
+            glib::Char::from(0),
+            glib::OptionFlags::NONE,
+            glib::OptionArg::StringArray,
+            "",
+            Some("[LINK…]"),
+        );
         app
     }
 }

@@ -1,6 +1,5 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -87,6 +86,7 @@ mod imp {
         pub search: RefCell<String>,
         pub filter: OnceCell<gtk::CustomFilter>,
         pub visible_downloads: OnceCell<gtk::FilterListModel>,
+        pub to_reveal: Cell<Option<DownloadId>>,
         pub narrow: Cell<bool>,
 
         pub toasts: adw::ToastOverlay,
@@ -185,7 +185,6 @@ impl Window {
         imp.menu_button.set_menu_model(Some(&main_menu()));
         imp.search_button.set_icon_name("system-search-symbolic");
         imp.search_button.set_tooltip_text(Some("Search"));
-        imp.title.set_title("Libre Download Manager");
         imp.header.pack_start(&add_button);
         imp.header.pack_end(&imp.menu_button);
         imp.header.pack_end(&imp.search_button);
@@ -463,6 +462,7 @@ impl Window {
                 imp.progress.borrow_mut().remove(&info.id);
                 imp.downloads.upsert(info);
                 self.refilter();
+                self.reveal_added();
             }
             EngineEvent::Removed(id) => {
                 imp.progress.borrow_mut().remove(&id);
@@ -571,6 +571,8 @@ impl Window {
         let imp = self.imp();
         let in_header = shown && !imp.narrow.get();
         let in_bar = shown && imp.narrow.get();
+        // The full name does not fit next to all the buttons.
+        imp.title.set_title(if in_bar { "Downloads" } else { "Libre Download Manager" });
         let is_in_header = imp.header.title_widget().as_ref() == Some(imp.filter_toggles.upcast_ref());
         if is_in_header != in_header || imp.header.title_widget().is_none() {
             if in_header {
@@ -609,14 +611,23 @@ impl Window {
         self.imp().toasts.add_toast(adw::Toast::builder().title(message).use_markup(false).build());
     }
 
-    /// Makes sure that a download that was just added is on screen.
-    pub fn show_newest(&self) {
+    /// Brings a download that was just added on screen. Its event comes over another
+    /// connection than the answer to `download.add`, so it may not be in the list yet.
+    pub fn reveal(&self, id: DownloadId) {
         let imp = self.imp();
         imp.search_bar.set_search_mode(false);
         if imp.filter_choice.get() == Filter::Finished {
             imp.filter_toggles.set_active_name(Some("all"));
         }
-        if imp.visible_downloads.get().unwrap().n_items() > 0 {
+        imp.to_reveal.set(Some(id));
+        self.reveal_added();
+    }
+
+    fn reveal_added(&self) {
+        let imp = self.imp();
+        if imp.to_reveal.get().is_some_and(|id| imp.downloads.get(id).is_some()) {
+            imp.to_reveal.set(None);
+            // The newest download comes first.
             self.list().scroll_to(0, gtk::ListScrollFlags::NONE, None);
         }
     }
@@ -671,8 +682,8 @@ impl Window {
             on_download("cancel", Self::cancel),
             on_download("remove", Self::remove),
             on_download("delete-file", Self::delete_file),
-            on_download("open", |window, info| window.launch(info, false)),
-            on_download("show-in-folder", |window, info| window.launch(info, true)),
+            on_download("open", Self::open_file),
+            on_download("show-in-folder", Self::show_in_folder),
             on_download("limit-speed", Self::limit_speed),
             on_download("copy-link", |window, info| {
                 window.clipboard().set_text(&info.url);
@@ -688,7 +699,7 @@ impl Window {
     /// Double click or Enter on a row.
     fn activate(&self, info: &DownloadInfo) {
         if info.state == DownloadState::Completed {
-            self.launch(info, false);
+            self.open_file(info);
         } else if info.state.can_pause() {
             self.send::<Pause>(Id { id: info.id });
         } else {
@@ -765,7 +776,7 @@ impl Window {
         }
         self.confirm(
             "Cancel Download?",
-            &format!("What has been downloaded of “{}” so far will be deleted.", info.filename),
+            &format!("The part of “{}” downloaded so far will be deleted.", info.filename),
             ("_Keep", "_Cancel Download"),
             run,
         );
@@ -780,7 +791,7 @@ impl Window {
         }
         self.confirm(
             "Remove Download?",
-            &format!("“{}” is not finished. What has been downloaded so far will be deleted.", info.filename),
+            &format!("“{}” is not finished. The part downloaded so far will be deleted.", info.filename),
             ("_Keep", "_Remove"),
             run,
         );
@@ -834,7 +845,7 @@ impl Window {
         rows.append(&speed.toggle);
         rows.append(&speed.value);
 
-        let dialog = adw::AlertDialog::new(Some("Limit Speed"), Some(&info.filename));
+        let dialog = adw::AlertDialog::new(Some("Speed Limit"), Some(&info.filename));
         dialog.set_extra_child(Some(&rows));
         dialog.add_responses(&[("cancel", "_Cancel"), ("apply", "_Apply")]);
         dialog.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
@@ -852,39 +863,56 @@ impl Window {
         ));
     }
 
-    fn launch(&self, info: &DownloadInfo, folder: bool) {
-        let (path, directory, name) = (info.path(), info.directory.clone(), info.filename.clone());
+    fn open_file(&self, info: &DownloadInfo) {
+        let (file, name) = (gio::File::for_path(info.path()), info.filename.clone());
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]
             self,
             async move {
-                let mut target: PathBuf = path;
-                if !exists(&target).await {
-                    window.show_message(&format!("“{name}” has been moved or deleted"));
-                    if !folder || !exists(&directory).await {
-                        return;
-                    }
-                    target = directory;
-                }
-                let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(target)));
-                let result = if folder {
-                    launcher.open_containing_folder_future(Some(&window)).await
+                if exists(&file).await {
+                    let opened = gtk::FileLauncher::new(Some(&file)).launch_future(Some(&window)).await;
+                    window.report_launch(&name, opened);
                 } else {
-                    launcher.launch_future(Some(&window)).await
-                };
-                match result {
-                    Err(error) if !error.matches(gtk::DialogError::Dismissed) => {
-                        window.show_message(&format!("Cannot open “{name}”: {}", error.message()));
-                    }
-                    _ => {}
+                    window.show_message(&format!("“{name}” has been moved or deleted"));
                 }
             }
         ));
     }
+
+    /// Selects the file in the file manager. Opens just the folder if the file is gone
+    /// or there is no file manager that can select files.
+    fn show_in_folder(&self, info: &DownloadInfo) {
+        let (file, folder) = (gio::File::for_path(info.path()), gio::File::for_path(&info.directory));
+        let folder_name = crate::folder::display(&info.directory);
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let selected = exists(&file).await
+                    && gtk::FileLauncher::new(Some(&file))
+                        .open_containing_folder_future(Some(&window))
+                        .await
+                        .is_ok();
+                if !selected {
+                    let opened = gtk::FileLauncher::new(Some(&folder)).launch_future(Some(&window)).await;
+                    window.report_launch(&folder_name, opened);
+                }
+            }
+        ));
+    }
+
+    fn report_launch(&self, name: &str, result: Result<(), glib::Error>) {
+        if let Err(mut error) = result
+            && !error.matches(gtk::DialogError::Dismissed)
+        {
+            gio::DBusError::strip_remote_error(&mut error);
+            self.show_message(&format!("Cannot open “{name}”: {}", error.message()));
+        }
+    }
 }
 
-async fn exists(path: &std::path::Path) -> bool {
-    let query = gio::File::for_path(path).query_info_future(
+async fn exists(file: &gio::File) -> bool {
+    let query = file.query_info_future(
         gio::FILE_ATTRIBUTE_STANDARD_TYPE,
         gio::FileQueryInfoFlags::NONE,
         glib::Priority::DEFAULT,

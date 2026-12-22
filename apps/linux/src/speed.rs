@@ -25,7 +25,7 @@ impl SpeedLimit {
             1_000_000.0,
             0.0,
         );
-        let value = adw::SpinRow::builder().title("Maximum Speed").adjustment(&adjustment).build();
+        let value = adw::SpinRow::builder().title("Maximum").adjustment(&adjustment).build();
         value.connect_input(|row| {
             Some(parse(&row.text(), row.value() as u64).map(|speed| speed as f64).ok_or(()))
         });
