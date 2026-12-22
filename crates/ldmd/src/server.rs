@@ -233,6 +233,12 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
             let SpeedLimit { id, speed_limit } = parse::<SetSpeedLimit>(params)?;
             answer::<SetSpeedLimit>(engine.set_speed_limit(id, speed_limit).await)
         }
+        SetPriority::NAME => {
+            let SetPriorityParams { id, priority } = parse::<SetPriority>(params)?;
+            answer::<SetPriority>(engine.set_priority(id, priority).await)
+        }
+        Details::NAME => answer::<Details>(engine.details(parse::<Details>(params)?.id)),
+        GetStats::NAME => answer::<GetStats>(Ok(engine.stats().await)),
         PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
         ResumeAll::NAME => answer::<ResumeAll>(engine.resume_all().await.map(|()| Empty {})),
         ClearFinished::NAME => answer::<ClearFinished>(engine.clear_finished().await.map(|()| Empty {})),

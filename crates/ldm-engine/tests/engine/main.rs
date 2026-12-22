@@ -6,8 +6,10 @@ mod handover;
 mod headers;
 mod hold;
 mod impostors;
+mod insight;
 mod limits;
 mod names;
+mod priority;
 #[cfg(target_os = "macos")]
 mod quarantine;
 mod queue;

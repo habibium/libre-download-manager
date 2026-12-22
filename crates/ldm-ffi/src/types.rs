@@ -1,4 +1,4 @@
-use ldm_engine::types::{self as engine};
+use ldm_engine::types::{self as engine, Kind, Priority};
 use ldm_engine::{self as core};
 
 #[derive(uniffi::Record)]
@@ -22,7 +22,10 @@ pub enum DownloadState {
     Connecting,
     Downloading,
     Retrying,
+    Checking,
     Paused,
+    /// A complete torrent that is still sent to others.
+    Seeding,
     Completed,
     Failed,
     Cancelled,
@@ -35,7 +38,9 @@ impl From<engine::DownloadState> for DownloadState {
             engine::DownloadState::Connecting => Self::Connecting,
             engine::DownloadState::Downloading => Self::Downloading,
             engine::DownloadState::Retrying => Self::Retrying,
+            engine::DownloadState::Checking => Self::Checking,
             engine::DownloadState::Paused => Self::Paused,
+            engine::DownloadState::Seeding => Self::Seeding,
             engine::DownloadState::Completed => Self::Completed,
             engine::DownloadState::Failed => Self::Failed,
             engine::DownloadState::Cancelled => Self::Cancelled,
@@ -57,6 +62,17 @@ pub struct Download {
     /// Also true for failed and cancelled downloads, which then start again.
     pub can_resume: bool,
     pub can_cancel: bool,
+    /// The complete file is at `path`.
+    pub has_file: bool,
+    pub kind: Kind,
+    pub priority: Priority,
+    /// Servers, mirrors or peers that are sending right now.
+    pub sources: u32,
+    /// By a torrent, over its whole life.
+    pub uploaded: u64,
+    pub upload_speed: u64,
+    /// The file was compared with a published checksum, or with that of a torrent.
+    pub verified: bool,
     /// Unknown if the server did not announce a length.
     pub total: Option<u64>,
     pub downloaded: u64,
@@ -82,6 +98,8 @@ pub struct Download {
     pub speed_text: String,
     /// "2 min 10 s left", empty when unknown
     pub eta_text: String,
+    /// "120 kB/s", empty when nothing is sent
+    pub upload_text: String,
     /// What matters in the current state, joined with " · "
     pub summary: String,
 }
@@ -94,6 +112,13 @@ impl From<engine::DownloadInfo> for Download {
             can_pause: info.state.can_pause(),
             can_resume: info.state.can_resume(),
             can_cancel: info.state.can_cancel(),
+            has_file: info.state.has_file(),
+            kind: info.kind,
+            priority: info.priority,
+            sources: info.sources,
+            uploaded: info.uploaded,
+            upload_speed: info.upload_speed,
+            verified: info.verified,
             id: info.id,
             url: info.url,
             filename: info.filename,
@@ -113,6 +138,7 @@ impl From<engine::DownloadInfo> for Download {
             size_text: info.text.size,
             speed_text: info.text.speed,
             eta_text: info.text.eta,
+            upload_text: info.text.upload,
             summary: info.text.summary,
         }
     }
@@ -129,7 +155,7 @@ fn pairs(headers: Vec<Header>) -> Vec<(String, String)> {
     headers.into_iter().map(|header| (header.name, header.value)).collect()
 }
 
-#[derive(uniffi::Record)]
+#[derive(Default, uniffi::Record)]
 pub struct AddRequest {
     pub url: String,
     /// The folder from the settings if missing.
@@ -153,6 +179,21 @@ pub struct AddRequest {
     pub speed_limit: u64,
     #[uniffi(default)]
     pub start_paused: bool,
+    /// Normal if missing.
+    #[uniffi(default)]
+    pub priority: Option<Priority>,
+    /// `sha256:` and the hash in hexadecimal; also `sha1:`, `sha512:` and `md5:`.
+    #[uniffi(default)]
+    pub checksum: Option<String>,
+    /// Other addresses of the same file. They get neither cookies nor extra headers.
+    #[uniffi(default)]
+    pub mirrors: Vec<String>,
+    /// Content of a `.torrent` file in Base64. Then `url` may be empty.
+    #[uniffi(default)]
+    pub torrent: Option<String>,
+    /// Which files of a torrent to fetch, by index. All if missing.
+    #[uniffi(default)]
+    pub files: Option<Vec<u32>>,
 }
 
 impl From<AddRequest> for engine::AddRequest {
@@ -167,6 +208,11 @@ impl From<AddRequest> for engine::AddRequest {
             connections: request.connections,
             speed_limit: request.speed_limit,
             start_paused: request.start_paused,
+            priority: request.priority.unwrap_or_default(),
+            checksum: request.checksum,
+            mirrors: request.mirrors,
+            torrent: request.torrent,
+            files: request.files,
             ..Self::new(request.url)
         }
     }
@@ -183,6 +229,18 @@ pub struct Settings {
     pub speed_limit: u64,
     /// Attempts without progress before a download fails, up to 100.
     pub max_retries: u32,
+    /// Fetch parts of a file from its mirrors as well: those the server announces and, for release
+    /// files of GitHub, `github_proxies`. Only for files with a published checksum.
+    pub use_mirrors: bool,
+    pub github_proxies: Vec<String>,
+    /// Bytes per second that torrents may send; `0` means unlimited.
+    pub upload_limit: u64,
+    /// When a complete torrent stops being sent to others, in percent of its size; `0` is at once.
+    pub seed_ratio: u32,
+    /// Port for incoming torrent connections; `0` picks one.
+    pub torrent_port: u16,
+    /// Ask the router to let incoming torrent connections through.
+    pub torrent_upnp: bool,
 }
 
 impl From<engine::Settings> for Settings {
@@ -193,12 +251,18 @@ impl From<engine::Settings> for Settings {
             max_concurrent: settings.max_concurrent,
             speed_limit: settings.speed_limit,
             max_retries: settings.max_retries,
+            use_mirrors: settings.use_mirrors,
+            github_proxies: settings.github_proxies,
+            upload_limit: settings.upload_limit,
+            seed_ratio: settings.seed_ratio,
+            torrent_port: settings.torrent_port,
+            torrent_upnp: settings.torrent_upnp,
         }
     }
 }
 
 /// What is missing stays as it is.
-#[derive(uniffi::Record)]
+#[derive(Default, uniffi::Record)]
 pub struct SettingsChange {
     #[uniffi(default)]
     pub download_dir: Option<String>,
@@ -210,6 +274,18 @@ pub struct SettingsChange {
     pub speed_limit: Option<u64>,
     #[uniffi(default)]
     pub max_retries: Option<u32>,
+    #[uniffi(default)]
+    pub use_mirrors: Option<bool>,
+    #[uniffi(default)]
+    pub github_proxies: Option<Vec<String>>,
+    #[uniffi(default)]
+    pub upload_limit: Option<u64>,
+    #[uniffi(default)]
+    pub seed_ratio: Option<u32>,
+    #[uniffi(default)]
+    pub torrent_port: Option<u16>,
+    #[uniffi(default)]
+    pub torrent_upnp: Option<bool>,
 }
 
 impl From<SettingsChange> for engine::SettingsPatch {
@@ -220,6 +296,12 @@ impl From<SettingsChange> for engine::SettingsPatch {
             max_concurrent: change.max_concurrent,
             speed_limit: change.speed_limit,
             max_retries: change.max_retries,
+            use_mirrors: change.use_mirrors,
+            github_proxies: change.github_proxies,
+            upload_limit: change.upload_limit,
+            seed_ratio: change.seed_ratio,
+            torrent_port: change.torrent_port,
+            torrent_upnp: change.torrent_upnp,
         }
     }
 }

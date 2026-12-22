@@ -1,13 +1,17 @@
 //! Methods and message envelopes.
 
-use ldm_types::{AddRequest, DownloadId, DownloadInfo, Settings, SettingsPatch};
+use ldm_types::{
+    AddRequest, DownloadDetails, DownloadId, DownloadInfo, Priority, Settings, SettingsPatch, Stats,
+    TorrentPreview,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Raised whenever a change would break an older client.
-pub const PROTOCOL_VERSION: u32 = 1;
-pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+pub const PROTOCOL_VERSION: u32 = 2;
+/// Leaves room for large `.torrent` files in Base64.
+pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Notification methods sent after `events.subscribe`.
 pub const NOTIFY_SNAPSHOT: &str = "snapshot";
@@ -100,6 +104,29 @@ pub struct SpeedLimit {
     pub speed_limit: u64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SetPriorityParams {
+    pub id: DownloadId,
+    pub priority: Priority,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SelectFilesParams {
+    pub id: DownloadId,
+    /// Indexes from `TorrentFile`.
+    pub files: Vec<u32>,
+}
+
+/// One of the two.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InspectParams {
+    /// A magnet link or the address of a `.torrent` file.
+    pub url: Option<String>,
+    /// Content of a `.torrent` file in Base64.
+    pub torrent: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineInfo {
     pub version: String,
@@ -121,11 +148,22 @@ methods! {
     Cancel = "download.cancel"(Id) -> DownloadInfo;
     RemoveDownload = "download.remove"(Remove) -> Empty;
     SetSpeedLimit = "download.set_speed_limit"(SpeedLimit) -> DownloadInfo;
+    SetPriority = "download.set_priority"(SetPriorityParams) -> DownloadInfo;
+    /// For a view of one download, asked for about once a second.
+    Details = "download.details"(Id) -> DownloadDetails;
+    /// Changes which files of a torrent are fetched.
+    SelectFiles = "download.select_files"(SelectFilesParams) -> DownloadInfo;
     PauseAll = "download.pause_all"(Empty) -> Empty;
     /// Resumes paused downloads only; failed and cancelled ones stay as they are.
     ResumeAll = "download.resume_all"(Empty) -> Empty;
     /// Drops completed, failed and cancelled entries. Finished files stay on disk.
     ClearFinished = "download.clear_finished"(Empty) -> Empty;
+
+    /// Lists the files of a torrent without adding it. Takes a while for magnet links, whose list
+    /// comes from other users.
+    InspectTorrent = "torrent.inspect"(InspectParams) -> TorrentPreview;
+
+    GetStats = "stats.get"(Empty) -> Stats;
 
     GetSettings = "settings.get"(Empty) -> Settings;
     UpdateSettings = "settings.update"(SettingsPatch) -> Settings;

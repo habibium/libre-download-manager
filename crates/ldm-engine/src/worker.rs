@@ -32,6 +32,8 @@ pub(crate) struct Shared {
     pub connections: AtomicU32,
     pub speed: AtomicU64,
     pub limiter: Limiter,
+    /// Its part of the limit for all downloads.
+    pub share: Limiter,
     segments_changed: Notify,
 }
 
@@ -43,6 +45,7 @@ impl Shared {
             connections: AtomicU32::new(0),
             speed: AtomicU64::new(0),
             limiter: Limiter::new(speed_limit),
+            share: Limiter::new(0),
             segments_changed: Notify::new(),
         }
     }
@@ -371,6 +374,7 @@ impl Session {
     async fn throttle(&self, index: usize, bytes: usize) {
         self.shared.segments.lock().unwrap().set_throttled(index, true);
         self.shared.limiter.take(bytes).await;
+        self.shared.share.take(bytes).await;
         self.global_limiter.take(bytes).await;
         self.shared.segments.lock().unwrap().set_throttled(index, false);
     }

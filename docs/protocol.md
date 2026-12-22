@@ -54,6 +54,11 @@ The types are defined in `crates/ldm-types`, the method list in `crates/ldm-ipc/
 | `download.get` `.pause` `.resume` `.cancel` | `{id}` | `DownloadInfo` |
 | `download.remove` | `{id, delete_file?}` | `{}` |
 | `download.set_speed_limit` | `{id, speed_limit}` | `DownloadInfo` |
+| `download.set_priority` | `{id, priority}`: `low`, `normal` or `high` | `DownloadInfo` |
+| `download.details` | `{id}` | `DownloadDetails` |
+| `download.select_files` | `{id, files}`, for torrents | `DownloadInfo` |
+| `torrent.inspect` | `{url}` or `{torrent}` | `TorrentPreview` |
+| `stats.get` | | `Stats` |
 | `download.pause_all` `.resume_all` `.clear_finished` | | `{}` |
 | `settings.get` | | `Settings` |
 | `settings.update` | any subset of `Settings` | `Settings` |
@@ -84,6 +89,23 @@ A `shutdown` notification precedes a deliberate stop, for example through `ldm s
 then wait for the user instead of starting the engine again. Without it, the engine has crashed.
 
 `DownloadInfo.text` holds ready-to-show strings, so UIs do not format sizes or durations.
+
+## Details and statistics
+
+`download.details` holds what a view of a single download shows: a map of the file with the completeness of
+256 equal stretches, the speed of the last five minutes with one sample per second, every connection with
+its position, the servers and mirrors in use, and for torrents their files and peers. `stats.get` does the
+same for all downloads together, with the traffic of the last 31 days by the hour, so that clients can make
+days of their own time zone from it.
+
+Neither is part of the events. A client asks about once a second while it shows them.
+
+## Priorities
+
+A higher priority leaves the queue first. If all places are taken, it gets that of a running download with a
+lower priority, provided that this one can be resumed. While it runs, lower ones use at most two connections.
+A limit for all downloads is divided 16 : 4 : 1 between `high`, `normal` and `low`; what one of them cannot
+use goes to the others.
 
 ## Verified adds
 

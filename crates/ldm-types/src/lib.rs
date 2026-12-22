@@ -1,5 +1,6 @@
 //! Data model shared by the engine, the IPC layer and every UI.
 
+mod details;
 pub mod format;
 
 use std::fmt;
@@ -7,7 +8,31 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub use details::{
+    Connection, DownloadDetails, HISTORY_SECONDS, MAP_CELLS, Peer, Source, SourceRole, SourceState, Stats,
+    TorrentDetails, TorrentFile, TorrentPreview, Traffic,
+};
+
 pub type DownloadId = u64;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Http,
+    Torrent,
+}
+
+/// Higher ones leave the queue first, may take the place of a lower one that can be resumed, and
+/// get the larger part of a limited speed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,7 +43,12 @@ pub enum DownloadState {
     Downloading,
     /// Every connection failed; waiting out the backoff before trying again.
     Retrying,
+    /// Everything has arrived and is being compared with a checksum, or a torrent looks at what is
+    /// already on disk.
+    Checking,
     Paused,
+    /// A complete torrent that is still sent to others. Pausing ends that.
+    Seeding,
     Completed,
     Failed,
     /// Stopped by the user and partial data deleted. Resuming starts from zero.
@@ -28,15 +58,20 @@ pub enum DownloadState {
 impl DownloadState {
     /// Occupies one of the `max_concurrent` slots.
     pub fn is_active(self) -> bool {
-        matches!(self, Self::Connecting | Self::Downloading | Self::Retrying)
+        matches!(self, Self::Connecting | Self::Downloading | Self::Retrying | Self::Checking)
     }
 
     pub fn is_finished(self) -> bool {
         matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
     }
 
+    /// The complete file is at its place.
+    pub fn has_file(self) -> bool {
+        matches!(self, Self::Seeding | Self::Completed)
+    }
+
     pub fn can_pause(self) -> bool {
-        self.is_active() || self == Self::Queued
+        self.is_active() || matches!(self, Self::Queued | Self::Seeding)
     }
 
     pub fn can_resume(self) -> bool {
@@ -72,6 +107,21 @@ pub struct DownloadInfo {
     /// Unix seconds.
     pub created_at: u64,
     pub finished_at: Option<u64>,
+    #[serde(default)]
+    pub kind: Kind,
+    #[serde(default)]
+    pub priority: Priority,
+    /// Servers, mirrors or peers that are sending right now.
+    #[serde(default)]
+    pub sources: u32,
+    /// Torrents only, over their whole life.
+    #[serde(default)]
+    pub uploaded: u64,
+    #[serde(default)]
+    pub upload_speed: u64,
+    /// The file was compared with a published checksum, or with that of a torrent.
+    #[serde(default)]
+    pub verified: bool,
     pub text: DisplayText,
 }
 
@@ -85,7 +135,7 @@ impl DownloadInfo {
         match self.total {
             Some(0) => Some(1.0),
             Some(total) => Some((self.downloaded as f64 / total as f64).min(1.0)),
-            None if self.state == DownloadState::Completed => Some(1.0),
+            None if self.state.has_file() => Some(1.0),
             None => None,
         }
     }
@@ -102,6 +152,9 @@ pub struct DisplayText {
     pub speed: String,
     /// "2 min 10 s left", empty when unknown
     pub eta: String,
+    /// "120 kB/s", empty when nothing is sent
+    #[serde(default)]
+    pub upload: String,
     /// The non-empty parts that matter in the current state, joined with " · "
     pub summary: String,
 }
@@ -110,6 +163,7 @@ pub struct DisplayText {
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddRequest {
+    /// `http`, `https` or `magnet`. May be empty if `torrent` is there.
     pub url: String,
     /// Defaults to `Settings::download_dir`.
     pub directory: Option<PathBuf>,
@@ -131,6 +185,15 @@ pub struct AddRequest {
     pub verify: bool,
     /// With `verify`, also reject when the server announces another length or none.
     pub expected_size: Option<u64>,
+    pub priority: Priority,
+    /// `sha256:` and the hash in hexadecimal; also `sha1:`, `sha512:` and `md5:`.
+    pub checksum: Option<String>,
+    /// Other addresses of the same file. They get neither cookies nor extra headers.
+    pub mirrors: Vec<String>,
+    /// Content of a `.torrent` file in Base64.
+    pub torrent: Option<String>,
+    /// Which files of a torrent to fetch, by index. All if missing.
+    pub files: Option<Vec<u32>>,
 }
 
 impl AddRequest {
@@ -153,6 +216,10 @@ impl fmt::Debug for AddRequest {
             .field("start_paused", &self.start_paused)
             .field("verify", &self.verify)
             .field("expected_size", &self.expected_size)
+            .field("priority", &self.priority)
+            .field("checksum", &self.checksum)
+            .field("mirrors", &self.mirrors)
+            .field("files", &self.files)
             .finish_non_exhaustive()
     }
 }
@@ -169,12 +236,27 @@ pub struct Settings {
     pub speed_limit: u64,
     /// Attempts without any progress before a download is marked as failed.
     pub max_retries: u32,
+    /// Fetch parts of a file from its mirrors as well: those the server announces and, for release
+    /// files of GitHub, `github_proxies`. Only for files with a published checksum.
+    pub use_mirrors: bool,
+    /// Services that pass on public files of GitHub, such as `https://gh-proxy.com`.
+    pub github_proxies: Vec<String>,
+    /// Bytes per second that torrents may send; `0` means unlimited.
+    pub upload_limit: u64,
+    /// When a complete torrent stops being sent to others, in percent of its size; `0` is at once.
+    pub seed_ratio: u32,
+    /// Port for incoming torrent connections; `0` picks one.
+    pub torrent_port: u16,
+    /// Ask the router to let incoming torrent connections through.
+    pub torrent_upnp: bool,
 }
 
 impl Settings {
     pub const MAX_CONNECTIONS: u32 = 32;
     pub const MAX_CONCURRENT: u32 = 20;
     pub const MAX_RETRIES: u32 = 100;
+    pub const MAX_SEED_RATIO: u32 = 10_000;
+    pub const MAX_GITHUB_PROXIES: usize = 16;
 }
 
 impl Default for Settings {
@@ -185,6 +267,12 @@ impl Default for Settings {
             max_concurrent: 3,
             speed_limit: 0,
             max_retries: 8,
+            use_mirrors: true,
+            github_proxies: ["https://gh-proxy.com", "https://ghfast.top"].map(str::to_owned).into(),
+            upload_limit: 0,
+            seed_ratio: 100,
+            torrent_port: 0,
+            torrent_upnp: false,
         }
     }
 }
@@ -203,6 +291,18 @@ pub struct SettingsPatch {
     pub speed_limit: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_retries: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_mirrors: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_proxies: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_limit: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed_ratio: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub torrent_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub torrent_upnp: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

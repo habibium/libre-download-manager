@@ -171,6 +171,12 @@ mod tests {
             error: None,
             created_at: 0,
             finished_at: None,
+            kind: Default::default(),
+            priority: Default::default(),
+            sources: 0,
+            uploaded: 0,
+            upload_speed: 0,
+            verified: false,
             text: Default::default(),
         }
     }

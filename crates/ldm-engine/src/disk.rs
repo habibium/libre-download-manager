@@ -112,6 +112,18 @@ fn or_plain_sync(file: &File, result: io::Result<()>) -> io::Result<()> {
     result
 }
 
+/// What the user may still fill on the drive of `directory`, which need not exist yet.
+pub(crate) fn free_space(directory: &Path) -> io::Result<u64> {
+    let existing = directory.ancestors().find(|path| path.is_dir()).ok_or(io::ErrorKind::NotFound)?;
+    #[cfg(unix)]
+    {
+        let space = rustix::fs::statvfs(existing)?;
+        Ok(space.f_bavail.saturating_mul(space.f_frsize))
+    }
+    #[cfg(windows)]
+    windows::free_space(existing)
+}
+
 /// Makes a rename survive a power failure.
 #[cfg(unix)]
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {

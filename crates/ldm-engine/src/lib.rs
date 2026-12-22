@@ -7,12 +7,15 @@ mod disk;
 mod engine;
 mod error;
 mod filename;
+mod history;
 mod http;
 mod limiter;
 #[cfg(target_os = "macos")]
 mod quarantine;
 mod segments;
+mod sharing;
 mod source;
+mod statistics;
 mod store;
 mod transfer;
 mod transport;

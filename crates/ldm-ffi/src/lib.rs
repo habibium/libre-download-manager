@@ -4,12 +4,13 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod remote;
 mod types;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ldm_engine::types::SettingsPatch;
+use ldm_engine::types::{DownloadDetails, Priority, SettingsPatch, Stats};
 use ldm_engine::{Engine as Inner, EngineConfig};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::broadcast::error::RecvError;
@@ -91,6 +92,20 @@ impl Engine {
     /// Bytes per second; `0` means unlimited.
     pub async fn set_speed_limit(&self, id: u64, bytes_per_second: u64) -> Result<Download> {
         Ok(self.inner.set_speed_limit(id, bytes_per_second).await?.into())
+    }
+
+    pub async fn set_priority(&self, id: u64, priority: Priority) -> Result<Download> {
+        Ok(self.inner.set_priority(id, priority).await?.into())
+    }
+
+    /// For a view of one download. Ask about once a second while it is shown.
+    pub fn details(&self, id: u64) -> Result<DownloadDetails> {
+        Ok(self.inner.details(id)?)
+    }
+
+    /// All downloads together. Ask about once a second while they are shown.
+    pub async fn stats(&self) -> Stats {
+        self.inner.stats().await
     }
 
     pub async fn pause_all(&self) -> Result<()> {

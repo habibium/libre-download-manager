@@ -63,6 +63,8 @@ pub struct TextInput<'a> {
     pub speed: u64,
     pub eta_seconds: Option<u64>,
     pub error: Option<&'a str>,
+    pub uploaded: u64,
+    pub upload_speed: u64,
 }
 
 pub fn display_text(input: &TextInput<'_>) -> DisplayText {
@@ -74,7 +76,9 @@ pub fn display_text(input: &TextInput<'_>) -> DisplayText {
         (Downloading, _) => "Downloading".to_owned(),
         (Retrying, Some(error)) => format!("Retrying: {error}"),
         (Retrying, None) => "Retrying".to_owned(),
+        (Checking, _) => "Checking".to_owned(),
         (Paused, _) => "Paused".to_owned(),
+        (Seeding, _) => "Seeding".to_owned(),
         (Completed, _) => "Completed".to_owned(),
         (Failed, Some(error)) => format!("Failed: {error}"),
         (Failed, None) => "Failed".to_owned(),
@@ -82,7 +86,7 @@ pub fn display_text(input: &TextInput<'_>) -> DisplayText {
     };
 
     let size = match input.total {
-        _ if input.state == Completed => size(input.downloaded),
+        _ if input.state.has_file() => size(input.downloaded),
         Some(total) => format!("{} of {}", size(input.downloaded), size(total)),
         None if input.downloaded > 0 => size(input.downloaded),
         None => String::new(),
@@ -95,15 +99,20 @@ pub fn display_text(input: &TextInput<'_>) -> DisplayText {
         _ => String::new(),
     };
 
+    let upload = if input.upload_speed > 0 { self::speed(input.upload_speed) } else { String::new() };
+    let sent =
+        if input.state == Seeding { format!("{} sent", self::size(input.uploaded)) } else { String::new() };
+
     let parts: &[&str] = match input.state {
         Downloading => &[&size, &speed, &eta],
         Completed => &[&size],
+        Seeding => &[&status, &size, &sent, &upload],
         Cancelled => &[&status],
         _ => &[&status, &size],
     };
     let summary = parts.iter().copied().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
 
-    DisplayText { status, size, speed, eta, summary }
+    DisplayText { status, size, speed, eta, upload, summary }
 }
 
 #[cfg(test)]
@@ -154,6 +163,8 @@ mod tests {
             speed: 5_000_000,
             eta_seconds: Some(15),
             error: None,
+            uploaded: 0,
+            upload_speed: 0,
         };
         assert_eq!(display_text(&input).summary, "25.0 MB of 100.0 MB · 5.0 MB/s · 15 s left");
         input.state = DownloadState::Failed;
@@ -162,5 +173,8 @@ mod tests {
             display_text(&input).summary,
             "Failed: server returned 404 Not Found · 25.0 MB of 100.0 MB"
         );
+        input.state = DownloadState::Seeding;
+        (input.downloaded, input.uploaded, input.upload_speed) = (100_000_000, 40_000_000, 250_000);
+        assert_eq!(display_text(&input).summary, "Seeding · 100.0 MB · 40.0 MB sent · 250.0 kB/s");
     }
 }

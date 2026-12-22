@@ -25,6 +25,10 @@ impl Limiter {
         Self { bucket: Mutex::new(Bucket { rate, tokens: 0.0, refilled: Instant::now() }) }
     }
 
+    pub fn rate(&self) -> u64 {
+        self.bucket.lock().unwrap().rate
+    }
+
     pub fn set_rate(&self, rate: u64) {
         let mut bucket = self.bucket.lock().unwrap();
         if bucket.rate != rate {

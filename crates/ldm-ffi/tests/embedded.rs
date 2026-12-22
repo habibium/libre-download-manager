@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
+use ldm_engine::types::Priority;
 use ldm_ffi::{
     AddRequest, Config, DownloadState, Engine, EngineError, EngineEvent, EngineListener, SettingsChange,
 };
@@ -58,27 +59,10 @@ fn an_app_downloads_a_file() {
     assert!(downloads.is_empty());
     assert_eq!(settings.download_dir, root.path().join("Documents").to_str().unwrap());
 
-    let change = SettingsChange {
-        download_dir: None,
-        connections: Some(4),
-        max_concurrent: None,
-        speed_limit: None,
-        max_retries: None,
-    };
+    let change = SettingsChange { connections: Some(4), ..SettingsChange::default() };
     assert_eq!(wait(engine.update_settings(change)).unwrap().connections, 4);
 
-    let request = |url: String| AddRequest {
-        url,
-        directory: None,
-        filename: None,
-        headers: Vec::new(),
-        cookies: None,
-        referrer: None,
-        user_agent: None,
-        connections: None,
-        speed_limit: 0,
-        start_paused: false,
-    };
+    let request = |url: String| AddRequest { url, ..AddRequest::default() };
     let refused = wait(engine.add(request("ftp://example.com/a".to_owned())));
     assert!(matches!(refused, Err(EngineError::Invalid { .. })));
 
@@ -92,6 +76,9 @@ fn an_app_downloads_a_file() {
     };
     assert_eq!((done.id, done.fraction, done.can_resume), (id, Some(1.0), false));
     file.content().assert_file(done.path.as_ref());
+    assert_eq!(wait(engine.set_priority(id, Priority::High)).unwrap().priority, Priority::High);
+    assert_eq!(engine.details(id).unwrap().map.last(), Some(&100));
+    assert_eq!(wait(engine.stats()).total_files, 1);
 
     wait(engine.shutdown());
     drop(engine);

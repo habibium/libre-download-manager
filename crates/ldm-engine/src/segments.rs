@@ -124,6 +124,23 @@ fn merge(mut spans: Vec<Span>) -> Vec<Span> {
     merged
 }
 
+/// How complete each of `cells` equal stretches of a file is, in percent.
+pub(crate) fn map(spans: &[Span], total: u64, cells: usize) -> Vec<u8> {
+    let boundary = |cell: usize| (u128::from(total) * cell as u128 / cells as u128) as u64;
+    let done = |start: u64, end: u64| -> u64 {
+        spans.iter().map(|span| span.done.min(end).saturating_sub(span.start.max(start))).sum()
+    };
+    (0..cells)
+        .map(|cell| {
+            let (start, end) = (boundary(cell), boundary(cell + 1).max(boundary(cell) + 1).min(total));
+            if start >= end {
+                return if done(0, total) == total { 100 } else { 0 };
+            }
+            (u128::from(done(start, end)) * 100 / u128::from(end - start)) as u8
+        })
+        .collect()
+}
+
 /// The spans after `start..end` has reached the disk by other means.
 pub(crate) fn fill(spans: &[Span], start: u64, end: u64) -> Vec<Span> {
     let filled = spans.iter().flat_map(|&span| {
@@ -185,6 +202,12 @@ impl Segments {
             spans.retain(|span| span.start < span.end);
         }
         merge(spans)
+    }
+
+    /// Start, position, end and speed of every part that is being received.
+    pub fn in_progress(&self) -> Vec<(u64, u64, u64, u64)> {
+        let receiving = self.list.iter().filter(|s| s.owned && s.confirmed && s.remaining() > 0);
+        receiving.map(|s| (s.start, s.claimed, s.end, s.rate.unwrap_or_default() as u64)).collect()
     }
 
     pub fn received(&self) -> u64 {

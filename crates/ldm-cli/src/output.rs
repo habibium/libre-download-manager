@@ -93,6 +93,8 @@ pub mod tests {
             speed: 0,
             eta_seconds: None,
             error: error.as_deref(),
+            uploaded: 0,
+            upload_speed: 0,
         });
         DownloadInfo {
             id,
@@ -110,6 +112,12 @@ pub mod tests {
             error,
             created_at: 0,
             finished_at: None,
+            kind: Default::default(),
+            priority: Default::default(),
+            sources: 0,
+            uploaded: 0,
+            upload_speed: 0,
+            verified: false,
             text,
         }
     }

@@ -11,7 +11,8 @@ use ldm_windows::text::wide_path;
 use url::Url;
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetVolumeInformationByHandleW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    GetDiskFreeSpaceExW, GetVolumeInformationByHandleW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    MoveFileExW,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
@@ -46,6 +47,13 @@ fn move_file(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+pub fn free_space(directory: &Path) -> io::Result<u64> {
+    let (directory, mut free) = (wide_path(directory)?, 0);
+    // SAFETY: the path ends with a zero, and what nobody wants to know may be null.
+    unsafe { check(GetDiskFreeSpaceExW(directory.as_ptr(), &mut free, ptr::null_mut(), ptr::null_mut()))? };
+    Ok(free)
 }
 
 /// Without this, writing the last segment would first fill everything before it with zeros,

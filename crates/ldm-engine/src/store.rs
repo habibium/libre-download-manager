@@ -5,11 +5,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ldm_types::{DownloadId, DownloadState, Settings};
+use ldm_types::{DownloadId, DownloadState, Priority, Settings};
 use serde::{Deserialize, Serialize};
 
 use crate::disk;
 use crate::segments::Span;
+use crate::statistics::Statistics;
 use crate::transport::Response;
 
 /// An engine that is just shutting down still holds the lock.
@@ -116,6 +117,19 @@ pub(crate) struct Record {
     /// Another downloader is fetching the missing pieces.
     #[serde(default)]
     pub handed_over: bool,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub checksum: Option<String>,
+    #[serde(default)]
+    pub mirrors: Vec<String>,
+    /// How long it was running, and its highest speed.
+    #[serde(default)]
+    pub active_seconds: u64,
+    #[serde(default)]
+    pub peak_speed: u64,
+    #[serde(default)]
+    pub verified: bool,
 }
 
 impl Record {
@@ -214,6 +228,15 @@ impl Store {
         let mut settings = settings.clone();
         self.make_portable(&mut settings.download_dir);
         write_json(&self.dir.join("settings.json"), &settings)
+    }
+
+    pub fn load_statistics(&self) -> Statistics {
+        read_json(&self.dir.join("statistics.json")).unwrap_or_default()
+    }
+
+    pub fn save_statistics(&self, statistics: &Statistics) -> io::Result<()> {
+        self.check_open()?;
+        write_json(&self.dir.join("statistics.json"), statistics)
     }
 
     pub fn load_downloads(&self) -> io::Result<Vec<Record>> {
