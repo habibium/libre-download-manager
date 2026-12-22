@@ -53,6 +53,11 @@ pub(crate) fn has_credentials(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
 }
 
+/// Whether credentials for one address may be sent to the other.
+pub(crate) fn is_same_origin(from: &str, to: &str) -> bool {
+    Url::parse(from).ok().zip(Url::parse(to).ok()).is_some_and(|(from, to)| may_share_credentials(&from, &to))
+}
+
 #[derive(Default)]
 pub struct HttpTransport {
     tls: OnceCell<TlsConnector>,

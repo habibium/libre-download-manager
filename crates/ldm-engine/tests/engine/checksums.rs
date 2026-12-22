@@ -64,6 +64,65 @@ fn files_without_ranges_or_length_are_checked_too() {
     });
 }
 
+fn base64(content: Content) -> String {
+    let hash = content.sha256();
+    let bytes = (0..32).map(|i| u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).unwrap());
+    let bits: String = bytes.map(|byte| format!("{byte:08b}")).collect::<String>() + "00";
+    let digit = |i: usize| usize::from_str_radix(&bits[6 * i..6 * i + 6], 2).unwrap();
+    let alphabet: Vec<char> = ('A'..='Z').chain('a'..='z').chain('0'..='9').chain(['+', '/']).collect();
+    (0..43).map(|i| alphabet[digit(i)]).chain(['=']).collect()
+}
+
+#[test]
+fn servers_that_publish_a_checksum() {
+    run(async {
+        let t = Fixture::new().await;
+        let content = content_for("/a.bin", 4 * MB);
+        let (digest, repr_digest) =
+            (format!("SHA-256={}", base64(content)), format!("sha-256=:{}:", base64(content)));
+        let plain = t.server.mount("/plain", Resource::new(content));
+        t.server.mount("/digest", Resource::new(content).header("Digest", &digest));
+        t.server.mount("/repr", Resource::new(content).header("Repr-Digest", &repr_digest));
+        t.server.mount("/redirect", Resource::redirect(302, plain.url()).header("Digest", &digest));
+        for path in ["/digest", "/repr", "/redirect"] {
+            let id = t.add(t.server.url(path)).await;
+            assert!(t.delivers(id, content).await.verified, "{path}");
+            assert_eq!(t.engine.details(id).unwrap().checksum, Some(sha256(content)));
+        }
+
+        // Of the text in the redirect, not of the file.
+        t.server.mount("/text", Resource::redirect(302, plain.url()).header("Repr-Digest", "sha-256=:AAAA:"));
+        let id = t.add(t.server.url("/text")).await;
+        assert!(!t.delivers(id, content).await.verified);
+
+        let other = Resource::new(Content::new(9, 4 * MB)).header("Digest", &digest);
+        let id = t.add(t.server.mount("/other", other).url()).await;
+        assert!(t.failed(id).await.error.unwrap().contains("SHA-256"));
+    });
+}
+
+/// It belongs to one version of the file. That of the user belongs to the file that they want.
+#[test]
+fn a_new_version_has_another_checksum() {
+    run(async {
+        let t = Fixture::new().await;
+        let (old, new) = (Content::new(1, 8 * MB), Content::new(2, 8 * MB));
+        let labelled =
+            |content| Resource::new(content).header("Digest", &format!("SHA-256={}", base64(content)));
+        let file = t.server.mount("/a.bin", labelled(old).throttle(MB));
+        let id = t.add(file.url()).await;
+        t.progress(id, 3 * MB).await;
+        t.engine.pause(id).await.unwrap();
+        file.update(|resource| *resource = labelled(new));
+        t.engine.resume(id).await.unwrap();
+        assert!(t.delivers(id, new).await.verified);
+
+        file.update(|resource| *resource = Resource::new(new));
+        let id = t.add_request(with_checksum(file.url(), sha256(old))).await;
+        t.failed(id).await;
+    });
+}
+
 #[test]
 fn nonsense_is_rejected_at_once() {
     run(async {

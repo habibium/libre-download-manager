@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use ldm_types::{DownloadId, DownloadState, Priority, Settings};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::checksum::Checksum;
+use crate::checksum::{Checksum, announced};
 use crate::disk;
 use crate::segments::Span;
+use crate::source::content_range;
 use crate::statistics::Statistics;
 use crate::transport::Response;
 
@@ -89,6 +90,45 @@ fn media_type(response: &Response) -> Option<String> {
     (!essence.is_empty()).then(|| essence.to_ascii_lowercase())
 }
 
+/// What a server says about the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Published {
+    pub checksum: Checksum,
+    /// It came over HTTPS all the way, so nobody else can have made it up.
+    pub is_authentic: bool,
+}
+
+impl Published {
+    pub fn from_headers(response: &Response) -> Option<Self> {
+        let redirects = response.redirects.iter().map(|redirect| (&redirect.url, &redirect.headers, true));
+        // Some servers describe the part instead of the file.
+        let is_whole = response.status == 200
+            || content_range(response).is_some_and(|(start, end, total)| start == 0 && Some(end) == total);
+        let last = is_whole.then_some((&response.url, &response.headers, false));
+        let mut is_authentic = true;
+        let mut best: Option<Self> = None;
+        for (url, headers, is_redirect) in redirects.chain(last) {
+            is_authentic &= url.starts_with("https:");
+            if let Some(checksum) = announced(headers, is_redirect) {
+                let published = Self { checksum, is_authentic };
+                if best.as_ref().is_none_or(|best| published.is_better_than(best)) {
+                    best = Some(published);
+                }
+            }
+        }
+        best
+    }
+
+    /// Whoever has it may take the file from anybody.
+    pub fn is_proof(&self) -> bool {
+        self.is_authentic && self.checksum.algorithm.is_strong()
+    }
+
+    pub fn is_better_than(&self, other: &Self) -> bool {
+        (self.is_proof(), self.checksum.algorithm) > (other.is_proof(), other.checksum.algorithm)
+    }
+}
+
 /// Holds cookies until the download is finished, so there is no `Debug`.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Record {
@@ -123,6 +163,9 @@ pub(crate) struct Record {
     /// Given by the user.
     #[serde(default, deserialize_with = "valid_or_none")]
     pub checksum: Option<Checksum>,
+    /// For the version in `remote`.
+    #[serde(default)]
+    pub published: Option<Published>,
     #[serde(default)]
     pub mirrors: Vec<String>,
     /// How long it was running, and its highest speed.
@@ -150,14 +193,23 @@ impl Record {
         self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
     }
 
-    /// All that the finished file has to match.
+    /// All that the finished file has to match. A strong one from the user settles it.
     pub fn checksums(&self) -> Vec<Checksum> {
-        self.checksum.iter().cloned().collect()
+        let is_settled = self.checksum.as_ref().is_some_and(|checksum| checksum.algorithm.is_strong());
+        let published = self.published.as_ref().filter(|_| !is_settled).map(|published| &published.checksum);
+        self.checksum.iter().chain(published).cloned().collect()
+    }
+
+    pub fn learn(&mut self, published: Published) {
+        if self.published.as_ref().is_none_or(|known| published.is_better_than(known)) {
+            self.published = Some(published);
+        }
     }
 
     pub fn forget_progress(&mut self) {
         self.part = None;
         self.remote = None;
+        self.published = None;
         self.expected_size = None;
         self.spans.clear();
         self.finalizing = false;

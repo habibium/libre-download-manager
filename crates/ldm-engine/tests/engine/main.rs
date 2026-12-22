@@ -14,6 +14,7 @@ mod priority;
 #[cfg(target_os = "macos")]
 mod quarantine;
 mod queue;
+mod redirects;
 mod remove;
 mod resume;
 mod retry;

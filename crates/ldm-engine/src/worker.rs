@@ -247,7 +247,7 @@ impl Session {
         let (start, end) = self.shared.segments.lock().unwrap().request(index);
         let response = self
             .source
-            .get(Some((start, end)), self.remote.if_range())
+            .get_part((start, end), self.remote.if_range())
             .await
             .map_err(|error| Fault::Net { crowded: error.transient, error, progressed: false })?;
         let proven = self.ranges_proven.load(Ordering::Relaxed);

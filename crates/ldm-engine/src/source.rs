@@ -1,6 +1,8 @@
 //! Requests to the server and what its answers mean.
 
-use std::sync::Arc;
+use std::cmp::Ordering;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::time::timeout;
@@ -13,26 +15,92 @@ use crate::worker::Fault;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(600);
 const DEFAULT_USER_AGENT: &str = concat!("LibreDownloadManager/", env!("CARGO_PKG_VERSION"));
 
-/// Everything needed to ask the server for the file.
+/// Everything needed to ask a server for the file.
 pub(crate) struct Source {
-    pub transport: Arc<dyn Transport>,
+    transport: Arc<dyn Transport>,
     pub url: String,
-    pub headers: Vec<(String, String)>,
+    headers: Vec<(String, String)>,
     pub timing: Timing,
+    /// See [`Route::public_only`].
+    public_only: bool,
+    target: Mutex<Option<Target>>,
+    addresses: Mutex<Addresses>,
+}
+
+/// Where the address of the file led to, to go there directly. Such links often expire.
+#[derive(Clone, PartialEq, Eq)]
+struct Target {
+    url: String,
+    headers: Vec<(String, String)>,
 }
 
 impl Source {
-    /// `range` is `start..end`; an open end asks for the rest of the file.
+    pub fn new(
+        transport: Arc<dyn Transport>,
+        url: String,
+        headers: Vec<(String, String)>,
+        timing: Timing,
+    ) -> Self {
+        let (target, addresses) = Default::default();
+        Self { transport, url, headers, timing, public_only: false, target, addresses }
+    }
+
+    /// Asks at the address of the file. `range` is `start..end`; an open end asks for the rest.
     pub async fn get(
         &self,
         range: Option<(u64, u64)>,
         if_range: Option<&str>,
     ) -> Result<Response, TransportError> {
-        let request = Request {
-            url: self.url.clone(),
-            headers: self.request_headers(range, if_range),
-            route: Route::default(),
-        };
+        self.send(self.url.clone(), &self.headers, range, if_range).await
+    }
+
+    /// Like `get`, but without the detour over redirects that are known already. Besides the time,
+    /// this keeps all parts on one server where the redirects lead to many.
+    pub async fn get_part(
+        &self,
+        range: (u64, u64),
+        if_range: Option<&str>,
+    ) -> Result<Response, TransportError> {
+        let target = self.target.lock().unwrap().clone();
+        if let Some(target) = target {
+            let answer = self.send(target.url.clone(), &target.headers, Some(range), if_range).await;
+            if matches!(&answer, Ok(response) if matches!(response.status, 206 | 416 | 429 | 500..)) {
+                return answer;
+            }
+            self.target.lock().unwrap().take_if(|known| *known == target);
+            if answer.is_err() {
+                return answer;
+            }
+        }
+        let response = self.get(Some(range), if_range).await?;
+        if response.status == 206 {
+            self.remember(&response);
+        }
+        Ok(response)
+    }
+
+    /// Call with an answer that is the file.
+    pub fn remember(&self, response: &Response) {
+        // The credentials in such an address would get lost on the way.
+        let is_simple = !crate::http::has_credentials(&self.url);
+        let steps = response.redirects.iter().map(|redirect| redirect.url.as_str());
+        let steps: Vec<&str> = steps.chain([response.url.as_str()]).collect();
+        let keeps_credentials = steps.windows(2).all(|pair| crate::http::is_same_origin(pair[0], pair[1]));
+        let mut headers = self.headers.clone();
+        headers.retain(|(name, _)| keeps_credentials || crate::http::is_safe_header(name));
+        *self.target.lock().unwrap() =
+            (is_simple && steps.len() > 1).then(|| Target { url: response.url.clone(), headers });
+    }
+
+    async fn send(
+        &self,
+        url: String,
+        headers: &[(String, String)],
+        range: Option<(u64, u64)>,
+        if_range: Option<&str>,
+    ) -> Result<Response, TransportError> {
+        let route = Route { public_only: self.public_only, ..self.addresses.lock().unwrap().route() };
+        let request = Request { url, headers: complete(headers, range, if_range), route };
         timeout(self.timing.response, self.transport.get(request))
             .await
             .unwrap_or_else(|_| Err(transient("the server does not respond")))
@@ -43,24 +111,111 @@ impl Source {
         range: Option<(u64, u64)>,
         if_range: Option<&str>,
     ) -> Vec<(String, String)> {
-        let mut headers = self.headers.clone();
-        let mut default = |name: &str, value: &str| {
-            if !headers.iter().any(|(existing, _)| existing.eq_ignore_ascii_case(name)) {
-                headers.push((name.to_owned(), value.to_owned()));
-            }
+        complete(&self.headers, range, if_range)
+    }
+
+    pub fn addresses(&self) -> MutexGuard<'_, Addresses> {
+        self.addresses.lock().unwrap()
+    }
+}
+
+fn complete(
+    headers: &[(String, String)],
+    range: Option<(u64, u64)>,
+    if_range: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut headers = headers.to_vec();
+    let mut default = |name: &str, value: &str| {
+        if !headers.iter().any(|(existing, _)| existing.eq_ignore_ascii_case(name)) {
+            headers.push((name.to_owned(), value.to_owned()));
+        }
+    };
+    default("User-Agent", DEFAULT_USER_AGENT);
+    default("Accept", "*/*");
+    // Ranges and lengths must refer to the file itself.
+    default("Accept-Encoding", "identity");
+    if let Some((start, end)) = range {
+        let last = if end == UNKNOWN_END { String::new() } else { (end - 1).to_string() };
+        default("Range", &format!("bytes={start}-{last}"));
+    }
+    if let Some(validator) = if_range {
+        default("If-Range", validator);
+    }
+    headers
+}
+
+/// What this download knows about the addresses of a host.
+#[derive(Default)]
+pub(crate) struct Addresses {
+    known: Vec<Address>,
+}
+
+struct Address {
+    ip: IpAddr,
+    /// Bytes per second of a connection, on average.
+    speed: Option<f64>,
+    has_same_file: bool,
+    is_slow: bool,
+    has_other_file: bool,
+}
+
+/// Compared with the fastest address.
+const FAST: f64 = 0.5;
+
+impl Addresses {
+    fn entry(&mut self, ip: IpAddr) -> &mut Address {
+        let index = self.known.iter().position(|address| address.ip == ip).unwrap_or_else(|| {
+            let new =
+                Address { ip, speed: None, has_same_file: false, is_slow: false, has_other_file: false };
+            self.known.push(new);
+            self.known.len() - 1
+        });
+        &mut self.known[index]
+    }
+
+    pub fn measured(&mut self, ip: IpAddr, speed: f64) {
+        let address = self.entry(ip);
+        address.speed = Some(address.speed.map_or(speed, |old| old * 0.8 + speed * 0.2));
+    }
+
+    pub fn is_slow(&mut self, ip: IpAddr) {
+        self.entry(ip).is_slow = true;
+    }
+
+    /// It sends the file that is being downloaded.
+    pub fn agrees(&mut self, ip: IpAddr) {
+        let address = self.entry(ip);
+        (address.has_same_file, address.has_other_file) = (true, false);
+    }
+
+    /// It sends another version of the file. False if that is news from a server which had the right
+    /// one: then the file has really changed.
+    pub fn is_stray(&mut self, ip: Option<IpAddr>) -> bool {
+        let Some(ip) = ip else { return false };
+        if self.known.iter().all(|address| address.ip == ip || !address.has_same_file) {
+            return false;
+        }
+        let address = self.entry(ip);
+        address.has_other_file = !address.has_same_file;
+        address.has_other_file
+    }
+
+    fn route(&self) -> Route {
+        let best = self.known.iter().filter_map(|address| address.speed).fold(0.0, f64::max);
+        let is_bad = |address: &Address| {
+            let is_overtaken = address.speed.is_none_or(|speed| speed < best * FAST);
+            address.has_other_file || address.is_slow && is_overtaken
         };
-        default("User-Agent", DEFAULT_USER_AGENT);
-        default("Accept", "*/*");
-        // Ranges and lengths must refer to the file itself.
-        default("Accept-Encoding", "identity");
-        if let Some((start, end)) = range {
-            let last = if end == UNKNOWN_END { String::new() } else { (end - 1).to_string() };
-            default("Range", &format!("bytes={start}-{last}"));
+        let mut good: Vec<&Address> = self.known.iter().filter(|address| !is_bad(address)).collect();
+        // Unless some are bad, the connections are better off on all of them.
+        good.retain(|address| address.speed.is_some_and(|speed| speed >= best * FAST));
+        good.sort_by(|a, b| b.speed.partial_cmp(&a.speed).unwrap_or(Ordering::Equal));
+        let avoid: Vec<IpAddr> =
+            self.known.iter().filter(|address| is_bad(address)).map(|address| address.ip).collect();
+        if avoid.is_empty() {
+            good.clear();
         }
-        if let Some(validator) = if_range {
-            default("If-Range", validator);
-        }
-        headers
+        Route { public_only: false, prefer: good.iter().map(|address| address.ip).collect(), avoid }
     }
 }
 

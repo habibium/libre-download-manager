@@ -54,7 +54,7 @@ impl Engine {
             average_speed: info.downloaded.checked_div(record.active_seconds).unwrap_or(info.speed),
             peak_speed: record.peak_speed,
             active_seconds: record.active_seconds,
-            checksum: record.checksum.as_ref().map(Checksum::to_string),
+            checksum: record.checksums().first().map(Checksum::to_string),
             ..DownloadDetails::default()
         })
     }

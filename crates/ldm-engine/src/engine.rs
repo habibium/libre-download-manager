@@ -279,6 +279,7 @@ impl Engine {
                 handed_over: false,
                 priority: request.priority,
                 checksum,
+                published: None,
                 mirrors: request.mirrors,
                 active_seconds: 0,
                 peak_speed: 0,
@@ -573,7 +574,7 @@ impl Inner {
     }
 
     fn source(&self, url: String, headers: Vec<(String, String)>) -> Source {
-        Source { transport: self.transport.clone(), url, headers, timing: self.timing.clone() }
+        Source::new(self.transport.clone(), url, headers, self.timing.clone())
     }
 
     fn ids_where(&self, filter: impl Fn(DownloadState) -> bool) -> Vec<DownloadId> {

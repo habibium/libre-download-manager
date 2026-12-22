@@ -22,7 +22,7 @@ use crate::source::{
     Source, accepts_ranges, content_length, content_range, permanent, status_fault, total_length, transient,
     unsatisfied_total,
 };
-use crate::store::Remote;
+use crate::store::{Published, Remote};
 use crate::transport::Response;
 use crate::worker::{Fault, Session, Shared, blocking, stopped};
 use crate::{disk, filename};
@@ -365,6 +365,7 @@ impl Transfer {
                         Some((from, _, _)) if from == start && same_file => {
                             self.ignored_ranges = 0;
                             self.shared.segments.lock().unwrap().confirm(index);
+                            self.accept(&response);
                             return Ok((index, response));
                         }
                         _ => self.discard_progress()?,
@@ -374,6 +375,7 @@ impl Transfer {
                     Some((0, _, Some(total))) => {
                         let remote = Remote::new(&response, Some(total), true);
                         self.start_over(remote, suggested_name(&response)).await?;
+                        self.accept(&response);
                         return Ok((0, response));
                     }
                     // Without a total nobody can tell whether this is all of it.
@@ -398,6 +400,7 @@ impl Transfer {
                     let ranges = total.is_some() && accepts_ranges(&response) && !self.ranges_broken;
                     let remote = Remote::new(&response, total, ranges);
                     self.start_over(remote, suggested_name(&response)).await?;
+                    self.accept(&response);
                     return Ok((0, response));
                 }
                 (416, Some(index)) => {
@@ -418,6 +421,17 @@ impl Transfer {
             }
         }
         Err(transient("the server gives contradictory answers").into())
+    }
+
+    /// Remembers what else there is to know from an answer that is the file.
+    fn accept(&self, response: &Response) {
+        self.source.remember(response);
+        if let Some(address) = response.address {
+            self.source.addresses().agrees(address);
+        }
+        if let Some(published) = Published::from_headers(response) {
+            self.handle.record(|record| record.learn(published));
+        }
     }
 
     /// A login page or an error message must never replace what is already
@@ -492,6 +506,7 @@ impl Transfer {
         self.remote = Some(remote.clone());
         self.handle.record(|record| {
             record.remote = Some(remote);
+            record.published = None;
             record.spans = spans;
         });
         let _ = self.handle.save().await;
