@@ -1,0 +1,134 @@
+use std::cell::OnceCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use adw::subclass::prelude::*;
+use gtk::{gio, glib};
+
+use crate::engine::Engine;
+use crate::window::Window;
+use crate::{APP_ID, links, renderer};
+
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Application {
+        pub engine: OnceCell<Rc<Engine>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Application {
+        const NAME: &'static str = "LdmApplication";
+        type Type = super::Application;
+        type ParentType = adw::Application;
+    }
+
+    impl ObjectImpl for Application {}
+
+    impl ApplicationImpl for Application {
+        fn startup(&self) {
+            self.parent_startup();
+            self.obj().set_up_actions();
+        }
+
+        fn activate(&self) {
+            self.parent_activate();
+            self.obj().open_links(Vec::new());
+        }
+
+        /// Reached through D-Bus. Links from the command line arrive in `command_line`,
+        /// because a `GFile` may not keep every character of a link.
+        fn open(&self, files: &[gio::File], _hint: &str) {
+            let uris: Vec<_> = files.iter().map(|file| file.uri().to_string()).collect();
+            self.obj().open_links(links::find(&uris.join("\n")));
+        }
+
+        fn command_line(&self, command_line: &gio::ApplicationCommandLine) -> glib::ExitCode {
+            let mut accepted = Vec::new();
+            let mut exit_code = glib::ExitCode::SUCCESS;
+            for argument in command_line.arguments().iter().skip(1) {
+                let argument = argument.to_string_lossy();
+                if links::is_link(&argument) {
+                    accepted.push(argument.into_owned());
+                } else {
+                    command_line.printerr_literal(&format!("Not an http or https link: {argument}\n"));
+                    exit_code = glib::ExitCode::from(2);
+                }
+            }
+            if exit_code == glib::ExitCode::SUCCESS || !accepted.is_empty() {
+                self.obj().open_links(accepted);
+            }
+            exit_code
+        }
+
+        fn shutdown(&self) {
+            if let Some(engine) = self.engine.get() {
+                engine.finish();
+            }
+            self.parent_shutdown();
+        }
+    }
+
+    impl GtkApplicationImpl for Application {}
+    impl AdwApplicationImpl for Application {}
+}
+
+glib::wrapper! {
+    pub struct Application(ObjectSubclass<imp::Application>)
+        @extends adw::Application, gtk::Application, gio::Application,
+        @implements gio::ActionGroup, gio::ActionMap;
+}
+
+impl Default for Application {
+    fn default() -> Self {
+        let app: Self = glib::Object::builder()
+            .property("application-id", APP_ID)
+            .property(
+                "flags",
+                gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::HANDLES_COMMAND_LINE,
+            )
+            .build();
+        app.set_version(env!("CARGO_PKG_VERSION"));
+        app.set_option_context_parameter_string(Some("[LINK…]"));
+        app
+    }
+}
+
+impl Application {
+    fn window(&self) -> Window {
+        if let Some(window) = self.active_window().and_downcast() {
+            return window;
+        }
+        let (engine, messages) = Engine::start();
+        let engine = Rc::new(engine);
+        let _ = self.imp().engine.set(engine.clone());
+        Window::new(self, engine, messages)
+    }
+
+    fn open_links(&self, links: Vec<String>) {
+        let window = self.window();
+        window.present();
+        renderer::forget_preference();
+        if !links.is_empty() {
+            window.open_add_dialog(links);
+        }
+    }
+
+    fn set_up_actions(&self) {
+        self.add_action_entries([gio::ActionEntry::builder("quit")
+            .activate(|app: &Self, _, _| app.quit())
+            .build()]);
+        for (action, accels) in [
+            ("app.quit", &["<Control>q"][..]),
+            ("window.close", &["<Control>w"]),
+            ("win.add", &["<Control>n"]),
+            ("win.search", &["<Control>f"]),
+            ("win.preferences", &["<Control>comma"]),
+            ("win.shortcuts", &["<Control>question"]),
+            ("win.show-menu", &["F10"]),
+        ] {
+            self.set_accels_for_action(action, accels);
+        }
+    }
+}
