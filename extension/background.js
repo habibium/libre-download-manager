@@ -1,11 +1,13 @@
 import { showAccepted, showState } from "./badge.js";
 import { captureInChromium } from "./chromium.js";
 import { cookiesFor } from "./cookies.js";
+import { captureInFirefox } from "./firefox.js";
 import { addDownload } from "./host.js";
 
 const MENU_KINDS = ["link", "image", "video", "audio"];
 
-captureInChromium();
+if (chrome.downloads.onDeterminingFilename) captureInChromium();
+else captureInFirefox();
 
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.contextMenus.removeAll();

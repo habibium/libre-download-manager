@@ -1,7 +1,7 @@
 import { showAccepted } from "./badge.js";
 import { cookiesFor } from "./cookies.js";
 import { addDownload, discardDownload } from "./host.js";
-import { SMALL_FILE_BYTES, loadSettings } from "./settings.js";
+import { wantsCapture } from "./settings.js";
 
 const REQUEST_MEMORY_MS = 60_000;
 
@@ -58,9 +58,8 @@ function repeatableResponse(item) {
 /** Never rejects. Whatever goes wrong, the browser's own download goes on. */
 async function takeOver(item, response) {
   try {
-    const { capture, skipSmall } = await loadSettings();
     const size = item.totalBytes > 0 ? item.totalBytes : undefined;
-    if (!capture || (skipSmall && size < SMALL_FILE_BYTES)) return;
+    if (!(await wantsCapture(size))) return;
 
     const url = finalUrl(item);
     const filename = item.filename.split(/[\\/]/).pop();

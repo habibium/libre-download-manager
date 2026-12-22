@@ -38,7 +38,8 @@
     "nativeMessaging",
     "notifications",
     "storage",
-    "webRequest"
+    "webRequest",
+    "webRequestBlocking"
   ],
   "host_permissions": ["http://*/*", "https://*/*"]
 }
