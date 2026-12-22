@@ -100,18 +100,8 @@ fn connect() -> Result<Client, String> {
 }
 
 fn add(download: Download) -> Result<Response, String> {
-    let expected_size = download.expected_size;
     let request = add_request(download)?;
-    let mut client = connect()?;
-    let info = client.call::<Add>(request).map_err(|error| error.to_string())?;
-    // `verify` accepts a server that announces no length at all, such as one that answers
-    // with a login page this time.
-    if expected_size.is_some() && info.total != expected_size {
-        client
-            .call::<RemoveDownload>(Remove { id: info.id, delete_file: true })
-            .map_err(|error| error.to_string())?;
-        return Err("the server did not confirm the size of the file".into());
-    }
+    let info = connect()?.call::<Add>(request).map_err(|error| error.to_string())?;
     Ok(Response { id: Some(info.id), ..Response::ok() })
 }
 
