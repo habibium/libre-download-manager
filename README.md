@@ -183,6 +183,44 @@ make uninstall
 Downloaded files, settings and the list stay; delete `~/.local/state/libre-download-manager` to get rid
 of the latter two. Remove the extension on the browser's extension page.
 
+## Windows
+
+Windows 10 version 2004 or newer, on x64 or ARM64. There is no download yet:
+[docs/windows-installer.md](docs/windows-installer.md) explains how to build the installer. It needs no
+administrator rights, and running a newer one upgrades; running downloads continue with the new version.
+
+**Browsers.** The installer registers with Chrome, Chromium, Edge, Brave, Vivaldi and Firefox, also with those
+that you install later. Load the extension as described above. Its folder is
+`%LOCALAPPDATA%\Programs\Libre Download Manager\extension`; paste that into the file dialog.
+If the extension says that the app is not installed for this browser, run
+`ldm-native-host --register` in a new terminal. With your own signature for Firefox, change the ID in
+`crates/ldm-native-host/src/windows/register.rs` too.
+
+**Command line.** `ldm` works in every terminal that you open after installing. PowerShell needs quotes around
+a file with secrets: `ldm add URL --cookie '@cookies.txt'`.
+
+| | |
+|---|---|
+| Finished downloads | your Downloads folder, wherever you have moved it, or the `download-dir` setting |
+| Settings, list, log | `%LOCALAPPDATA%\libre-download-manager`, readable for your user only |
+| Programs, extension | `%LOCALAPPDATA%\Programs\Libre Download Manager` |
+| Browser registration | `HKEY_CURRENT_USER\Software\<browser>\NativeMessagingHosts` |
+
+Like a browser, the engine marks finished files as coming from the internet, so Windows may ask before it opens
+a program.
+
+**Uninstall** it in the Windows settings. Downloaded files stay, and it asks about the settings and the list.
+Remove the extension on the browser's extension page.
+
+**Development:**
+
+```powershell
+cargo test --workspace --exclude ldm-gtk
+```
+
+To try a build without touching your own downloads, set `LDM_STATE_DIR` to an empty folder and `LDM_SOCKET` to
+a pipe of its own, such as `\\.\pipe\ldm-test`.
+
 ## Development
 
 ```sh

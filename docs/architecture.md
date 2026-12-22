@@ -20,6 +20,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `apps/linux` | GTK 4 and libadwaita app |
 | `extension` | Browser extension, Manifest V3 |
 | `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
+| `crates/ldm-windows` | What the Windows programs need from the system; empty elsewhere |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |
 
 ## Phones
@@ -32,6 +33,31 @@ as files, `take_back` checks each one against the known version of the file and 
 and `end_hand_over` lets the engine continue with whatever is missing. Until then the downloads keep
 their place among the simultaneous ones. Downloads without range support and those with cookies or
 other credentials are not handed over: the system may send these to the target of a redirect.
+
+## Windows
+
+The same processes, with a named pipe in place of the socket. `ldm_ipc::transport` holds the client side,
+`ldmd` has a module per system for the listener, detaching and the end of the session.
+
+- **Access.** The pipe and the state folder have a protected access list with the current user as the only
+  entry, and the pipe rejects other computers. Whoever connects sees the user as the owner of the pipe; a
+  client refuses to talk to any other. The engine creates the first instance of the pipe, or none.
+- **Turning clients away.** An engine that is about to exit empties the access list of the pipe. New
+  clients then start another engine, and one that got in at the last moment is still served.
+- **Detaching.** `ldmd` and `ldm-native-host` are GUI programs without a window, so no console ever appears.
+  The engine inherits no handles, leaves the job of its caller, and closes when the user logs off: a hidden
+  window hears about that.
+- **Partial files are sparse.** NTFS otherwise fills everything before a write with zeros, and the last
+  segment comes early. The mark is removed at the end, because Windows does not mount sparse disk images.
+- **Finished files** are moved to their name with write-through and without replacing anything. Before that
+  they get the mark of the web (`Zone.Identifier`, zone 3), with the addresses of the file and the page
+  but without passwords, query and fragment. SmartScreen and Office rely on it.
+- **Names.** Reserved devices, trailing dots and `:` are avoided on all systems. On Windows, files that the
+  Explorer acts on when it merely shows their folder, such as `.lnk` and `.url`, get `.download` appended.
+- **Notifications** are toasts under the application ID `io.github.habibium.LibreDownloadManager`, which the
+  engine registers for the user. The shortcut in the start menu has the same ID. A click opens the folder.
+
+[windows-installer.md](windows-installer.md) describes the installer.
 
 ## How a download runs
 
