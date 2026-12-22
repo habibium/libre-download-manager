@@ -1,7 +1,6 @@
 //! What the state directory reveals.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use ldm_engine::Engine;
@@ -10,8 +9,44 @@ use ldm_testserver::{Resource, TestServer, content_for};
 
 use crate::support::*;
 
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).unwrap().permissions().mode() & 0o777
+#[cfg(unix)]
+mod access {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    pub fn is_private(path: &Path) -> bool {
+        mode(path) == if path.is_dir() { 0o700 } else { 0o600 }
+    }
+
+    pub fn open_to_all(dir: &Path) {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!is_private(dir));
+    }
+}
+
+#[cfg(windows)]
+mod access {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::Path;
+
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, READ_CONTROL};
+
+    pub fn is_private(path: &Path) -> bool {
+        // Folders need the flag, and a mere look at the rights gets past the engine's lock.
+        let mut options = OpenOptions::new();
+        let file = options.access_mode(READ_CONTROL).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path);
+        // Wine neither passes rights on to files nor drops those that a folder has inherited.
+        ldm_windows::is_wine() || ldm_windows::security::is_private(&file.unwrap()).unwrap()
+    }
+
+    /// Nothing to do: administrators can read any new folder.
+    pub fn open_to_all(_dir: &Path) {}
 }
 
 fn directories(dir: &Path) -> Vec<PathBuf> {
@@ -27,12 +62,8 @@ fn directories(dir: &Path) -> Vec<PathBuf> {
 
 #[track_caller]
 fn assert_private(state_dir: &Path) {
-    assert_eq!(mode(state_dir), 0o700);
-    for dir in directories(state_dir) {
-        assert_eq!(mode(&dir) & 0o077, 0, "{}", dir.display());
-    }
-    for file in tree(state_dir) {
-        assert_eq!(mode(&file), 0o600, "{}", file.display());
+    for path in directories(state_dir).into_iter().chain(tree(state_dir)) {
+        assert!(access::is_private(&path), "{}", path.display());
     }
 }
 
@@ -57,7 +88,7 @@ fn only_the_user_can_read_it() {
         let config = config(&root);
         // From an earlier version or created by hand.
         fs::create_dir(&config.state_dir).unwrap();
-        fs::set_permissions(&config.state_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        access::open_to_all(&config.state_dir);
         let server = TestServer::start().await;
         let file = server.mount("/a.bin", Resource::new(content_for("/a.bin", 6 * MB)).throttle(500 * KB));
         let engine = Engine::open(config.clone()).await.unwrap();

@@ -4,7 +4,6 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -237,13 +236,16 @@ fn a_second_engine_refuses_to_run() {
     assert!(!wait_for_exit(&mut second).success());
     first.assert_alive();
     // Another socket does not make it safe: the state directory is the same.
-    let mut third = home.command().env("LDM_SOCKET", home.path().join("other.sock")).spawn().unwrap();
+    let mut third = home.command().env("LDM_SOCKET", home.address("other")).spawn().unwrap();
     assert!(!wait_for_exit(&mut third).success());
     first.assert_alive();
 }
 
+#[cfg(unix)]
 #[test]
 fn only_the_user_can_reach_it() {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
     let home = Home::new();
     let paths = home.paths();
     fs::create_dir(paths.socket.parent().unwrap()).unwrap();
@@ -254,6 +256,33 @@ fn only_the_user_can_reach_it() {
     assert_eq!(mode(paths.socket.as_path()), 0o600);
     assert_eq!(mode(paths.socket.parent().unwrap()), 0o700);
     assert_eq!(mode(paths.state_dir.as_path()), 0o700);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_the_user_can_reach_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let home = Home::new();
+    let daemon = home.start();
+    let _connected = daemon.client();
+    let socket = home.paths().socket;
+    let mut options = fs::OpenOptions::new();
+    let mut pipe = options.read(true).write(true).open(&socket);
+    // The engine may still be busy with the previous client.
+    eventually("the pipe", || {
+        if pipe.is_err() {
+            pipe = options.open(&socket);
+        }
+        pipe.is_ok()
+    });
+    let pipe = pipe.unwrap();
+    assert!(ldm_windows::security::is_private(&pipe).unwrap());
+    assert!(ldm_windows::security::is_own(&pipe).unwrap());
+    let backup_semantics = 0x0200_0000;
+    let state = fs::OpenOptions::new().read(true).custom_flags(backup_semantics).open(home.paths().state_dir);
+    // Wine keeps what the folder has inherited before.
+    assert!(ldm_windows::is_wine() || ldm_windows::security::is_private(&state.unwrap()).unwrap());
 }
 
 fn code(answer: Option<Value>) -> Option<i64> {
@@ -350,8 +379,9 @@ fn a_client_that_never_reads_does_not_hold_up_the_others() {
 
     let mut client = daemon.client();
     let started = Instant::now();
-    // Far more than the socket buffers and any reasonable queue can hold.
-    let changes = 10_000;
+    // Far more than the socket buffers and any reasonable queue can hold. Windows buffers
+    // less, and syncing each change takes it longer.
+    let changes = if cfg!(windows) { 2_000 } else { 10_000 };
     for change in 1..=changes {
         let patch = SettingsPatch { speed_limit: Some(change * MB), ..Default::default() };
         call::<UpdateSettings>(&mut client, patch);
@@ -396,7 +426,7 @@ fn shutdown_saves_progress() {
             daemon.terminate();
         }
         assert!(daemon.wait().success());
-        assert!(!home.paths().socket.exists());
+        assert!(is_gone(&home.paths().socket));
         daemon = home.start();
         assert!(call::<Get>(&mut daemon.client(), Id { id }).downloaded >= seen);
     }
@@ -418,7 +448,7 @@ fn downloads_go_on_without_clients() {
     drop(client);
     assert!(daemon.wait().success());
     content.assert_file(&home.downloads().join("a.bin"));
-    assert!(!home.paths().socket.exists());
+    assert!(is_gone(&home.paths().socket));
 }
 
 #[test]
@@ -490,6 +520,7 @@ fn subscribers_hear_about_a_deliberate_shutdown() {
     assert!(daemon.wait().success());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_vanished_socket_comes_back() {
     let home = Home::new();
@@ -497,4 +528,85 @@ fn a_vanished_socket_comes_back() {
     let _keeps_it_running = daemon.client();
     fs::remove_file(home.paths().socket).unwrap();
     eventually("the socket", || Client::connect(&home.paths().socket).is_ok());
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::ffi::OsStr;
+    use std::io::Read;
+    use std::process::Stdio;
+
+    use ldm_ipc::{Paths, transport};
+    use ldm_windows::process::spawn_detached;
+
+    use super::*;
+
+    /// Somebody else has the name, for example to get at the cookies.
+    #[test]
+    fn a_taken_name_is_reported() {
+        // Lets several programs be the first.
+        if ldm_windows::is_wine() {
+            return;
+        }
+        let home = Home::new();
+        let other = Home::new();
+        let _daemon = other.start();
+        let engine = home.command().env("LDM_SOCKET", other.paths().socket).stderr(Stdio::piped()).spawn();
+        let output = engine.unwrap().wait_with_output().unwrap();
+        assert!(!output.status.success());
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.contains("another program uses the pipe"), "{message}");
+    }
+
+    #[test]
+    fn an_isolated_state_needs_a_pipe_of_its_own() {
+        let home = Home::new();
+        let engine = home.command().env_remove("LDM_SOCKET").stderr(Stdio::piped()).spawn();
+        let output = engine.unwrap().wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("LDM_SOCKET"));
+        assert_eq!(files_in(&home.paths().state_dir), ["settings.json"]);
+
+        for socket in ["", r"C:\engine.sock", r"\\server\pipe\engine", r"\\.\pipe\"] {
+            let error = transport::connect(socket.as_ref()).err().unwrap();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{socket}");
+            let paths = Paths { socket: socket.into(), ..home.paths() };
+            assert!(Client::connect_or_start(&paths).is_err_and(|error| error.to_string().contains("LDM_")));
+        }
+    }
+
+    /// A program in a pipeline waits until everybody has closed the other end.
+    #[test]
+    fn a_detached_engine_holds_nothing_of_its_caller() {
+        let home = Home::new();
+        let paths = home.paths();
+        let variables = [
+            ("LDM_STATE_DIR", paths.state_dir.as_os_str()),
+            ("LDM_SOCKET", paths.socket.as_os_str()),
+            ("LDM_TEST_SPAWNS", OsStr::new("1")),
+        ];
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "windows::spawns_an_engine_if_asked_to", "--nocapture"])
+            .envs(variables)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
+        assert!(child.wait().unwrap().success(), "{output}");
+        let mut client = Client::connect(&paths.socket).unwrap();
+        call::<Shutdown>(&mut client, Empty {});
+        assert_eq!(fs::read_to_string(paths.log_file()).unwrap(), "");
+    }
+
+    #[test]
+    fn spawns_an_engine_if_asked_to() {
+        if std::env::var_os("LDM_TEST_SPAWNS").is_none() {
+            return;
+        }
+        let engine = std::path::absolute(env!("CARGO_BIN_EXE_ldmd")).unwrap();
+        spawn_detached(&engine, &["--detach"], &[]).unwrap();
+        let socket = Paths::from_env().socket;
+        eventually("the engine", || Client::connect(&socket).is_ok());
+    }
 }

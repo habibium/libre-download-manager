@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use ldm_engine::types::DownloadState;
@@ -174,8 +173,11 @@ fn existing_files_are_never_overwritten() {
 }
 
 /// The state is private, the finished file is as visible as any other.
+#[cfg(unix)]
 #[test]
 fn finished_files_have_ordinary_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
     run(async {
         let t = Fixture::new().await;
         let id = t.add(t.server.file("/a.bin", KB).url()).await;

@@ -1,5 +1,6 @@
 use std::fs;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -116,19 +117,41 @@ fn offsets_beyond_4_gib() {
         assert_eq!(info.total, Some(content.size));
 
         let partial = tree(&t.downloads()).pop_first().unwrap();
-        assert!(fs::metadata(&partial).unwrap().blocks() * 512 < 100 * MB, "the partial file is not sparse");
-        let partial = fs::File::open(partial).unwrap();
+        assert!(size_on_disk(&partial) < 100 * MB, "the partial file is not sparse");
+        let mut partial = fs::File::open(partial).unwrap();
         let far: Vec<_> =
             file.hits().iter().map(|hit| hit.offset).filter(|offset| *offset > 4 << 30).collect();
         assert!(!far.is_empty());
         for offset in far {
             let mut bytes = vec![0; 100_000];
-            partial.read_exact_at(&mut bytes, offset).unwrap();
+            partial.seek(SeekFrom::Start(offset)).unwrap();
+            partial.read_exact(&mut bytes).unwrap();
             assert!(bytes == content.bytes(offset, offset + 100_000), "wrong data at {offset}");
         }
+        // Windows deletes a file once nobody has it open any more.
+        drop(partial);
         t.engine.cancel(id).await.unwrap();
         assert!(t.files().is_empty());
     });
+}
+
+#[cfg(unix)]
+fn size_on_disk(path: &Path) -> u64 {
+    std::os::unix::fs::MetadataExt::blocks(&fs::metadata(path).unwrap()) * 512
+}
+
+#[cfg(windows)]
+fn size_on_disk(path: &Path) -> u64 {
+    use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+
+    // Reports the full size of every file.
+    if ldm_windows::is_wine() {
+        return 0;
+    }
+    let (path, mut high) = (ldm_windows::text::wide_path(path).unwrap(), 0);
+    // SAFETY: the path ends with a zero.
+    let low = unsafe { GetCompressedFileSizeW(path.as_ptr(), &mut high) };
+    u64::from(high) << 32 | u64::from(low)
 }
 
 #[test]

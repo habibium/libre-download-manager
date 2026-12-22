@@ -17,7 +17,8 @@ fn clients_start_exactly_one_engine() {
     let paths = home.paths();
     // SAFETY: nothing else runs in this process yet.
     unsafe {
-        std::env::set_var("LDM_DAEMON", env!("CARGO_BIN_EXE_ldmd"));
+        let daemon = std::path::absolute(env!("CARGO_BIN_EXE_ldmd")).unwrap();
+        std::env::set_var("LDM_DAEMON", daemon);
         std::env::set_var("HOME", home.path());
         // Also keeps the engine from showing desktop notifications.
         std::env::set_var("LDM_STATE_DIR", &paths.state_dir);
