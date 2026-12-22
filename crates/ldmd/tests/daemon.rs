@@ -1,0 +1,383 @@
+//! Runs the real `ldmd` binary.
+
+mod support;
+
+use std::fs;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ldm_ipc::protocol::*;
+use ldm_ipc::types::{AddRequest, DownloadState, EngineEvent, SettingsPatch};
+use ldm_ipc::{Client, Notification};
+use ldm_testserver::{Resource, TestServer, content_for, sha256_file};
+use serde_json::{Value, json};
+use support::*;
+
+#[test]
+fn basic_calls() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let daemon = home.start();
+    let mut client = daemon.client();
+
+    let info = call::<Info>(&mut client, Empty {});
+    assert_eq!((info.protocol, info.pid), (PROTOCOL_VERSION, daemon.pid()));
+    let settings = call::<GetSettings>(&mut client, Empty {});
+    assert_eq!(settings.download_dir, home.downloads());
+    let patch = SettingsPatch { max_concurrent: Some(5), ..Default::default() };
+    assert_eq!(call::<UpdateSettings>(&mut client, patch).max_concurrent, 5);
+
+    let small = server.file("/small.bin", MB);
+    let slow = server.mount("/slow.bin", Resource::new(content_for("/slow.bin", 8 * MB)).throttle(200 * KB));
+    let done = add(&mut client, small.url());
+    let info = completed(&mut client, done);
+    assert_eq!(info.path(), home.downloads().join("small.bin"));
+    small.content().assert_file(&info.path());
+
+    let id = add(&mut client, slow.url());
+    let limited = call::<SetSpeedLimit>(&mut client, SpeedLimit { id, speed_limit: MB });
+    assert_eq!(limited.speed_limit, MB);
+    wait(&mut client, id, "progress", |info| info.downloaded > 200 * KB);
+    assert_eq!(call::<Pause>(&mut client, Id { id }).state, DownloadState::Paused);
+    call::<ResumeAll>(&mut client, Empty {});
+    wait(&mut client, id, "transfer", |info| info.state == DownloadState::Downloading);
+    call::<PauseAll>(&mut client, Empty {});
+    assert!(call::<Resume>(&mut client, Id { id }).state != DownloadState::Paused);
+    let ids: Vec<_> = call::<List>(&mut client, Empty {}).iter().map(|info| info.id).collect();
+    assert_eq!(ids, [done, id]);
+    assert_eq!(call::<Cancel>(&mut client, Id { id }).state, DownloadState::Cancelled);
+    call::<ClearFinished>(&mut client, Empty {});
+    assert!(call::<List>(&mut client, Empty {}).is_empty());
+    assert_eq!(files_in(&home.downloads()), ["small.bin"]);
+
+    let again = add(&mut client, small.url());
+    completed(&mut client, again);
+    call::<RemoveDownload>(&mut client, Remove { id: again, delete_file: true });
+    assert_eq!(files_in(&home.downloads()), ["small.bin"]);
+}
+
+#[test]
+fn errors() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let daemon = home.start();
+    let mut client = daemon.client();
+    assert_eq!(error_code::<Get>(&mut client, Id { id: 99 }), error_code::NOT_FOUND);
+    assert_eq!(error_code::<Add>(&mut client, AddRequest::new("ftp://example.com/")), error_code::INVALID);
+    let rejected = AddRequest { verify: true, ..AddRequest::new(server.url("/missing")) };
+    assert_eq!(error_code::<Add>(&mut client, rejected), error_code::REJECTED);
+    let id = add(&mut client, server.file("/a.bin", KB).url());
+    completed(&mut client, id);
+    assert_eq!(error_code::<Pause>(&mut client, Id { id }), error_code::WRONG_STATE);
+    assert_eq!(call::<List>(&mut client, Empty {}).len(), 1);
+}
+
+#[test]
+fn events() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let daemon = home.start();
+    let mut client = daemon.client();
+    let first = add(&mut client, server.file("/first.bin", KB).url());
+    completed(&mut client, first);
+
+    let mut subscription = daemon.client().subscribe().unwrap();
+    let Notification::Snapshot(snapshot) = subscription.wait().unwrap() else { panic!("no snapshot") };
+    assert_eq!(snapshot.downloads, call::<List>(&mut client, Empty {}));
+    assert_eq!(snapshot.settings, call::<GetSettings>(&mut client, Empty {}));
+
+    let id = add(&mut client, server.file("/second.bin", 5 * MB).url());
+    let Notification::Event(EngineEvent::Added(info)) = subscription.wait().unwrap() else { panic!() };
+    assert_eq!(info.id, id);
+    let last = loop {
+        match subscription.wait().unwrap() {
+            Notification::Event(EngineEvent::Updated(info)) if info.state.is_finished() => break info,
+            Notification::Event(EngineEvent::Updated(info)) => assert_eq!(info.id, id),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(last, call::<Get>(&mut client, Id { id }));
+    assert_eq!(last.state, DownloadState::Completed);
+    call::<RemoveDownload>(&mut client, Remove { id, delete_file: false });
+    assert_eq!(subscription.wait().unwrap(), Notification::Event(EngineEvent::Removed(id)));
+}
+
+#[test]
+fn a_killed_engine_continues() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let content = content_for("/a.bin", 24 * MB);
+    let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+    let daemon = home.start();
+    let mut client = daemon.client();
+    set_connections(&mut client, 4);
+    let id = add(&mut client, file.url());
+    wait(&mut client, id, "progress", |info| info.downloaded > 14 * MB);
+    daemon.kill();
+
+    file.update(|resource| resource.throttle = 0);
+    let daemon = home.start();
+    let mut client = daemon.client();
+    let info = completed(&mut client, id);
+    assert_eq!(sha256_file(&info.path()).unwrap(), content.sha256());
+    assert_eq!(files_in(&home.downloads()), ["a.bin"]);
+    // At 4 MB/s, a state that is a second old costs 4 MB.
+    assert!(file.sent() < content.size + 7 * MB, "sent {}", file.sent());
+}
+
+#[test]
+fn several_kills_in_a_row() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let content = content_for("/a.bin", 24 * MB);
+    let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+    let mut daemon = home.start();
+    let mut client = daemon.client();
+    set_connections(&mut client, 6);
+    let id = add(&mut client, file.url());
+    let mut reached = 0;
+    // The short runs do not even get around to a regular save.
+    for milliseconds in [1500, 20, 900, 200, 1200] {
+        thread::sleep(Duration::from_millis(milliseconds));
+        reached = reached.max(call::<Get>(&mut daemon.client(), Id { id }).downloaded);
+        daemon.kill();
+        daemon = home.start();
+    }
+    let after = call::<Get>(&mut daemon.client(), Id { id });
+    assert!(after.downloaded > 0 && reached > 6 * MB, "{} of {reached}", after.downloaded);
+    file.update(|resource| resource.throttle = 0);
+    let info = completed(&mut daemon.client(), id);
+    content.assert_file(&info.path());
+    assert_eq!(files_in(&home.downloads()), ["a.bin"]);
+}
+
+#[test]
+fn a_kill_right_after_the_answer_loses_nothing() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let file = server.file("/a.bin", MB);
+    let daemon = home.start();
+    let info =
+        call::<Add>(&mut daemon.client(), AddRequest { start_paused: true, ..AddRequest::new(file.url()) });
+    daemon.kill();
+    let daemon = home.start();
+    let mut client = daemon.client();
+    assert_eq!(call::<Get>(&mut client, Id { id: info.id }), info);
+    call::<RemoveDownload>(&mut client, Remove { id: info.id, delete_file: false });
+    daemon.kill();
+    assert!(call::<List>(&mut home.start().client(), Empty {}).is_empty());
+}
+
+#[test]
+fn a_second_engine_refuses_to_run() {
+    let home = Home::new();
+    let mut first = home.start();
+    let mut second = home.command().spawn().unwrap();
+    assert!(!wait_for_exit(&mut second).success());
+    first.assert_alive();
+    // Another socket does not make it safe: the state directory is the same.
+    let mut third = home.command().env("LDM_SOCKET", home.path().join("other.sock")).spawn().unwrap();
+    assert!(!wait_for_exit(&mut third).success());
+    first.assert_alive();
+}
+
+#[test]
+fn only_the_user_can_reach_it() {
+    let home = Home::new();
+    let paths = home.paths();
+    fs::create_dir(paths.socket.parent().unwrap()).unwrap();
+    fs::set_permissions(paths.socket.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
+    let _daemon = home.start();
+    let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert!(fs::metadata(&paths.socket).unwrap().file_type().is_socket());
+    assert_eq!(mode(paths.socket.as_path()), 0o600);
+    assert_eq!(mode(paths.socket.parent().unwrap()), 0o700);
+    assert_eq!(mode(paths.state_dir.as_path()), 0o700);
+}
+
+fn code(answer: Option<Value>) -> Option<i64> {
+    answer.and_then(|answer| answer["error"]["code"].as_i64())
+}
+
+#[test]
+fn malformed_input() {
+    let home = Home::new();
+    let mut daemon = home.start();
+    let cases: &[(&[u8], i64)] = &[
+        (b"nonsense\n", error_code::PARSE),
+        (b"{\"jsonrpc\":\"2.0\",\"id\":1\n", error_code::PARSE),
+        (b"\xff\xfe\x00\x01\n", error_code::PARSE),
+        (b"[]\n", error_code::INVALID_REQUEST),
+        (b"42\n", error_code::INVALID_REQUEST),
+        (b"{\"jsonrpc\":\"2.0\",\"id\":1}\n", error_code::INVALID_REQUEST),
+        (b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"no.such\"}\n", error_code::METHOD_NOT_FOUND),
+        (b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"download.get\"}\n", error_code::INVALID_PARAMS),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"download.get\",\"params\":{\"id\":\"x\"}}\n",
+            error_code::INVALID_PARAMS,
+        ),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"download.get\",\"params\":{\"id\":-1}}\n",
+            error_code::INVALID_PARAMS,
+        ),
+    ];
+    for (input, expected) in cases {
+        let mut raw = daemon.raw();
+        raw.send(input).unwrap();
+        assert_eq!(code(raw.receive()), Some(*expected), "{}", String::from_utf8_lossy(input));
+    }
+    let mut raw = daemon.raw();
+    raw.send(&[&b"[".repeat(100_000)[..], b"\n"].concat()).unwrap();
+    assert!(raw.receive().is_none_or(|answer| answer["error"].is_object()));
+
+    // Half a request and gone.
+    daemon.raw().send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"meth").unwrap();
+    daemon.assert_alive();
+}
+
+#[test]
+fn endless_lines_do_not_fill_the_memory() {
+    let home = Home::new();
+    let mut daemon = home.start();
+    let mut raw = daemon.raw();
+    let piece = vec![b'x'; MB as usize];
+    let mut accepted = 0;
+    while accepted < 100 && raw.send(&piece).is_ok() {
+        accepted += 1;
+    }
+    // Either it hangs up or it discards what it reads.
+    assert!(daemon.memory_kb() < 60_000, "{} kB", daemon.memory_kb());
+    drop(raw);
+    daemon.assert_alive();
+
+    let mut raw = daemon.raw();
+    let url = format!("https://example.com/{}", "a".repeat(MAX_MESSAGE_BYTES));
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "download.add", "params": {"url": url}});
+    let _ = raw.send(format!("{request}\n").as_bytes());
+    assert!(raw.receive().is_none_or(|answer| answer["error"].is_object()));
+    daemon.assert_alive();
+    assert!(call::<List>(&mut daemon.client(), Empty {}).is_empty());
+}
+
+#[test]
+fn requests_in_unusual_pieces() {
+    let home = Home::new();
+    let daemon = home.start();
+    let mut raw = daemon.raw();
+    let request = |id: u64| format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"engine.info\"}}\n");
+    // Without `params`, several at once, and blank lines in between.
+    raw.send(format!("{}\n{}\r\n{}", request(1), request(2), request(3)).as_bytes()).unwrap();
+    for id in 1..=3 {
+        let answer = raw.receive().unwrap();
+        assert_eq!((&answer["id"], &answer["jsonrpc"]), (&json!(id), &json!("2.0")));
+        assert_eq!(answer["result"]["pid"], json!(daemon.pid()));
+    }
+    for byte in request(4).as_bytes() {
+        raw.send(&[*byte]).unwrap();
+    }
+    assert_eq!(raw.receive().unwrap()["id"], json!(4));
+    raw.send(b"{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"method\":\"engine.info\",\"params\":{}}\n").unwrap();
+    assert_eq!(raw.receive().unwrap()["id"], json!("text"));
+}
+
+#[test]
+fn a_client_that_never_reads_does_not_hold_up_the_others() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let mut daemon = home.start();
+    let mut lazy = daemon.raw();
+    lazy.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"events.subscribe\"}\n").unwrap();
+
+    let mut client = daemon.client();
+    let started = Instant::now();
+    // Far more than the socket buffers and any reasonable queue can hold.
+    let changes = 10_000;
+    for change in 1..=changes {
+        let patch = SettingsPatch { speed_limit: Some(change * MB), ..Default::default() };
+        call::<UpdateSettings>(&mut client, patch);
+    }
+    let file = server.file("/a.bin", 20 * MB);
+    let id = add(&mut client, file.url());
+    completed(&mut client, id);
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(daemon.memory_kb() < 100_000, "{} kB", daemon.memory_kb());
+    daemon.assert_alive();
+
+    // It wakes up: the missed events are replaced by a new snapshot.
+    assert_eq!(lazy.receive().unwrap()["id"], json!(1));
+    let mut snapshots = 0;
+    loop {
+        let message = lazy.receive().expect("the connection was closed");
+        if message["method"] == NOTIFY_SNAPSHOT {
+            snapshots += 1;
+            let download = &message["params"]["downloads"][0];
+            if snapshots > 1 && download["state"] == "completed" {
+                assert_eq!(message["params"]["settings"]["speed_limit"], json!(changes * MB));
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn shutdown_saves_progress() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let content = content_for("/a.bin", 20 * MB);
+    let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+    let mut daemon = home.start();
+    set_connections(&mut daemon.client(), 4);
+    let id = add(&mut daemon.client(), file.url());
+    for step in 1..=2 {
+        let seen =
+            wait(&mut daemon.client(), id, "progress", |info| info.downloaded > step * 5 * MB).downloaded;
+        if step == 1 {
+            call::<Shutdown>(&mut daemon.client(), Empty {});
+        } else {
+            daemon.terminate();
+        }
+        assert!(daemon.wait().success());
+        assert!(!home.paths().socket.exists());
+        daemon = home.start();
+        assert!(call::<Get>(&mut daemon.client(), Id { id }).downloaded >= seen);
+    }
+    file.update(|resource| resource.throttle = 0);
+    content.assert_file(&completed(&mut daemon.client(), id).path());
+    assert!(file.sent() < content.size + 3 * MB, "sent {}", file.sent());
+}
+
+#[test]
+fn downloads_go_on_without_clients() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let content = content_for("/a.bin", 6 * MB);
+    let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+    // Shorter than the download.
+    let daemon = home.start_with(&["--idle-exit", "1"]);
+    let mut client = daemon.client();
+    set_connections(&mut client, 2);
+    add(&mut client, file.url());
+    drop(client);
+    assert!(daemon.wait().success());
+    content.assert_file(&home.downloads().join("a.bin"));
+    assert!(!home.paths().socket.exists());
+}
+
+#[test]
+fn a_connected_client_keeps_an_idle_engine_running() {
+    let home = Home::new();
+    let mut daemon = home.start_with(&["--idle-exit", "1"]);
+    let subscription = daemon.client().subscribe().unwrap();
+    thread::sleep(Duration::from_millis(2500));
+    daemon.assert_alive();
+    drop(subscription);
+    assert!(daemon.wait().success());
+}
+
+#[test]
+fn many_clients_at_once() {
+    let home = Home::new();
+    let daemon = home.start();
+    let mut idle: Vec<Client> = (0..100).map(|_| daemon.client()).collect();
+    thread::scope(|scope| {
+        for client in &mut idle {
+            scope.spawn(|| {
+                for _ in 0..20 {
+                    assert_eq!(call::<Info>(client, Empty {}).pid, daemon.pid());
+                }
+            });
+        }
+    });
+}
