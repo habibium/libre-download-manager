@@ -3,32 +3,47 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use ldm_ipc::types::{DownloadId, SettingsPatch, format};
+use ldm_ipc::types::{DownloadId, Priority, SettingsPatch, format};
 use lexopt::prelude::*;
 use lexopt::{Error, Parser};
+
+use crate::torrent::{self, Selection, is_magnet};
 
 pub const HELP: &str = "\
 Download manager for the terminal.
 
-Usage: ldm <command> [options]
+Usage: ldm                      Open the full screen, if this is a terminal
+       ldm <command> [options]
 
 Commands:
-  add <url>...              Start downloading. 'ldm add --help' lists the options
+  add <link>...             Start downloading. 'ldm add --help' lists the options
   list                      Show all downloads
       --json                Print them as JSON
+  tui [<link>...]           Open the full screen, with a form for these links
   follow [<id>...]          Show live progress until the downloads finish;
                             without an ID, of everything that is running
+  info <id>                 Show speed, parts, sources and dates of a download
+      --json                Print them as JSON
   pause <id>...|all         Pause
   resume <id>...|all        Continue paused downloads. With an ID also retries failed
                             and restarts cancelled ones
   cancel <id>...|all        Stop and delete the partial data
   remove <id>...            Drop from the list, including partial data
       --delete-file         Also delete the finished file
+  priority <id>... high|normal|low
+                            High ones start first and get more of a limited speed
   limit <id> <speed>        Limit one download: 500k, 1.5M or 'unlimited'
+  files <id>|<torrent>      List the files of a torrent. Before it is added, give its
+                            magnet link or .torrent file
+      --select <numbers>    Choose what to download, such as 1,3-5 or all
+      --json                Print them as JSON
   clear                     Drop completed, failed and cancelled downloads from the list
+  stats                     Show how much was downloaded, day by day
+      --days <n>            For so many days, 7 by default and 31 at most
+      --json                Print the numbers as JSON
   settings [<key> [<value>]]
-                            Show or change download-dir, connections, max-concurrent,
-                            speed-limit and max-retries
+                            Show or change a setting. Without a key, list them all
+      --json                Print them as JSON
   stop                      Stop the background engine. Unfinished downloads continue
                             the next time it runs
 
@@ -45,15 +60,25 @@ Exit status: 0 success, 1 something failed, 2 wrong usage.
 pub const ADD_HELP: &str = "\
 Start downloading one or more files.
 
-Usage: ldm add <url>... [options]
+Usage: ldm add <link>... [options]
+
+A link starts with http, https or magnet. The name of a local .torrent file works too.
 
 Options:
   -d, --dir <directory>     Where to save. Default: the 'download-dir' setting
-  -o, --output <name>       File name, for a single URL. May include a directory
+  -o, --output <name>       File name, for a single link. May include a directory
+  -i, --from-file <file>    Add the links in this file, one per line. '-' reads
+                            standard input
+  -p, --priority <level>    high, normal or low
   -c, --connections <n>     Connections for this download
       --limit <speed>       Speed limit, such as 500k or 1.5M
+      --checksum <sum>      Check the finished file, such as sha256:9f86d0...
+      --mirror <link>       Another address of the same file. Can be repeated
+      --files <numbers>     What to download from a torrent, such as 1,3-5.
+                            'ldm files <torrent>' shows the numbers
       --paused              Add without starting
   -f, --follow              Show progress until the downloads finish
+      --json                Print what was added as JSON
   -H, --header <header>     Extra request header 'Name: value'. Can be repeated
       --cookie <cookies>    Cookies as 'name=value; name2=value2'
       --referer <url>       Address of the page that links to the file
@@ -67,20 +92,57 @@ read it from a file with '--cookie @FILE' or '--header @FILE' (one header per li
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
+    /// Nothing was asked for.
+    Start,
     Help(&'static str),
     Version,
     Add(Add),
-    List { json: bool },
+    List {
+        json: bool,
+    },
+    Tui(Vec<String>),
+    Info {
+        id: DownloadId,
+        json: bool,
+    },
+    Files {
+        target: Torrent,
+        select: Option<Selection>,
+        json: bool,
+    },
+    Priority(Vec<DownloadId>, Priority),
+    Stats {
+        days: usize,
+        json: bool,
+    },
     Follow(Vec<DownloadId>),
     Pause(Targets),
     Resume(Targets),
     Cancel(Targets),
-    Remove { ids: Vec<DownloadId>, delete_file: bool },
-    Limit { id: DownloadId, speed: u64 },
+    Remove {
+        ids: Vec<DownloadId>,
+        delete_file: bool,
+    },
+    Limit {
+        id: DownloadId,
+        speed: u64,
+    },
     Clear,
-    ShowSettings(Option<Key>),
+    ShowSettings {
+        key: Option<Key>,
+        json: bool,
+    },
     ChangeSetting(Key, String),
     Stop,
+    /// For the completion of the shells.
+    CompleteIds,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Torrent {
+    Added(DownloadId),
+    /// A link or the name of a file.
+    New(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -92,6 +154,8 @@ pub enum Targets {
 #[derive(Debug, Default, PartialEq)]
 pub struct Add {
     pub urls: Vec<String>,
+    /// Holds more of them, one per line.
+    pub list: Option<Text>,
     pub directory: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub headers: Vec<Text>,
@@ -100,8 +164,13 @@ pub struct Add {
     pub user_agent: Option<String>,
     pub connections: Option<u32>,
     pub limit: u64,
+    pub priority: Priority,
+    pub checksum: Option<String>,
+    pub mirrors: Vec<String>,
+    pub files: Option<Selection>,
     pub paused: bool,
     pub follow: bool,
+    pub json: bool,
 }
 
 /// An option value that may be kept off the command line.
@@ -119,11 +188,28 @@ pub enum Key {
     MaxConcurrent,
     SpeedLimit,
     MaxRetries,
+    Mirrors,
+    GithubProxies,
+    UploadLimit,
+    SeedRatio,
+    TorrentPort,
+    TorrentUpnp,
 }
 
 impl Key {
-    pub const ALL: [Self; 5] =
-        [Self::DownloadDir, Self::Connections, Self::MaxConcurrent, Self::SpeedLimit, Self::MaxRetries];
+    pub const ALL: [Self; 11] = [
+        Self::DownloadDir,
+        Self::Connections,
+        Self::MaxConcurrent,
+        Self::SpeedLimit,
+        Self::MaxRetries,
+        Self::Mirrors,
+        Self::GithubProxies,
+        Self::UploadLimit,
+        Self::SeedRatio,
+        Self::TorrentPort,
+        Self::TorrentUpnp,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -132,11 +218,21 @@ impl Key {
             Self::MaxConcurrent => "max-concurrent",
             Self::SpeedLimit => "speed-limit",
             Self::MaxRetries => "max-retries",
+            Self::Mirrors => "mirrors",
+            Self::GithubProxies => "github-proxies",
+            Self::UploadLimit => "upload-limit",
+            Self::SeedRatio => "seed-ratio",
+            Self::TorrentPort => "torrent-port",
+            Self::TorrentUpnp => "torrent-upnp",
         }
     }
 
     fn parse(name: &str) -> Result<Self, Error> {
-        let name = name.replace('_', "-");
+        let name = match name.replace('_', "-").as_str() {
+            "use-mirrors" => "mirrors".to_owned(),
+            "upnp" => "torrent-upnp".to_owned(),
+            name => name.to_owned(),
+        };
         Self::ALL.into_iter().find(|key| key.name() == name).ok_or_else(|| {
             let known = Self::ALL.map(Self::name).join(", ");
             format!("unknown setting '{name}'. Settings: {known}").into()
@@ -152,6 +248,12 @@ impl Key {
             Self::MaxConcurrent => patch.max_concurrent = Some(number(value)?),
             Self::SpeedLimit => patch.speed_limit = Some(speed(value)?),
             Self::MaxRetries => patch.max_retries = Some(number(value)?),
+            Self::Mirrors => patch.use_mirrors = Some(switch(value)?),
+            Self::GithubProxies => patch.github_proxies = Some(addresses(value)?),
+            Self::UploadLimit => patch.upload_limit = Some(speed(value)?),
+            Self::SeedRatio => patch.seed_ratio = Some(ratio(value)?),
+            Self::TorrentPort => patch.torrent_port = Some(port(value)?),
+            Self::TorrentUpnp => patch.torrent_upnp = Some(switch(value)?),
         }
         Ok(patch)
     }
@@ -160,7 +262,8 @@ impl Key {
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error> {
     let mut parser = Parser::from_args(args);
     let name = match parser.next()? {
-        None | Some(Short('h') | Long("help")) => return Ok(Command::Help(HELP)),
+        None => return Ok(Command::Start),
+        Some(Short('h') | Long("help")) => return Ok(Command::Help(HELP)),
         Some(Short('V') | Long("version")) => return Ok(Command::Version),
         Some(Value(name)) => name.string()?,
         Some(other) => return Err(other.unexpected()),
@@ -171,6 +274,21 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         "list" | "ls" => parse_rest(parser, Some("json"), |words, json| {
             none(words)?;
             Ok(Command::List { json })
+        }),
+        "tui" => simple(parser, |words| Ok(Command::Tui(words.to_vec()))),
+        "info" | "show" => parse_rest(parser, Some("json"), |words, json| match words {
+            [word] => Ok(Command::Info { id: id(word)?, json }),
+            _ => Err("usage: ldm info <id>".into()),
+        }),
+        "files" => parse_files(parser),
+        "priority" => simple(parser, |words| match words {
+            [ids @ .., level] if !ids.is_empty() => Ok(Command::Priority(self::ids(ids)?, priority(level)?)),
+            _ => Err("usage: ldm priority <id>... high|normal|low".into()),
+        }),
+        "stats" => parse_stats(parser),
+        "complete" => simple(parser, |words| match words {
+            [what] if what == "ids" => Ok(Command::CompleteIds),
+            _ => Err("usage: ldm complete ids".into()),
         }),
         "follow" => simple(parser, |words| Ok(Command::Follow(ids(words)?))),
         "pause" => simple(parser, |words| Ok(Command::Pause(targets(words)?))),
@@ -188,16 +306,19 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             [target, limit] => Ok(Command::Limit { id: id(target)?, speed: speed(limit)? }),
             _ => Err("usage: ldm limit <id> <speed>".into()),
         }),
-        "settings" => simple(parser, |words| match words {
-            [] => Ok(Command::ShowSettings(None)),
-            [key] => Ok(Command::ShowSettings(Some(Key::parse(key)?))),
+        "settings" => parse_rest(parser, Some("json"), |words, json| match words {
+            [] => Ok(Command::ShowSettings { key: None, json }),
+            _ if json => Err("--json shows all settings, so it takes no key".into()),
+            [key] => Ok(Command::ShowSettings { key: Some(Key::parse(key)?), json }),
             [key, value] => Ok(Command::ChangeSetting(Key::parse(key)?, value.clone())),
             _ => Err("usage: ldm settings [<key> [<value>]]".into()),
         }),
         "clear" => simple(parser, |words| none(words).map(|()| Command::Clear)),
         "stop" => simple(parser, |words| none(words).map(|()| Command::Stop)),
-        url if url.contains("://") => Err("to download a link, use 'ldm add <url>'".into()),
-        other => Err(format!("unknown command '{other}'").into()),
+        url if url.contains("://") || is_magnet(url) => {
+            Err("to download a link, use 'ldm add <link>'".into())
+        }
+        other => Err(format!("unknown command '{other}'. 'ldm --help' lists them").into()),
     }
 }
 
@@ -214,26 +335,84 @@ fn parse_add(mut parser: Parser) -> Result<Command, Error> {
             Long("user-agent") => add.user_agent = Some(parser.value()?.string()?),
             Short('c') | Long("connections") => add.connections = Some(number(&parser.value()?.string()?)?),
             Long("limit") => add.limit = speed(&parser.value()?.string()?)?,
+            Short('i') | Long("from-file") => {
+                let name = parser.value()?;
+                add.list = Some(if name == "-" { Text::Stdin } else { Text::File(name.into()) });
+            }
+            Short('p') | Long("priority") => add.priority = priority(&parser.value()?.string()?)?,
+            Long("checksum") => add.checksum = Some(torrent::checksum(&parser.value()?.string()?)?),
+            Long("mirror") => add.mirrors.push(parser.value()?.string()?),
+            Long("files") => add.files = Some(Selection::parse(&parser.value()?.string()?)?),
             Long("paused") => add.paused = true,
             Short('f') | Long("follow") => add.follow = true,
+            Long("json") => add.json = true,
             Short('h') | Long("help") => return Ok(Command::Help(ADD_HELP)),
             _ => return Err(arg.unexpected()),
         }
     }
-    if add.urls.is_empty() {
-        return Err("no URL given. 'ldm add --help' shows the options".into());
+    if add.urls.is_empty() && add.list.is_none() {
+        return Err("no link given. 'ldm add --help' shows the options".into());
     }
-    if add.output.is_some() && add.urls.len() > 1 {
-        return Err("--output works with a single URL; use --dir for several".into());
+    if add.urls.len() + usize::from(add.list.is_some()) > 1 {
+        let single = [
+            (add.output.is_some(), "--output works with a single link; use --dir for several"),
+            (add.checksum.is_some(), "--checksum works with a single link"),
+            (!add.mirrors.is_empty(), "--mirror works with a single link"),
+            (add.files.is_some(), "--files works with a single torrent"),
+        ];
+        if let Some((_, message)) = single.into_iter().find(|(given, _)| *given) {
+            return Err(message.into());
+        }
     }
     if add.paused && add.follow {
         return Err("--paused and --follow cannot be combined".into());
     }
-    let from_stdin = add.headers.iter().chain(&add.cookie).filter(|text| **text == Text::Stdin).count();
+    if add.json && add.follow {
+        return Err("--json and --follow cannot be combined".into());
+    }
+    let from_stdin =
+        add.headers.iter().chain(&add.cookie).chain(&add.list).filter(|text| **text == Text::Stdin).count();
     if from_stdin > 1 {
         return Err("only one option can read standard input".into());
     }
     Ok(Command::Add(add))
+}
+
+fn parse_files(mut parser: Parser) -> Result<Command, Error> {
+    let (mut words, mut select, mut json) = (Vec::new(), None, false);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Value(word) => words.push(word.string()?),
+            Long("select") => select = Some(Selection::parse(&parser.value()?.string()?)?),
+            Long("json") => json = true,
+            Short('h') | Long("help") => return Ok(Command::Help(HELP)),
+            _ => return Err(arg.unexpected()),
+        }
+    }
+    let target = match words.as_slice() {
+        [word] => word.parse().map_or_else(|_| Torrent::New(word.clone()), Torrent::Added),
+        _ => return Err("usage: ldm files <id> [--select <numbers>]".into()),
+    };
+    if select.is_some() && matches!(target, Torrent::New(_)) {
+        return Err("--select needs the ID of a download. For a new torrent, use 'ldm add --files'".into());
+    }
+    Ok(Command::Files { target, select, json })
+}
+
+fn parse_stats(mut parser: Parser) -> Result<Command, Error> {
+    let (mut days, mut json) = (7, false);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Long("days") => days = number(&parser.value()?.string()?)?,
+            Long("json") => json = true,
+            Short('h') | Long("help") => return Ok(Command::Help(HELP)),
+            _ => return Err(arg.unexpected()),
+        }
+    }
+    if !(1..=31).contains(&days) {
+        return Err("--days takes a number from 1 to 31".into());
+    }
+    Ok(Command::Stats { days: days as usize, json })
 }
 
 fn simple(parser: Parser, build: impl FnOnce(&[String]) -> Result<Command, Error>) -> Result<Command, Error> {
@@ -301,6 +480,52 @@ fn speed(word: &str) -> Result<u64, Error> {
         .ok_or_else(|| format!("'{word}' is not a speed. Examples: 500k, 1.5M, unlimited").into())
 }
 
+fn priority(word: &str) -> Result<Priority, Error> {
+    match word.to_ascii_lowercase().as_str() {
+        "high" => Ok(Priority::High),
+        "normal" => Ok(Priority::Normal),
+        "low" => Ok(Priority::Low),
+        _ => Err(format!("'{word}' is not a priority. Use high, normal or low").into()),
+    }
+}
+
+fn switch(word: &str) -> Result<bool, Error> {
+    match word.to_ascii_lowercase().as_str() {
+        "on" | "yes" | "true" | "1" => Ok(true),
+        "off" | "no" | "false" | "0" => Ok(false),
+        _ => Err(format!("'{word}' is neither on nor off").into()),
+    }
+}
+
+fn addresses(value: &str) -> Result<Vec<String>, Error> {
+    if matches!(value.trim(), "" | "none" | "off") {
+        return Ok(Vec::new());
+    }
+    let words = value.split([',', ' ']).filter(|word| !word.is_empty());
+    words
+        .map(|word| match word.contains("://") {
+            true => Ok(word.to_owned()),
+            false => {
+                Err(format!("'{word}' is not an address. Example: https://gh-proxy.com, or none").into())
+            }
+        })
+        .collect()
+}
+
+fn ratio(word: &str) -> Result<u32, Error> {
+    let digits = word.trim().trim_end_matches('%').trim_end();
+    digits.parse().map_err(|_| {
+        format!("'{word}' is not a ratio. 100 means until as much was sent as received, 0 not at all").into()
+    })
+}
+
+fn port(word: &str) -> Result<u16, Error> {
+    if word == "any" {
+        return Ok(0);
+    }
+    word.parse().map_err(|_| format!("'{word}' is not a port. Use a number up to 65535, or any").into())
+}
+
 fn text(value: OsString) -> Result<Text, Error> {
     let value = value.string()?;
     Ok(match value.strip_prefix('@') {
@@ -328,11 +553,14 @@ mod tests {
     #[test]
     fn add_with_every_option() {
         let parsed = add("add https://e.com/a -d iso -o b.iso -HAccept:*/* --header=@secret --cookie @- \
-             --referer https://e.com --user-agent UA -c 4 --limit 1.5M -f");
+             --referer https://e.com --user-agent UA -c 4 --limit 1.5M -f \
+             -p HIGH --checksum md5:00112233445566778899aabbccddeeff --mirror https://m.com/a \
+             --mirror https://n.com/a --files 2-3");
         assert_eq!(
             parsed,
             Add {
                 urls: vec!["https://e.com/a".into()],
+                list: None,
                 directory: Some("iso".into()),
                 output: Some("b.iso".into()),
                 headers: vec![Text::Inline("Accept:*/*".into()), Text::File("secret".into())],
@@ -341,20 +569,36 @@ mod tests {
                 user_agent: Some("UA".into()),
                 connections: Some(4),
                 limit: 1_500_000,
+                priority: Priority::High,
+                checksum: Some("md5:00112233445566778899aabbccddeeff".into()),
+                mirrors: vec!["https://m.com/a".into(), "https://n.com/a".into()],
+                files: Some(Selection::parse("2-3").unwrap()),
                 paused: false,
                 follow: true,
+                json: false,
             }
         );
     }
 
     #[test]
     fn add_rejects_contradictions() {
-        assert!(parsed("add").unwrap_err().contains("no URL"));
+        assert!(parsed("add").unwrap_err().contains("no link"));
         assert!(parsed("add a b -o c").unwrap_err().contains("--output"));
         assert!(parsed("add a --paused -f").unwrap_err().contains("--paused"));
         assert!(parsed("add a --cookie @- -H @-").unwrap_err().contains("standard input"));
         assert!(parsed("add a --limit fast").unwrap_err().contains("not a speed"));
         assert!(parsed("add a --bogus").is_err());
+        assert!(parsed("add a b --mirror c").unwrap_err().contains("--mirror"));
+        assert!(parsed("add a -i list --files 1").unwrap_err().contains("--files"));
+        assert!(parsed("add -i - --cookie @-").unwrap_err().contains("standard input"));
+        assert!(parsed("add a --checksum abc").unwrap_err().contains("not a checksum"));
+        assert!(parsed("add a --priority urgent").unwrap_err().contains("high, normal or low"));
+    }
+
+    #[test]
+    fn links_come_from_a_file_or_standard_input() {
+        assert_eq!(add("add --from-file links.txt").list, Some(Text::File("links.txt".into())));
+        assert_eq!(add("add a -i -").list, Some(Text::Stdin));
     }
 
     #[test]
@@ -379,8 +623,11 @@ mod tests {
 
     #[test]
     fn settings() {
-        assert_eq!(parsed("settings"), Ok(Command::ShowSettings(None)));
-        assert_eq!(parsed("settings speed_limit"), Ok(Command::ShowSettings(Some(Key::SpeedLimit))));
+        let show = |key, json| Ok(Command::ShowSettings { key, json });
+        assert_eq!(parsed("settings"), show(None, false));
+        assert_eq!(parsed("settings --json"), show(None, true));
+        assert_eq!(parsed("settings speed_limit"), show(Some(Key::SpeedLimit), false));
+        assert_eq!(parsed("settings upnp"), show(Some(Key::TorrentUpnp), false));
         assert_eq!(
             parsed("settings connections 16"),
             Ok(Command::ChangeSetting(Key::Connections, "16".into()))
@@ -388,11 +635,45 @@ mod tests {
         assert!(parsed("settings colour").unwrap_err().contains("download-dir"));
         assert_eq!(Key::SpeedLimit.patch("2M").unwrap().speed_limit, Some(2_000_000));
         assert!(Key::Connections.patch("many").is_err());
+        assert_eq!(Key::Mirrors.patch("Off").unwrap().use_mirrors, Some(false));
+        assert!(Key::Mirrors.patch("maybe").is_err());
+        assert_eq!(Key::SeedRatio.patch("150%").unwrap().seed_ratio, Some(150));
+        assert_eq!(Key::TorrentPort.patch("any").unwrap().torrent_port, Some(0));
+        assert!(Key::TorrentPort.patch("70000").is_err());
+        let proxies = |value| Key::GithubProxies.patch(value).map(|patch| patch.github_proxies.unwrap());
+        assert_eq!(proxies("https://a.com,https://b.com").unwrap(), ["https://a.com", "https://b.com"]);
+        assert!(proxies("none").unwrap().is_empty());
+        assert!(proxies("a.com").is_err());
+    }
+
+    #[test]
+    fn details_priorities_and_statistics() {
+        assert_eq!(parsed("info 3 --json"), Ok(Command::Info { id: 3, json: true }));
+        assert!(parsed("info").unwrap_err().contains("ldm info <id>"));
+        assert_eq!(parsed("priority 3 4 low"), Ok(Command::Priority(vec![3, 4], Priority::Low)));
+        assert!(parsed("priority high").unwrap_err().contains("usage"));
+        assert!(parsed("priority 3 4").unwrap_err().contains("not a priority"));
+        assert_eq!(parsed("stats --days 31"), Ok(Command::Stats { days: 31, json: false }));
+        assert!(parsed("stats --days 0").is_err());
+    }
+
+    #[test]
+    fn files_of_known_and_new_torrents() {
+        let files = |target, select, json| Ok(Command::Files { target, select, json });
+        assert_eq!(parsed("files 3"), files(Torrent::Added(3), None, false));
+        assert_eq!(
+            parsed("files 3 --select 1,3-5 --json"),
+            files(Torrent::Added(3), Some(Selection::parse("1,3-5").unwrap()), true)
+        );
+        assert_eq!(parsed("files a.torrent"), files(Torrent::New("a.torrent".into()), None, false));
+        assert!(parsed("files a.torrent --select 1").unwrap_err().contains("ldm add --files"));
     }
 
     #[test]
     fn help_version_and_mistakes() {
-        assert_eq!(parsed(""), Ok(Command::Help(HELP)));
+        assert_eq!(parsed(""), Ok(Command::Start));
+        assert_eq!(parsed("help"), Ok(Command::Help(HELP)));
+        assert_eq!(parsed("tui https://e.com/a"), Ok(Command::Tui(vec!["https://e.com/a".into()])));
         assert_eq!(parsed("pause --help"), Ok(Command::Help(HELP)));
         assert_eq!(parsed("add -h"), Ok(Command::Help(ADD_HELP)));
         assert_eq!(parsed("-V"), Ok(Command::Version));

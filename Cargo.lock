@@ -1041,9 +1041,13 @@ dependencies = [
  "ldm-ipc",
  "ldm-windows",
  "lexopt",
+ "libc",
  "rustix",
+ "serde",
  "serde_json",
+ "tempfile",
  "unicode-width",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
