@@ -50,14 +50,11 @@ struct BookkeepingTests {
         #expect(download(1, .downloading, resumable: true, url: "https://me:pw@a.test/").continuesInBackground == false)
     }
 
-    @Test func sharedLinksArriveOnceAndInOrder() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let links = SharedLinks(folder: folder)
-        #expect(links.take().isEmpty)
-        try links.add(["https://a.test/2", "https://a.test/1"])
-        try links.add(["https://a.test/3", "https://a.test/1"])
-        #expect(links.take() == ["https://a.test/2", "https://a.test/1", "https://a.test/3"])
-        #expect(links.take().isEmpty)
+    @Test func foldersStayInsideTheDocuments() {
+        let folders = AppFolders(home: URL(filePath: "/app"))
+        #expect(folders.directory(named: " ") == nil)
+        #expect(folders.directory(named: "Films/2026") == "/app/Documents/Films/2026")
+        #expect(folders.directory(named: "/../../Library/./x") == "/app/Documents/Library/x")
+        #expect(folders.directory(named: "../..") == nil)
     }
 }

@@ -5,6 +5,7 @@ import SwiftUI
 /// redraws nothing else.
 struct DownloadProgress: View {
     let item: DownloadItem
+    var note: (Download) -> LocalizedStringKey? = { _ in nil }
 
     var body: some View {
         let download = item.download
@@ -26,6 +27,11 @@ struct DownloadProgress: View {
             }
             .font(.callout)
             .foregroundStyle(.secondary)
+            if let note = note(download) {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

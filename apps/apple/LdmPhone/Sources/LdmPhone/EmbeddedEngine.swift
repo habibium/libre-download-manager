@@ -20,6 +20,13 @@ public struct AppFolders: Sendable {
         state = own.appending(path: "state", directoryHint: .isDirectory)
         pieces = own.appending(path: "pieces", directoryHint: .isDirectory)
     }
+
+    /// The folder that the user means by `name`, always inside the documents. `nil` for none.
+    public func directory(named name: String) -> String? {
+        let parts = name.split(separator: "/").map { $0.trimmingCharacters(in: .whitespaces) }
+        let safe = parts.filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+        return safe.isEmpty ? nil : safe.reduce(documents) { $0.appending(path: $1) }.path
+    }
 }
 
 /// The engine inside the app.
@@ -196,6 +203,8 @@ private actor Opener {
 
 private final class Listener: EngineListener, @unchecked Sendable {
     private let lock = NSLock()
+    /// Downloads whose files are already kept out of backups. Only touched in `onEvent`.
+    private var excluded: Set<UInt64> = []
     private var receiver: (@MainActor @Sendable (EngineMessage) -> Void)?
 
     var receive: (@MainActor @Sendable (EngineMessage) -> Void)? {
@@ -208,10 +217,18 @@ private final class Listener: EngineListener, @unchecked Sendable {
         case .snapshot(let downloads, let settings):
             send(.snapshot(downloads.map(LdmKit.Download.init), EngineSettings(settings)))
         case .added(let download): send(.added(LdmKit.Download(download)))
-        case .updated(let download): send(.updated(LdmKit.Download(download)))
+        case .updated(let download):
+            keepOutOfBackup(download)
+            send(.updated(LdmKit.Download(download)))
         case .removed(let id): send(.removed(id))
         case .settingsChanged(let settings): send(.settings(EngineSettings(settings)))
         }
+    }
+
+    /// The mark stays when the partial file gets its final name.
+    private func keepOutOfBackup(_ download: LDMEngine.Download) {
+        guard download.state == .downloading, excluded.insert(download.id).inserted else { return }
+        excludeFromBackup(URL(filePath: download.path + ".part"))
     }
 
     /// The main queue keeps the order.
