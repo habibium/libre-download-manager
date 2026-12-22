@@ -2,6 +2,9 @@
   <ItemGroup>
     <!-- Not the Microsoft.WindowsAppSDK package: it would add the machine learning and widget runtimes. -->
     <PackageVersion Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <!-- Older versions, which the SDK asks for, publish an app without its compiled XAML:
+         https://github.com/microsoft/WindowsAppSDK/issues/6394 -->
+    <PackageVersion Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.261201100" />
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
   </ItemGroup>
 </Project>
