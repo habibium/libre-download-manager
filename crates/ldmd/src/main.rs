@@ -18,6 +18,9 @@ use tokio::time::{Instant, timeout};
 
 use crate::server::Server;
 
+/// Leaves room for slow DNS lookups next to disk writes.
+const MAX_BLOCKING_THREADS: usize = 32;
+
 const HELP: &str = "\
 Usage: ldmd [OPTIONS]
 
@@ -52,7 +55,11 @@ fn main() -> ExitCode {
         // Fails if this process already leads a group, and then it is detached enough.
         let _ = rustix::process::setsid();
     }
-    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
+        .enable_all()
+        .build();
     let result = runtime.and_then(|runtime| runtime.block_on(run(options)));
     match result {
         Ok(()) => ExitCode::SUCCESS,
