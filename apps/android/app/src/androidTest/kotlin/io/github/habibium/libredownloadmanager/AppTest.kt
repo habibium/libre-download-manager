@@ -64,7 +64,7 @@ class AppTest {
             compose.onNodeWithText("File name (optional)").performTextInput("from the test.txt")
             compose.onNodeWithText("Add").performClick()
             await("from the test.txt")
-            await("20.0 kB")
+            await("20.0\u00a0kB")
 
             val download = app.downloads.items.value.single().info
             assertTrue(File(download.path).exists())
