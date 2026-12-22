@@ -7,6 +7,10 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import io.github.habibium.libredownloadmanager.ui.AddSheet
 import io.github.habibium.libredownloadmanager.ui.AppTheme
@@ -17,10 +21,15 @@ import kotlinx.coroutines.launch
  * fills in the form and leaves everything else to the user.
  */
 class AddActivity : ComponentActivity() {
+    private var links by mutableStateOf(emptyList<String>())
+
+    /** Whether the user went elsewhere without an answer to the last offer. */
+    private var abandoned = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val links = linksIn(intent)
+        links = savedInstanceState?.getStringArrayList(LINKS) ?: linksIn(intent)
         if (links.isEmpty()) {
             Toast.makeText(this, R.string.no_link_shared, Toast.LENGTH_LONG).show()
             finish()
@@ -29,8 +38,34 @@ class AddActivity : ComponentActivity() {
         val app = App.of(this)
         app.downloads.open()
         setContent {
-            AppTheme { AddSheet(app, links, onAdded = { count, _ -> added(app, count) }, onDismiss = ::finish) }
+            AppTheme {
+                key(links) {
+                    AddSheet(app, links, onAdded = { count, _ -> added(app, count) }, onDismiss = ::finish)
+                }
+            }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val new = linksIn(intent)
+        if (new.isEmpty()) return
+        links = if (abandoned) new else (links + new).distinct()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(LINKS, ArrayList(links))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        abandoned = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        abandoned = true
     }
 
     private fun added(app: App, count: Int) {
@@ -55,5 +90,6 @@ class AddActivity : ComponentActivity() {
 
     private companion object {
         const val MAX_LINKS = 200
+        const val LINKS = "links"
     }
 }

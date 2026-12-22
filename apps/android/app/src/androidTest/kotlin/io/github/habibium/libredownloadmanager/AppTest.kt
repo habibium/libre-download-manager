@@ -122,6 +122,18 @@ class AppTest {
     }
 
     @Test
+    fun aNewOfferReachesTheOpenForm() {
+        fun offer(link: String) = intent(Intent.ACTION_VIEW, link, "application/zip").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<AddActivity>(offer("$SERVER/first.zip")).use {
+            await("first.zip")
+            app.startActivity(offer("$SERVER/second.zip"))
+            compose.waitUntil(20_000) {
+                compose.onAllNodes(hasText("$SERVER/first.zip\n$SERVER/second.zip")).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
+
+    @Test
     fun uselessInputIsTurnedAway() {
         for (useless in listOf(
             intent(Intent.ACTION_SEND, type = "text/plain"),
