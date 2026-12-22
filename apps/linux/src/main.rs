@@ -1,5 +1,6 @@
 mod add_dialog;
 mod application;
+mod chart;
 mod engine;
 mod folder;
 mod links;
