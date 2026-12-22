@@ -24,11 +24,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.SpeedLimit
@@ -56,6 +61,16 @@ fun RoundIcon(@DrawableRes icon: Int, size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * For text that does not follow the language of the system, such as file names and the engine's English. Its
+ * own letters decide its direction, but not on which side it starts.
+ */
+@Composable
+fun TextStyle.asWritten() = copy(
+    textDirection = TextDirection.Content,
+    textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
+)
+
 /** A title with an explanation, as wide as the content next to [trailing]. */
 @Composable
 fun TextRow(
@@ -73,7 +88,7 @@ fun TextRow(
             if (!text.isNullOrEmpty()) {
                 Text(
                     text,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.asWritten(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

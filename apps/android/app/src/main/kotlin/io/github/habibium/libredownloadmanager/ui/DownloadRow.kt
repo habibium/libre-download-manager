@@ -87,7 +87,7 @@ fun DownloadRow(
                     info.filename,
                     maxLines = if (largeText) 4 else 2,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.asWritten(),
                 )
                 // No bar for an unknown length: an endless animation says less than the numbers below.
                 if (info.fraction != null && !info.state.isFinished) {
@@ -100,7 +100,7 @@ fun DownloadRow(
                     summary(info, waiting).keepUnits(),
                     maxLines = if (largeText) 8 else 4,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.asWritten(),
                     color = if (info.state == DownloadState.FAILED) {
                         MaterialTheme.colorScheme.error
                     } else {
