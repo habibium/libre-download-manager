@@ -2,6 +2,8 @@
 //!
 //! Kotlin and Swift cannot use the engine's own types, so this mirrors them.
 
+#[cfg(target_os = "android")]
+mod android;
 mod types;
 
 use std::path::PathBuf;
@@ -41,13 +43,11 @@ impl Engine {
     /// moment, so do not call it on the main thread.
     #[uniffi::constructor]
     pub fn open(config: Config, listener: Arc<dyn EngineListener>) -> Result<Arc<Self>> {
-        let runtime = Builder::new_multi_thread()
-            .worker_threads(2)
-            .max_blocking_threads(16)
-            .thread_name("ldm-engine")
-            .enable_all()
-            .build()
-            .map_err(ldm_engine::Error::from)?;
+        let mut runtime = Builder::new_multi_thread();
+        runtime.worker_threads(2).max_blocking_threads(16).thread_name("ldm-engine").enable_all();
+        #[cfg(target_os = "android")]
+        runtime.on_thread_start(android::attach_thread);
+        let runtime = runtime.build().map_err(ldm_engine::Error::from)?;
         let mut engine_config = EngineConfig::new(config.state_dir, config.default_download_dir);
         engine_config.home = config.home.map(PathBuf::from);
         engine_config.held = config.held;

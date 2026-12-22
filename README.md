@@ -1,13 +1,16 @@
 # Libre Download Manager
 
-A download manager for Linux. It fetches files over several connections at once, pauses and resumes
-them, survives restarts, and takes over downloads from your browser.
+A download manager for Linux, Windows, Mac, iPhone, iPad and Android. It fetches files over several
+connections at once, pauses and resumes them, survives restarts, and takes over downloads from your
+browser. On a computer it consists of:
 
-- `ldm-gtk`, the app
+- the app, `ldm-gtk` on Linux
 - `ldm`, the same for the terminal
 - a browser extension that hands downloads over
 - `ldmd`, a small background engine that does the work. The others start it when they need it, and it
   exits after two minutes with nothing to do. Closing the app does not stop your downloads.
+
+On phones and tablets it is a single app.
 
 ## Requirements
 
@@ -59,6 +62,28 @@ swipe the app away, everything waits until you open it again.
 
 There is no ready-made package: iOS only installs apps that are signed with an Apple developer account. See
 [Development](#development).
+
+## Android
+
+The app needs Android 11 or newer. To build it, install Rust, a JDK from 17 to 27 and the Android SDK, then:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+sdkmanager "platforms;android-37.2" "build-tools;36.0.0" "ndk;30.0.16248370"
+cd apps/android
+./gradlew assembleRelease
+adb install app/build/outputs/apk/release/app-arm64-v8a-release.apk
+```
+
+Without a signing key of your own, the APK is signed with the debug key of your computer, which is enough to
+install it yourself. [docs/android.md](docs/android.md) explains signing, testing and how the app works.
+
+To add a download, paste its link into the app or share the link from another app. In Firefox for Android,
+switch on **Manage downloads with another app** in the download settings, and Firefox offers the app for each
+download. Files that need a login do not work this way, because Firefox passes on the link only.
+
+Downloads go on when you leave the app and end up in the `Download` folder, or in a folder of your choice
+within `Download` or `Documents`.
 
 ## Capture downloads from the browser
 
