@@ -102,7 +102,7 @@ fn follow(paths: &Paths, messages: &Sender<Message>, wake: &mpsc::Receiver<()>, 
         let started = Instant::now();
         let Err(error) = forward_events(paths, messages) else { return };
         if stop_requested.load(Ordering::Relaxed)
-            || messages.send_blocking(Message::Lost(describe(&error))).is_err()
+            || messages.send_blocking(Message::Lost(describe_loss(&error))).is_err()
         {
             return;
         }
@@ -223,6 +223,10 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) {
     thread::Builder::new().name(name.into()).spawn(body).expect("the system can start a thread");
 }
 
+fn describe_loss(error: &Error) -> String {
+    if is_gone(error) { "Reconnecting to the download engine…".into() } else { describe(error) }
+}
+
 fn describe(error: &Error) -> String {
     let text = match error {
         Error::Io(error) if matches!(error.kind(), ConnectionRefused | NotFound) => {
@@ -254,6 +258,13 @@ mod tests {
         let refused = Error::Io(std::io::ErrorKind::ConnectionRefused.into());
         assert_eq!(describe(&refused), "The download engine is not running");
         assert_eq!(describe(&Error::Disconnected), "The download engine closed the connection");
+    }
+
+    #[test]
+    fn a_lost_connection_is_announced_as_temporary() {
+        assert!(describe_loss(&Error::Disconnected).starts_with("Reconnecting"));
+        let broken = Error::CannotStart("ldmd: not found".into());
+        assert_eq!(describe_loss(&broken), "Cannot start the download engine: ldmd: not found");
     }
 
     #[test]

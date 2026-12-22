@@ -648,7 +648,7 @@ impl Window {
             simple("show-menu", |window| window.imp().menu_button.popup()),
             simple("pause-all", |window| window.send::<PauseAll>(Empty {})),
             simple("resume-all", |window| window.send::<ResumeAll>(Empty {})),
-            simple("clear-finished", |window| window.send::<ClearFinished>(Empty {})),
+            simple("clear-finished", Self::clear_finished),
             simple("preferences", Self::open_preferences),
             simple("shortcuts", |window| shortcuts_dialog().present(Some(window))),
             simple("about", |window| about_dialog().present(Some(window))),
@@ -785,14 +785,26 @@ impl Window {
     fn remove(&self, info: &DownloadInfo) {
         let id = info.id;
         let run = move |window: &Self| window.send::<RemoveDownload>(Remove { id, delete_file: false });
-        let has_partial_data = info.state == DownloadState::Failed && info.downloaded > 0;
-        if info.state.is_finished() && !has_partial_data {
+        if info.state.is_finished() && !has_partial_data(info) {
             return run(self);
         }
         self.confirm(
             "Remove Download?",
             &format!("“{}” is not finished. The part downloaded so far will be deleted.", info.filename),
             ("_Keep", "_Remove"),
+            run,
+        );
+    }
+
+    fn clear_finished(&self) {
+        let run = |window: &Self| window.send::<ClearFinished>(Empty {});
+        if !self.imp().downloads.any(has_partial_data) {
+            return run(self);
+        }
+        self.confirm(
+            "Clear Failed Downloads Too?",
+            "Some failed downloads could still be continued. The parts downloaded so far will be deleted.",
+            ("_Keep", "_Clear"),
             run,
         );
     }
@@ -909,6 +921,11 @@ impl Window {
             self.show_message(&format!("Cannot open “{name}”: {}", error.message()));
         }
     }
+}
+
+/// A failed download counts as finished, but retrying it continues where it stopped.
+fn has_partial_data(info: &DownloadInfo) -> bool {
+    info.state == DownloadState::Failed && info.downloaded > 0
 }
 
 async fn exists(file: &gio::File) -> bool {
