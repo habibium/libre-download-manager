@@ -18,6 +18,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldmd` | Background process: engine plus API server |
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
 | `apps/linux` | GTK 4 and libadwaita app |
+| `apps/windows` | WinUI 3 app, see its [README](../apps/windows/README.md) |
 | `extension` | Browser extension, Manifest V3 |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |
 

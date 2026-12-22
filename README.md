@@ -152,7 +152,8 @@ make test-install           # installs into a temporary directory
 To try a build without touching your own downloads, set `LDM_STATE_DIR` to an empty directory.
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,
-[docs/protocol.md](docs/protocol.md) the local API.
+[docs/protocol.md](docs/protocol.md) the local API. The Windows app has a
+[README](apps/windows/README.md) of its own.
 
 ## License
 
