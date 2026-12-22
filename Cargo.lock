@@ -857,11 +857,13 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "ldm-testserver",
  "ldm-types",
  "rustls",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "url",
@@ -920,6 +922,8 @@ version = "0.1.0"
 dependencies = [
  "ldm-engine",
  "ldm-ipc",
+ "lexopt",
+ "rustix",
  "serde_json",
  "tokio",
 ]

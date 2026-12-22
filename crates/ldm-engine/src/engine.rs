@@ -1,0 +1,810 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fs, io};
+
+use ldm_types::format::{TextInput, display_text};
+use ldm_types::{
+    AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, Settings, SettingsPatch, Snapshot,
+};
+use tokio::runtime;
+use tokio::sync::{broadcast, watch};
+
+use crate::error::Error;
+use crate::http::HttpTransport;
+use crate::limiter::Limiter;
+use crate::segments::UNKNOWN_END;
+use crate::source::{Source, announced_length};
+use crate::store::{Record, Store, ignore_missing};
+use crate::transfer::{Outcome, Transfer};
+use crate::transport::{Response, Transport};
+use crate::worker::Shared;
+use crate::{Result, filename};
+
+const EVENT_BACKLOG: usize = 256;
+
+/// Set by the engine itself, because a wrong value would break the transfer.
+const RESERVED_HEADERS: [&str; 12] = [
+    "accept-encoding",
+    "connection",
+    "content-length",
+    "host",
+    "if-match",
+    "if-modified-since",
+    "if-none-match",
+    "if-range",
+    "if-unmodified-since",
+    "range",
+    "transfer-encoding",
+    "upgrade",
+];
+
+#[derive(Debug, Clone)]
+pub struct EngineConfig {
+    /// Settings and one state file per download. Made private to the user,
+    /// because the state of unfinished downloads includes their cookies.
+    pub state_dir: PathBuf,
+    /// Used until the user picks another folder in the settings.
+    pub default_download_dir: PathBuf,
+    pub timing: Timing,
+}
+
+impl EngineConfig {
+    pub fn new(state_dir: impl Into<PathBuf>, default_download_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            state_dir: state_dir.into(),
+            default_download_dir: default_download_dir.into(),
+            timing: Timing::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Timing {
+    /// From sending a request to the response headers, including redirects.
+    pub response: Duration,
+    /// Silence after which a connection is given up.
+    pub stall: Duration,
+    /// Doubles with every attempt in a row, up to `backoff_max`.
+    pub backoff_base: Duration,
+    pub backoff_max: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            response: Duration::from_secs(60),
+            stall: Duration::from_secs(30),
+            backoff_base: Duration::from_secs(1),
+            backoff_max: Duration::from_secs(60),
+        }
+    }
+}
+
+impl Timing {
+    pub(crate) fn backoff(&self, attempt: u32) -> Duration {
+        let factor = 1u32 << attempt.saturating_sub(1).min(16);
+        self.backoff_base.saturating_mul(factor).min(self.backoff_max)
+    }
+}
+
+/// Cheap to clone; all clones drive the same engine. Transfers stop when the
+/// last clone is dropped, but only [`Engine::shutdown`] waits for that.
+#[derive(Clone)]
+pub struct Engine {
+    inner: Arc<Inner>,
+    _stop_on_drop: Arc<StopOnDrop>,
+}
+
+struct StopOnDrop(Arc<Inner>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.begin_shutdown();
+    }
+}
+
+struct Inner {
+    state: Mutex<State>,
+    store: Mutex<Store>,
+    transport: Arc<dyn Transport>,
+    timing: Timing,
+    limiter: Arc<Limiter>,
+    events: broadcast::Sender<EngineEvent>,
+    /// Callers may poll our futures outside of Tokio, for example from Swift or Kotlin.
+    runtime: runtime::Handle,
+    /// One change at a time, so that nobody restarts what is being deleted.
+    changes: tokio::sync::Mutex<()>,
+}
+
+struct State {
+    downloads: BTreeMap<DownloadId, Entry>,
+    settings: Settings,
+    next_id: DownloadId,
+    next_queue_position: u64,
+    shutting_down: bool,
+}
+
+struct Entry {
+    record: Record,
+    live: Option<Live>,
+    /// Left over from `AddRequest::verify`.
+    initial: Option<Response>,
+}
+
+struct Live {
+    shared: Arc<Shared>,
+    stop: watch::Sender<bool>,
+    /// The state to end up in once stopped.
+    then: DownloadState,
+    /// Closes when the transfer has ended and its result is saved.
+    ended: watch::Receiver<()>,
+}
+
+impl Engine {
+    /// Loads the saved state and continues every download that was queued or
+    /// running when the previous engine stopped. Needs a Tokio runtime.
+    pub async fn open(config: EngineConfig) -> Result<Self> {
+        Self::open_with_transport(config, Arc::new(HttpTransport::new())).await
+    }
+
+    pub async fn open_with_transport(config: EngineConfig, transport: Arc<dyn Transport>) -> Result<Self> {
+        let state_dir = config.state_dir.clone();
+        let (store, settings, mut records) = run_blocking(&runtime::Handle::current(), move || {
+            let store = Store::open(&state_dir)?;
+            let settings = store.load_settings();
+            let mut records = store.load_downloads()?;
+            records.iter_mut().for_each(recover);
+            Ok((store, settings, records))
+        })
+        .await?;
+
+        let mut settings = settings.unwrap_or_default();
+        if settings.download_dir.as_os_str().is_empty() {
+            settings.download_dir = config.default_download_dir;
+        }
+        clamp(&mut settings);
+        records.sort_by_key(|record| record.queue_position);
+        let next_id = records.iter().map(|record| record.id).max().unwrap_or(0) + 1;
+        let next_queue_position = records.iter().map(|record| record.queue_position).max().unwrap_or(0) + 1;
+
+        let inner = Arc::new(Inner {
+            limiter: Arc::new(Limiter::new(settings.speed_limit)),
+            state: Mutex::new(State {
+                downloads: records
+                    .into_iter()
+                    .map(|record| (record.id, Entry { record, live: None, initial: None }))
+                    .collect(),
+                settings,
+                next_id,
+                next_queue_position,
+                shutting_down: false,
+            }),
+            store: Mutex::new(store),
+            transport,
+            timing: config.timing,
+            events: broadcast::Sender::new(EVENT_BACKLOG),
+            runtime: runtime::Handle::current(),
+            changes: tokio::sync::Mutex::new(()),
+        });
+        inner.start_queued(&mut inner.lock());
+        Ok(Self { _stop_on_drop: Arc::new(StopOnDrop(inner.clone())), inner })
+    }
+
+    pub async fn add(&self, request: AddRequest) -> Result<DownloadInfo> {
+        let headers = request_headers(&request)?;
+        let url = parse_url(&request.url)?;
+        if request.directory.as_deref().is_some_and(|directory| !directory.is_absolute()) {
+            return Err(Error::Invalid("the download folder must be an absolute path".into()));
+        }
+        let initial = if request.verify { Some(self.verify(&request, &url, &headers).await?) } else { None };
+
+        let id = {
+            let mut state = self.inner.lock();
+            if state.shutting_down {
+                return Err(Error::WrongState("the engine is shutting down"));
+            }
+            let id = state.next_id;
+            state.next_id += 1;
+            let queue_position = state.take_queue_position();
+            let suggestion = request.filename.as_deref().and_then(filename::sanitize);
+            let record = Record {
+                id,
+                filename_fixed: suggestion.is_some(),
+                filename: filename::provisional(suggestion.as_deref(), &url),
+                url,
+                headers,
+                directory: request.directory.unwrap_or_else(|| state.settings.download_dir.clone()),
+                part: None,
+                remote: None,
+                spans: Vec::new(),
+                connections: request.connections.map(|count| count.clamp(1, Settings::MAX_CONNECTIONS)),
+                speed_limit: request.speed_limit,
+                state: if request.start_paused { DownloadState::Paused } else { DownloadState::Queued },
+                error: None,
+                created_at: now(),
+                finished_at: None,
+                queue_position,
+                finalizing: false,
+            };
+            let entry = Entry { record, live: None, initial };
+            self.inner.send(EngineEvent::Added(entry.info()));
+            state.downloads.insert(id, entry);
+            self.inner.start_queued(&mut state);
+            // Do not keep a server connection waiting for a free slot.
+            if let Some(entry) = state.downloads.get_mut(&id) {
+                entry.initial = None;
+            }
+            id
+        };
+        self.inner.save(id).await;
+        self.get(id)
+    }
+
+    async fn verify(
+        &self,
+        request: &AddRequest,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<Response> {
+        let source = self.inner.source(url.to_owned(), headers.to_vec());
+        // Spawned because the timeout inside needs a Tokio context.
+        let answer = self.inner.runtime.spawn(async move { source.get(Some((0, UNKNOWN_END)), None).await });
+        let response = answer
+            .await
+            .map_err(|_| Error::Rejected("internal error".into()))?
+            .map_err(|error| Error::Rejected(error.message))?;
+        let length = announced_length(&response).map_err(|error| Error::Rejected(error.message))?;
+        if let (Some(expected), Some(length)) = (request.expected_size, length)
+            && expected != length
+        {
+            return Err(Error::Rejected(format!("the server offers {length} instead of {expected} bytes")));
+        }
+        let is_page = response.header("content-type").is_some_and(|kind| kind.starts_with("text/html"));
+        let expects_page = request.filename.as_deref().is_none_or(|name| {
+            let extension = Path::new(name).extension().and_then(|extension| extension.to_str());
+            extension.is_none_or(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "xhtml"))
+        });
+        if is_page && !expects_page {
+            return Err(Error::Rejected("the server returned a web page instead of the file".into()));
+        }
+        Ok(response)
+    }
+
+    /// Oldest first.
+    pub fn list(&self) -> Vec<DownloadInfo> {
+        self.inner.lock().downloads.values().map(Entry::info).collect()
+    }
+
+    pub fn get(&self, id: DownloadId) -> Result<DownloadInfo> {
+        self.inner.lock().entry(id).map(|entry| entry.info())
+    }
+
+    /// Returns once the partial data and state are safely on disk.
+    pub async fn pause(&self, id: DownloadId) -> Result<DownloadInfo> {
+        let _guard = self.inner.changes.lock().await;
+        if !self.inner.lock().entry(id)?.record.state.can_pause() {
+            return Err(Error::WrongState("only queued and running downloads can be paused"));
+        }
+        self.inner.stop(&[id], DownloadState::Paused).await;
+        self.get(id)
+    }
+
+    /// Continues a paused, retries a failed, restarts a cancelled download.
+    pub async fn resume(&self, id: DownloadId) -> Result<DownloadInfo> {
+        let _guard = self.inner.changes.lock().await;
+        if !self.inner.lock().entry(id)?.record.state.can_resume() {
+            return Err(Error::WrongState("this download is not paused, failed or cancelled"));
+        }
+        self.inner.enqueue(&[id]).await;
+        self.get(id)
+    }
+
+    /// Stops and deletes the partial data, but keeps the entry.
+    pub async fn cancel(&self, id: DownloadId) -> Result<DownloadInfo> {
+        let _guard = self.inner.changes.lock().await;
+        if !self.inner.lock().entry(id)?.record.state.can_cancel() {
+            return Err(Error::WrongState("this download is already finished"));
+        }
+        self.inner.stop(&[id], DownloadState::Cancelled).await;
+        let part = {
+            let mut state = self.inner.lock();
+            let entry = state.entry(id)?;
+            // It may have finished just before it could be stopped.
+            if entry.record.state == DownloadState::Completed {
+                return Err(Error::WrongState("this download is already finished"));
+            }
+            let part = entry.record.part_path();
+            entry.record.forget_progress();
+            entry.record.state = DownloadState::Cancelled;
+            entry.record.error = None;
+            entry.record.finished_at = Some(now());
+            self.inner.send(EngineEvent::Updated(entry.info()));
+            part
+        };
+        self.inner.save(id).await;
+        self.inner.delete_files(part.into_iter().collect()).await?;
+        self.get(id)
+    }
+
+    /// Forgets the download. Partial data is always deleted, a finished file
+    /// only with `delete_file`.
+    pub async fn remove(&self, id: DownloadId, delete_file: bool) -> Result<()> {
+        let _guard = self.inner.changes.lock().await;
+        self.inner.lock().entry(id)?;
+        self.inner.remove(&[id], delete_file).await
+    }
+
+    pub async fn set_speed_limit(&self, id: DownloadId, bytes_per_second: u64) -> Result<DownloadInfo> {
+        let info = {
+            let mut state = self.inner.lock();
+            let entry = state.entry(id)?;
+            entry.record.speed_limit = bytes_per_second;
+            if let Some(live) = &entry.live {
+                live.shared.limiter.set_rate(bytes_per_second);
+            }
+            let info = entry.info();
+            self.inner.send(EngineEvent::Updated(info.clone()));
+            info
+        };
+        self.inner.save(id).await;
+        Ok(info)
+    }
+
+    pub async fn pause_all(&self) -> Result<()> {
+        let _guard = self.inner.changes.lock().await;
+        let ids = self.inner.ids_where(DownloadState::can_pause);
+        self.inner.stop(&ids, DownloadState::Paused).await;
+        Ok(())
+    }
+
+    /// Paused downloads only; failed and cancelled ones stay as they are.
+    pub async fn resume_all(&self) -> Result<()> {
+        let _guard = self.inner.changes.lock().await;
+        let ids = self.inner.ids_where(|state| state == DownloadState::Paused);
+        self.inner.enqueue(&ids).await;
+        Ok(())
+    }
+
+    /// Drops completed, failed and cancelled entries; finished files stay.
+    pub async fn clear_finished(&self) -> Result<()> {
+        let _guard = self.inner.changes.lock().await;
+        let ids = self.inner.ids_where(DownloadState::is_finished);
+        self.inner.remove(&ids, false).await
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.inner.lock().settings.clone()
+    }
+
+    /// Takes effect immediately, including on running downloads.
+    pub async fn update_settings(&self, patch: SettingsPatch) -> Result<Settings> {
+        if let Some(directory) = patch.download_dir.clone() {
+            if !directory.is_absolute() {
+                return Err(Error::Invalid("the download folder must be an absolute path".into()));
+            }
+            run_blocking(&self.inner.runtime, move || fs::create_dir_all(directory))
+                .await
+                .map_err(|error| Error::Invalid(format!("cannot use this download folder: {error}")))?;
+        }
+        let settings = {
+            let mut state = self.inner.lock();
+            let settings = &mut state.settings;
+            settings.download_dir = patch.download_dir.unwrap_or(settings.download_dir.clone());
+            settings.connections = patch.connections.unwrap_or(settings.connections);
+            settings.max_concurrent = patch.max_concurrent.unwrap_or(settings.max_concurrent);
+            settings.speed_limit = patch.speed_limit.unwrap_or(settings.speed_limit);
+            settings.max_retries = patch.max_retries.unwrap_or(settings.max_retries);
+            clamp(settings);
+            let settings = settings.clone();
+            self.inner.limiter.set_rate(settings.speed_limit);
+            self.inner.send(EngineEvent::Settings(settings.clone()));
+            self.inner.start_queued(&mut state);
+            settings
+        };
+        let inner = self.inner.clone();
+        run_blocking(&self.inner.runtime, move || {
+            let store = inner.store.lock().unwrap();
+            let current = inner.lock().settings.clone();
+            store.save_settings(&current)
+        })
+        .await?;
+        Ok(settings)
+    }
+
+    /// The current state plus every event after it. A receiver that lags
+    /// should call this again.
+    pub fn subscribe(&self) -> (Snapshot, broadcast::Receiver<EngineEvent>) {
+        let state = self.inner.lock();
+        let snapshot = Snapshot {
+            downloads: state.downloads.values().map(Entry::info).collect(),
+            settings: state.settings.clone(),
+        };
+        (snapshot, self.inner.events.subscribe())
+    }
+
+    /// Whether anything is running or queued.
+    pub fn is_busy(&self) -> bool {
+        self.inner.lock().downloads.values().any(|entry| entry.record.state.can_pause())
+    }
+
+    /// Stops all transfers and saves progress. Downloads that were running or
+    /// queued continue on the next `open`.
+    pub async fn shutdown(&self) {
+        self.inner.wait_for(self.inner.begin_shutdown()).await;
+    }
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    /// Call with the state locked, so that events arrive in the right order.
+    fn send(&self, event: EngineEvent) {
+        // Fails only while nobody listens.
+        let _ = self.events.send(event);
+    }
+
+    fn source(&self, url: String, headers: Vec<(String, String)>) -> Source {
+        Source { transport: self.transport.clone(), url, headers, timing: self.timing.clone() }
+    }
+
+    fn ids_where(&self, filter: impl Fn(DownloadState) -> bool) -> Vec<DownloadId> {
+        let state = self.lock();
+        state
+            .downloads
+            .values()
+            .filter(|entry| filter(entry.record.state))
+            .map(|entry| entry.record.id)
+            .collect()
+    }
+
+    /// Fills free slots from the queue.
+    fn start_queued(self: &Arc<Self>, state: &mut State) {
+        while !state.shutting_down {
+            let active = state.downloads.values().filter(|entry| entry.record.state.is_active()).count();
+            if active >= state.settings.max_concurrent as usize {
+                return;
+            }
+            let next = state
+                .downloads
+                .values_mut()
+                .filter(|entry| entry.record.state == DownloadState::Queued && entry.live.is_none())
+                .min_by_key(|entry| entry.record.queue_position);
+            let Some(entry) = next else { return };
+            self.start(entry);
+        }
+    }
+
+    fn start(self: &Arc<Self>, entry: &mut Entry) {
+        let id = entry.record.id;
+        let shared = Arc::new(Shared::new(&entry.record.spans, entry.record.speed_limit));
+        let source = self.source(entry.record.url.clone(), entry.record.headers.clone());
+        let initial = entry.initial.take();
+        let (stop, stopped) = watch::channel(false);
+        let (running, ended) = watch::channel(());
+        entry.live = Some(Live { shared: shared.clone(), stop, then: DownloadState::Paused, ended });
+        entry.record.state = DownloadState::Connecting;
+        entry.record.error = None;
+        entry.record.finished_at = None;
+        self.send(EngineEvent::Updated(entry.info()));
+
+        let inner = self.clone();
+        self.runtime.spawn(async move {
+            let handle = Handle { inner: inner.clone(), id };
+            let transfer = Transfer::new(handle, shared, source, inner.limiter.clone(), stopped);
+            let outcome = transfer.run(initial).await;
+            inner.ended(id, outcome).await;
+            drop(running);
+        });
+    }
+
+    async fn ended(self: &Arc<Self>, id: DownloadId, outcome: Outcome) {
+        {
+            let mut state = self.lock();
+            if let Some(entry) = state.downloads.get_mut(&id) {
+                let then = entry.live.take().map_or(DownloadState::Paused, |live| live.then);
+                let record = &mut entry.record;
+                record.error = None;
+                match outcome {
+                    Outcome::Completed => {
+                        record.state = DownloadState::Completed;
+                        record.finished_at = Some(now());
+                        // Cookies are not needed any more.
+                        record.headers.clear();
+                    }
+                    Outcome::Stopped => record.state = then,
+                    Outcome::Failed(message) => {
+                        record.state = DownloadState::Failed;
+                        record.finished_at = Some(now());
+                        record.error = Some(message);
+                    }
+                }
+                self.send(EngineEvent::Updated(entry.info()));
+            }
+            self.start_queued(&mut state);
+        }
+        self.save(id).await;
+    }
+
+    /// Stops downloads and waits for them. Queued ones change state at once,
+    /// so that none of them takes over a slot that is just becoming free.
+    async fn stop(self: &Arc<Self>, ids: &[DownloadId], then: DownloadState) {
+        let mut ended = Vec::new();
+        {
+            let mut state = self.lock();
+            for id in ids {
+                let Some(entry) = state.downloads.get_mut(id) else { continue };
+                if let Some(live) = &mut entry.live {
+                    live.then = then;
+                    let _ = live.stop.send(true);
+                    ended.push(live.ended.clone());
+                } else if entry.record.state == DownloadState::Queued {
+                    entry.record.state = then;
+                    self.send(EngineEvent::Updated(entry.info()));
+                }
+            }
+        }
+        self.wait_for(ended).await;
+        self.save_all(ids).await;
+    }
+
+    async fn enqueue(self: &Arc<Self>, ids: &[DownloadId]) {
+        {
+            let mut state = self.lock();
+            for id in ids {
+                let queue_position = state.take_queue_position();
+                let Some(entry) = state.downloads.get_mut(id) else { continue };
+                entry.record.state = DownloadState::Queued;
+                entry.record.error = None;
+                entry.record.finished_at = None;
+                entry.record.queue_position = queue_position;
+                self.send(EngineEvent::Updated(entry.info()));
+            }
+            self.start_queued(&mut state);
+        }
+        self.save_all(ids).await;
+    }
+
+    async fn remove(self: &Arc<Self>, ids: &[DownloadId], delete_files: bool) -> Result<()> {
+        self.stop(ids, DownloadState::Cancelled).await;
+        let mut files = Vec::new();
+        {
+            let mut state = self.lock();
+            for id in ids {
+                let Some(entry) = state.downloads.remove(id) else { continue };
+                files.extend(entry.record.part_path());
+                if delete_files && entry.record.state == DownloadState::Completed {
+                    files.push(entry.record.directory.join(&entry.record.filename));
+                }
+                self.send(EngineEvent::Removed(*id));
+            }
+        }
+        self.save_all(ids).await;
+        self.delete_files(files).await
+    }
+
+    fn begin_shutdown(&self) -> Vec<watch::Receiver<()>> {
+        let mut state = self.lock();
+        state.shutting_down = true;
+        state
+            .downloads
+            .values_mut()
+            .filter_map(|entry| entry.live.as_mut())
+            .map(|live| {
+                live.then = DownloadState::Queued;
+                let _ = live.stop.send(true);
+                live.ended.clone()
+            })
+            .collect()
+    }
+
+    async fn wait_for(&self, ended: Vec<watch::Receiver<()>>) {
+        for mut ended in ended {
+            while ended.changed().await.is_ok() {}
+        }
+    }
+
+    async fn save(self: &Arc<Self>, id: DownloadId) {
+        self.save_all(&[id]).await;
+    }
+
+    /// Writes the latest version of each download, or deletes its file if it is gone.
+    async fn save_all(self: &Arc<Self>, ids: &[DownloadId]) {
+        for &id in ids {
+            // Cloned while the store is locked, so an older version never replaces a newer one.
+            let inner = self.clone();
+            let result = run_blocking(&self.runtime, move || {
+                let store = inner.store.lock().unwrap();
+                let record = inner.lock().downloads.get(&id).map(|entry| entry.record.clone());
+                match record {
+                    Some(record) => store.save_download(&record),
+                    None => store.delete_download(id),
+                }
+            })
+            .await;
+            if let Err(error) = result {
+                eprintln!("cannot save the state of download {id}: {error}");
+            }
+        }
+    }
+
+    async fn delete_files(&self, files: Vec<PathBuf>) -> Result<()> {
+        run_blocking(&self.runtime, move || {
+            files.into_iter().try_for_each(|file| ignore_missing(fs::remove_file(file)))
+        })
+        .await
+    }
+}
+
+impl State {
+    fn entry(&mut self, id: DownloadId) -> Result<&mut Entry> {
+        self.downloads.get_mut(&id).ok_or(Error::NotFound(id))
+    }
+
+    fn take_queue_position(&mut self) -> u64 {
+        self.next_queue_position += 1;
+        self.next_queue_position - 1
+    }
+}
+
+impl Entry {
+    fn info(&self) -> DownloadInfo {
+        let record = &self.record;
+        let total = record.remote.as_ref().and_then(|remote| remote.total);
+        let (downloaded, connections, speed) = match &self.live {
+            Some(live) => (
+                live.shared.segments.lock().unwrap().received(),
+                live.shared.connections.load(Ordering::Relaxed),
+                live.shared.speed.load(Ordering::Relaxed),
+            ),
+            None => (record.downloaded(), 0, 0),
+        };
+        let eta_seconds =
+            total.filter(|_| speed > 0).map(|total| total.saturating_sub(downloaded).div_ceil(speed));
+        let text = display_text(&TextInput {
+            state: record.state,
+            total,
+            downloaded,
+            speed,
+            eta_seconds,
+            error: record.error.as_deref(),
+        });
+        DownloadInfo {
+            id: record.id,
+            url: record.url.clone(),
+            filename: record.filename.clone(),
+            directory: record.directory.clone(),
+            state: record.state,
+            total,
+            downloaded,
+            speed,
+            eta_seconds,
+            connections,
+            resumable: record.remote.as_ref().map(|remote| remote.ranges),
+            speed_limit: record.speed_limit,
+            error: record.error.clone(),
+            created_at: record.created_at,
+            finished_at: record.finished_at,
+            text,
+        }
+    }
+}
+
+/// A running transfer's access to its own entry.
+#[derive(Clone)]
+pub(crate) struct Handle {
+    inner: Arc<Inner>,
+    id: DownloadId,
+}
+
+impl Handle {
+    pub fn record<T>(&self, change: impl FnOnce(&mut Record) -> T) -> T {
+        let mut state = self.inner.lock();
+        let entry = state.downloads.get_mut(&self.id).expect("entries stay until their transfer has ended");
+        change(&mut entry.record)
+    }
+
+    pub fn set_state(&self, state: DownloadState, error: Option<String>) {
+        self.record(|record| {
+            record.state = state;
+            record.error = error;
+        });
+        self.emit();
+    }
+
+    pub fn emit(&self) {
+        if let Some(entry) = self.inner.lock().downloads.get(&self.id) {
+            self.inner.send(EngineEvent::Updated(entry.info()));
+        }
+    }
+
+    pub async fn save(&self) {
+        self.inner.save(self.id).await;
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.inner.lock().settings.clone()
+    }
+
+    pub fn connections(&self) -> u32 {
+        let state = self.inner.lock();
+        let own = state.downloads.get(&self.id).and_then(|entry| entry.record.connections);
+        own.unwrap_or(state.settings.connections)
+    }
+}
+
+/// Brings a record from a previous run into a state to continue from.
+fn recover(record: &mut Record) {
+    if record.state.is_active() {
+        record.state = DownloadState::Queued;
+    }
+    if !record.finalizing {
+        return;
+    }
+    record.finalizing = false;
+    let target = record.directory.join(&record.filename);
+    let part_is_gone = record.part_path().is_some_and(|part| !part.exists());
+    if part_is_gone && fs::metadata(target).is_ok_and(|file| file.len() == record.downloaded()) {
+        record.state = DownloadState::Completed;
+        record.part = None;
+        record.headers.clear();
+        record.finished_at = Some(now());
+    }
+}
+
+fn clamp(settings: &mut Settings) {
+    settings.connections = settings.connections.clamp(1, Settings::MAX_CONNECTIONS);
+    settings.max_concurrent = settings.max_concurrent.clamp(1, Settings::MAX_CONCURRENT);
+    settings.max_retries = settings.max_retries.min(Settings::MAX_RETRIES);
+}
+
+fn parse_url(text: &str) -> Result<String> {
+    let url = url::Url::parse(text.trim()).map_err(|_| Error::Invalid("this is not a valid URL".into()))?;
+    match url.scheme() {
+        "http" | "https" => Ok(url.into()),
+        scheme => Err(Error::Invalid(format!("only http and https URLs are supported, not {scheme}"))),
+    }
+}
+
+/// The headers to send, with those that belong to the engine left out.
+fn request_headers(request: &AddRequest) -> Result<Vec<(String, String)>> {
+    let special =
+        [("User-Agent", &request.user_agent), ("Referer", &request.referrer), ("Cookie", &request.cookies)];
+    let mut headers: Vec<(String, String)> = special
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_owned(), value.clone().filter(|value| !value.is_empty())?)))
+        .collect();
+    for (name, value) in &request.headers {
+        let known =
+            |list: &[(String, String)]| list.iter().any(|(other, _)| other.eq_ignore_ascii_case(name));
+        if !RESERVED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) && !known(&headers) {
+            headers.push((name.clone(), value.trim().to_owned()));
+        }
+    }
+    for (name, value) in &headers {
+        let valid = hyper::header::HeaderName::from_bytes(name.as_bytes()).is_ok()
+            && hyper::header::HeaderValue::from_str(value).is_ok();
+        if !valid {
+            return Err(Error::Invalid(format!("the {} header is not valid", name.escape_debug())));
+        }
+    }
+    Ok(headers)
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+async fn run_blocking<T: Send + 'static>(
+    runtime: &runtime::Handle,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T> {
+    match runtime.spawn_blocking(work).await {
+        Ok(result) => Ok(result?),
+        Err(error) => Err(Error::Io(io::Error::other(error))),
+    }
+}

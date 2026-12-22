@@ -1,0 +1,369 @@
+//! The connections of a running download.
+
+use std::fs::File;
+use std::io;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
+
+use crate::disk;
+use crate::limiter::Limiter;
+use crate::segments::{Next, Segments, Span, UNKNOWN_END};
+use crate::source::{Source, content_length, content_range, status_fault, transient};
+use crate::store::Remote;
+use crate::transport::{Body, Response, TransportError};
+
+const WRITE_BUFFER: usize = 256 * 1024;
+const FLUSH_INTERVAL: Duration = Duration::from_millis(400);
+const IDLE_WORKER_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Live numbers of a running download.
+pub(crate) struct Shared {
+    pub segments: Mutex<Segments>,
+    /// Bytes received during this run. Never decreases.
+    pub received: AtomicU64,
+    pub connections: AtomicU32,
+    pub speed: AtomicU64,
+    pub limiter: Limiter,
+    segments_changed: Notify,
+}
+
+impl Shared {
+    pub fn new(spans: &[Span], speed_limit: u64) -> Self {
+        Self {
+            segments: Mutex::new(Segments::from_spans(spans)),
+            received: AtomicU64::new(0),
+            connections: AtomicU32::new(0),
+            speed: AtomicU64::new(0),
+            limiter: Limiter::new(speed_limit),
+            segments_changed: Notify::new(),
+        }
+    }
+}
+
+pub(crate) enum Fault {
+    Stopped,
+    /// The server now offers a different file.
+    Changed,
+    /// A range request was answered with the whole file.
+    NoRanges,
+    /// Disk trouble; retrying does not help.
+    Local(String),
+    Net {
+        error: TransportError,
+        /// The server may only dislike the number of connections.
+        crowded: bool,
+    },
+}
+
+impl From<TransportError> for Fault {
+    fn from(error: TransportError) -> Self {
+        Self::Net { error, crowded: false }
+    }
+}
+
+impl From<io::Error> for Fault {
+    fn from(error: io::Error) -> Self {
+        Self::Local(match error.kind() {
+            io::ErrorKind::StorageFull => "the disk is full".to_owned(),
+            io::ErrorKind::PermissionDenied => "no permission to write to the download folder".to_owned(),
+            _ => format!("cannot write the file: {error}"),
+        })
+    }
+}
+
+pub(crate) async fn stopped(stop: &mut watch::Receiver<bool>) {
+    // A vanished sender means that the engine is gone.
+    let _ = stop.wait_for(|stop| *stop).await;
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, Fault> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Ok(result?),
+        Err(_) => Err(Fault::Local("internal error while writing".to_owned())),
+    }
+}
+
+/// What the workers of one session share.
+pub(crate) struct Session {
+    pub source: Arc<Source>,
+    pub shared: Arc<Shared>,
+    pub global_limiter: Arc<Limiter>,
+    pub file: Arc<File>,
+    pub remote: Remote,
+    pub workers: AtomicU32,
+    /// Workers beyond this number end by themselves.
+    pub max_workers: AtomicU32,
+    pub stop: watch::Receiver<bool>,
+}
+
+struct Buffer {
+    bytes: Vec<u8>,
+    offset: u64,
+    flushed: Instant,
+}
+
+/// Counts an open connection for as long as it lives.
+struct Counted<'a>(&'a AtomicU32);
+
+impl<'a> Counted<'a> {
+    fn new(counter: &'a AtomicU32) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter)
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Why a worker stopped without a fault.
+#[derive(PartialEq, Eq)]
+enum Done {
+    Finished,
+    /// Left because of `max_workers` and has already signed off.
+    Surplus,
+}
+
+impl Session {
+    pub fn spawn_worker(
+        self: &Arc<Self>,
+        workers: &mut JoinSet<Result<(), Fault>>,
+        first: Option<(usize, Response)>,
+    ) {
+        self.workers.fetch_add(1, Ordering::Relaxed);
+        let session = self.clone();
+        workers.spawn(async move {
+            let result = session.work(first).await;
+            if !matches!(result, Ok(Done::Surplus)) {
+                session.workers.fetch_sub(1, Ordering::Relaxed);
+            }
+            result.map(|_| ())
+        });
+    }
+
+    async fn work(&self, mut first: Option<(usize, Response)>) -> Result<Done, Fault> {
+        let mut stop = self.stop.clone();
+        loop {
+            let (index, response) = match first.take() {
+                Some(first) => first,
+                None if self.sign_off() => return Ok(Done::Surplus),
+                None => {
+                    let changed = self.shared.segments_changed.notified();
+                    let next = self.shared.segments.lock().unwrap().next();
+                    let index = match next {
+                        Next::Segment(index) => index,
+                        Next::Finished => return Ok(Done::Finished),
+                        Next::Wait => {
+                            tokio::select! {
+                                () = stopped(&mut stop) => return Err(Fault::Stopped),
+                                () = changed => {}
+                                () = sleep(IDLE_WORKER_INTERVAL) => {}
+                            }
+                            continue;
+                        }
+                    };
+                    let response = tokio::select! {
+                        () = stopped(&mut stop) => Err(Fault::Stopped),
+                        response = self.request(index) => response,
+                    };
+                    match response {
+                        Ok(response) => (index, response),
+                        Err(fault) => {
+                            self.release(index);
+                            return Err(fault);
+                        }
+                    }
+                }
+            };
+            let counted = Counted::new(&self.shared.connections);
+            let result = self.receive(index, response).await;
+            drop(counted);
+            self.release(index);
+            if result? == Done::Surplus {
+                return Ok(Done::Surplus);
+            }
+        }
+    }
+
+    /// Returns true to exactly as many workers as there are too many.
+    fn sign_off(&self) -> bool {
+        let max = self.max_workers.load(Ordering::Relaxed);
+        self.workers
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| (count > max).then(|| count - 1))
+            .is_ok()
+    }
+
+    fn release(&self, index: usize) {
+        self.shared.segments.lock().unwrap().release(index);
+        self.shared.segments_changed.notify_waiters();
+    }
+
+    async fn request(&self, index: usize) -> Result<Response, Fault> {
+        let (start, end) = self.shared.segments.lock().unwrap().range(index);
+        let response = self
+            .source
+            .get(Some((start, end)), self.remote.if_range())
+            .await
+            .map_err(|error| Fault::Net { crowded: error.transient, error })?;
+        match response.status {
+            206 => match content_range(&response) {
+                Some((from, _, total)) if from == start => {
+                    if self.remote.is_same_file(&response, total) {
+                        Ok(response)
+                    } else {
+                        Err(Fault::Changed)
+                    }
+                }
+                _ => Err(Fault::NoRanges),
+            },
+            200 | 203 if self.remote.is_same_file(&response, content_length(&response)) => {
+                Err(Fault::NoRanges)
+            }
+            200 | 203 | 416 => Err(Fault::Changed),
+            _ => Err(status_fault(&response)),
+        }
+    }
+
+    async fn receive(&self, index: usize, response: Response) -> Result<Done, Fault> {
+        let mut buffer = Buffer { bytes: Vec::new(), offset: 0, flushed: Instant::now() };
+        let response_end = content_range(&response).map(|(_, end, _)| end);
+        let mut body = response.body;
+        let result = self.pump(index, response_end, body.as_mut(), &mut buffer).await;
+        self.flush(index, &mut buffer).await?;
+        result
+    }
+
+    async fn pump(
+        &self,
+        index: usize,
+        response_end: Option<u64>,
+        body: &mut dyn Body,
+        buffer: &mut Buffer,
+    ) -> Result<Done, Fault> {
+        let mut stop = self.stop.clone();
+        loop {
+            let give_up = Instant::now() + self.source.timing.stall;
+            let mut next = body.chunk();
+            let chunk = loop {
+                tokio::select! {
+                    biased;
+                    () = stopped(&mut stop) => return Err(Fault::Stopped),
+                    chunk = timeout_at(give_up, &mut next) => {
+                        break chunk.unwrap_or_else(|_| Err(transient("the server stopped sending")))?;
+                    }
+                    () = sleep(FLUSH_INTERVAL) => {
+                        self.flush(index, buffer).await?;
+                        if self.is_cut_off(index) {
+                            return Ok(Done::Finished);
+                        }
+                        if self.sign_off() {
+                            return Ok(Done::Surplus);
+                        }
+                    }
+                }
+            };
+            drop(next);
+
+            let Some(chunk) = chunk else {
+                let mut segments = self.shared.segments.lock().unwrap();
+                let (position, end) = segments.range(index);
+                return match end {
+                    UNKNOWN_END => {
+                        segments.end_reached();
+                        Ok(Done::Finished)
+                    }
+                    _ if position == end || response_end == Some(position) => Ok(Done::Finished),
+                    _ => Err(transient("the connection was closed early").into()),
+                };
+            };
+
+            let (offset, accepted) = self.shared.segments.lock().unwrap().claim(index, chunk.len());
+            self.shared.received.fetch_add(accepted as u64, Ordering::Relaxed);
+            self.store(index, buffer, offset, &chunk[..accepted]).await?;
+            if accepted < chunk.len() {
+                return Ok(Done::Finished);
+            }
+            if self.is_cut_off(index) {
+                if response_end == Some(offset + accepted as u64) {
+                    // Reading the regular end lets the transport reuse the connection.
+                    let _ = timeout(FLUSH_INTERVAL, body.chunk()).await;
+                }
+                return Ok(Done::Finished);
+            }
+            if self.sign_off() {
+                return Ok(Done::Surplus);
+            }
+            tokio::select! {
+                () = stopped(&mut stop) => return Err(Fault::Stopped),
+                () = self.throttle(index, accepted) => {}
+            }
+        }
+    }
+
+    /// Nothing is left to do for this segment, possibly because it was split.
+    fn is_cut_off(&self, index: usize) -> bool {
+        let (position, end) = self.shared.segments.lock().unwrap().range(index);
+        position == end
+    }
+
+    async fn throttle(&self, index: usize, bytes: usize) {
+        self.shared.segments.lock().unwrap().set_throttled(index, true);
+        self.shared.limiter.take(bytes).await;
+        self.global_limiter.take(bytes).await;
+        self.shared.segments.lock().unwrap().set_throttled(index, false);
+    }
+
+    async fn store(
+        &self,
+        index: usize,
+        buffer: &mut Buffer,
+        offset: u64,
+        mut data: &[u8],
+    ) -> Result<(), Fault> {
+        if buffer.bytes.is_empty() {
+            buffer.offset = offset;
+        }
+        while !data.is_empty() {
+            let free = WRITE_BUFFER - buffer.bytes.len();
+            let (now, later) = data.split_at(free.min(data.len()));
+            buffer.bytes.reserve_exact(if buffer.bytes.capacity() == 0 { WRITE_BUFFER } else { 0 });
+            buffer.bytes.extend_from_slice(now);
+            data = later;
+            if buffer.bytes.len() == WRITE_BUFFER {
+                self.flush(index, buffer).await?;
+            }
+        }
+        if buffer.flushed.elapsed() >= FLUSH_INTERVAL {
+            self.flush(index, buffer).await?;
+        }
+        Ok(())
+    }
+
+    async fn flush(&self, index: usize, buffer: &mut Buffer) -> Result<(), Fault> {
+        buffer.flushed = Instant::now();
+        if buffer.bytes.is_empty() {
+            return Ok(());
+        }
+        let mut bytes = std::mem::take(&mut buffer.bytes);
+        let (file, offset) = (self.file.clone(), buffer.offset);
+        let written = bytes.len();
+        buffer.bytes = blocking(move || {
+            disk::write_at(&file, &bytes, offset)?;
+            bytes.clear();
+            Ok(bytes)
+        })
+        .await?;
+        buffer.offset += written as u64;
+        self.shared.segments.lock().unwrap().wrote(index, written);
+        Ok(())
+    }
+}
