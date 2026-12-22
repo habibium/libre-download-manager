@@ -26,6 +26,6 @@ pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, Timing};
 pub use error::Error;
 pub use http::HttpTransport;
 pub use ldm_types as types;
-pub use transport::{Body, BoxFuture, Request, Response, Transport, TransportError};
+pub use transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transport, TransportError};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

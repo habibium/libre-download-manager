@@ -7,7 +7,7 @@ use tokio::time::timeout;
 
 use crate::Timing;
 use crate::segments::UNKNOWN_END;
-use crate::transport::{Request, Response, Transport, TransportError};
+use crate::transport::{Request, Response, Route, Transport, TransportError};
 use crate::worker::Fault;
 
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(600);
@@ -28,7 +28,11 @@ impl Source {
         range: Option<(u64, u64)>,
         if_range: Option<&str>,
     ) -> Result<Response, TransportError> {
-        let request = Request { url: self.url.clone(), headers: self.request_headers(range, if_range) };
+        let request = Request {
+            url: self.url.clone(),
+            headers: self.request_headers(range, if_range),
+            route: Route::default(),
+        };
         timeout(self.timing.response, self.transport.get(request))
             .await
             .unwrap_or_else(|_| Err(transient("the server does not respond")))
@@ -152,6 +156,8 @@ mod tests {
             url: "https://example.com/a".into(),
             headers: headers.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
             body: Box::new(NoBody),
+            redirects: Vec::new(),
+            address: None,
         }
     }
 

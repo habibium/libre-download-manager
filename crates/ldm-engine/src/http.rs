@@ -3,9 +3,12 @@
 //! Deliberately without HTTP/2, which would multiplex all segments of a
 //! download onto one connection.
 
+mod address;
+mod resolver;
+
 use std::collections::HashMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,7 +27,10 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio_rustls::TlsConnector;
 use url::{Host, Position, Url};
 
-use crate::transport::{Body, BoxFuture, Request, Response, Transport, TransportError};
+use crate::transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transport, TransportError};
+
+pub(crate) use address::is_public;
+use resolver::Resolver;
 
 const MAX_REDIRECTS: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -51,11 +57,17 @@ pub(crate) fn has_credentials(url: &str) -> bool {
 pub struct HttpTransport {
     tls: OnceCell<TlsConnector>,
     pool: Arc<Pool>,
+    resolver: Resolver,
 }
 
 impl HttpTransport {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// With fixed addresses for some host names, as in `/etc/hosts`.
+    pub fn with_hosts(hosts: HashMap<String, Vec<SocketAddr>>) -> Self {
+        Self { resolver: Resolver::new(hosts), ..Self::default() }
     }
 
     async fn fetch(&self, request: Request) -> Result<Response, TransportError> {
@@ -64,8 +76,9 @@ impl HttpTransport {
         if !url.username().is_empty() && !headers.contains_key("authorization") {
             headers.insert("authorization", basic_authorization(&url)?);
         }
+        let mut redirects = Vec::new();
         for _ in 0..=MAX_REDIRECTS {
-            let (response, connection) = self.send(&url, &headers).await?;
+            let (response, connection) = self.send(&url, &headers, &request.route).await?;
             let location = response.headers().get(LOCATION).map(header_text);
             if let (301 | 302 | 303 | 307 | 308, Some(location)) = (response.status().as_u16(), location) {
                 let next =
@@ -78,17 +91,19 @@ impl HttpTransport {
                         .filter(|(name, _)| is_safe_header(name.as_str()))
                         .collect();
                 }
-                url = next;
+                redirects.push(Redirect {
+                    url: std::mem::replace(&mut url, next).into(),
+                    headers: header_list(response.headers()),
+                    address: Some(connection.address),
+                });
                 continue;
             }
             let (parts, incoming) = response.into_parts();
             return Ok(Response {
                 status: parts.status.as_u16(),
-                headers: parts
-                    .headers
-                    .iter()
-                    .map(|(name, value)| (name.as_str().to_owned(), header_text(value)))
-                    .collect(),
+                headers: header_list(&parts.headers),
+                address: Some(connection.address),
+                redirects,
                 body: Box::new(HttpBody {
                     incoming,
                     connection: Some(connection),
@@ -105,6 +120,7 @@ impl HttpTransport {
         &self,
         url: &Url,
         headers: &HeaderMap,
+        route: &Route,
     ) -> Result<(hyper::Response<Incoming>, Connection), TransportError> {
         let origin = Origin::of(url)?;
         let target = &url[Position::BeforePath..Position::AfterQuery];
@@ -118,7 +134,7 @@ impl HttpTransport {
             Ok(request)
         };
 
-        while let Some(mut connection) = self.pool.take(&origin) {
+        while let Some(mut connection) = self.pool.take(&origin, route) {
             // The server may close an idle connection at any moment; that is no reason to fail.
             if connection.sender.ready().await.is_ok()
                 && let Ok(response) = connection.sender.send_request(request()?).await
@@ -127,7 +143,7 @@ impl HttpTransport {
             }
         }
 
-        let mut connection = tokio::time::timeout(CONNECT_TIMEOUT, self.connect(&origin))
+        let mut connection = tokio::time::timeout(CONNECT_TIMEOUT, self.connect(&origin, route))
             .await
             .map_err(|_| transient(format!("{} does not answer", origin.host)))??;
         let response = connection.sender.send_request(request()?).await.map_err(|error| {
@@ -136,18 +152,68 @@ impl HttpTransport {
         Ok((response, connection))
     }
 
-    async fn connect(&self, origin: &Origin) -> Result<Connection, TransportError> {
-        let stream = connect_tcp(origin).await?;
+    async fn connect(&self, origin: &Origin, route: &Route) -> Result<Connection, TransportError> {
+        let (stream, address) = self.connect_tcp(origin, route).await?;
         // Fails only on exotic sockets, and costs nothing but latency then.
         let _ = stream.set_nodelay(true);
         if !origin.https {
-            return handshake(stream).await;
+            return handshake(stream, address).await;
         }
         let connector = self.tls.get_or_try_init(tls_connector).await?;
         let name = ServerName::try_from(origin.host.clone()).map_err(|_| permanent("invalid host name"))?;
         let stream =
             connector.connect(name, stream).await.map_err(|error| tls_failure(&origin.host, &error))?;
-        handshake(stream).await
+        handshake(stream, address).await
+    }
+
+    async fn connect_tcp(
+        &self,
+        origin: &Origin,
+        route: &Route,
+    ) -> Result<(TcpStream, IpAddr), TransportError> {
+        let host = &origin.host;
+        let mut addresses = self
+            .resolver
+            .addresses(host, origin.port, route)
+            .await
+            .map_err(|_| transient(format!("cannot find the server {host}")))?;
+        if route.public_only {
+            addresses.retain(|address| is_public(address.ip()));
+            if addresses.is_empty() {
+                return Err(permanent(format!("{host} is in the local network")));
+            }
+        }
+        let mut last_error = None;
+        let mut remaining = addresses.into_iter();
+        let mut started = Vec::new();
+        let mut attempts = JoinSet::new();
+        loop {
+            let more = match remaining.next() {
+                Some(address) => {
+                    started.push(address);
+                    attempts.spawn(async move { (address, TcpStream::connect(address).await) });
+                    remaining.len() > 0
+                }
+                None => false,
+            };
+            tokio::select! {
+                result = attempts.join_next() => match result {
+                    Some(Ok((address, Ok(stream)))) => {
+                        // Those before it have failed or are slower by more than their head start.
+                        started.truncate(started.iter().position(|other| *other == address).unwrap_or(0));
+                        self.resolver.avoid(host, origin.port, &started);
+                        return Ok((stream, address.ip()));
+                    }
+                    Some(Ok((_, Err(error)))) => last_error = Some(error),
+                    Some(Err(_)) => {}
+                    None => break,
+                },
+                () = tokio::time::sleep(NEXT_ADDRESS_DELAY), if more => {}
+            }
+        }
+        self.resolver.forget(host, origin.port);
+        let reason = last_error.map_or_else(|| "no address".to_owned(), |error| io_text(&error));
+        Err(transient(format!("cannot connect to {host}: {reason}")))
     }
 }
 
@@ -196,49 +262,7 @@ fn tls_failure(host: &str, error: &io::Error) -> TransportError {
     }
 }
 
-async fn connect_tcp(origin: &Origin) -> Result<TcpStream, TransportError> {
-    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((origin.host.as_str(), origin.port))
-        .await
-        .map_err(|_| transient(format!("cannot find the server {}", origin.host)))?
-        .collect();
-    let mut last_error = None;
-    let mut remaining = interleave_families(addresses).into_iter();
-    let mut attempts = JoinSet::new();
-    loop {
-        let more = match remaining.next() {
-            Some(address) => {
-                attempts.spawn(TcpStream::connect(address));
-                remaining.len() > 0
-            }
-            None => false,
-        };
-        tokio::select! {
-            result = attempts.join_next() => match result {
-                Some(Ok(Ok(stream))) => return Ok(stream),
-                Some(Ok(Err(error))) => last_error = Some(error),
-                Some(Err(_)) => {}
-                None => break,
-            },
-            () = tokio::time::sleep(NEXT_ADDRESS_DELAY), if more => {}
-        }
-    }
-    let reason = last_error.map_or_else(|| "no address".to_owned(), |error| io_text(&error));
-    Err(transient(format!("cannot connect to {}: {reason}", origin.host)))
-}
-
-/// Keeps the resolver's preference but alternates IPv6 and IPv4.
-fn interleave_families(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
-    let first_is_v6 = addresses.first().is_some_and(SocketAddr::is_ipv6);
-    let (first, second): (Vec<_>, Vec<_>) =
-        addresses.into_iter().partition(|address| address.is_ipv6() == first_is_v6);
-    let mut second = second.into_iter();
-    let mut mixed: Vec<SocketAddr> =
-        first.into_iter().flat_map(|a| [Some(a), second.next()]).flatten().collect();
-    mixed.extend(second);
-    mixed
-}
-
-async fn handshake<S>(stream: S) -> Result<Connection, TransportError>
+async fn handshake<S>(stream: S, address: IpAddr) -> Result<Connection, TransportError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -250,13 +274,14 @@ where
         .map_err(|error| transient(root_cause(&error)))?;
     // Its errors also surface on the request or body that they affect.
     let driver = tokio::spawn(async move { driver.await.unwrap_or_default() });
-    Ok(Connection { sender, driver: driver.abort_handle() })
+    Ok(Connection { sender, driver: driver.abort_handle(), address })
 }
 
 /// Closes when dropped.
 struct Connection {
     sender: SendRequest<Empty<Bytes>>,
     driver: AbortHandle,
+    address: IpAddr,
 }
 
 impl Drop for Connection {
@@ -324,14 +349,18 @@ struct Pool {
 }
 
 impl Pool {
-    fn take(&self, origin: &Origin) -> Option<Connection> {
+    fn take(&self, origin: &Origin, route: &Route) -> Option<Connection> {
         let mut idle = self.idle.lock().unwrap();
         let connections = idle.get_mut(origin)?;
-        let connection = connections.pop();
+        let is_suitable = |connection: &Connection| {
+            let address = connection.address;
+            !route.avoid.contains(&address) && (!route.public_only || is_public(address))
+        };
+        let connection = connections.remove(connections.iter().rposition(is_suitable)?);
         if connections.is_empty() {
             idle.remove(origin);
         }
-        connection
+        Some(connection)
     }
 
     fn put(self: &Arc<Self>, origin: Origin, connection: Connection) {
@@ -377,6 +406,10 @@ fn header_map(headers: &[(String, String)]) -> Result<HeaderMap, TransportError>
             parsed.ok_or_else(|| permanent(format!("the {name} header is not valid")))
         })
         .collect()
+}
+
+fn header_list(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers.iter().map(|(name, value)| (name.as_str().to_owned(), header_text(value))).collect()
 }
 
 /// Servers put UTF-8 as well as Latin-1 into file names.

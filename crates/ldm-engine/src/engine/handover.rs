@@ -112,6 +112,8 @@ impl Engine {
             url: String::new(),
             headers: headers.collect(),
             body: Box::new(BodyInFile),
+            redirects: Vec::new(),
+            address: None,
         };
         let (start, end, part) = {
             let mut state = self.inner.lock();
