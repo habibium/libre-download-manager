@@ -1,0 +1,104 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, rewrite]
+    paths:
+      - "apps/windows/**"
+      - "crates/**"
+      - "extension/**"
+      - "packaging/windows/**"
+      - "scripts/windows/**"
+      - ".cargo/**"
+      - "Cargo.*"
+      - ".github/workflows/windows.yml"
+      - "!**.md"
+  pull_request:
+    paths:
+      - "apps/windows/**"
+      - "crates/**"
+      - "extension/**"
+      - "packaging/windows/**"
+      - "scripts/windows/**"
+      - ".cargo/**"
+      - "Cargo.*"
+      - ".github/workflows/windows.yml"
+      - "!**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# RUSTFLAGS must stay unset here, see .cargo/config.toml.
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: apps/windows/global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: cargo clippy --workspace --exclude ldm-gtk --all-targets --locked -- --deny warnings
+      # Later steps also run after a failure, to learn as much as possible from every run.
+      - name: Test the engine and programs
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --exclude ldm-gtk --locked --no-fail-fast
+      - name: Build the programs
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --locked -p ldmd -p ldm-testserver
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked -p ldm-cli -p ldmd -p ldm-native-host -p ldm-testserver
+      - name: Test and publish the app
+        if: ${{ !cancelled() }}
+        run: ./apps/windows/build.ps1
+      - name: Use the app like a person
+        if: ${{ !cancelled() }}
+        run: ./apps/windows/ui-test.ps1 -App apps/windows/artifacts/x64 -Programs target/debug
+      - name: Build the installer
+        if: ${{ !cancelled() }}
+        run: node scripts/windows/package.mjs
+      - name: Install, upgrade and uninstall
+        if: ${{ !cancelled() }}
+        run: |
+          $setup = Get-Item target/installer/*-x64-setup.exe
+          node scripts/windows/test-install.mjs $setup.FullName target/release
+      - name: Build everything for ARM64
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --release --locked --target aarch64-pc-windows-msvc -p ldm-cli -p ldmd -p ldm-native-host
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./apps/windows/build.ps1 -Architecture arm64 -SkipTests
+          node scripts/windows/package.mjs --arch arm64
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows
+          path: |
+            target/installer/*.exe
+            apps/windows/artifacts/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
