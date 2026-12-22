@@ -56,6 +56,9 @@ const env = {
   ...process.env,
   HOME: temp,
   XDG_CONFIG_HOME: path.join(temp, "config"),
+  // Keeps notifications off the desktop of whoever runs this.
+  XDG_RUNTIME_DIR: temp,
+  DBUS_SESSION_BUS_ADDRESS: "disabled:",
   LDM_STATE_DIR: path.join(temp, "state"),
   LDM_SOCKET: path.join(temp, "socket"),
   LDM_DAEMON: path.join(dirs.bin, "ldmd"),

@@ -10,6 +10,8 @@ cargo build -q --release -p ldm-testserver
 
 temp=$(mktemp -d)
 export HOME="$temp/home" XDG_RUNTIME_DIR="$temp/run"
+# Keeps notifications off the desktop of whoever runs this.
+export DBUS_SESSION_BUS_ADDRESS=disabled:
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME LDM_STATE_DIR LDM_SOCKET LDM_DAEMON PREFIX DESTDIR
 ldm=$HOME/.local/bin/ldm
 server=
