@@ -3,6 +3,7 @@ name = "ldm-engine"
 description = "Embeddable download engine: segmented HTTP downloads, queue, retry and resume"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 

@@ -11,8 +11,8 @@ them, survives restarts, and takes over downloads from your browser.
 
 ## Requirements
 
-- Linux with GTK 4.14 and libadwaita 1.8 or newer
-- Rust 1.92 or newer to build it
+- Linux with GTK 4 and libadwaita 1.8 or newer
+- Rust 1.96 or newer to build it
 - for browser capture: Chromium, Chrome, Brave, Vivaldi, Edge or Firefox. A browser from Flatpak or
   Snap usually cannot start programs outside its sandbox, so capture does not work there.
 

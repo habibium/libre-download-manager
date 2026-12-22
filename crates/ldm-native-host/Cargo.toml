@@ -3,6 +3,7 @@ name = "ldm-native-host"
 description = "Native messaging host that hands browser downloads to the engine"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
