@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use ldm_engine::Engine;
 use ldm_engine::types::{DownloadInfo, DownloadState, EngineEvent};
 use tokio::sync::broadcast::error::RecvError;
 
+const WITHDRAWAL_TIME: Duration = Duration::from_millis(500);
 const APP_ID: &str = "io.github.habibium.LibreDownloadManager";
 
 /// Announces downloads that end, whether or not the app is open.
@@ -18,7 +20,7 @@ pub async fn run(engine: Engine) {
                 if download.state.can_pause() {
                     running.insert(download.id);
                 } else if running.remove(&download.id) {
-                    announce(&download);
+                    tokio::spawn(announce(engine.clone(), download));
                 }
             }
             Ok(_) | Err(RecvError::Lagged(_)) => {}
@@ -27,10 +29,17 @@ pub async fn run(engine: Engine) {
     }
 }
 
-fn announce(download: &DownloadInfo) {
+async fn announce(engine: Engine, download: DownloadInfo) {
     let title = match download.state {
         DownloadState::Completed => "Download finished",
-        DownloadState::Failed => "Download failed",
+        DownloadState::Failed => {
+            // A failed capture is withdrawn at once, and the browser goes on by itself.
+            tokio::time::sleep(WITHDRAWAL_TIME).await;
+            if !engine.get(download.id).is_ok_and(|now| now.state == DownloadState::Failed) {
+                return;
+            }
+            "Download failed"
+        }
         _ => return,
     };
     // The body may contain markup, and the name comes from a server.

@@ -21,6 +21,8 @@ use crate::server::Server;
 /// Leaves room for slow DNS lookups next to disk writes.
 const MAX_BLOCKING_THREADS: usize = 32;
 
+const MAX_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+
 const HELP: &str = "\
 Usage: ldmd [OPTIONS]
 
@@ -110,7 +112,7 @@ async fn run(options: Options) -> io::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut idle_since = Instant::now();
-    let check = options.idle_exit.map_or(Duration::MAX, |limit| (limit / 4).min(Duration::from_secs(30)));
+    let check = options.idle_exit.map_or(MAX_CHECK_INTERVAL, |limit| (limit / 4).min(MAX_CHECK_INTERVAL));
 
     loop {
         tokio::select! {
@@ -124,7 +126,11 @@ async fn run(options: Options) -> io::Result<()> {
             () = server.shut_down.notified() => return Ok(()),
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
-            () = tokio::time::sleep(check), if options.idle_exit.is_some() => {
+            () = tokio::time::sleep(check), if !server.is_stopping() => {
+                if !paths.socket.exists() {
+                    // Without it nobody could reach this engine or start another.
+                    listener = bind(&paths.socket)?;
+                }
                 if server.has_clients() || engine.is_busy() {
                     idle_since = Instant::now();
                 } else if options.idle_exit.is_some_and(|limit| idle_since.elapsed() >= limit) {

@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -44,10 +45,14 @@ impl Server {
         self.clients.load(Ordering::Relaxed) > 0
     }
 
+    pub fn is_stopping(&self) -> bool {
+        *self.stopping.borrow()
+    }
+
     pub async fn stop_engine(&self) {
+        self.stopping.send_replace(true);
         // New clients shall start a new engine instead of waiting for this one.
         let _ = fs::remove_file(&self.socket);
-        self.stopping.send_replace(true);
         self.engine.shutdown().await;
         // A subscriber that does not read must not keep the engine alive.
         let _ = timeout(FAREWELL_TIMEOUT, self.stopping.closed()).await;
@@ -143,15 +148,18 @@ impl<'a> Connection<'a> {
         }
         let result = dispatch(self.server, request).await;
         let succeeded = result.is_ok();
-        if let Some(id) = id {
-            self.respond(id, result).await?;
+        let answered = match id {
+            Some(id) => self.respond(id, result).await,
+            None => Ok(()),
+        };
+        if stops {
+            // Even if nobody is left to hear the answer: the engine has ended.
+            self.server.shut_down.notify_one();
         }
+        answered?;
         if subscribes && succeeded {
             self.stopping = Some(self.server.stopping.subscribe());
             self.send_snapshot().await?;
-        }
-        if stops {
-            self.server.shut_down.notify_one();
         }
         Ok(())
     }
@@ -159,13 +167,17 @@ impl<'a> Connection<'a> {
     /// The browser goes on with its own copy unless it hears that the engine
     /// has accepted, so a download it did not hear about must not stay.
     async fn add_verified(&mut self, id: Value, request: Request) -> io::Result<()> {
-        let result = tokio::select! {
-            biased;
-            () = hung_up(&mut self.reader) => return Err(io::ErrorKind::ConnectionAborted.into()),
-            result = dispatch(self.server, request) => result,
+        let mut adding = pin!(dispatch(self.server, request));
+        let (result, gone) = tokio::select! {
+            result = &mut adding => (result, false),
+            // Interrupting it could leave the download behind.
+            () = hung_up(&mut self.reader) => (adding.await, true),
         };
         let added = result.as_ref().ok().and_then(|download| download["id"].as_u64());
-        let answered = self.respond(id, result).await;
+        let answered = match gone {
+            true => Err(io::ErrorKind::ConnectionAborted.into()),
+            false => self.respond(id, result).await,
+        };
         if let (Err(_), Some(added)) = (&answered, added) {
             let _ = self.server.engine.remove(added, true).await;
         }

@@ -62,7 +62,11 @@ then wait for the user instead of starting the engine again. Without it, the eng
 ## Verified adds
 
 With `verify: true` the engine requests the file before it answers. The call fails if the server
-returns an error or, with `expected_size`, announces another length or none. The browser extension
+returns an error, sends the file compressed, cannot be saved to the folder or, with `expected_size`,
+announces another length or none. The browser extension
 relies on this and gives up the browser's own download only after the engine has accepted.
+
+A verified download starts at once, even if `max_concurrent` is reached, because its link may work only
+this once.
 
 If the client disconnects before it has received the answer, the engine drops the download again.

@@ -465,3 +465,36 @@ fn many_clients_at_once() {
         }
     });
 }
+
+#[test]
+fn a_shutdown_whose_client_has_gone_still_ends_the_process() {
+    let home = Home::new();
+    let daemon = home.start();
+    let mut raw = daemon.raw();
+    raw.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"engine.shutdown\"}\n").unwrap();
+    drop(raw);
+    assert!(daemon.wait().success());
+    // Nothing is left that could remove the socket of the next engine.
+    call::<List>(&mut home.start().client(), Empty {});
+}
+
+#[test]
+fn subscribers_hear_about_a_deliberate_shutdown() {
+    let home = Home::new();
+    let daemon = home.start();
+    let mut events = daemon.client().subscribe().unwrap();
+    assert!(matches!(events.wait().unwrap(), Notification::Snapshot(_)));
+    call::<Shutdown>(&mut daemon.client(), Empty {});
+    assert_eq!(events.wait().unwrap(), Notification::Shutdown);
+    assert!(matches!(events.wait(), Err(ldm_ipc::Error::Disconnected)));
+    assert!(daemon.wait().success());
+}
+
+#[test]
+fn a_vanished_socket_comes_back() {
+    let home = Home::new();
+    let daemon = home.start_with(&["--idle-exit", "2"]);
+    let _keeps_it_running = daemon.client();
+    fs::remove_file(home.paths().socket).unwrap();
+    eventually("the socket", || Client::connect(&home.paths().socket).is_ok());
+}
