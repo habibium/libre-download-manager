@@ -13,7 +13,8 @@ use serde_json::Value;
 
 use crate::paths::{self, Paths};
 use crate::protocol::{
-    Empty, Info, Method, NOTIFY_EVENT, NOTIFY_SNAPSHOT, Request, Response, RpcError, Subscribe,
+    Empty, Info, Method, NOTIFY_EVENT, NOTIFY_SHUTDOWN, NOTIFY_SNAPSHOT, Request, Response, RpcError,
+    Subscribe,
 };
 use crate::transport::{self, Stream};
 
@@ -85,6 +86,8 @@ impl Client {
                 return Ok(client);
             }
             if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err(Error::CannotStart(start_failure(paths)));
             }
             // The previous engine may still be shutting down and hold the lock.
@@ -138,6 +141,8 @@ pub enum Notification {
     /// client read too slowly and missed events.
     Snapshot(Snapshot),
     Event(EngineEvent),
+    /// Somebody stopped the engine on purpose, so do not start it again unasked.
+    Shutdown,
 }
 
 pub struct Subscription {
@@ -150,6 +155,7 @@ impl Subscription {
         #[derive(Deserialize)]
         struct Message {
             method: String,
+            #[serde(default)]
             params: Value,
         }
         loop {
@@ -165,6 +171,7 @@ impl Subscription {
                         .map(Notification::Event)
                         .map_err(protocol_error);
                 }
+                NOTIFY_SHUTDOWN => return Ok(Notification::Shutdown),
                 // From a newer engine.
                 _ => {}
             }

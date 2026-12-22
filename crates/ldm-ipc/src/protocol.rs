@@ -12,6 +12,7 @@ pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Notification methods sent after `events.subscribe`.
 pub const NOTIFY_SNAPSHOT: &str = "snapshot";
 pub const NOTIFY_EVENT: &str = "event";
+pub const NOTIFY_SHUTDOWN: &str = "shutdown";
 
 pub mod error_code {
     pub const PARSE: i64 = -32700;

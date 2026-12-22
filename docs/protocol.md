@@ -54,6 +54,9 @@ Types are `added`, `updated`, `removed` (data is the id) and `settings`. State c
 once, progress at most four times a second per download. A client that reads too slowly gets a new
 `snapshot`, which replaces everything it knew.
 
+A `shutdown` notification precedes a deliberate stop, for example through `ldm stop`. Clients should
+then wait for the user instead of starting the engine again. Without it, the engine has crashed.
+
 `DownloadInfo.text` holds ready-to-show strings, so UIs do not format sizes or durations.
 
 ## Verified adds

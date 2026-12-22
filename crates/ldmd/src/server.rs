@@ -3,6 +3,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use ldm_engine::types::EngineEvent;
 use ldm_engine::{Engine, Error};
@@ -11,21 +12,32 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::Notify;
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Notify, watch};
+use tokio::time::timeout;
+
+const FAREWELL_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct Server {
     engine: Engine,
     socket: PathBuf,
     clients: AtomicUsize,
+    /// Every subscriber holds a receiver until it was told about the shutdown.
+    stopping: watch::Sender<bool>,
     /// Fires once the engine has stopped on a client's request.
     pub shut_down: Notify,
 }
 
 impl Server {
     pub fn new(engine: Engine, socket: PathBuf) -> Self {
-        Self { engine, socket, clients: AtomicUsize::new(0), shut_down: Notify::new() }
+        Self {
+            engine,
+            socket,
+            clients: AtomicUsize::new(0),
+            stopping: watch::Sender::new(false),
+            shut_down: Notify::new(),
+        }
     }
 
     pub fn has_clients(&self) -> bool {
@@ -35,7 +47,10 @@ impl Server {
     pub async fn stop_engine(&self) {
         // New clients shall start a new engine instead of waiting for this one.
         let _ = fs::remove_file(&self.socket);
+        self.stopping.send_replace(true);
         self.engine.shutdown().await;
+        // A subscriber that does not read must not keep the engine alive.
+        let _ = timeout(FAREWELL_TIMEOUT, self.stopping.closed()).await;
     }
 
     pub fn serve(self: Arc<Self>, stream: UnixStream) {
@@ -55,6 +70,7 @@ struct Connection<'a> {
     /// Incomplete line. Lives here because reading is cancelled by events.
     line: Vec<u8>,
     events: Option<Receiver<EngineEvent>>,
+    stopping: Option<watch::Receiver<bool>>,
 }
 
 enum Input {
@@ -66,7 +82,14 @@ enum Input {
 impl<'a> Connection<'a> {
     fn new(server: &'a Server, stream: UnixStream) -> Self {
         let (reader, writer) = stream.into_split();
-        Self { server, reader: BufReader::new(reader), writer, line: Vec::new(), events: None }
+        Self {
+            server,
+            reader: BufReader::new(reader),
+            writer,
+            line: Vec::new(),
+            events: None,
+            stopping: None,
+        }
     }
 
     async fn run(mut self) -> io::Result<()> {
@@ -90,6 +113,10 @@ impl<'a> Connection<'a> {
                     Err(RecvError::Lagged(_)) => self.send_snapshot().await?,
                     Err(RecvError::Closed) => return Ok(()),
                 },
+                () = stopping(&mut self.stopping) => {
+                    self.notify(NOTIFY_SHUTDOWN, Value::Null).await?;
+                    self.stopping = None;
+                }
             }
         }
     }
@@ -120,6 +147,7 @@ impl<'a> Connection<'a> {
             self.respond(id, result).await?;
         }
         if subscribes && succeeded {
+            self.stopping = Some(self.server.stopping.subscribe());
             self.send_snapshot().await?;
         }
         if stops {
@@ -238,6 +266,15 @@ async fn hung_up(reader: &mut BufReader<OwnedReadHalf>) {
 async fn next_event(events: &mut Option<Receiver<EngineEvent>>) -> Result<EngineEvent, RecvError> {
     match events {
         Some(events) => events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn stopping(stopping: &mut Option<watch::Receiver<bool>>) {
+    match stopping {
+        Some(stopping) => {
+            let _ = stopping.wait_for(|stopping| *stopping).await;
+        }
         None => std::future::pending().await,
     }
 }
