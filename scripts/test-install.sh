@@ -40,7 +40,7 @@ engine_pid() {
     pgrep -u "$(id -u)" -f "^$HOME/.local/bin/ldmd" || true
 }
 
-mkdir -p "$HOME/.config/chromium" "$HOME/.mozilla" "$XDG_RUNTIME_DIR"
+mkdir -p "$HOME/.config/chromium" "$HOME/.config/mozilla" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 
 run_make install
@@ -82,6 +82,7 @@ left=$(cd "$HOME" && find . -type f | grep -v '^./.local/state/libre-download-ma
 [ "$left" = ./Downloads/small.bin ] || fail "wrong files are left: $left"
 [ ! -e "$HOME/.local/share/libre-download-manager" ] || fail "an empty directory is left"
 [ -d "$HOME/.local/state/libre-download-manager" ] || fail "the state is gone"
+[ ! -e "$HOME/.mozilla" ] || fail "a directory for Firefox is left"
 echo "ok    uninstalls"
 
 run_make install DESTDIR="$temp/package" PREFIX=/usr

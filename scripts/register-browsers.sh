@@ -50,8 +50,11 @@ chromium() {
     apply "$1" "$config/$2" NativeMessagingHosts "\"allowed_origins\": [\"chrome-extension://$chromium_extension/\"]"
 }
 
+# Firefox reads ~/.mozilla/native-messaging-hosts even if it keeps its profiles in ~/.config/mozilla.
 firefox() {
-    apply Firefox "$1" native-messaging-hosts "\"allowed_extensions\": [\"$firefox_extension\"]"
+    if [ "$action" = register ] && [ -d "$config/mozilla" ]; then mkdir -p "$HOME/.mozilla"; fi
+    apply Firefox "$HOME/.mozilla" native-messaging-hosts "\"allowed_extensions\": [\"$firefox_extension\"]"
+    if [ "$action" = unregister ]; then rmdir "$HOME/.mozilla" 2>/dev/null || true; fi
 }
 
 chromium Chromium chromium
@@ -59,5 +62,4 @@ chromium "Google Chrome" google-chrome
 chromium Brave BraveSoftware/Brave-Browser
 chromium Vivaldi vivaldi
 chromium "Microsoft Edge" microsoft-edge
-firefox "$HOME/.mozilla"
-firefox "$config/mozilla"
+firefox
