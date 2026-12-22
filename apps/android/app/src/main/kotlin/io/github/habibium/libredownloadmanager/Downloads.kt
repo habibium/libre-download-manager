@@ -1,0 +1,137 @@
+package io.github.habibium.libredownloadmanager
+
+import android.content.Context
+import io.github.habibium.libredownloadmanager.engine.AddRequest
+import io.github.habibium.libredownloadmanager.engine.Config
+import io.github.habibium.libredownloadmanager.engine.Download
+import io.github.habibium.libredownloadmanager.engine.Engine
+import io.github.habibium.libredownloadmanager.engine.EngineEvent
+import io.github.habibium.libredownloadmanager.engine.EngineException
+import io.github.habibium.libredownloadmanager.engine.EngineListener
+import io.github.habibium.libredownloadmanager.engine.Settings
+import java.io.File
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** The one engine of this process and what it has reported. */
+class Downloads(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    /** Whether the engine may use the network now. */
+    mayRun: Flow<Boolean>,
+    onEnded: (Download) -> Unit,
+) {
+    private val list = DownloadList(onEnded)
+    private val opening = Mutex()
+    private val openEngine = MutableStateFlow<Engine?>(null)
+    private val mutableSettings = MutableStateFlow<Settings?>(null)
+    private val mutableProblem = MutableStateFlow<String?>(null)
+    private val messageQueue = Channel<String>(Channel.BUFFERED)
+
+    val items get() = list.items
+    val busy get() = list.busy
+
+    /** Unknown until the engine is open. */
+    val settings: StateFlow<Settings?> = mutableSettings
+
+    /** Why the engine could not be opened. */
+    val problem: StateFlow<String?> = mutableProblem
+
+    /** What went wrong with something the user asked for. */
+    val messages = messageQueue.receiveAsFlow()
+
+    init {
+        scope.launch {
+            combine(openEngine.filterNotNull(), mayRun.distinctUntilChanged(), ::Pair).collectLatest { (engine, mayRun) ->
+                if (mayRun) {
+                    engine.release()
+                } else {
+                    // One screen may be about to replace another, or one network another.
+                    delay(1.seconds)
+                    engine.hold()
+                }
+            }
+        }
+    }
+
+    /** With the saved downloads already in [items]. */
+    suspend fun engine(): Engine = openEngine.value ?: opening.withLock {
+        openEngine.value ?: openNew().also {
+            settings.filterNotNull().first()
+            openEngine.value = it
+        }
+    }
+
+    private suspend fun openNew(): Engine = withContext(Dispatchers.IO) {
+        try {
+            NativeLibrary.init(context)
+            val config = Config(
+                stateDir = File(context.noBackupFilesDir, "engine").path,
+                defaultDownloadDir = Folders.downloads.path,
+                held = true,
+            )
+            Engine.open(config, object : EngineListener {
+                override fun onEvent(event: EngineEvent) = receive(event)
+            }).also { mutableProblem.value = null }
+        } catch (error: EngineException) {
+            mutableProblem.value = error.reason
+            throw error
+        }
+    }
+
+    private fun receive(event: EngineEvent) {
+        list.receive(event)
+        when (event) {
+            is EngineEvent.Snapshot -> mutableSettings.value = event.settings
+            is EngineEvent.SettingsChanged -> mutableSettings.value = event.settings
+            else -> {}
+        }
+    }
+
+    /** Opens the engine unless it is open already. A failure shows up as [problem]. */
+    fun open() = launch { }
+
+    /** Goes on even if the screen that asked for it is gone. */
+    fun launch(action: suspend Engine.() -> Unit) {
+        scope.launch {
+            try {
+                engine().action()
+            } catch (error: EngineException) {
+                if (openEngine.value != null) messageQueue.trySend(error.reason)
+            }
+        }
+    }
+
+    /** Returns once the download is in [items]. */
+    suspend fun add(request: AddRequest): ULong {
+        val id = engine().add(request).id
+        items.first { items -> items.any { it.id == id } }
+        return id
+    }
+}
+
+/** Fit for the user. */
+val EngineException.reason: String
+    get() = when (this) {
+        is EngineException.NotFound -> reason
+        is EngineException.Invalid -> reason
+        is EngineException.Rejected -> reason
+        is EngineException.WrongState -> reason
+        is EngineException.Io -> reason
+    }.replaceFirstChar(Char::titlecase)
