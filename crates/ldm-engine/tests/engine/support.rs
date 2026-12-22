@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,20 @@ pub fn run(test: impl Future<Output = ()>) {
     let runtime = new_runtime();
     runtime.block_on(async { timeout(Duration::from_secs(60), test).await.expect("the test hangs") });
     runtime.shutdown_timeout(Duration::from_secs(2));
+    ROOTS.take();
+}
+
+thread_local! {
+    /// Outlive the runtime, because a dropped engine may still be writing.
+    static ROOTS: RefCell<Vec<TempDir>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A folder that is deleted at the end of the test.
+pub fn new_root() -> PathBuf {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().to_owned();
+    ROOTS.with_borrow_mut(|roots| roots.push(root));
+    path
 }
 
 fn new_runtime() -> Runtime {
@@ -43,9 +58,9 @@ pub fn config(root: &Path) -> EngineConfig {
 pub struct Fixture {
     pub server: TestServer,
     pub engine: Engine,
-    root: TempDir,
+    root: PathBuf,
     /// Takes the place of `engine` between two runs.
-    idle: (TempDir, Engine),
+    idle: Engine,
 }
 
 impl Fixture {
@@ -54,17 +69,16 @@ impl Fixture {
     }
 
     pub async fn with(settings: SettingsPatch) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("downloads")).unwrap();
-        let engine = Engine::open(config(root.path())).await.unwrap();
+        let root = new_root();
+        fs::create_dir(root.join("downloads")).unwrap();
+        let engine = Engine::open(config(&root)).await.unwrap();
         engine.update_settings(settings).await.unwrap();
-        let nowhere = tempfile::tempdir().unwrap();
-        let idle = Engine::open(config(nowhere.path())).await.unwrap();
-        Self { server: TestServer::start().await, engine, root, idle: (nowhere, idle) }
+        let idle = Engine::open(config(&new_root())).await.unwrap();
+        Self { server: TestServer::start().await, engine, root, idle }
     }
 
     pub fn root(&self) -> &Path {
-        self.root.path()
+        &self.root
     }
 
     pub fn downloads(&self) -> PathBuf {
@@ -83,7 +97,7 @@ impl Fixture {
     }
 
     pub fn drop_engine(&mut self) {
-        self.engine = self.idle.1.clone();
+        self.engine = self.idle.clone();
     }
 
     pub async fn reopen(&mut self) {

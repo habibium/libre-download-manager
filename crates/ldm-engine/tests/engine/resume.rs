@@ -79,13 +79,13 @@ fn after_a_shutdown_the_state_can_be_opened_again() {
 #[test]
 fn a_killed_engine_continues() {
     run(async {
-        let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("downloads")).unwrap();
+        let root = new_root();
+        fs::create_dir(root.join("downloads")).unwrap();
         let server = TestServer::start().await;
         let content = content_for("/a.bin", 16 * MB);
         let file = server.mount("/a.bin", Resource::new(content).throttle(500 * KB));
 
-        let first = Crashable::open(root.path()).await;
+        let first = Crashable::open(&root).await;
         first.update_settings(patch(|s| s.connections = Some(4))).await;
         let id = first.add(request(file.url(), |_| {})).await;
         wait_on(&first.engine, id, "progress", |info| info.downloaded >= 9 * MB).await;
@@ -93,11 +93,11 @@ fn a_killed_engine_continues() {
         eventually("closed connections", || file.active() == 0).await;
 
         file.update(|resource| resource.throttle = FAST);
-        let engine = Engine::open(config(root.path())).await.unwrap();
+        let engine = Engine::open(config(&root)).await.unwrap();
         assert_eq!(engine.list().len(), 1);
         let info = completed(&engine, id).await;
         content.assert_file(&info.path());
-        assert_eq!(files_in(&root.path().join("downloads")), ["a.bin"]);
+        assert_eq!(files_in(&root.join("downloads")), ["a.bin"]);
         // The state is saved every two seconds, and in these this server sends 4 MB.
         assert_little_waste(&file, 6 * MB);
     });
@@ -243,6 +243,7 @@ fn quick_changes_of_mind() {
         file.update(|resource| resource.throttle = 0);
         t.delivers(id, content).await;
         assert_eq!(t.files(), ["a.bin"]);
-        assert!(file.peak_connections() <= 8, "{}", file.peak_connections());
+        // Sockets close a moment after `pause` returns, but they must not pile up.
+        assert!(file.peak_connections() <= 12, "{}", file.peak_connections());
     });
 }

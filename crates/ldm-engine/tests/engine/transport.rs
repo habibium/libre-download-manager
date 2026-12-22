@@ -68,15 +68,15 @@ impl Body for Piece {
     }
 }
 
-async fn open(errors: Vec<TransportError>) -> (tempfile::TempDir, Engine, Arc<Memory>) {
-    let root = tempfile::tempdir().unwrap();
+async fn open(errors: Vec<TransportError>) -> (Engine, Arc<Memory>) {
+    let root = new_root();
     let transport = Arc::new(Memory {
         content: content_for("/a.bin", 8 * MB),
         errors: errors.into(),
         requests: AtomicUsize::new(0),
     });
-    let engine = Engine::open_with_transport(config(root.path()), transport.clone()).await.unwrap();
-    (root, engine, transport)
+    let engine = Engine::open_with_transport(config(&root), transport.clone()).await.unwrap();
+    (engine, transport)
 }
 
 fn error(transient: bool, retry_after: Option<Duration>) -> TransportError {
@@ -86,7 +86,7 @@ fn error(transient: bool, retry_after: Option<Duration>) -> TransportError {
 #[test]
 fn a_custom_transport_is_used_for_everything() {
     run(async {
-        let (_root, engine, transport) = open(Vec::new()).await;
+        let (engine, transport) = open(Vec::new()).await;
         let id = engine.add(AddRequest::new("https://example.com/a.bin")).await.unwrap().id;
         transport.content.assert_file(&completed(&engine, id).await.path());
     });
@@ -96,7 +96,7 @@ fn a_custom_transport_is_used_for_everything() {
 fn transient_errors_are_retried_no_sooner_than_asked() {
     run(async {
         let errors = vec![error(true, Some(Duration::from_secs(1))), error(true, None)];
-        let (_root, engine, transport) = open(errors).await;
+        let (engine, transport) = open(errors).await;
         let start = Instant::now();
         let id = engine.add(AddRequest::new("https://example.com/a.bin")).await.unwrap().id;
         transport.content.assert_file(&completed(&engine, id).await.path());
@@ -107,7 +107,7 @@ fn transient_errors_are_retried_no_sooner_than_asked() {
 #[test]
 fn other_errors_are_final() {
     run(async {
-        let (_root, engine, transport) = open(vec![error(false, None)]).await;
+        let (engine, transport) = open(vec![error(false, None)]).await;
         let id = engine.add(AddRequest::new("https://example.com/a.bin")).await.unwrap().id;
         let info = wait_on(&engine, id, "an end", |info| info.state.is_finished()).await;
         assert_eq!(info.error.as_deref(), Some("the network is on fire"));

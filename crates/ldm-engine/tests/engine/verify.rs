@@ -53,12 +53,13 @@ fn the_answer_has_the_final_name_and_size() {
 }
 
 #[test]
-fn accepts_an_unknown_length() {
+fn an_unknown_length_is_fine_unless_a_length_is_expected() {
     run(async {
         let t = Fixture::new().await;
         let content = content_for("/a.bin", MB);
         let file = t.server.mount("/a.bin", Resource::new(content).unknown_length(Framing::Chunked));
-        let info = t.engine.add(verified(file.url(), Some(content.size))).await.unwrap();
+        assert_rejected(&t, verified(file.url(), Some(content.size))).await;
+        let info = t.engine.add(verified(file.url(), None)).await.unwrap();
         content.assert_file(&t.completed(info.id).await.path());
     });
 }

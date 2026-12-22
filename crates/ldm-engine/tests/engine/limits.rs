@@ -85,7 +85,8 @@ fn changing_a_limit_while_running() {
             let (start, before) = (Instant::now(), t.get(id).downloaded);
             sleep(Duration::from_secs(3)).await;
             let rate = (t.get(id).downloaded - before) as f64 / start.elapsed().as_secs_f64() / limit as f64;
-            assert!((0.85..1.15).contains(&rate), "{rate:.2} times the limit of {limit}");
+            // A little wider than elsewhere, because the sample may end in the middle of a chunk.
+            assert!((0.8..1.2).contains(&rate), "{rate:.2} times the limit of {limit}");
         }
 
         let lifted = Instant::now();

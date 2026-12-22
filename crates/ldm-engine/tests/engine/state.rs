@@ -53,8 +53,8 @@ fn mentions_secret(root: &Path) -> bool {
 #[test]
 fn only_the_user_can_read_it() {
     run(async {
-        let root = tempfile::tempdir().unwrap();
-        let config = config(root.path());
+        let root = new_root();
+        let config = config(&root);
         // From an earlier version or created by hand.
         fs::create_dir(&config.state_dir).unwrap();
         fs::set_permissions(&config.state_dir, fs::Permissions::from_mode(0o755)).unwrap();
