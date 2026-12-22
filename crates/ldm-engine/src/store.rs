@@ -112,6 +112,9 @@ pub(crate) struct Record {
     pub queue_position: u64,
     /// Set right before the partial file gets its final name.
     pub finalizing: bool,
+    /// Another downloader is fetching the missing pieces.
+    #[serde(default)]
+    pub handed_over: bool,
 }
 
 impl Record {
@@ -127,6 +130,11 @@ impl Record {
         self.finalizing = false;
     }
 
+    /// Unfinished without a transfer of our own.
+    pub fn waits_elsewhere(&self) -> bool {
+        self.state == DownloadState::Queued || self.handed_over && self.state.is_active()
+    }
+
     pub fn downloaded(&self) -> u64 {
         self.spans.iter().map(|span| span.done - span.start).sum()
     }
@@ -134,12 +142,14 @@ impl Record {
 
 pub(crate) struct Store {
     dir: PathBuf,
+    /// Folders below it are saved relative to it.
+    home: Option<PathBuf>,
     /// Keeps a second engine away from this state. `None` once closed.
     lock: Option<File>,
 }
 
 impl Store {
-    pub fn open(dir: &Path) -> io::Result<Self> {
+    pub fn open(dir: &Path, home: Option<PathBuf>) -> io::Result<Self> {
         create_private_dir(dir)?;
         create_private_dir(&dir.join("downloads"))?;
         let lock = private_file(&dir.join("engine.lock"), OpenOptions::new().create(true).truncate(false))?;
@@ -158,7 +168,7 @@ impl Store {
                 fs::TryLockError::Error(error) => return Err(error),
             }
         }
-        Ok(Self { dir: dir.to_owned(), lock: Some(lock) })
+        Ok(Self { dir: dir.to_owned(), home, lock: Some(lock) })
     }
 
     /// Leaves the state to another engine; nothing is written from here on.
@@ -173,13 +183,31 @@ impl Store {
         }
     }
 
+    fn make_portable(&self, directory: &mut PathBuf) {
+        if let Some(home) = &self.home
+            && let Ok(relative) = directory.strip_prefix(home)
+        {
+            *directory = relative.to_owned();
+        }
+    }
+
+    fn make_absolute(&self, directory: &mut PathBuf) {
+        if let Some(home) = &self.home {
+            *directory = home.join(&directory);
+        }
+    }
+
     pub fn load_settings(&self) -> Option<Settings> {
-        read_json(&self.dir.join("settings.json"))
+        let mut settings: Settings = read_json(&self.dir.join("settings.json"))?;
+        self.make_absolute(&mut settings.download_dir);
+        Some(settings)
     }
 
     pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
         self.check_open()?;
-        write_json(&self.dir.join("settings.json"), settings)
+        let mut settings = settings.clone();
+        self.make_portable(&mut settings.download_dir);
+        write_json(&self.dir.join("settings.json"), &settings)
     }
 
     pub fn load_downloads(&self) -> io::Result<Vec<Record>> {
@@ -187,15 +215,19 @@ impl Store {
         for entry in fs::read_dir(self.dir.join("downloads"))? {
             let path = entry?.path();
             if path.extension().is_some_and(|extension| extension == "json") {
-                records.extend(read_json::<Record>(&path));
+                records.extend(read_json::<Record>(&path).map(|mut record| {
+                    self.make_absolute(&mut record.directory);
+                    record
+                }));
             }
         }
         Ok(records)
     }
 
-    pub fn save_download(&self, record: &Record) -> io::Result<()> {
+    pub fn save_download(&self, mut record: Record) -> io::Result<()> {
         self.check_open()?;
-        write_json(&self.download_path(record.id), record)
+        self.make_portable(&mut record.directory);
+        write_json(&self.download_path(record.id), &record)
     }
 
     pub fn delete_download(&self, id: DownloadId) -> io::Result<()> {
