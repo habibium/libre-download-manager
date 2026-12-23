@@ -39,6 +39,7 @@ public sealed partial class DownloadsPage : UserControl
     private IDownloadsHost? host;
     private AppMemory? memory;
     private bool hasRoom;
+    private bool hasDownloads;
 
     public DownloadsPage() => InitializeComponent();
 
@@ -61,7 +62,7 @@ public sealed partial class DownloadsPage : UserControl
                 FilterBar.SelectedItem = FilterBar.Items[(int)viewModel.List.Filter];
             }
         };
-        viewModel.List.Changed += ChooseSomething;
+        viewModel.List.Changed += FollowList;
         Details.Connect(viewModel.Details, command => Run(Chosen, command), ShowMenu);
         ShowDetails.IsChecked = !memory.Memories.HidesDetails;
         Bindings.Update();
@@ -114,7 +115,8 @@ public sealed partial class DownloadsPage : UserControl
 
     private void Arrange()
     {
-        var isBeside = hasRoom && memory?.Memories.HidesDetails == false;
+        // Next to an empty list, they would only take its room.
+        var isBeside = hasRoom && hasDownloads && memory?.Memories.HidesDetails == false;
         if (hasRoom)
         {
             IsInDetails = false;
@@ -133,6 +135,19 @@ public sealed partial class DownloadsPage : UserControl
         }
         ChooseSomething();
         host?.DetailsChanged();
+    }
+
+    private void FollowList()
+    {
+        if (ViewModel!.HasDownloads != hasDownloads)
+        {
+            hasDownloads = !hasDownloads;
+            Arrange();
+        }
+        else
+        {
+            ChooseSomething();
+        }
     }
 
     /// <summary>Details next to the list are always about something.</summary>
