@@ -12,7 +12,7 @@
         <x:Double x:Key="FieldWidth">160</x:Double>
     </UserControl.Resources>
 
-    <ScrollViewer>
+    <ScrollViewer AutomationProperties.Name="Settings">
         <StackPanel
             MaxWidth="{StaticResource ContentMaxWidth}"
             Padding="16,8,16,24"
@@ -59,17 +59,70 @@
             </local:SettingCard>
 
             <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Bandwidth" />
-            <local:SettingCard Description="Applies to all downloads together" Header="Limit speed">
-                <ToggleSwitch IsOn="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=TwoWay}" />
+            <local:SettingCard Description="Applies to all downloads together" Header="Limit download speed">
+                <ToggleSwitch AutomationProperties.AutomationId="LimitDownloads" IsOn="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=TwoWay}" />
             </local:SettingCard>
-            <local:SettingCard Description="For example 800 kB/s or 2.5 MB/s" Header="Maximum">
-                <local:SpeedBox
-                    Width="{StaticResource FieldWidth}"
-                    IsEnabled="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=OneWay}"
-                    ViewModel="{x:Bind ViewModel.SpeedLimit}" />
+            <local:SettingCard
+                Description="For example 800 kB/s or 2.5 MB/s"
+                Header="Highest download speed"
+                Visibility="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=OneWay}">
+                <local:SpeedBox Width="{StaticResource FieldWidth}" ViewModel="{x:Bind ViewModel.SpeedLimit}" />
             </local:SettingCard>
 
-            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Browser extension" />
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Several servers at once" />
+            <local:SettingCard Description="Fetches parts from mirrors as well, if a published checksum can prove the result" Header="Use mirrors">
+                <ToggleSwitch AutomationProperties.AutomationId="UseMirrors" IsOn="{x:Bind ViewModel.UseMirrors, Mode=TwoWay}" />
+            </local:SettingCard>
+            <local:SettingCard
+                Description="Help out when files of public GitHub releases are slow. Each address on its own line"
+                Header="GitHub proxies"
+                Visibility="{x:Bind ViewModel.UseMirrors, Mode=OneWay}">
+                <TextBox
+                    x:Name="ProxiesBox"
+                    Width="260"
+                    AcceptsReturn="True"
+                    AutomationProperties.AutomationId="GithubProxies"
+                    FlowDirection="LeftToRight"
+                    IsSpellCheckEnabled="False"
+                    LostFocus="ProxiesBox_LostFocus"
+                    PlaceholderText="https://"
+                    Text="{x:Bind ViewModel.GithubProxies, Mode=OneWay}" />
+            </local:SettingCard>
+
+            <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Torrents" />
+            <local:SettingCard Description="In percent of its size. A torrent stops sending after that, with 0 at once" Header="Send back to others">
+                <NumberBox
+                    Width="{StaticResource FieldWidth}"
+                    AutomationProperties.AutomationId="SeedRatio"
+                    LargeChange="100"
+                    Maximum="{x:Bind local:Limits.SeedRatio}"
+                    Minimum="0"
+                    SmallChange="10"
+                    SpinButtonPlacementMode="Inline"
+                    Value="{x:Bind ViewModel.SeedRatio, Mode=TwoWay}" />
+            </local:SettingCard>
+            <local:SettingCard Description="Applies to everything that torrents send to others" Header="Limit upload speed">
+                <ToggleSwitch IsOn="{x:Bind ViewModel.UploadLimit.IsLimited, Mode=TwoWay}" />
+            </local:SettingCard>
+            <local:SettingCard
+                Description="For example 200 kB/s"
+                Header="Highest upload speed"
+                Visibility="{x:Bind ViewModel.UploadLimit.IsLimited, Mode=OneWay}">
+                <local:SpeedBox Width="{StaticResource FieldWidth}" ViewModel="{x:Bind ViewModel.UploadLimit}" />
+            </local:SettingCard>
+            <local:SettingCard Description="Where others connect to you. 0 picks a free one" Header="Port">
+                <NumberBox
+                    Width="{StaticResource FieldWidth}"
+                    Maximum="65535"
+                    Minimum="0"
+                    SpinButtonPlacementMode="Inline"
+                    Value="{x:Bind ViewModel.TorrentPort, Mode=TwoWay}" />
+            </local:SettingCard>
+            <local:SettingCard Description="More people can connect to you, which often makes torrents faster" Header="Ask the router to let others in">
+                <ToggleSwitch IsOn="{x:Bind ViewModel.TorrentUpnp, Mode=TwoWay}" />
+            </local:SettingCard>
+
+            <TextBlock x:Name="BrowserTitle" Style="{StaticResource GroupTitleStyle}" Text="Downloads from the browser" />
             <Border
                 Padding="16"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -77,7 +130,7 @@
                 BorderThickness="1"
                 CornerRadius="{ThemeResource ControlCornerRadius}">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="The extension hands downloads of your browser over to this app." TextWrapping="Wrap" />
+                    <TextBlock Text="With the extension, downloads that you start in the browser come here by themselves." TextWrapping="Wrap" />
                     <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Edge, Chrome, Brave, Vivaldi and Chromium" />
                     <TextBlock Text="1. Open edge://extensions in Edge, or chrome://extensions in the others." TextWrapping="Wrap" />
                     <TextBlock Text="2. Switch on “Developer mode”." TextWrapping="Wrap" />
