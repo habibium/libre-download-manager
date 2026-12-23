@@ -372,3 +372,25 @@ fn trackers_do_not_lead_into_the_own_network() {
         assert_eq!((announce.hits().len(), service.hits().len()), (2, 0));
     });
 }
+
+#[test]
+fn a_partial_file_of_others_next_to_a_finished_torrent_stays() {
+    run(async {
+        for torrent in [TestTorrent::file("movie.mkv", Content::new(1, MB)), folder()] {
+            let (torrent, _tracker, _seed) = offered(torrent).await;
+            let b = Bench::new().await;
+            b.settings(|patch| patch.seed_ratio = Some(0)).await;
+            for deletes in [false, true] {
+                let id = b.add(&torrent).await;
+                let info = b.state(id, DownloadState::Completed).await;
+                let foreign = b.downloads().join(format!("{}.part", info.filename));
+                fs::write(&foreign, b"another program is writing this").unwrap();
+                match deletes {
+                    true => b.engine.remove(id, true).await.unwrap(),
+                    false => b.engine.clear_finished().await.unwrap(),
+                }
+                assert_eq!(fs::read(&foreign).unwrap(), b"another program is writing this");
+            }
+        }
+    });
+}

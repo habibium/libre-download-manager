@@ -263,6 +263,12 @@ impl Record {
         self.part.as_ref().map(|part| self.directory.join(part))
     }
 
+    /// To delete with the download. The client of torrents deletes theirs, as only it knows which
+    /// files are not somebody else's.
+    pub fn own_part_path(&self) -> Option<PathBuf> {
+        self.part_path().filter(|_| self.torrent.is_none())
+    }
+
     pub fn referrer(&self) -> Option<&str> {
         let is_referrer = |(name, _): &&(String, String)| name.eq_ignore_ascii_case("referer");
         self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())

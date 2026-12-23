@@ -490,7 +490,7 @@ impl Engine {
             if entry.record.state == DownloadState::Completed {
                 return Err(Error::WrongState("this download is already finished"));
             }
-            let part = entry.record.part_path();
+            let part = entry.record.own_part_path();
             entry.record.forget_progress();
             entry.record.state = DownloadState::Cancelled;
             entry.record.error = None;
@@ -876,7 +876,7 @@ impl Inner {
             let mut state = self.lock();
             for id in ids {
                 let Some(entry) = state.downloads.remove(id) else { continue };
-                files.extend(entry.record.part_path());
+                files.extend(entry.record.own_part_path());
                 let is_file =
                     entry.record.torrent.is_none() && entry.record.state == DownloadState::Completed;
                 if delete_files && is_file {
