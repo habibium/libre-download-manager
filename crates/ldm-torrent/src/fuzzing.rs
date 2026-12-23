@@ -7,22 +7,27 @@ use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use ldm_engine::{TorrentHost, TorrentPhase, TorrentPlace, TorrentTraffic};
+use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::runtime::Runtime;
 use tokio::sync::{Semaphore, mpsc};
+use tokio::time::advance;
 
 use crate::bencode::{self, Dictionary, Value};
 use crate::metainfo::{BLOCK, InfoHash, Magnet, Metainfo, wrap};
 use crate::peer::{Conversation, Link};
-use crate::storage::{Storage, layout, state::State};
-use crate::wire::{HANDSHAKE, Handshake, Introduction, Message, Metadata, compact, pex_peers};
+use crate::picker::{Block, PeerId};
+use crate::storage::{Storage, layout, state::State, trial::Folder, trial::Trial};
+use crate::swarm::stage::Stage;
+use crate::wire::{HANDSHAKE, Handshake, Introduction, Message, Metadata, Request, compact, pex_peers};
 use crate::{dht, lsd, resolve, tracker, upnp};
 
 pub type Target = fn(&[u8]);
 
-pub const TARGETS: [(&str, Target); 9] = [
+pub const TARGETS: [(&str, Target); 11] = [
     ("bencode", bencode),
     ("metainfo", metainfo),
     ("magnet", magnet),
@@ -32,6 +37,8 @@ pub const TARGETS: [(&str, Target); 9] = [
     ("tracker", tracker),
     ("dht", dht),
     ("resume", resume),
+    ("storage", storage),
+    ("swarm", swarm),
 ];
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
@@ -152,6 +159,124 @@ fn place(resume: Option<Vec<u8>>, selected: Option<Vec<u32>>) -> TorrentPlace {
     TorrentPlace { content: Arc::new([]), directory, name: "example".into(), selected, resume }
 }
 
+/// Files that share pieces, with an empty one among them, and their content.
+fn small_torrent() -> (Arc<Metainfo>, Vec<u8>) {
+    static TORRENT: OnceLock<(Arc<Metainfo>, Vec<u8>)> = OnceLock::new();
+    let create = || {
+        let sizes = [("a", 50_000), ("b", 1), ("empty", 0), ("c", 120_000), ("d", 30_000)];
+        let total: usize = sizes.iter().map(|(_, size)| size).sum();
+        let content: Vec<u8> =
+            (0..total as u32).map(|at| (at.wrapping_mul(0x9e37_79b1) >> 24) as u8).collect();
+        let files = sizes.map(|(name, size)| {
+            let path = Value::List(vec!["folder".into(), name.into()]);
+            Value::from(Dictionary::default().with("length", size as i64).with("path", path))
+        });
+        let hashes: Vec<u8> = content.chunks(40_000).flat_map(Sha1::digest).collect();
+        let info = Dictionary::default()
+            .with("name", "small")
+            .with("piece length", 40_000)
+            .with("pieces", &hashes[..])
+            .with("files", Value::List(files.into()))
+            .encode();
+        (Arc::new(Metainfo::from_info(&info, Vec::new(), Vec::new()).expect("a valid torrent")), content)
+    };
+    TORRENT.get_or_init(create).clone()
+}
+
+/// Two bytes for everything that happens to the files.
+pub fn storage(data: &[u8]) {
+    let (meta, content) = small_torrent();
+    let mut trial = Trial::new(meta, content);
+    data.chunks_exact(2).take(60).for_each(|step| trial.step(step[0], step[1]));
+    trial.finish();
+}
+
+/// Three bytes for everything that one of several users does. Whatever it is, somebody honest who
+/// comes afterwards must be able to send all of it.
+pub fn swarm(data: &[u8]) {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build();
+    runtime.expect("a runtime").block_on(async {
+        let (meta, content) = small_torrent();
+        let folder = Folder::new();
+        let mut stage = Stage::new(meta.clone(), &folder.0);
+        let mut users: Vec<PeerId> = Vec::new();
+        let block_of = |piece: u8, index: u8| {
+            let piece = u32::from(piece) % meta.pieces();
+            Block { piece, index: u32::from(index) % meta.blocks(piece) }
+        };
+        let content_of = |block: Block| {
+            let start = meta.piece_start(block.piece) as usize + block.offset() as usize;
+            content[start..][..meta.block_size(block.piece, block.index) as usize].to_vec()
+        };
+        for step in data.chunks_exact(3).take(400) {
+            let (action, who, what) = (step[0], step[1], step[2]);
+            if action < 40 && users.len() < 40 {
+                let door = (what % 4 == 0).then(|| ([9, 9, 9, who % 4], u16::from(what) + 1).into());
+                users.extend(stage.join(who % 2 == 0, door));
+            }
+            if action >= 230 {
+                match action % 4 {
+                    0 => stage.select((0..5).filter(|file| what & (1 << file) != 0).collect()),
+                    1 => stage.work_of_the_disk(),
+                    _ => {
+                        advance(Duration::from_secs(u64::from(what % 45))).await;
+                        stage.tick();
+                    }
+                }
+                stage.follow_up();
+                continue;
+            }
+            let Some(&id) = users.get(usize::from(who) % users.len().max(1)) else { continue };
+            let block = block_of(what, what >> 4);
+            let request = Request { piece: block.piece, offset: block.offset(), length: 1 };
+            match action % 20 {
+                0 => stage.says(id, Message::Choke),
+                1 | 2 => stage.says(id, Message::Unchoke),
+                3 => stage.says(id, Message::Interested),
+                4 => stage.says(id, Message::NotInterested),
+                5 => stage.says(id, Message::Have(u32::from(what))),
+                6 => stage.says(id, Message::Bitfield(vec![what])),
+                7 | 8 => stage.says(id, Message::HaveAll),
+                9 => stage.says(id, Message::HaveNone),
+                10 => stage.says(id, Message::Reject(request)),
+                11 => stage.says(id, Message::Port(u16::from(what))),
+                12 => stage.leaves(id),
+                13 => stage.stop_listening(id),
+                14 => stage.delivers(id, block, content_of(block)),
+                15 => stage.follow_up(),
+                lies => {
+                    if let Some(&block) = stage.asked(id).get(usize::from(what) % 8) {
+                        let mut data = content_of(block);
+                        data[0] ^= u8::from(lies > 17);
+                        stage.delivers(id, block, data);
+                    }
+                }
+            }
+        }
+        stage.select((0..5).collect());
+        stage.work_of_the_disk();
+        stage.follow_up();
+        let honest = stage.join(true, None).expect("room for one more");
+        stage.says(honest, Message::HaveAll);
+        stage.says(honest, Message::Unchoke);
+        stage.follow_up();
+        for _ in 0..200 {
+            while let Some(&block) = stage.asked(honest).first() {
+                stage.delivers(honest, block, content_of(block));
+                stage.work_of_the_disk();
+                stage.follow_up();
+            }
+            if stage.is_complete() {
+                return;
+            }
+            advance(Duration::from_secs(1)).await;
+            stage.tick();
+        }
+        assert!(!stage.is_there(honest), "somebody honest was not asked");
+        panic!("somebody honest was let go");
+    });
+}
+
 struct Host;
 
 impl TorrentHost for Host {
@@ -255,7 +380,7 @@ pub fn resume(data: &[u8]) {
 #[cfg(test)]
 mod tests {
     use std::panic::catch_unwind;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use super::*;
 
@@ -291,6 +416,18 @@ mod tests {
                 b"d8:intervali900e5:peers6:123456e".to_vec(),
                 b"d5:peersld2:ip7:1.2.3.44:porti5eeee".to_vec(),
                 vec![0; 24],
+            ],
+            "storage" => vec![
+                [0, 0, 0, 1, 0, 2, 8, 0, 6, 3, 6, 31, 11, 0, 0, 3, 10, 0].to_vec(),
+                [0, 0, 0, 1, 8, 0, 12, 0, 13, 0, 0, 2, 14, 4, 11, 0].to_vec(),
+                [0, 3, 0, 4, 9, 0, 15, 13, 0, 1, 14, 2, 10, 0, 15, 1].to_vec(),
+            ],
+            "swarm" => vec![
+                [[1, 0, 1], [47, 0, 0], [41, 0, 0], [1, 1, 1], [47, 1, 0], [41, 1, 0]].concat(),
+                [[1, 0, 1], [47, 0, 0], [41, 0, 0], [58, 0, 0], [58, 0, 1], [231, 0, 44], [233, 0, 0]]
+                    .concat(),
+                [[2, 1, 1], [47, 0, 0], [41, 0, 0], [53, 0, 0], [52, 0, 0], [232, 0, 5], [230, 0, 31]]
+                    .concat(),
             ],
             "dht" => vec![answer.to_vec(), query.to_vec(), [&answer[..], &[0xff], query].concat()],
             _ => vec![State::load(&example(), &place(None, None)).encode()],

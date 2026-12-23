@@ -148,6 +148,14 @@ impl Stage {
         }
     }
 
+    pub fn select(&mut self, files: Vec<u32>) {
+        self.swarm.disk.send(Job::Select(files));
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.swarm.storage.wanted().count() == 0
+    }
+
     /// What has to be true at any time, whatever others do.
     fn check(&mut self) {
         assert!(self.swarm.peers.len() <= MAX_PEERS);

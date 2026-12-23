@@ -873,3 +873,5 @@ fn numbered_path(path: &str, number: u32) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod trial;
