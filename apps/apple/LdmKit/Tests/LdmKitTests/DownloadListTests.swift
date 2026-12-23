@@ -30,8 +30,8 @@ struct DownloadListTests {
         let (first, second) = (try #require(list[1]), try #require(list[2]))
         let progress = { list.upsert(download(1, .downloading, downloaded: 50)) }
         let shape = {
-            _ = (list.items, list.visible, list.canPauseAny, list.canResumeAny, list.canClear)
-            _ = (first.state, first.filename, second.download)
+            _ = (list.items, list.visible, list.canPauseAny, list.canResumeAny, list.canClear, list.isBusy)
+            _ = (first.state, first.filename, first.priority, first.isVerified, second.download)
         }
         #expect(changes(of: shape, during: progress) == 0)
         #expect(
@@ -52,8 +52,8 @@ struct DownloadListTests {
 
     @Test func removingAnUnknownDownloadIsHarmless() {
         list.replaceAll([download(1, .queued), download(2, .queued)])
-        list.remove(9)
-        list.remove(1)
+        list.remove([9])
+        list.remove([1])
         #expect(ids(list.items) == [2])
         #expect(list[1] == nil)
     }
@@ -98,5 +98,18 @@ struct DownloadListTests {
         #expect(list.canResumeAny)
         list.upsert(download(2, .queued))
         #expect((list.canPauseAny, list.canResumeAny) == (true, false))
+    }
+
+    @Test func whatWasRemovedStaysAwayWhileTheEngineGoesOn() {
+        list.replaceAll([download(1, .downloading), download(2, .completed)])
+        list.hidden = [1]
+        #expect(ids(list.visible) == [2])
+        #expect(!list.canPauseAny && !list.isBusy)
+        list.upsert(download(1, .paused))
+        #expect(ids(list.items) == [2])
+        list.replaceAll([download(1, .paused), download(2, .completed), download(3, .queued)])
+        #expect(ids(list.items) == [3, 2])
+        list.hidden = []
+        #expect(ids(list.items) == [3, 2, 1])
     }
 }
