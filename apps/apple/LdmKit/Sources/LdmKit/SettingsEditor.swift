@@ -11,6 +11,7 @@ public final class SettingsEditor {
     /// What to show, including changes that the engine has not confirmed yet.
     public private(set) var values: EngineSettings
     public var limit: SpeedLimitField
+    public var uploadLimit: SpeedLimitField
     public var error: String?
 
     @ObservationIgnored private let engine: any Engine
@@ -25,43 +26,88 @@ public final class SettingsEditor {
         values = settings
         saved = settings
         limit = SpeedLimitField(settings.speedLimit)
+        uploadLimit = SpeedLimitField(settings.uploadLimit)
     }
 
-    public func setDownloadDirectory(_ path: String) {
-        values.downloadDirectory = path
-        change { $0.downloadDirectory = path }
+    public var downloadDirectory: String {
+        get { values.downloadDirectory }
+        set { change(\.downloadDirectory, \.downloadDirectory, newValue) }
     }
 
     public var connections: Int {
         get { values.connections }
-        set {
-            values.connections = newValue
-            change { $0.connections = newValue }
-        }
+        set { change(\.connections, \.connections, newValue) }
     }
 
     public var maxConcurrent: Int {
         get { values.maxConcurrent }
-        set {
-            values.maxConcurrent = newValue
-            change { $0.maxConcurrent = newValue }
-        }
+        set { change(\.maxConcurrent, \.maxConcurrent, newValue) }
     }
 
     public var maxRetries: Int {
         get { values.maxRetries }
-        set {
-            values.maxRetries = newValue
-            change { $0.maxRetries = newValue }
+        set { change(\.maxRetries, \.maxRetries, newValue) }
+    }
+
+    public var usesMirrors: Bool {
+        get { values.usesMirrors }
+        set { change(\.usesMirrors, \.usesMirrors, newValue) }
+    }
+
+    public var seedRatio: Int {
+        get { values.seedRatio }
+        set { change(\.seedRatio, \.seedRatio, newValue) }
+    }
+
+    public var torrentPort: Int {
+        get { values.torrentPort }
+        set { change(\.torrentPort, \.torrentPort, newValue) }
+    }
+
+    public var usesUPnP: Bool {
+        get { values.usesUPnP }
+        set { change(\.usesUPnP, \.usesUPnP, newValue) }
+    }
+
+    public var proxies: [String] { values.githubProxies }
+    public var canAddProxy: Bool { proxies.count < EngineSettings.mostProxies }
+
+    /// Returns whether `address` was a new one that makes sense. Without "https://" it gets that.
+    public func addProxy(_ address: String) -> Bool {
+        var address = address.trimmingCharacters(in: .whitespaces)
+        if !address.contains("://") { address = "https://" + address }
+        while address.hasSuffix("/") { address.removeLast() }
+        guard Links.isWebLink(address) else {
+            error = "Enter the address of a proxy, such as “https://gh-proxy.com”"
+            return false
         }
+        if !proxies.contains(address) { change(\.githubProxies, \.githubProxies, proxies + [address]) }
+        return true
+    }
+
+    public func removeProxies(at offsets: IndexSet) {
+        change(\.githubProxies, \.githubProxies, proxies.indices.filter { !offsets.contains($0) }.map { proxies[$0] })
+    }
+
+    public func moveProxies(from offsets: IndexSet, to destination: Int) {
+        let moved = offsets.map { proxies[$0] }
+        let before = proxies.indices.prefix(destination).filter { !offsets.contains($0) }.map { proxies[$0] }
+        let after = proxies.indices.dropFirst(destination).filter { !offsets.contains($0) }.map { proxies[$0] }
+        change(\.githubProxies, \.githubProxies, before + moved + after)
+    }
+
+    public var hasUsualProxies: Bool { proxies == EngineSettings.usualProxies }
+
+    public func restoreProxies() {
+        change(\.githubProxies, \.githubProxies, EngineSettings.usualProxies)
     }
 
     /// Call when the user has finished typing or used the switch.
-    public func applyLimit() {
+    public func applyLimits() {
         limit.tidy()
-        guard let value = limit.value, value != values.speedLimit else { return }
-        values.speedLimit = value
-        change { $0.speedLimit = value }
+        uploadLimit.tidy()
+        if let value = limit.value, value != values.speedLimit { change(\.speedLimit, \.speedLimit, value) }
+        if let value = uploadLimit.value, value != values.uploadLimit { change(\.uploadLimit, \.uploadLimit, value) }
     }
 
     /// Ignored while changes made here are on their way: the older value would jump back.
@@ -87,8 +133,13 @@ public final class SettingsEditor {
         follow(saved)
     }
 
-    private func change(_ edit: (inout SettingsChange) -> Void) {
-        edit(&unsent)
+    private func change<Value: Equatable>(
+        _ shown: WritableKeyPath<EngineSettings, Value>, _ sent: WritableKeyPath<SettingsChange, Value?>,
+        _ value: Value
+    ) {
+        guard values[keyPath: shown] != value else { return }
+        values[keyPath: shown] = value
+        unsent[keyPath: sent] = value
         timer?.cancel()
         timer = Task { [weak self] in
             try? await Task.sleep(for: Self.settlingTime)
@@ -98,6 +149,7 @@ public final class SettingsEditor {
 
     private func show(_ settings: EngineSettings) {
         if settings.speedLimit != values.speedLimit { limit = SpeedLimitField(settings.speedLimit) }
+        if settings.uploadLimit != values.uploadLimit { uploadLimit = SpeedLimitField(settings.uploadLimit) }
         if settings != values { values = settings }
     }
 }

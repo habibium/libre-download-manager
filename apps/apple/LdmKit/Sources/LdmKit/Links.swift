@@ -1,13 +1,36 @@
 import Foundation
 
-/// Finds web links in text from the clipboard, a drop, a share or the add dialog.
+/// Finds web and magnet links in text from the clipboard, a drop, a share or the add dialog.
 public enum Links {
     public static func isLink(_ text: some StringProtocol) -> Bool {
+        isMagnet(text) || isWebLink(text)
+    }
+
+    public static func isWebLink(_ text: some StringProtocol) -> Bool {
         guard let separator = text.range(of: "://") else { return false }
         let scheme = text[..<separator.lowerBound].lowercased()
         let host = text[separator.upperBound...].prefix { !"/?#".contains($0) }
-        return (scheme == "http" || scheme == "https") && !host.isEmpty
-            && !text.unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .control }
+        return (scheme == "http" || scheme == "https") && !host.isEmpty && !hasGaps(text)
+    }
+
+    public static func isMagnet(_ text: some StringProtocol) -> Bool {
+        let lower = text.lowercased()
+        guard lower.hasPrefix("magnet:?"), !hasGaps(text) else { return false }
+        return lower.dropFirst("magnet:?".count).split(separator: "&").contains {
+            $0.hasPrefix("xt=urn:bt") && $0.count > "xt=urn:btih:".count
+        }
+    }
+
+    /// The name that a magnet link gives its download.
+    public static func magnetName(_ link: String) -> String? {
+        let query = link.split(separator: "?", maxSplits: 1).last ?? ""
+        let name = query.split(separator: "&").first { $0.hasPrefix("dn=") }?.dropFirst("dn=".count)
+        let decoded = name.map { $0.replacing("+", with: " ") }?.removingPercentEncoding
+        return decoded.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+    }
+
+    private static func hasGaps(_ text: some StringProtocol) -> Bool {
+        text.unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .control }
     }
 
     /// Every link in `text`, without duplicates.
@@ -34,5 +57,82 @@ public enum Links {
     static func unique(_ items: [String]) -> [String] {
         var seen = Set<String>()
         return items.filter { seen.insert($0).inserted }
+    }
+}
+
+/// What somebody wants to add.
+public struct Offer: Sendable, Equatable, Codable {
+    public var links: [String]
+    public var torrents: [TorrentData]
+
+    public init(links: [String] = [], torrents: [TorrentData] = []) {
+        self.links = links
+        self.torrents = torrents
+    }
+
+    public var isEmpty: Bool { links.isEmpty && torrents.isEmpty }
+
+    /// From links and files that the system passes on. Throws what is wrong with a file.
+    public init(urls: [URL]) throws(EngineError) {
+        self.init()
+        for url in urls {
+            if url.isFileURL {
+                torrents.append(try TorrentData(contentsOf: url))
+            } else if Links.isLink(url.absoluteString) {
+                links.append(url.absoluteString)
+            }
+        }
+    }
+
+    mutating func append(_ other: Offer) {
+        links = Links.unique(links + other.links)
+        torrents += other.torrents.filter { !torrents.contains($0) }
+    }
+}
+
+/// A torrent file in the form that the engine takes.
+public struct TorrentData: Sendable, Equatable, Codable {
+    /// A message to the engine must not be longer than 16 MiB, and Base64 makes it a third larger.
+    static let largest = 11 << 20
+
+    /// Without the ending.
+    public var name: String
+    public var base64: String
+
+    public init(contentsOf file: URL) throws(EngineError) {
+        // Files from other apps on the phone are out of reach without this.
+        let isScoped = file.startAccessing()
+        defer { if isScoped { file.stopAccessing() } }
+        let content: Data
+        do {
+            content = try Data(contentsOf: file, options: .mappedIfSafe)
+        } catch {
+            throw EngineError("Cannot read “\(file.lastPathComponent)”: \(error.localizedDescription)")
+        }
+        guard content.count <= Self.largest else {
+            throw EngineError("“\(file.lastPathComponent)” is too large for a torrent file")
+        }
+        // Every torrent file is a dictionary in this encoding.
+        guard content.first == UInt8(ascii: "d") else {
+            throw EngineError("“\(file.lastPathComponent)” is not a torrent file")
+        }
+        name = file.deletingPathExtension().lastPathComponent
+        base64 = content.base64EncodedString()
+    }
+}
+
+extension URL {
+    fileprivate func startAccessing() -> Bool {
+        #if canImport(Darwin)
+            startAccessingSecurityScopedResource()
+        #else
+            false
+        #endif
+    }
+
+    fileprivate func stopAccessing() {
+        #if canImport(Darwin)
+            stopAccessingSecurityScopedResource()
+        #endif
     }
 }
