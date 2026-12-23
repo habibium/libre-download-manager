@@ -18,6 +18,7 @@ final class MacUITests: XCTestCase {
         app.launchEnvironment["LDM_TORRENT_NODES"] = ""
         app.launchArguments = [
             "-ApplePersistenceIgnoreState", "YES", "-Panel", "details", "-LDMAppearance", dark ? "dark" : "light",
+            "-LDMSecondsToUndo", "60",
         ]
         app.launch()
     }

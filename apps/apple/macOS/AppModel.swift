@@ -37,6 +37,9 @@ final class AppModel {
     init() {
         engine = DaemonEngine(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
         downloads = DownloadsModel(engine: engine)
+        // For UI tests, which are slower than people.
+        let secondsToUndo = UserDefaults.standard.integer(forKey: "LDMSecondsToUndo")
+        if secondsToUndo > 0 { downloads.timeToUndo = .seconds(secondsToUndo) }
         downloads.moveToTrash = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
         downloads.appeared = { [browserHint] id, isOwn in
             if isOwn { browserHint.remember(id) } else { browserHint.addedElsewhere(id) }
