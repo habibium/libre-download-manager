@@ -16,6 +16,9 @@ internal sealed class IsolatedEngine : IDisposable
 
     private readonly TrackingLauncher launcher;
 
+    // Torrents of a test ask nobody outside of this computer.
+    static IsolatedEngine() => Environment.SetEnvironmentVariable("LDM_TORRENT_NODES", "");
+
     public IsolatedEngine()
     {
         launcher = new TrackingLauncher(
