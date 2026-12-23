@@ -165,6 +165,8 @@ later, then after twice that time. (`sources/growth.rs`)
   server is silent.
 - **Several versions.** If one address of a host has another version of the file, it is avoided. Only when an
   address that had the right one changes its mind, the file has really changed.
+- **A drive that hangs** only holds up its own downloads. Commands take turns for each download, not for all of
+  them (`Inner::turn`), and give up waiting after `Timing::ending`.
 
 ## Checksums
 

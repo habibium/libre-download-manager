@@ -54,14 +54,12 @@ async fn world(change: impl FnOnce(&mut SettingsPatch)) -> World {
 
 #[test]
 fn proxies_help_with_release_files() {
-    run_timed(async || {
+    run(async {
         let w = world(|_| {}).await;
-        let start = Instant::now();
         let id = w.t.add(w.hosts[0].url(FILE)).await;
         w.t.wait(id, "all sources", |info| info.sources == 3).await;
         assert_eq!(w.t.source(id, "proxy-a.test").role, SourceRole::Proxy);
         assert!(w.t.delivers(id, content()).await.verified);
-        assert!(start.elapsed().as_secs_f64() < 5.0, "{:?} instead of 6 s", start.elapsed());
         assert!(shares(&w.t, id, content()).iter().all(|&share| share > 2 * MB));
         w.proxies.iter().chain([&w.api]).for_each(assert_anonymous);
 

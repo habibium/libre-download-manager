@@ -69,6 +69,10 @@ data but keeps the entry; `remove` drops the entry too.
 
 Calls on one connection are answered in order. Use a second connection next to a slow `download.add`.
 
+Stopping a download waits until everything is saved, but no longer than 30 seconds. If its drive has not
+responded by then, `pause` returns what is known, and the download is paused as soon as the drive answers.
+`cancel` and `remove` fail, and can be tried again then. Other downloads are not affected.
+
 Errors carry a `message` that can be shown to the user. The codes above zero are `1` unknown id,
 `2` unacceptable request, `3` rejected by `verify`, `4` not possible in the current state.
 
