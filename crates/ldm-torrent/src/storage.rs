@@ -150,8 +150,7 @@ impl Storage {
         }
         // Another time alone says little, for instance after a copy from another drive. But what
         // cannot be compared as a whole may be the user's.
-        let has_all = self.lock().has_all(&self.meta, index);
-        has_all && self.meta.pieces_of(file).all(|piece| self.matches(piece).unwrap_or(false))
+        self.meta.pieces_of(file).all(|piece| self.matches(piece).unwrap_or(false))
     }
 
     /// From the last run, if there was one.

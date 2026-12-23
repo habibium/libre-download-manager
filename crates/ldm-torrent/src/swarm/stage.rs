@@ -303,32 +303,37 @@ mod tests {
     /// Whoever completes what a liar has begun must not be blamed for it.
     #[tokio::test(start_paused = true)]
     async fn only_liars_are_banned() {
-        let mut play = play(12);
         let doors: Vec<SocketAddr> = (1..=3).map(|port| ([8, 8, 8, 8], port).into()).collect();
         let full = Bitfield::full(12).as_bytes().to_vec();
-        let [liar, good, other] = [0, 1, 2].map(|index| {
-            let id = play.stage.join(true, Some(doors[index])).unwrap();
-            play.stage.says(id, Message::Bitfield(full.clone()));
-            play.stage.says(id, Message::Unchoke);
-            play.stage.follow_up();
-            id
-        });
-        let mut rounds = 0;
-        while !play.is_complete() {
-            for id in [liar, good, other] {
-                if let Some(&block) = play.stage.asked(id).first() {
-                    play.delivers(id, block, id != liar);
+        // Whoever comes first gets the first block of a piece.
+        for liar in 0..3 {
+            let mut play = play(12);
+            let users = [0, 1, 2].map(|index| {
+                let id = play.stage.join(true, Some(doors[index])).unwrap();
+                play.stage.says(id, Message::Bitfield(full.clone()));
+                play.stage.says(id, Message::Unchoke);
+                play.stage.follow_up();
+                id
+            });
+            let mut rounds = 0;
+            while !play.is_complete() {
+                for (index, id) in users.into_iter().enumerate() {
+                    if let Some(&block) = play.stage.asked(id).first() {
+                        play.delivers(id, block, index != liar);
+                    }
                 }
+                play.stage.work_of_the_disk();
+                play.stage.follow_up();
+                play.seconds(1).await;
+                rounds += 1;
+                assert!(rounds < 500);
             }
-            play.stage.work_of_the_disk();
-            play.stage.follow_up();
-            play.seconds(1).await;
-            rounds += 1;
-            assert!(rounds < 500);
+            let swarm = &play.stage.swarm;
+            for (index, &door) in doors.iter().enumerate() {
+                assert_eq!(swarm.is_banned(door, false), index == liar);
+                assert!(swarm.is_banned(door, true), "whoever calls us from there may be the liar");
+            }
         }
-        let swarm = &play.stage.swarm;
-        assert_eq!([0, 1, 2].map(|index| swarm.is_banned(doors[index], false)), [true, false, false]);
-        assert!(swarm.is_banned(doors[1], true), "whoever calls us from there may be the liar");
     }
 
     #[tokio::test(start_paused = true)]
