@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.FilesView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager"
+    xmlns:vm="using:LibreDownloadManager.Core.ViewModels">
+    <UserControl.Resources>
+        <DataTemplate x:Key="FileTemplate" x:DataType="vm:FileRow">
+            <Grid Padding="{x:Bind local:FilesView.PaddingFor(Indent)}" ColumnSpacing="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="28" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button
+                    Width="28"
+                    Height="28"
+                    AutomationProperties.Name="{x:Bind local:FilesView.ToggleLabel(IsExpanded, Name), Mode=OneWay}"
+                    Click="Toggle_Click"
+                    Style="{StaticResource IconButtonStyle}"
+                    Tag="{x:Bind}"
+                    Visibility="{x:Bind IsFolder}">
+                    <FontIcon FontSize="10" Glyph="{x:Bind local:Glyphs.OfFolder(IsExpanded), Mode=OneWay}" />
+                </Button>
+                <CheckBox
+                    Grid.Column="1"
+                    MinWidth="0"
+                    MinHeight="32"
+                    Padding="0"
+                    AutomationProperties.Level="{x:Bind Level}"
+                    AutomationProperties.Name="{x:Bind Spoken, Mode=OneWay}"
+                    Click="Choice_Click"
+                    IsChecked="{x:Bind IsChosen, Mode=OneWay}"
+                    Tag="{x:Bind}" />
+                <Image
+                    Grid.Column="2"
+                    Width="20"
+                    Height="20"
+                    Margin="4,0"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Source="{x:Bind local:FileIcons.Of(Name, IsFolder)}" />
+                <TextBlock
+                    Grid.Column="3"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Text="{x:Bind Name}"
+                    TextTrimming="CharacterEllipsis"
+                    ToolTipService.ToolTip="{x:Bind Name}" />
+                <TextBlock
+                    Grid.Column="4"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Style="{StaticResource SecondaryTextStyle}"
+                    Text="{x:Bind Size, Mode=OneWay}" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <StackPanel>
+        <CheckBox
+            Margin="4,0,0,4"
+            AutomationProperties.AutomationId="AllFiles"
+            Click="All_Click"
+            Content="{x:Bind Files.Summary, Mode=OneWay}"
+            IsChecked="{x:Bind local:FilesView.AllMark(Files.AreAllChosen, Files.ChosenSize), Mode=OneWay}"
+            Visibility="{x:Bind Files.HasSeveral, Mode=OneWay}" />
+        <ItemsRepeater x:Name="Rows" ItemTemplate="{StaticResource FileTemplate}" />
+    </StackPanel>
+</UserControl>
