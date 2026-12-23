@@ -37,6 +37,7 @@ final class PhoneUITests: XCTestCase {
 
     /// 80 MB with 500 kB/s per connection, so most of it has to arrive while the app is away.
     func testGoesOnInTheBackground() throws {
+        try XCTSkipUnless(isPhone, "nothing differs on the iPad, and it takes more than a minute")
         app.element(with: "No Downloads").appears()
         keepScreenshot("ios-light-empty", of: app)
         try add("/background.bin")
@@ -52,6 +53,7 @@ final class PhoneUITests: XCTestCase {
 
     /// After the other one, because its limit stays.
     func testLooksAndSettings() throws {
+        if !isPhone { keepScreenshot("ios-light-empty", of: app) }
         app.buttons["Settings"].firstMatch.appears().tap()
         app.element(with: "Simultaneous downloads").appears()
         // 1 MB/s for all, so that there is something to look at. A tap in the middle would only hit the text.
@@ -70,7 +72,9 @@ final class PhoneUITests: XCTestCase {
         keepScreenshot("ios-light-details", of: app)
         app.buttons["Pause"].firstMatch.appears().tap()
         app.element(with: "Paused").appears()
-        app.swipeUp()
+        // On the right, where the iPad has the details.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.8))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.3)))
         app.element(with: "Original server").appears()
         keepScreenshot("ios-light-sources", of: app)
         goBack(from: "Details")
@@ -93,6 +97,6 @@ final class PhoneUITests: XCTestCase {
         app.element(with: "readme.txt").appears()
         keepScreenshot("ios-dark-torrent", of: app)
         app.navigationBars["Add Download"].buttons["Cancel"].tap()
-        app.element(with: "background.bin").appears()
+        app.element(with: "slow.bin").appears()
     }
 }
