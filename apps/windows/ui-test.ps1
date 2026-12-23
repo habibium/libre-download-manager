@@ -191,6 +191,13 @@ function Save-Screenshot([string] $Name) {
     finally { $canvas.Dispose(); $picture.Dispose() }
 }
 
+# UI Automation knows where something would be, even if the window cuts it off.
+function Assert-InWindow($Element) {
+    $area = $Element.Current.BoundingRectangle
+    $window = $Automation::FromHandle($Process.MainWindowHandle).Current.BoundingRectangle
+    Assert-That ($area.Left -ge $window.Left -and $area.Right -le $window.Right) "'$($Element.Current.AutomationId)' from $($area.Left) to $($area.Right) is outside of the window from $($window.Left) to $($window.Right)"
+}
+
 function Start-App([string[]] $Arguments = @()) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $start = @{ FilePath = $Executable; PassThru = $true }
@@ -518,6 +525,7 @@ try {
     Send-Keys '^,'
     $number = Wait-Element -Id 'MaxConcurrent'
     Save-Screenshot 'light-settings'
+    Assert-InWindow $number
     $number.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue(5)
     [void](Wait-Until 'the engine to hear of the setting' { (Invoke-Engine 'settings.get').max_concurrent -eq 5 })
     Send-Keys '%{LEFT}'
@@ -601,8 +609,9 @@ try {
     Write-Step 'shows a torrent and chooses its files'
 
     Invoke-Element (Wait-Element -Id 'OpenStatistics')
-    [void](Wait-Element -Id 'DaysChart')
+    $days = Wait-Element -Id 'DaysChart'
     Save-Screenshot 'dark-demo-statistics'
+    Assert-InWindow $days
     Send-Keys '%{LEFT}'
     [void](Get-Row 'Big Buck Bunny')
 
