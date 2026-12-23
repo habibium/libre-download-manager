@@ -1,0 +1,99 @@
+using LibreDownloadManager.Core.Protocol;
+using LibreDownloadManager.Core.ViewModels;
+using static LibreDownloadManager.Core.Protocol.DownloadState;
+using static LibreDownloadManager.Core.Tests.Support.Downloads;
+
+namespace LibreDownloadManager.Core.Tests;
+
+public class DownloadViewModelTests
+{
+    [Theory]
+    [InlineData("report.pdf", "report", ".pdf")]
+    [InlineData("archive.tar.gz", "archive.tar", ".gz")]
+    [InlineData("README", "README", "")]
+    [InlineData(".gitignore", ".gitignore", "")]
+    [InlineData("Dr. Strangelove remastered", "Dr. Strangelove remastered", "")]
+    [InlineData("বাংলা naïve ☕.zip", "বাংলা naïve ☕", ".zip")]
+    public void The_end_of_a_name_stays_apart(string name, string start, string end)
+    {
+        var download = new DownloadViewModel(Info(1) with { Filename = name });
+        Assert.Equal((start, end), (download.NameStart, download.NameEnd));
+    }
+
+    [Theory]
+    [InlineData(Completed, DownloadCommand.ShowInExplorer, "Show in Explorer", DownloadCommand.Open)]
+    [InlineData(Paused, DownloadCommand.Resume, "Resume", DownloadCommand.Resume)]
+    [InlineData(Failed, DownloadCommand.Resume, "Retry", DownloadCommand.Resume)]
+    [InlineData(Seeding, DownloadCommand.Pause, "Stop seeding", DownloadCommand.Open)]
+    [InlineData(Checking, DownloadCommand.Pause, "Pause", DownloadCommand.Pause)]
+    [InlineData(Cancelled, DownloadCommand.Resume, "Download again", DownloadCommand.Resume)]
+    [InlineData(Queued, DownloadCommand.Pause, "Pause", DownloadCommand.Pause)]
+    [InlineData(Retrying, DownloadCommand.Pause, "Pause", DownloadCommand.Pause)]
+    public void The_button_fits_the_state(
+        DownloadState state, DownloadCommand main, string label, DownloadCommand activation)
+    {
+        var download = new DownloadViewModel(Info(1, state));
+        Assert.Equal((main, label, activation), (download.MainCommand, download.MainLabel, download.DefaultCommand));
+        Assert.True(download.Allows(main));
+    }
+
+    [Fact]
+    public void The_button_of_a_failed_download_helps_with_the_reason()
+    {
+        var download = new DownloadViewModel(Info(1, Failed) with { Error = "the disk is full" });
+        Assert.Equal((DownloadCommand.FreeSpace, "Free up space"), (download.MainCommand, download.MainLabel));
+        Assert.Equal(
+            [DownloadCommand.FreeSpace, DownloadCommand.ChooseFolder, DownloadCommand.Resume], download.Advice!.Remedies);
+    }
+
+    [Theory]
+    [InlineData(Downloading, "Pause, Limit speed…|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
+    [InlineData(Paused, "Resume, Limit speed…|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
+    [InlineData(Failed, "Retry, Start over|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
+    [InlineData(Cancelled, "Download again|Priority: High, *Normal, Low|Copy link|Remove from list")]
+    [InlineData(Completed, "Open, Show in Explorer|Copy link|Remove from list, Move file to Recycle Bin")]
+    [InlineData(Seeding, "Open, Show in Explorer, Stop seeding|Copy link|Remove from list, Move file to Recycle Bin")]
+    public void The_menu_offers_what_is_possible(DownloadState state, string expected) =>
+        Assert.Equal(expected, Describe(DownloadMenu.For([new DownloadViewModel(Info(1, state))])));
+
+    [Fact]
+    public void The_menu_of_several_downloads_offers_what_one_of_them_can_do()
+    {
+        DownloadViewModel Of(ulong id, DownloadState state, Priority priority = Priority.Normal) =>
+            new(Info(id, state) with { Priority = priority });
+        Assert.Equal(
+            "Pause, Resume|Priority: High, Normal, Low|Copy links|Remove from list",
+            Describe(DownloadMenu.For([Of(1, Downloading), Of(2, Paused, Priority.High)])));
+        Assert.Equal("Copy links|Remove from list", Describe(DownloadMenu.For([Of(1, Completed), Of(2, Completed)])));
+        Assert.Empty(DownloadMenu.For([]));
+    }
+
+    private static string Describe(IReadOnlyList<MenuGroup> menu) => string.Join('|', menu.Select(group =>
+        (group.Title is null ? "" : $"{group.Title}: ")
+        + string.Join(", ", group.Entries.Select(entry => (entry.IsChecked ? "*" : "") + entry.Label))));
+
+    [Fact]
+    public void Screen_readers_hear_what_symbols_show()
+    {
+        var download = new DownloadViewModel(Info(1, Paused, 50) with { Priority = Priority.High, Verified = true });
+        Assert.Equal("Paused, 50\u00A0%, high priority, verified", download.Spoken);
+    }
+
+    [Fact]
+    public void Finished_downloads_and_unknown_lengths_have_no_bar()
+    {
+        Assert.True(new DownloadViewModel(Info(1, Paused, 50)).ShowsProgress);
+        Assert.False(new DownloadViewModel(Info(1, Completed, 100)).ShowsProgress);
+        Assert.False(new DownloadViewModel(Info(1, Downloading, 50) with { Total = null }).ShowsProgress);
+        Assert.Equal(100, new DownloadViewModel(Info(1, Downloading) with { Total = 0 }).Progress);
+    }
+
+    [Fact]
+    public void Progress_is_told_apart_from_state_changes()
+    {
+        var download = new DownloadViewModel(Info(1, Downloading));
+        Assert.True(download.IsMereProgress(Info(1, Downloading, 50)));
+        Assert.False(download.IsMereProgress(Info(1, Completed)));
+        Assert.False(download.IsMereProgress(Info(1, Downloading) with { Filename = "b" }));
+    }
+}

@@ -1,0 +1,284 @@
+# Architecture
+
+```
+ GTK app ─────┐
+ ldm (CLI) ───┼── JSON-RPC over a Unix socket ── ldmd ── ldm-engine ── HTTP
+ browser ─────┘                                    │
+   └ extension ── native messaging ── ldm-native-host
+```
+
+One engine does all the work. UIs are thin clients that show what it reports, so each platform can
+have a native one. Closing a UI ends its process; the engine keeps downloading.
+
+| Path | Role |
+|---|---|
+| `crates/ldm-types` | Data model and text formatting shared by everything below |
+| `crates/ldm-engine` | The engine as a library. No processes, sockets or IPC in here |
+| `crates/ldm-torrent` | BitTorrent client that the engine uses for torrents, see [torrents.md](torrents.md) |
+| `crates/ldm-ipc` | Protocol, blocking client, starting the engine on demand |
+| `crates/ldmd` | Background process: engine plus API server |
+| `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
+| `apps/linux` | GTK 4 and libadwaita app, see its [README](../apps/linux/README.md) |
+| `apps/android` | Jetpack Compose app with the engine inside, see [android.md](android.md) |
+| `apps/apple` | SwiftUI apps for the Mac, iPhone and iPad |
+| `apps/windows` | WinUI 3 app, see its [README](../apps/windows/README.md) |
+| `extension` | Browser extension, Manifest V3 |
+| `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
+| `crates/ldm-windows` | What the Windows programs need from the system; empty elsewhere |
+| `crates/ldm-testserver` | HTTP server that misbehaves on request, also as a set of mirrors |
+| `crates/ldm-demo` | Engine that only pretends, with torrents, mirrors and errors for trying views |
+
+## Terminal
+
+`ldm` holds the commands and, in `src/tui`, the full screen.
+
+| Module | Role |
+|---|---|
+| `look`, `chart`, `report` | Text with a meaning instead of a colour, charts and descriptions. Commands and full screen use the same |
+| `tui/app` | State and what keys do to it. Knows neither the terminal nor the engine, so tests drive it directly |
+| `tui/view`, `form`, `files` | Drawing into the buffer of `ratatui-core`. `tui/screens` holds what tests expect to see |
+| `tui/engine` | Connections to the engine, on threads of their own |
+| `tui/session`, `events`, `keys`, `screen` | The terminal: modes, signals, input and output |
+
+- **Names come from strangers.** `output::clean` drops control characters and invisible ones; everything drawn
+  goes through it. Terminals disagree about the width of many characters, so after each foreign one the cursor
+  is set again, and text with combining marks gets the most columns that any terminal may use for it.
+- **The terminal is given back** in every case, also after a panic, a signal, or Ctrl+Z. If the terminal itself
+  is gone or takes nothing any more, the program ends.
+- **Nothing is drawn without a reason.** The main thread sleeps until something arrives. Progress is drawn at
+  most four times a second, and only cells that have changed are sent.
+- On Unix, keys are read by `tui/keys` instead of `crossterm`, which loses keys that arrive together with a new
+  window size and never ends when the terminal is gone.
+
+## Mac
+
+The Mac app works like the Linux one. Its bundle holds all programs in `Contents/MacOS` and the browser
+extension in `Contents/Resources`. What an installer does elsewhere, the app does itself:
+
+- At every start it registers `ldm-native-host` with the browsers, corrects entries that point to an old
+  place, and does the same for the link that makes `ldm` a command. Not from a disk image, or from the
+  random folder in which macOS runs a fresh download until it is moved.
+- An engine of another version, still running from before an update, is replaced. It saves its progress and
+  the new one continues.
+- Only apps may show notifications. When a download ends, `ldmd` starts the app with the message in
+  `LDM_NOTIFICATION`; it shows the notification without opening a window and exits.
+
+Finished files get the quarantine mark, as from a browser, so that Gatekeeper checks programs. The link is
+left out of it, because macOS would keep it in a database.
+
+The code for `apps/apple` is divided by what it needs:
+
+| Path | Role |
+|---|---|
+| `LdmKit` | Models and the logic of lists and forms, for both apps |
+| `LdmKit`, product `LdmDaemon` | Client of the local API, engine start, browsers, `ldm` command |
+| `LdmPhone` | The embedded engine and the hand-over to the system |
+| `Shared`, `macOS`, `iOS`, `ShareExtension` | Views and system services |
+
+The packages use neither SwiftUI, AppKit nor UIKit and are tested on Linux, too: also axes, maps and texts of
+charts, the tree of files, and which step helps against which error. Progress changes only the entry it belongs
+to, never the list, so SwiftUI redraws a single row. Progress, statistics and details change on the same beat,
+twice a second at most.
+
+The Mac shows details or statistics in an inspector beside the list, the iPad in the second column of a split
+view, which the iPhone turns into pages. Both draw them with the same views in `Shared`, where a `DownloadHost`
+does what differs between the systems. The apps register for `magnet:` and `.torrent` with the lowest rank, so
+that they never replace another program without being asked.
+
+## Phones
+
+Phones run the engine inside the app, through `ldm-ffi`. Android lets it work in the background, as
+[android.md](android.md) describes.
+
+Phones also lose their network, or have one that costs money. With `hold`, all transfers stop and their
+downloads go back to the queue with their progress; `release` lets them go on. Without it they would use up
+their retries within minutes and fail.
+
+iOS suspends apps, and only its own background `URLSession` goes on. When the app leaves the screen,
+`hand_over` stops the running downloads and lists the byte ranges they lack. The system fetches these
+as files, `take_back` checks each one against the known version of the file and copies it into place,
+and `end_hand_over` lets the engine continue with whatever is missing. Until then the downloads keep
+their place among the simultaneous ones. Downloads without range support and those with cookies or
+other credentials are not handed over: the system may send these to the target of a redirect.
+
+The app hands over as soon as it becomes inactive, not when it is in the background: transfers that start
+there are discretionary, and iOS may delay them until the phone is charging on Wi-Fi. Without a network the
+engine holds all downloads; the system still gets the running ones and waits by itself. The app asks for
+pieces of at least 4 MB and at most 128 per download, with `If-Match` instead of `If-Range`. If the file has
+changed, a server answers `If-Range` with the whole file, once per piece, and nobody could stop that while
+the app is suspended. `BGContinuedProcessingTask` is not used: the system may end it at any time, and it
+needs iOS 26.
+
+## Windows
+
+The same processes, with a named pipe in place of the socket. `ldm_ipc::transport` holds the client side,
+`ldmd` has a module per system for the listener, detaching and the end of the session.
+
+- **Access.** The pipe and the state folder have a protected access list with the current user as the only
+  entry, and the pipe rejects other computers. Whoever connects sees the user as the owner of the pipe; a
+  client refuses to talk to any other. The engine creates the first instance of the pipe, or none.
+- **Turning clients away.** An engine that is about to exit empties the access list of the pipe. New
+  clients then start another engine, and one that got in at the last moment is still served.
+- **Detaching.** `ldmd` and `ldm-native-host` are GUI programs without a window, so no console ever appears.
+  The engine inherits no handles, leaves the job of its caller, and closes when the user logs off: a hidden
+  window hears about that.
+- **Partial files are sparse.** NTFS otherwise fills everything before a write with zeros, and the last
+  segment comes early. The mark is removed at the end, because Windows does not mount sparse disk images.
+- **Finished files** are moved to their name with write-through and without replacing anything. Before that
+  they get the mark of the web (`Zone.Identifier`, zone 3), with the addresses of the file and the page
+  but without passwords, query and fragment. SmartScreen and Office rely on it.
+- **Names.** Reserved devices, trailing dots and `:` are avoided on all systems. On Windows, files that the
+  Explorer acts on when it merely shows their folder, such as `.lnk` and `.url`, get `.download` appended.
+- **Notifications** are toasts under the application ID `io.github.habibium.LibreDownloadManager`, which the
+  engine registers for the user. The shortcut in the start menu has the same ID. A click opens the folder.
+
+[windows-installer.md](windows-installer.md) describes the installer.
+
+## How a download runs
+
+1. The first request asks for `bytes=0-`. The answer settles length, range support, validators
+   (`ETag`, `Last-Modified`) and the file name.
+2. With range support, more workers join. Each opens its own HTTP/1.1 connection; HTTP/2 is not
+   offered because it would put all segments on one connection.
+3. An idle worker takes over a part of the segment that would take longest, so that both end at the same
+   time. It gets all of it if the other connection went silent, or is much slower with little left.
+4. A server that rejects extra connections gets fewer. Broken connections come back after a backoff;
+   the download fails only after `max_retries` attempts in a row without progress.
+5. Data goes to `<name>.part`. When everything is there, it is compared with the checksum if there is one.
+   Then the file is synced and renamed. A name that is already taken gets a number.
+
+## Connections
+
+Some servers limit every connection, others the client as a whole, and only a measurement can tell. A
+download starts with four connections and doubles them as long as that makes it faster, up to
+`Settings::connections`. If it does not, the new ones are closed, and the next attempt follows 30 seconds
+later, then after twice that time. (`sources/growth.rs`)
+
+- **Slow connections.** One with less than a quarter of the speed of its siblings is replaced. If the host
+  has several addresses, connections start out spread over them, and new ones go to those that have been fast.
+- **Silent connections** lose their part after two seconds if others went on receiving data, and after five
+  if all of them fell silent together.
+- **Redirects.** The parts go straight to where the first answer came from. That saves a detour for each of
+  them, and keeps them on one server where the original address leads to another mirror every time. When the
+  target refuses, as signed links do after a while, the original address is asked again.
+- **Names** are looked up once a minute, not once per connection. An older answer serves while the name
+  server is silent.
+- **Several versions.** If one address of a host has another version of the file, it is avoided. Only when an
+  address that had the right one changes its mind, the file has really changed.
+- **A drive that hangs** only holds up its own downloads. Commands take turns for each download, not for all of
+  them (`Inner::turn`), and give up waiting after `Timing::ending`.
+
+## Checksums
+
+A checksum comes from the user, from the server (`Repr-Digest`, `Digest`, Metalink) or, for release files of
+GitHub, from its REST API. The strongest one counts; a strong one from the user settles it. The state is
+`Checking` meanwhile, and `downloaded` tells how far a large file is. The hash is computed on a blocking thread
+with a buffer of 256 kB. After a pause or a crash it starts again from the partial file.
+
+If the file does not match, its data is deleted and the download fails; a retry starts from zero. If mirrors
+have sent parts of it, only those are fetched again first, from the origin alone, and only once. The mirrors
+in question are not asked again for this download.
+
+## Several sources for one file
+
+The origin starts at once. A `Scout` looks for mirrors next to it and tests them (`mirrors.rs`); nothing waits
+for that, and a mirror that fails never counts as a failure of the download. `Sources` decides which source gets
+the next connection (`sources.rs`): each has a chance to show its speed, then connections go where they bring
+most. A mirror is given up for a minute, then for longer, if it has less than a tenth of the speed of the best
+one, or three faults within a minute. The origin always remains. If it stops answering, the mirrors finish the
+download, also after a restart.
+
+| Mirrors | Come from | Are used if |
+|---|---|---|
+| Of the user | `AddRequest::mirrors` | five random parts are the same as those from the origin, or a strong checksum is known |
+| Announced | `Link: rel=duplicate`, Metalink | the origin has published a strong checksum over HTTPS |
+| Proxies | `Settings::github_proxies` | the file belongs to a public release, and the API tells its SHA-256 |
+
+**Trust.** Whoever sends a part could change it. So strangers, which is everybody the user has not named, only
+take part if a SHA-256 or SHA-512 reveals that, and if this checksum came over HTTPS in every step from the
+address of the user to the server that sent it. MD5 and SHA-1 are compared as well, but never open that door.
+A checksum from the user does not open it either: it proves the file, not that the origin wants it to come
+from elsewhere.
+
+- Mirrors get no cookies, credentials, `Referer` or other headers of the download, and see the user agent of
+  the engine instead of that of the browser.
+- A download with cookies, credentials or unusual headers only uses mirrors of the user, because the file may
+  not be for everybody. Release files of GitHub are the exception: the API is asked without a login, so a
+  checksum from there means that the file is public. Private repositories have none for strangers.
+- The browser extension hands over the permanent address of a release file instead of the signed one, to which
+  GitHub redirects and which works for an hour only.
+- Strangers must use HTTPS and cannot lead the engine to this computer or its network, neither by address nor
+  by name or redirect, unless the origin is there itself. The check sits where the connection is made
+  (`Route::public_only`, and `public_redirects` for whoever may be inside but must not
+  choose where else to go).
+- GitHub hears one question per release and hour, without anything about the user. If it refuses, because it
+  allows 60 an hour, the download goes on without a checksum and without proxies.
+- `use_mirrors = false` leaves only the mirrors of the user, and no questions to GitHub.
+
+**Metalink** documents are found through `Link: rel=describedby`, as MirrorBrain sends it. MirrorCache, which
+openSUSE uses, only says `Vary: Accept` in its redirect, so the engine asks again for that type.
+
+The state remembers which stretches of the file are from which mirror. That is what allows to repair a damaged
+file without fetching all of it, and to compare mirrors with bytes that are certainly from the origin.
+
+## Torrents
+
+The engine treats a torrent as a download with another way to get its data. `engine/torrents.rs` does for it what
+`transfer.rs` does for a file: names, queue, patience, seeding. A `TorrentClient` does the rest and gets what it
+needs: a place on disk that is reserved, the limits, the transport, and somebody who saves its state. The engine
+crate does not know which client that is. [torrents.md](torrents.md) has the details.
+
+- **Limits.** `TorrentTraffic` counts every block and holds it to the limit of the download, to its share by
+  priority, or to the common one. A torrent that nobody sends anything to claims no share.
+- **Priorities.** While something more important is loading, a torrent asks at most two users for data.
+- **Nothing runs without a torrent.** Port, DHT and all connections belong to an object that the running torrents
+  share. The last one takes it along.
+
+## How a browser download is taken over
+
+The browser gives up its own copy only after the engine has accepted the job, see
+[verified adds](protocol.md#verified-adds). Until then the browser waits, and when anything fails it goes on.
+
+- **Chromium** asks the extension through `downloads.onDeterminingFilename`, before any "Save as"
+  dialog. By then it is clear that this is a download.
+- **Firefox** has no such event. Its `downloads.onCreated` comes too late: a download cancelled then
+  stays in the downloads panel, and its placeholder has taken the file name. So the extension holds the
+  response back with a blocking `webRequest` listener, but only where the headers leave no doubt that
+  Firefox would save it. If the page is left meanwhile, Firefox drops the held response; when the engine
+  refuses it as well, the extension starts the download again in Firefox.
+
+A `.torrent` file goes the same way, and the engine then loads what it stands for. **Magnet links** never become
+a download in the browser, which asks the system for a program instead:
+
+- In **Chromium**, a script watches for clicks on them, but only while **Take over magnet links** is on. It is
+  off at first, so nothing is taken from another program, and until then no script runs in any page. Only real
+  clicks count. If the engine refuses, the link goes on to the system.
+- In **Firefox**, the extension offers itself with `protocol_handlers`. Firefox keeps the program of the system if
+  there is one, and the user can choose the extension in its settings. Any page may open such a link without a
+  click, so a page of the extension asks before it adds anything.
+
+In Firefox the engine gets the request headers that the browser has sent. In Chromium the cookies come
+from the cookies API, as they do in both browsers for the context menu.
+
+## Surviving a crash
+
+Every two seconds the engine syncs the partial file and then saves which ranges are on disk, in this
+order, so the saved state never claims bytes that could be lost. After a restart it continues from
+there. Requests carry `If-Range`; if the file has changed on the server, the download starts over
+instead of mixing versions. Without `ETag` and `Last-Modified` only a changed length can be noticed.
+
+A login page or error message sent in place of the file never replaces it: the download fails, keeps its
+data and can be resumed.
+
+## Privacy
+
+Cookies and other headers are stored with the download, because a resume needs them, and are deleted
+once it has completed. State files are `0600` in a `0700` directory. Headers never appear in logs or
+error messages, and after a redirect to another origin only harmless ones are sent along. What mirrors, proxies
+and GitHub learn is described under [several sources](#several-sources-for-one-file).
+
+## Resource use
+
+Every connection has fixed buffers (64 kB for reading, 256 kB for writing). Progress events are
+limited to about three per second and download. An engine without clients and work exits after two
+minutes.

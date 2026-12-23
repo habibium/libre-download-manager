@@ -1,0 +1,35 @@
+[package]
+name = "ldm-ffi"
+description = "The engine as a library for the phone apps, with Kotlin and Swift bindings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = ["torrents"]
+torrents = ["dep:ldm-torrent"]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+ldm-engine.workspace = true
+ldm-torrent = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+uniffi = "0.33"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22", default-features = false }
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+ldm-testserver.workspace = true
+tempfile.workspace = true

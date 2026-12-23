@@ -1,0 +1,122 @@
+name: Android
+
+on:
+  push:
+    branches: [main, rewrite]
+    paths:
+      - "apps/android/**"
+      - "crates/ldm-engine/**"
+      - "crates/ldm-ffi/**"
+      - "crates/ldm-testserver/**"
+      - "crates/ldm-torrent/**"
+      - "crates/ldm-types/**"
+      - "Cargo.*"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "apps/android/**"
+      - "crates/ldm-engine/**"
+      - "crates/ldm-ffi/**"
+      - "crates/ldm-testserver/**"
+      - "crates/ldm-torrent/**"
+      - "crates/ldm-types/**"
+      - "Cargo.*"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - run: ./gradlew testDebugUnitTest lintDebug assembleRelease
+        working-directory: apps/android
+      # Signed with the debug key of the runner, so these are for trying out only.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: apps/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  device:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # One before and one after downloads in the background became user-initiated jobs.
+        api-level: [30, 36]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Build before the emulator needs the memory
+        run: |
+          cargo build --locked -p ldm-testserver
+          cargo build --locked -p ldm-torrent --example offer
+          cd apps/android
+          ./gradlew -Pldm.abis=x86_64 assembleDebug assembleDebugAndroidTest
+      - name: Make room for the emulator and allow hardware acceleration
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/.ghcup "$ANDROID_HOME"/ndk/27* "$ANDROID_HOME"/ndk/29*
+          df -h "$HOME"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          # Every line runs in a shell of its own. The torrents print the command that forwards their ports.
+          script: |
+            target/debug/ldm-testserver > /dev/null 2>&1 &
+            target/debug/examples/offer > offer.log 2>&1 &
+            adb reverse tcp:8800 tcp:8800
+            timeout 60 sh -c 'until grep -q "^for port" offer.log; do sleep 1; done'
+            grep "^for port" offer.log | sh
+            cd apps/android && ./gradlew -Pldm.abis=x86_64 connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: android-${{ matrix.api-level }}-reports
+          path: apps/android/app/build/reports/androidTests
+          if-no-files-found: ignore
+          retention-days: 14

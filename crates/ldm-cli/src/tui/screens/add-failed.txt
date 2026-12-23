@@ -1,0 +1,24 @@
+  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  All 8   Active 6   Finished 2
+    Name                              Progress              Speed    Time left
+  ○ notes.pdf                         Queued
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%   12.4 MB/s   1 min 53 s
+  ╭─ Add download ───────────────────────────────────────────────────────────╮
+  │ Links         https://e.com/2                                            │
+  │                                                                          │
+  │ Folder        /home/ada/Downloads                                        │
+  │ File name     As the server names it                                     │
+  │ Priority      ‹ Normal ›                                                 │
+  │                                                                          │
+  │ ▸ More options                                                           │
+  │ ✗ 1 of 3 links could not be added:                                       │
+  │   https://e.com/2: Unsupported address                                   │
+  │ [ Add ]  [ Cancel ]                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+ Added 2 downloads

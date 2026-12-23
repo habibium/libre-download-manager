@@ -1,0 +1,79 @@
+name: macOS and iOS
+
+# Mac runners are the most expensive ones, so only what can break these apps starts them.
+on:
+  push:
+    branches: [main, rewrite]
+    paths:
+      - "apps/apple/**"
+      - "crates/**"
+      - "extension/**"
+      - "Cargo.*"
+      - ".github/workflows/apple.yml"
+      - "!**.md"
+  pull_request:
+    paths:
+      - "apps/apple/**"
+      - "crates/**"
+      - "extension/**"
+      - "Cargo.*"
+      - ".github/workflows/apple.yml"
+      - "!**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: brew install --quiet xcodegen
+      - id: build
+        name: Build the apps
+        run: apps/apple/scripts/build.sh
+      # Later steps also run after a failure, because every run is expensive. A step that hangs must not
+      # use up the minutes.
+      - name: Test the engine
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: apps/apple/scripts/test.sh rust
+      - name: Test the Swift packages
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: apps/apple/scripts/test.sh packages
+      - name: Test the Mac app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: apps/apple/scripts/test.sh macos
+      - name: Test the iPhone and iPad app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: apps/apple/scripts/test.sh ios
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: apple
+          path: |
+            apps/apple/build/dist
+            apps/apple/build/screenshots
+            apps/apple/build/results
+          if-no-files-found: ignore
+          retention-days: 14

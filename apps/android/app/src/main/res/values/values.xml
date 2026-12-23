@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#2B7038</color>
+    <!-- Seen for a moment before the app draws. -->
+    <color name="window">#F7FBF2</color>
+    <!-- Before Android 14 a service keeps the downloads running, later a job does. -->
+    <bool name="uses_service">true</bool>
+</resources>

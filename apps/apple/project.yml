@@ -1,0 +1,236 @@
+# The Xcode project is generated from this file by scripts/generate.sh, after scripts/build-rust.sh
+# has built the programs and the engine library.
+name: LibreDownloadManager
+options:
+  bundleIdPrefix: io.github.habibium
+  minimumXcodeGenVersion: 2.45.0
+  createIntermediateGroups: true
+  xcodeVersion: "26.6"
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+settings:
+  base:
+    MARKETING_VERSION: ${LDM_VERSION}
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: 6.0
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+packages:
+  LdmKit:
+    path: LdmKit
+  LdmPhone:
+    path: LdmPhone
+
+targetTemplates:
+  UITests:
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+targets:
+  macOS:
+    type: application
+    platform: macOS
+    sources:
+      - macOS
+      - Shared
+      - path: ../../extension
+        type: folder
+        buildPhase: resources
+      - path: build/programs/ldmd
+        group: Programs
+        attributes: [CodeSignOnCopy]
+        buildPhase: { copyFiles: { destination: executables } }
+      - path: build/programs/ldm
+        group: Programs
+        attributes: [CodeSignOnCopy]
+        buildPhase: { copyFiles: { destination: executables } }
+      - path: build/programs/ldm-native-host
+        group: Programs
+        attributes: [CodeSignOnCopy]
+        buildPhase: { copyFiles: { destination: executables } }
+    dependencies:
+      - package: LdmKit
+        product: LdmKit
+      - package: LdmKit
+        product: LdmDaemon
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager
+        # ldmd starts the program with this name to show notifications.
+        PRODUCT_NAME: Libre Download Manager
+        PRODUCT_MODULE_NAME: LibreDownloadManager
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        COMBINE_HIDPI_IMAGES: YES
+    info:
+      path: macOS/Info.plist
+      properties:
+        CFBundleDisplayName: Libre Download Manager
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.utilities
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        # As one of several: the user decides which app opens torrents.
+        CFBundleURLTypes:
+          - CFBundleURLName: Magnet link
+            CFBundleURLSchemes: [magnet]
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Torrent
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.bittorrent.torrent]
+        UTImportedTypeDeclarations: &torrent
+          - UTTypeIdentifier: org.bittorrent.torrent
+            UTTypeDescription: Torrent
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [torrent]
+              public.mime-type: [application/x-bittorrent]
+        NSHumanReadableCopyright: Free software under the GNU General Public License, version 3 or later
+        NSDownloadsFolderUsageDescription: Downloads are saved to this folder.
+        NSDesktopFolderUsageDescription: You have chosen this folder for downloads.
+        NSDocumentsFolderUsageDescription: You have chosen this folder for downloads.
+        NSRemovableVolumesUsageDescription: You have chosen a folder on this drive for downloads.
+        NSNetworkVolumesUsageDescription: You have chosen a folder on this drive for downloads.
+        NSLocalNetworkUsageDescription: This is needed to download from devices in your network.
+
+  iOS:
+    type: application
+    platform: iOS
+    sources:
+      - iOS
+      - Shared
+    dependencies:
+      - package: LdmKit
+        product: LdmKit
+      - package: LdmPhone
+        product: LdmPhone
+      - target: ShareExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager
+        PRODUCT_NAME: LibreDownloadManager
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_IDENTITY: "-"
+    info:
+      path: iOS/Info.plist
+      properties:
+        # Below the icon there is only room for a short name.
+        CFBundleDisplayName: Libre Downloads
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        CFBundleURLTypes:
+          - CFBundleURLName: Magnet link
+            CFBundleURLSchemes: [magnet]
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Torrent
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.bittorrent.torrent]
+        UTImportedTypeDeclarations: *torrent
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Both together make the documents folder appear in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # The user decides where to download from, and many servers have no HTTPS.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: This is needed to download from devices in your network.
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: iOS/iOS.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.github.habibium.LibreDownloadManager]
+
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ShareExtension
+      - Shared/OfferedItem.swift
+    dependencies:
+      - package: LdmKit
+        product: LdmKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager.share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_IDENTITY: "-"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Libre Downloads
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UTImportedTypeDeclarations: *torrent
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # The simpler form with maximum counts knows neither magnet links nor kinds of files.
+            NSExtensionActivationRule: >-
+              SUBQUERY(extensionItems, $extensionItem, SUBQUERY($extensionItem.attachments, $attachment,
+              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "org.bittorrent.torrent"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+              || (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+              && NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"))
+              ).@count > 0).@count > 0
+    entitlements:
+      path: ShareExtension/ShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.github.habibium.LibreDownloadManager]
+
+  macOSUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    templates: [UITests]
+    sources:
+      - UITests/Support.swift
+      - UITests/macOS
+    dependencies:
+      - target: macOS
+
+  iOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    templates: [UITests]
+    sources:
+      - UITests/Support.swift
+      - UITests/iOS
+    dependencies:
+      - target: iOS
+
+schemes:
+  macOS:
+    build:
+      targets:
+        macOS: all
+    test:
+      targets: [macOSUITests]
+  iOS:
+    build:
+      targets:
+        iOS: all
+    test:
+      targets: [iOSUITests]

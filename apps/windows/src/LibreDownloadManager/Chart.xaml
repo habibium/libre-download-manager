@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.Chart"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="True"
+    KeyDown="Chart_KeyDown"
+    LostFocus="Chart_LostFocus"
+    PointerExited="Chart_PointerExited"
+    PointerMoved="Chart_PointerMoved"
+    PointerPressed="Chart_PointerMoved"
+    SizeChanged="Chart_SizeChanged"
+    UseSystemFocusVisuals="True">
+    <Canvas x:Name="Surface" Background="Transparent">
+        <Border
+            x:Name="Bubble"
+            Padding="10,6"
+            Background="{ThemeResource FlyoutPresenterBackground}"
+            BorderBrush="{ThemeResource FlyoutBorderThemeBrush}"
+            BorderThickness="1"
+            Canvas.ZIndex="1"
+            CornerRadius="{ThemeResource ControlCornerRadius}"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+            <StackPanel x:Name="Values" />
+        </Border>
+    </Canvas>
+</UserControl>

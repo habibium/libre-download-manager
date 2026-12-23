@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.habibium.LibreDownloadManager</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Libre Download Manager</name>
+  <summary>Download files faster and pick up where you left off</summary>
+  <developer id="io.github.habibium">
+    <name>habibium</name>
+  </developer>
+  <description>
+    <p>
+      Libre Download Manager fetches files over several connections at once. Downloads run in a small
+      background process, so they continue after you close the window.
+    </p>
+    <ul>
+      <li>Pause and resume downloads, even after a restart</li>
+      <li>Add links, magnet links and torrent files by pasting or dropping them</li>
+      <li>See the speed, a map of the parts and the servers of every download</li>
+      <li>Fetch a file from several mirrors at once and compare it with its checksum</li>
+      <li>Give urgent downloads priority, and limit the speed of one or of all of them</li>
+      <li>Choose which files of a torrent you want</li>
+      <li>See how much you have downloaded each day</li>
+      <li>Get told what helps when a download fails</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.habibium.LibreDownloadManager.desktop</launchable>
+  <url type="homepage">https://github.com/habibium/libre-download-manager</url>
+  <url type="bugtracker">https://github.com/habibium/libre-download-manager/issues</url>
+  <url type="vcs-browser">https://github.com/habibium/libre-download-manager</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#a6ffa6</color>
+    <color type="primary" scheme_preference="dark">#144220</color>
+  </branding>
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-22">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

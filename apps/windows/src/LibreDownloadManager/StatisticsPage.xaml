@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.StatisticsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager">
+    <ScrollViewer AutomationProperties.AutomationId="Statistics" AutomationProperties.Name="Statistics">
+        <!-- Without this, the scroll viewer misplaces what is not as wide as itself. -->
+        <Grid>
+            <StackPanel
+                MaxWidth="{StaticResource ContentMaxWidth}"
+                Padding="16,8,16,24"
+                Visibility="{x:Bind ViewModel.HasStats, Mode=OneWay}">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level1"
+                    Style="{StaticResource TitleTextBlockStyle}"
+                    Text="Statistics" />
+
+                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Speed" />
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="12">
+                        <local:NumbersView Numbers="{x:Bind ViewModel.SpeedNumbers}" />
+                        <local:Chart AutomationProperties.AutomationId="TotalSpeedChart" Figure="{x:Bind ViewModel.Speed, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Downloaded each day" />
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="12">
+                        <local:NumbersView Numbers="{x:Bind ViewModel.DayNumbers}" />
+                        <local:Chart AutomationProperties.AutomationId="DaysChart" Figure="{x:Bind ViewModel.EachDay, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel Visibility="{x:Bind ViewModel.KnowsSpace, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Free space" />
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="12">
+                            <local:NumbersView Numbers="{x:Bind ViewModel.SpaceNumbers}" />
+                            <ProgressBar
+                                AutomationProperties.Name="Part of the free space that is needed"
+                                ShowError="{x:Bind ViewModel.IsShortOfSpace, Mode=OneWay}"
+                                Value="{x:Bind ViewModel.NeededShare, Mode=OneWay}" />
+                            <InfoBar
+                                IsClosable="False"
+                                IsOpen="{x:Bind ViewModel.IsShortOfSpace, Mode=OneWay}"
+                                Message="{x:Bind ViewModel.SpaceWarning, Mode=OneWay}"
+                                Severity="Warning">
+                                <InfoBar.ActionButton>
+                                    <Button Click="FreeSpace_Click" Content="Free up space" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Since the first start" />
+                <Border Style="{StaticResource CardStyle}">
+                    <local:NumbersView Numbers="{x:Bind ViewModel.TotalNumbers}" />
+                </Border>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

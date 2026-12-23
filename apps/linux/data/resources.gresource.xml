@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/habibium/LibreDownloadManager/icons">
+    <file compressed="true" alias="scalable/apps/io.github.habibium.LibreDownloadManager.svg">icons/hicolor/scalable/apps/io.github.habibium.LibreDownloadManager.svg</file>
+    <file compressed="true" alias="symbolic/apps/io.github.habibium.LibreDownloadManager-symbolic.svg">icons/hicolor/symbolic/apps/io.github.habibium.LibreDownloadManager-symbolic.svg</file>
+    <file compressed="true" alias="scalable/actions/browser-extension-symbolic.svg">icons/app/browser-extension-symbolic.svg</file>
+    <file compressed="true" alias="scalable/actions/priority-high-symbolic.svg">icons/app/priority-high-symbolic.svg</file>
+    <file compressed="true" alias="scalable/actions/priority-low-symbolic.svg">icons/app/priority-low-symbolic.svg</file>
+    <file compressed="true" alias="scalable/actions/statistics-symbolic.svg">icons/app/statistics-symbolic.svg</file>
+    <file compressed="true" alias="scalable/actions/verified-symbolic.svg">icons/app/verified-symbolic.svg</file>
+  </gresource>
+  <gresource prefix="/io/github/habibium/LibreDownloadManager">
+    <file compressed="true">style.css</file>
+  </gresource>
+</gresources>

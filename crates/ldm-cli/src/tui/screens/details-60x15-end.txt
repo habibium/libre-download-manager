@@ -1,0 +1,15 @@
+  Downloads   Statistics           ↓ 22.4 MB/s ████████████
+ ‹ ubuntu-26.04-desktop-amd64.iso
+ ↓ Downloading · 2.3 GB of 3.7 GB · 12.4 MB/s
+   1 min 53 s left
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸───────────────────  62%
+
+ Folder       /home/ada/Downloads                         │
+ Priority     High                                        │
+ Added        23 Dec 2026, 11:50                          │
+ Took         3 min 47 s                                  │
+ Can resume   Yes                                         │
+ Checksum     sha256:9f86d081884c7d659a2feaa0c55ad015a3bf │
+              4f1b2b0b822cd15d6c15b0f00a08                │
+ Verified     Checked at the end                          ┃
+ Esc Back  Space Pause  a Add  d Remove  ? Help  q Quit

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Libre Download Manager
+GenericName=Download Manager
+Comment=Download files over several connections, pause them and continue later
+Exec=ldm-gtk %U
+Icon=io.github.habibium.LibreDownloadManager
+Terminal=false
+StartupNotify=true
+Categories=GTK;GNOME;Network;FileTransfer;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+Keywords=download;downloader;accelerator;resume;files;http;https;torrent;magnet;

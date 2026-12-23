@@ -1,0 +1,43 @@
+[package]
+name = "ldm-cli"
+description = "The ldm command"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ldm"
+path = "src/main.rs"
+
+[dependencies]
+ldm-ipc.workspace = true
+crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "windows"] }
+lexopt.workspace = true
+# Without the widgets, which this command draws itself.
+ratatui-core = { version = "0.1.2", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+unicode-width = { version = "0.2", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+rustix = { workspace = true, features = ["event", "process", "stdio", "termios"] }
+# The version that crossterm uses.
+signal-hook = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+ldm-windows.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_Time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+ldm-engine.workspace = true
+ldm-testserver.workspace = true
+ldm-torrent.workspace = true
+rustix = { workspace = true, features = ["fs", "pty"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+vt100 = "0.18"
