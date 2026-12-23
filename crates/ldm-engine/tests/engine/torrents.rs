@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ldm_engine::types::{
     AddRequest, DownloadId, DownloadInfo, DownloadState, Kind, Peer, Priority, TorrentFile,
@@ -404,6 +404,92 @@ fn nobody_is_online() {
         let info = b.state(id, DownloadState::Failed).await;
         assert!(info.error.unwrap().contains("nobody"));
         assert!(!b.engine.is_busy());
+    });
+}
+
+#[test]
+fn a_dead_torrent_does_not_starve_others_by_its_priority() {
+    run(async {
+        let b = Bench::new().await;
+        b.engine
+            .update_settings(patch(|p| (p.max_concurrent, p.max_retries) = (Some(1), Some(2))))
+            .await
+            .unwrap();
+        let file = b.server.mount("/a.bin", Resource::new(Content::new(1, 4 * MB)).throttle(MB));
+        let other = b.engine.add(AddRequest::new(file.url())).await.unwrap().id;
+        b.state(other, DownloadState::Downloading).await;
+        let dead = b.add_with("torrent Lonely 1000", |request| request.priority = Priority::High).await;
+        b.state(dead, DownloadState::Downloading).await;
+        completed(&b.engine, other).await;
+        b.state(dead, DownloadState::Failed).await;
+        assert!(b.fake.runs.lock().unwrap().len() <= 4, "they take turns, but not all the time");
+
+        // Trying again is a new start.
+        b.engine.resume(dead).await.unwrap();
+        b.state(dead, DownloadState::Downloading).await;
+    });
+}
+
+#[test]
+fn dead_torrents_give_up_even_if_they_take_turns() {
+    run(async {
+        let b = Bench::new().await;
+        b.engine
+            .update_settings(patch(|p| (p.max_concurrent, p.max_retries) = (Some(1), Some(2))))
+            .await
+            .unwrap();
+        for id in [b.add("torrent One 1000").await, b.add("torrent Two 1000").await] {
+            b.state(id, DownloadState::Failed).await;
+        }
+        assert!(!b.engine.is_busy());
+    });
+}
+
+#[test]
+fn a_low_limit_holds_for_many_torrents_together() {
+    run(async {
+        let b = Bench::new().await;
+        b.engine
+            .update_settings(patch(|p| (p.speed_limit, p.max_concurrent) = (Some(16_000), Some(8))))
+            .await
+            .unwrap();
+        let mut runs = Vec::new();
+        for n in 0..8 {
+            b.add(&format!("torrent T{n} 100000000")).await;
+            let run = b.run(n + 1).await;
+            run.numbers.lock().unwrap().sources = 1;
+            let sender = run.clone();
+            tokio::spawn(async move {
+                while !sender.is_over() {
+                    sender.receive(1024).await
+                }
+            });
+            runs.push(run);
+        }
+        sleep(Duration::from_secs(3)).await;
+        let received = || runs.iter().map(|run| run.traffic.received()).sum::<u64>();
+        let before = received();
+        sleep(Duration::from_secs(4)).await;
+        let speed = (received() - before) / 4;
+        assert!((8_000..20_000).contains(&speed), "{speed}");
+        b.engine.pause_all().await.unwrap();
+    });
+}
+
+#[test]
+fn a_choice_among_very_many_files_is_cheap() {
+    run(async {
+        let b = Bench::new().await;
+        let count = 100_000;
+        let text = format!("torrent Many{}", " 1".repeat(count));
+        let files = (0..count as u32).filter(|index| index % 2 == 0).collect();
+        let id =
+            b.add_with(&text, |request| (request.files, request.start_paused) = (Some(files), true)).await;
+        let start = Instant::now();
+        let details = b.engine.details(id).unwrap().torrent.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        assert_eq!(details.files.iter().filter(|file| file.selected).count(), count / 2);
+        assert_eq!(b.engine.get(id).unwrap().total, Some(count as u64 / 2));
     });
 }
 

@@ -84,3 +84,17 @@ fn statistics_add_up_and_survive_a_restart() {
         assert_eq!((again.total_downloaded, again.total_files, again.hours), (9 * MB, 2, stats.hours));
     });
 }
+
+#[test]
+fn a_download_from_the_browser_counts_as_well() {
+    run(async {
+        let f = Fixture::with(patch(|p| p.speed_limit = Some(4 * MB))).await;
+        let file = f.server.file("/a.bin", 12 * MB);
+        let id = f.add_request(request(file.url(), |r| r.verify = true)).await;
+        f.completed(id).await;
+        sleep(Duration::from_millis(1500)).await;
+        let (details, stats) = (f.engine.details(id).unwrap(), f.engine.stats().await);
+        assert!(details.speed_history.len() >= 2 && details.peak_speed > MB, "{details:?}");
+        assert_eq!((stats.total_downloaded, stats.total_files), (12 * MB, 1));
+    });
+}

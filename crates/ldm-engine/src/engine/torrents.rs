@@ -177,7 +177,7 @@ impl Engine {
     }
 
     /// `None` if the request is not about a torrent.
-    pub(super) async fn add_if_torrent(&self, request: &AddRequest) -> Option<Result<DownloadInfo>> {
+    pub(super) async fn add_if_torrent(&self, request: &AddRequest) -> Option<Result<(DownloadInfo, bool)>> {
         let source = if let Some(torrent) = &request.torrent {
             match decode(torrent) {
                 Ok(content) => Source::Content(content.into(), Vec::new()),
@@ -198,7 +198,7 @@ impl Engine {
         &self,
         request: &AddRequest,
         response: Response,
-    ) -> Result<DownloadInfo> {
+    ) -> Result<(DownloadInfo, bool)> {
         let content = self.inner.read_torrent(response).await?.into();
         self.add_torrent(request, Source::Content(content, Vec::new())).await.map_err(|error| match error {
             Error::Invalid(message) => Error::Rejected(message),
@@ -206,7 +206,7 @@ impl Engine {
         })
     }
 
-    async fn add_torrent(&self, request: &AddRequest, source: Source) -> Result<DownloadInfo> {
+    async fn add_torrent(&self, request: &AddRequest, source: Source) -> Result<(DownloadInfo, bool)> {
         let client = self.inner.torrent_client()?.clone();
         if request.directory.as_deref().is_some_and(|directory| !directory.is_absolute()) {
             return Err(Error::Invalid("the download folder must be an absolute path".into()));
@@ -240,7 +240,7 @@ impl Engine {
         let _guard = self.inner.changes.lock().await;
         let existing = self.inner.lock().find_torrent(&info_hash);
         if let Some(id) = existing {
-            return self.add_again(id, request).await;
+            return self.add_again(id, request).await.map(|info| (info, false));
         }
         let suggestion = request.filename.as_deref().and_then(filename::sanitize);
         // That of the torrent file says nothing about what is in there.
@@ -286,7 +286,7 @@ impl Engine {
             self.inner.start_queued(&mut state);
         }
         let _ = self.inner.save(id).await;
-        self.get(id)
+        Ok((self.get(id)?, true))
     }
 
     /// Points to what is there already. Starts it again if it had been given up.
@@ -315,7 +315,7 @@ impl Engine {
             let mut state = self.inner.lock();
             let entry = state.entry(id)?;
             let Some(torrent) = &mut entry.record.torrent else { return self.get(id) };
-            let has = |file: &u32| torrent.selected.as_ref().is_none_or(|files| files.contains(file));
+            let has = |file: &u32| is_selected(torrent.selected.as_deref(), *file);
             let needs_more = torrent.is_complete && !selected.iter().all(has);
             torrent.selected = Some(selected.clone());
             torrent.is_complete &= !needs_more;
@@ -379,7 +379,6 @@ impl Engine {
             None => entry.insight.clone().unwrap_or_default(),
         };
         let facts = entry.facts.clone().unwrap_or_default();
-        let is_selected = |index: u32| torrent.selected.as_ref().is_none_or(|files| files.contains(&index));
         let files = facts.files.iter().zip(insight.downloaded.iter().copied().chain(std::iter::repeat(0)));
         let info = entry.info();
         let record = &entry.record;
@@ -398,7 +397,7 @@ impl Engine {
                 files: files
                     .map(|(file, downloaded)| {
                         let mut file = file.clone();
-                        file.selected = is_selected(file.index);
+                        file.selected = is_selected(torrent.selected.as_deref(), file.index);
                         file.downloaded = downloaded;
                         file
                     })
@@ -953,8 +952,6 @@ struct Watcher {
     received_at: Instant,
     sent: u64,
     sent_at: Instant,
-    /// Pauses in a row without any data.
-    attempts: u32,
     reported: Option<DownloadInfo>,
 }
 
@@ -971,7 +968,6 @@ impl Watcher {
             received_at: now,
             sent: 0,
             sent_at: now,
-            attempts: 0,
             reported: None,
         }
     }
@@ -998,7 +994,8 @@ impl Watcher {
             traffic.shared.speed.store(self.speed.update(received), Ordering::Relaxed);
             traffic.upload_speed.store(self.upload_speed.update(sent), Ordering::Relaxed);
             if received != self.received {
-                (self.received, self.received_at, self.attempts) = (received, last, 0);
+                (self.received, self.received_at) = (received, last);
+                (entry.dry_spells, entry.has_yielded) = (0, false);
                 if entry.record.state == DownloadState::Retrying {
                     (entry.record.state, entry.record.error) = (DownloadState::Downloading, None);
                 }
@@ -1020,14 +1017,14 @@ impl Watcher {
                 && last - self.received_at > inner.torrents.patience.download
             {
                 self.received_at = last;
-                self.attempts += 1;
+                entry.dry_spells += 1;
                 let numbers = entry.running().map(|running| running.numbers()).unwrap_or_default();
                 let reason = match (numbers.peers, numbers.problem) {
                     (0, Some(problem)) => format!("{NOBODY} ({problem})"),
                     (0, None) => NOBODY.to_owned(),
                     _ => NOT_READY.to_owned(),
                 };
-                if self.attempts > settings.max_retries {
+                if entry.dry_spells > settings.max_retries {
                     return reason;
                 }
                 (entry.record.state, entry.record.error) = (DownloadState::Retrying, Some(reason));
@@ -1065,7 +1062,10 @@ impl State {
             && let Some(live) = &mut entry.live
         {
             entry.record.queue_position = queue_position;
-            (live.gives_way, live.then) = (true, DownloadState::Queued);
+            entry.has_yielded = true;
+            if !live.is_ending() {
+                live.then = DownloadState::Queued;
+            }
             let _ = live.stop.send(true);
         }
     }
@@ -1176,6 +1176,11 @@ fn without_secrets(tracker: &str) -> String {
     format!("{}://{}{port}", url.scheme(), url.host_str().unwrap_or_default())
 }
 
+/// The selection comes from `checked_selection`, so it is sorted. Torrents can have 200,000 files.
+fn is_selected(selected: Option<&[u32]>, index: u32) -> bool {
+    selected.is_none_or(|files| files.binary_search(&index).is_ok())
+}
+
 fn checked_selection(files: &[u32], facts: Option<&TorrentFacts>) -> Result<Vec<u32>> {
     let chosen: BTreeSet<u32> = files.iter().copied().collect();
     if chosen.is_empty() {
@@ -1191,14 +1196,15 @@ fn checked_selection(files: &[u32], facts: Option<&TorrentFacts>) -> Result<Vec<
 }
 
 fn selected_size(facts: &TorrentFacts, selected: Option<&[u32]>) -> u64 {
-    let is_selected = |index: u32| selected.is_none_or(|files| files.contains(&index));
-    facts.files.iter().filter(|file| is_selected(file.index)).map(|file| file.size).sum()
+    facts.files.iter().filter(|file| is_selected(selected, file.index)).map(|file| file.size).sum()
 }
 
 fn selected_part(facts: &TorrentFacts, place: &TorrentPlace, insight: &TorrentInsight) -> u64 {
-    let is_selected = |index: u32| place.selected.as_ref().is_none_or(|files| files.contains(&index));
     let files = facts.files.iter().zip(&insight.downloaded);
-    files.filter(|(file, _)| is_selected(file.index)).map(|(_, downloaded)| downloaded).sum()
+    files
+        .filter(|(file, _)| is_selected(place.selected.as_deref(), file.index))
+        .map(|(_, downloaded)| downloaded)
+        .sum()
 }
 
 /// Base64, with or without line breaks and padding.

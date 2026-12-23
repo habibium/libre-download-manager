@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use ldm_engine::types::{DownloadState, Priority};
 use ldm_testserver::{Content, Handle, Ranges, Resource, content_for};
+use tokio::time::{Instant, sleep};
 
 use crate::support::*;
 
@@ -88,5 +91,71 @@ fn the_priority_survives_a_restart() {
             .await;
         f.restart().await;
         assert_eq!(f.get(id).priority, Priority::Low);
+    });
+}
+
+/// The engine may want to send the same download back into the queue at that moment.
+#[test]
+fn a_pause_is_final_even_if_something_important_arrives() {
+    run(async {
+        for round in 0..6 {
+            let f = Fixture::with(patch(|p| p.max_concurrent = Some(1))).await;
+            let low = slow(&f, "/low", 40 * MB);
+            let low = f.add_request(request(low.url(), |r| r.priority = Priority::Low)).await;
+            f.progress(low, 200 * KB).await;
+            let high = f.server.file("/high", 300 * KB);
+            let (paused, high) = tokio::join!(
+                f.engine.pause(low),
+                f.add_request(request(high.url(), |r| r.priority = Priority::High))
+            );
+            assert_eq!(paused.unwrap().state, DownloadState::Paused, "round {round}");
+            f.completed(high).await;
+            sleep(Duration::from_millis(200)).await;
+            assert_eq!(f.get(low).state, DownloadState::Paused, "round {round}");
+        }
+    });
+}
+
+#[test]
+fn a_removal_is_final_even_if_something_important_arrives() {
+    run(async {
+        for _ in 0..6 {
+            let f = Fixture::with(patch(|p| p.max_concurrent = Some(1))).await;
+            let low = slow(&f, "/low", 40 * MB);
+            let low = f.add_request(request(low.url(), |r| r.priority = Priority::Low)).await;
+            f.progress(low, 200 * KB).await;
+            let high = slow(&f, "/high", 3 * MB);
+            let others = async {
+                let high = f.add_request(request(high.url(), |r| r.priority = Priority::High)).await;
+                f.engine.update_settings(patch(|p| p.max_concurrent = Some(2))).await.unwrap();
+                high
+            };
+            let (removed, high) = tokio::join!(f.engine.remove(low, true), others);
+            removed.unwrap();
+            f.completed(high).await;
+            assert_eq!(f.files(), ["high"]);
+            assert_eq!(f.engine.list().len(), 1);
+        }
+    });
+}
+
+#[test]
+fn a_silent_server_costs_the_others_nothing() {
+    run(async {
+        let f = Fixture::with(patch(|p| {
+            (p.speed_limit, p.max_retries) = (Some(2 * MB), Some(100));
+        }))
+        .await;
+        let low = f.server.file("/low", 200 * MB);
+        let low = f.add_request(request(low.url(), |r| r.priority = Priority::Low)).await;
+        let silent = f.server.mount("/silent", Resource::new(Content::new(2, 50 * MB)).fail(503, 100_000));
+        let silent = f.add_request(request(silent.url(), |r| r.priority = Priority::High)).await;
+        f.state(silent, DownloadState::Retrying).await;
+        // It takes a second or two until the shares follow.
+        sleep(Duration::from_millis(2500)).await;
+        let (before, start) = (f.get(low).downloaded, Instant::now());
+        sleep(Duration::from_secs(3)).await;
+        let speed = (f.get(low).downloaded - before) as f64 / start.elapsed().as_secs_f64();
+        assert!(speed > 1.6 * MB as f64, "{speed}");
     });
 }

@@ -187,6 +187,10 @@ struct Entry {
     peers: Vec<std::net::SocketAddr>,
     facts: Option<Arc<crate::torrent::TorrentFacts>>,
     insight: Option<crate::torrent::TorrentInsight>,
+    /// Pauses in a row in which nobody sent anything of this torrent.
+    dry_spells: u32,
+    /// It gave its place to others for that reason, and waits behind all of them.
+    has_yielded: bool,
 }
 
 struct Live {
@@ -196,8 +200,6 @@ struct Live {
     then: DownloadState,
     /// Closes when the transfer has ended and its result is saved.
     ended: watch::Receiver<()>,
-    /// Goes back into the queue in favour of a higher priority.
-    gives_way: bool,
     measured: Instant,
     measured_bytes: u64,
     active_time: Duration,
@@ -217,13 +219,19 @@ impl Live {
             stop,
             then: DownloadState::Paused,
             ended,
-            gives_way: false,
             measured: Instant::now(),
             measured_bytes: 0,
             active_time: Duration::ZERO,
             active_before,
             torrent: None,
         }
+    }
+}
+
+impl Live {
+    /// It has been told to stop, and `then` is settled.
+    fn is_ending(&self) -> bool {
+        *self.stop.borrow()
     }
 }
 
@@ -297,6 +305,11 @@ impl Engine {
     }
 
     pub async fn add(&self, request: AddRequest) -> Result<DownloadInfo> {
+        self.add_or_find(request).await.map(|(info, _)| info)
+    }
+
+    /// Also tells whether the download is new. A torrent that is in the list already is not.
+    pub async fn add_or_find(&self, request: AddRequest) -> Result<(DownloadInfo, bool)> {
         if let Some(added) = self.add_if_torrent(&request).await {
             return added;
         }
@@ -368,6 +381,7 @@ impl Engine {
             // A verified link may work only this once, so it does not queue.
             if verified && entry.record.state == DownloadState::Queued {
                 self.inner.start(entry);
+                self.inner.measure_regularly(&mut state);
             }
             self.inner.start_queued(&mut state);
             // Do not keep a server connection waiting for a free slot.
@@ -389,7 +403,7 @@ impl Engine {
             self.remove(id, false).await?;
             return Err(Error::Rejected(info.error.unwrap_or_default()));
         }
-        Ok(info)
+        Ok((info, true))
     }
 
     async fn verify(
@@ -698,11 +712,15 @@ impl Inner {
                 .downloads
                 .values()
                 .filter(|entry| entry.record.state == DownloadState::Queued && entry.live.is_none())
-                .min_by_key(|entry| (Reverse(entry.record.priority), entry.record.queue_position))
-                .map(|entry| (entry.record.id, entry.record.priority));
-            let Some((id, priority)) = next else { return };
+                .min_by_key(|entry| {
+                    (entry.has_yielded, Reverse(entry.record.priority), entry.record.queue_position)
+                })
+                .map(|entry| (entry.record.id, entry.record.priority, entry.has_yielded));
+            let Some((id, priority, has_yielded)) = next else { return };
             if active >= state.settings.max_concurrent as usize {
-                state.make_way(priority);
+                if !has_yielded {
+                    state.make_way(priority);
+                }
                 return;
             }
             if let Ok(entry) = state.entry(id) {
@@ -842,6 +860,7 @@ impl Inner {
                 entry.record.error = None;
                 entry.record.finished_at = None;
                 entry.record.queue_position = queue_position;
+                (entry.dry_spells, entry.has_yielded) = (0, false);
                 self.send(EngineEvent::Updated(entry.info()));
             }
             self.start_queued(&mut state);
@@ -943,7 +962,8 @@ impl State {
     /// Sends the least important running download back into the queue, if it is less important than
     /// `priority` and loses nothing by that.
     fn make_way(&mut self, priority: Priority) {
-        if self.downloads.values().any(|entry| entry.live.as_ref().is_some_and(|live| live.gives_way)) {
+        // One that is ending already leaves its place soon, and nobody else may decide what becomes of it.
+        if self.downloads.values().any(|entry| entry.live.as_ref().is_some_and(Live::is_ending)) {
             return;
         }
         let least = self
@@ -962,7 +982,6 @@ impl State {
             })
             .min_by_key(|(priority, position, _)| (*priority, Reverse(*position)));
         if let Some((_, _, live)) = least {
-            live.gives_way = true;
             live.then = DownloadState::Queued;
             let _ = live.stop.send(true);
         }
@@ -972,7 +991,10 @@ impl State {
     fn requeue_running(&mut self) -> Vec<watch::Receiver<()>> {
         let live = self.downloads.values_mut().filter_map(|entry| entry.live.as_mut());
         live.map(|live| {
-            live.then = DownloadState::Queued;
+            // Somebody may be pausing or removing it right now.
+            if !live.is_ending() {
+                live.then = DownloadState::Queued;
+            }
             let _ = live.stop.send(true);
             live.ended.clone()
         })
@@ -991,6 +1013,8 @@ impl Entry {
             peers: Vec::new(),
             facts: None,
             insight: None,
+            dry_spells: 0,
+            has_yielded: false,
         }
     }
 
