@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -173,13 +175,15 @@ fun ListScreen(
         snackbarHost = { SnackbarHost(actions.snackbars) },
         floatingActionButton = {
             if (!empty && selected == null) {
+                val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
                 val atTop by remember { derivedStateOf { grid.firstVisibleItemIndex == 0 } }
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.add_download)) },
                     // Screen readers get only this name, not the text.
                     icon = { Symbol(R.drawable.ic_add, description = stringResource(R.string.add_download)) },
                     onClick = { adding = true },
-                    expanded = atTop,
+                    // It would cover much of a low window.
+                    expanded = atTop && height >= 480.dp,
                 )
             }
         },
@@ -362,23 +366,30 @@ fun SpaceWarning(space: Space, actions: Actions) {
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 8.dp, bottom = 4.dp)) {
+            val beside = maxWidth >= 520.dp * LocalDensity.current.fontScale
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Symbol(R.drawable.ic_warning)
-                Text(
-                    stringResource(R.string.space_lacking, Format.size(space.needed), Format.size(space.lacking)).keepUnits(),
-                    Modifier.padding(end = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Symbol(R.drawable.ic_warning, if (beside) Modifier.align(Alignment.CenterVertically) else Modifier.padding(top = 8.dp))
+                Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
+                    Text(
+                        stringResource(R.string.space_lacking, Format.size(space.needed), Format.size(space.lacking)).keepUnits(),
+                        Modifier.padding(top = 8.dp, end = 8.dp, bottom = if (beside) 8.dp else 0.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (!beside) FreeSpaceButton(actions, Modifier.align(Alignment.End))
+                }
+                if (beside) FreeSpaceButton(actions, Modifier.align(Alignment.CenterVertically))
             }
-            TextButton(
-                actions::freeSpace,
-                Modifier.align(Alignment.End),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-            ) { Text(stringResource(R.string.free_space_action)) }
         }
     }
 }
+
+@Composable
+private fun FreeSpaceButton(actions: Actions, modifier: Modifier) = TextButton(
+    actions::freeSpace,
+    modifier,
+    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+) { Text(stringResource(R.string.free_space_action)) }
 
 @Composable
 private fun Filters(items: List<DownloadItem>, selected: Filter, onSelect: (Filter) -> Unit) {

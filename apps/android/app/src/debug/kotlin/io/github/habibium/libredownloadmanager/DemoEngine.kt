@@ -176,7 +176,7 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
     )
 
     private fun source(host: String, role: SourceRole, state: SourceState, connections: Int, speed: ULong, done: ULong, note: String? = null) =
-        Source(host, role, state, connections.toUInt(), speed, done, note)
+        Source(host, role, if (speed == 0uL && state == SourceState.ACTIVE) SourceState.IDLE else state, connections.toUInt(), speed, done, note)
 
     private fun torrent(info: Download): TorrentDetails {
         val share = info.downloaded.toDouble() / (info.total ?: 1uL).toDouble().coerceAtLeast(1.0)
