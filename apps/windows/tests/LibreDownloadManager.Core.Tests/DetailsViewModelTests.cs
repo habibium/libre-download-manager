@@ -136,9 +136,8 @@ public class DetailsViewModelTests
         Assert.Equal([2U], sent.Files);
 
         view.Files.Choose(view.Files.Rows[2], false);
-        await Eventually.True(() => shell.Notices.Count > 0);
+        await Eventually.True(() => view.Files.Chosen.Count == 3);
         Assert.Equal("At least one file has to be chosen", shell.Notices[0]!.Text);
-        Assert.Equal(3, view.Files.Chosen.Count);
 
         static TorrentFile File(uint index) => new() { Index = index, Path = $"{index}.bin", Size = 10, Selected = true };
     }

@@ -360,8 +360,8 @@ public sealed class MainViewModelTests : IDisposable
         main.Receive(Snapshot(Info(1, Paused)));
         Assert.Equal("", main.Total.Speed);
         main.Receive(new EngineMessage.Updated(Info(1, Downloading) with { Total = 6_000_000 }));
-        await Eventually.True(() => main.Total.Speed == "3.0 MB/s");
-        Assert.Equal("1 running · 2 s left", main.Total.Summary);
+        await Eventually.True(() => main.Total.Summary == "1 running · 2 s left");
+        Assert.Equal("3.0 MB/s", main.Total.Speed);
 
         main.IsListVisible = false;
         engine.Stats = new Stats { Speed = 1 };
