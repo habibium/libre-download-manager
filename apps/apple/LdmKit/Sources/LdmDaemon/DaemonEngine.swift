@@ -4,20 +4,27 @@ import LdmKit
 
 /// The engine in the background process.
 ///
-/// Uses three connections, each on its own thread or queue: events, commands, and adding downloads,
-/// which may have to wait for a slow server.
+/// Uses several connections, each on its own thread or queue: events, commands, questions that are
+/// repeated all the time, and adding downloads, which may have to wait for a slow server.
 public final class DaemonEngine: Engine {
     static let commandTimeout: TimeInterval = 30
+    static let questionTimeout: TimeInterval = 10
+    /// The list of files behind a magnet link comes from other people.
+    static let inspectionTimeout: TimeInterval = 180
     static let exitGrace: TimeInterval = 1
 
     private let commands: CallQueue
+    private let questions: CallQueue
     private let adds: CallQueue
+    private let path: String
     let follower: Follower
 
     /// `version` is the one of the engine that came with this app. Another one that is still
     /// running, usually from before an update, is replaced.
     public init(paths: EnginePaths = EnginePaths(), daemon: URL = EnginePaths.daemon(), version: String? = nil) {
         commands = CallQueue(label: "engine-commands", path: paths.socket, timeout: Self.commandTimeout)
+        questions = CallQueue(label: "engine-questions", path: paths.socket, timeout: Self.questionTimeout)
+        path = paths.socket
         adds = CallQueue(label: "engine-adds", path: paths.socket, timeout: nil)
         follower = Follower(launcher: Launcher(paths: paths, daemon: daemon), version: version)
     }
@@ -73,6 +80,40 @@ public final class DaemonEngine: Engine {
         try await command("download.remove", Target(id: id, delete_file: deleteFile))
     }
 
+    public func post(removing id: DownloadID, deleteFile: Bool) {
+        commands.post("download.remove", Target(id: id, delete_file: deleteFile))
+    }
+
+    public func setPriority(_ id: DownloadID, to priority: DownloadPriority) async throws(EngineError) {
+        try await command("download.set_priority", Target(id: id, priority: priority))
+    }
+
+    public func selectFiles(_ id: DownloadID, _ files: [Int]) async throws(EngineError) {
+        try await command("download.select_files", Target(id: id, files: files))
+    }
+
+    public func details(of id: DownloadID) async throws(EngineError) -> DownloadDetails {
+        try await call(questions, "download.details", Target(id: id))
+    }
+
+    public func statistics() async throws(EngineError) -> Statistics {
+        try await call(questions, "stats.get", Nothing())
+    }
+
+    public func inspect(_ torrent: TorrentSource) async throws(EngineError) -> TorrentPreview {
+        struct Question: Encodable, Sendable {
+            var url: String?
+            var torrent: String?
+        }
+        let question =
+            switch torrent {
+            case .magnet(let link): Question(url: link)
+            case .file(let content): Question(torrent: content)
+            }
+        let queue = CallQueue(label: "engine-inspection", path: path, timeout: Self.inspectionTimeout)
+        return try await call(queue, "torrent.inspect", question)
+    }
+
     public func setSpeedLimit(_ id: DownloadID, to limit: UInt64) async throws(EngineError) {
         try await command("download.set_speed_limit", Target(id: id, speed_limit: limit))
     }
@@ -83,10 +124,6 @@ public final class DaemonEngine: Engine {
 
     public func resumeAll() async throws(EngineError) {
         try await command("download.resume_all", Nothing())
-    }
-
-    public func clearFinished() async throws(EngineError) {
-        try await command("download.clear_finished", Nothing())
     }
 
     public func updateSettings(_ change: SettingsChange) async throws(EngineError) -> EngineSettings {
@@ -113,6 +150,8 @@ private struct Target: Encodable, Sendable {
     var id: DownloadID
     var delete_file: Bool?
     var speed_limit: UInt64?
+    var priority: DownloadPriority?
+    var files: [Int]?
 }
 
 /// Runs calls one after the other on a connection that is opened when it is needed.
@@ -136,6 +175,11 @@ private final class CallQueue: @unchecked Sendable {
             queue.async { continuation.resume(returning: self.attempt(method, params)) }
         }
         return try result.get()
+    }
+
+    /// Nobody waits for the answer.
+    func post(_ method: String, _ params: some Encodable & Sendable) {
+        queue.async { let _: Result<Nothing, DaemonError> = self.attempt(method, params) }
     }
 
     func finish(within grace: TimeInterval) {
