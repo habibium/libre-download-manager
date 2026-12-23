@@ -152,6 +152,7 @@ impl Stage {
         assert!(self.swarm.leaving.is_empty() && self.swarm.released.is_empty());
         for peer in self.swarm.peers.values() {
             assert!(peer.asked.len() <= MAX_WINDOW as usize);
+            assert!(peer.fuss <= MAX_FUSS);
         }
         let peers = &self.swarm.peers;
         self.outputs.retain(|id, output| {
@@ -338,5 +339,34 @@ mod tests {
             play.seconds(1).await;
         }
         assert!(play.is_complete() && play.stage.swarm.banned.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expensive_messages_have_an_end() {
+        for (message, most) in [
+            (Message::HaveAll, 5),
+            (Message::HaveNone, 5),
+            (Message::Bitfield(vec![0]), 5),
+            (Message::Port(1), 5),
+            (Message::Choke, 100),
+        ] {
+            let mut play = play(8);
+            let id = play.stage.join(true, None).unwrap();
+            let mut count = 0;
+            while play.stage.is_there(id) && count < 1000 {
+                play.stage.says(id, message.clone());
+                play.stage.follow_up();
+                count += 1;
+            }
+            assert_eq!(count, most + 1, "{message:?}");
+        }
+        // As somebody with little to do may.
+        let mut play = play(8);
+        let id = play.helper(true);
+        for round in 0..200 {
+            play.stage.says(id, if round % 2 == 0 { Message::Choke } else { Message::Unchoke });
+            play.seconds(1).await;
+        }
+        assert!(play.stage.is_there(id));
     }
 }

@@ -60,6 +60,9 @@ const USELESS: Duration = Duration::from_secs(90);
 const PEX_INTERVAL: Duration = Duration::from_secs(60);
 const PEX_ROUNDS: u32 = 6;
 const MAX_PEX: usize = 50;
+/// Messages that cost us more than those who send them: so many at once, and per second.
+const MAX_FUSS: u32 = 100;
+const CALM: u32 = 2;
 /// Events that are dealt with before their consequences.
 const MAX_EVENTS: usize = 32;
 /// Bytes checked in one go, between two looks at whether to stop.
@@ -173,6 +176,7 @@ struct Peer {
     is_dry: bool,
     /// Has refused something, and is only asked again after a moment.
     is_resting: bool,
+    fuss: u32,
     /// Where others can reach them.
     door: Option<SocketAddr>,
     told: HashSet<SocketAddr>,
@@ -619,6 +623,7 @@ impl Swarm {
                 is_proven: false,
                 is_dry: false,
                 is_resting: false,
+                fuss: 0,
                 door: (!is_incoming).then_some(address),
                 told: HashSet::new(),
                 last_gossip: self.round.wrapping_sub(PEX_ROUNDS - 1),
@@ -702,6 +707,10 @@ impl Swarm {
     fn hear(&mut self, id: PeerId, event: Event) {
         let pieces = self.meta.pieces();
         let Some(peer) = self.peers.get_mut(&id) else { return };
+        peer.fuss += fuss(&event);
+        if peer.fuss > MAX_FUSS {
+            return self.leaving.push(id);
+        }
         match event {
             Event::Gone => self.leaving.push(id),
             Event::Data { block, data, permit } => self.take(id, block, data, permit),
@@ -1072,6 +1081,7 @@ impl Swarm {
                 useless.push(id);
             }
             peer.is_resting = false;
+            peer.fuss = peer.fuss.saturating_sub(CALM);
         }
         stuck.into_iter().for_each(|id| self.give_up(id, |_| true));
         for (id, piece) in self.picker.stalled(now) {
@@ -1192,6 +1202,19 @@ impl Swarm {
                 self.leaving.push(id);
             }
         }
+    }
+}
+
+/// What a message costs us, if others may repeat it and it is of no use to them to do so.
+fn fuss(event: &Event) -> u32 {
+    match event {
+        // Everything is counted again.
+        Event::Message(Message::Bitfield(_) | Message::HaveAll | Message::HaveNone) => 20,
+        // Leads to a packet for the DHT and an entry there.
+        Event::Message(Message::Port(_)) => 20,
+        Event::Introduced(_) => 5,
+        Event::Message(Message::Choke | Message::Unchoke) => 1,
+        _ => 0,
     }
 }
 
