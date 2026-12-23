@@ -129,7 +129,7 @@ pub fn sparkline(samples: &[u64], width: usize, now: u64, look: Look) -> String 
 pub fn progress(fraction: Option<f64>, width: usize, ink: Ink, look: Look) -> Line {
     let (full, half, empty) = match look.glyphs {
         Glyphs::Unicode => ("━", Some("╸"), "─"),
-        Glyphs::Console => ("█", Some("▌"), "░"),
+        Glyphs::Console => ("■", None, "─"),
         Glyphs::Ascii => ("#", None, "."),
     };
     let halves = (fraction.unwrap_or(0.0).clamp(0.0, 1.0) * width as f64 * 2.0).floor() as usize;

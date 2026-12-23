@@ -249,6 +249,22 @@ fn it_ends_when_the_terminal_is_gone() {
 }
 
 #[test]
+fn a_terminal_that_takes_nothing_cannot_hold_it() {
+    let home = Home::new();
+    home.run(&["list"]);
+    let mut screen = home.screen(&["tui"]);
+    screen.wait_for("No downloads");
+    screen.stop_reading();
+    // Far more than the system keeps for a terminal, so that a write has to wait.
+    for _ in 0..400 {
+        screen.send("s?\x0c");
+    }
+    thread::sleep(Duration::from_millis(500));
+    signal(screen.child.id(), Signal::TERM);
+    assert_eq!(screen.wait_for_exit().signal(), Some(Signal::TERM.as_raw()));
+}
+
+#[test]
 fn an_idle_screen_does_nothing() {
     let home = Home::new();
     let screen = home.screen(&["tui"]);

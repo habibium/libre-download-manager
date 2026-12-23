@@ -8,7 +8,7 @@ use ldm_ipc::types::{
 use crate::calendar::{self, Day};
 use crate::chart::{self, Graph};
 use crate::look::{Ink, Line, Look, push, span};
-use crate::output::{clean, cut_middle, cut_with, describe, percent, priority_name, width, wrap};
+use crate::output::{clean, cut_middle, cut_with, describe, fit, percent, priority_name, width, wrap};
 
 const LABEL: usize = 13;
 
@@ -306,23 +306,24 @@ pub fn peers(details: &DownloadDetails, page: Page) -> Vec<Line> {
     let known = format!("{} connected, {} known", torrent.peers.len(), torrent.known_peers);
     let mut lines = vec![heading("Peers", &known)];
     let look = page.look;
-    let figures_width = 34;
-    let room = page.width.saturating_sub(figures_width + 2).max(12);
-    let (address_width, client_width) = if room >= 42 { (22, (room - 24).min(28)) } else { (room, 0) };
+    let room = page.width.saturating_sub(36).max(12);
+    let (address_width, client_width) = if room >= 36 { (22, (room - 24).min(28)) } else { (room, 0) };
     for peer in &torrent.peers {
-        let mut name = crate::output::fit(&clean(&peer.address), address_width);
+        let mut name = fit(&clean(&peer.address), address_width);
         if client_width > 0 {
-            name.push_str("  ");
-            name.push_str(&crate::output::fit(&clean(&peer.client), client_width));
+            name.push_str(&format!("  {}", fit(&clean(&peer.client), client_width)));
         }
-        let down = if peer.speed > 0 { format::speed(peer.speed) } else { String::new() };
-        let up = if peer.upload_speed > 0 { format::speed(peer.upload_speed) } else { String::new() };
         let mut line = vec![span(name, Ink::Plain)];
         push(&mut line, &format!("  {:3.0}%", (peer.progress.clamp(0.0, 1.0) * 100.0).floor()), Ink::Plain);
-        push(&mut line, &format!("  {} ", look.pick("↓", "↓", "v")), Ink::Accent);
-        push(&mut line, &format!("{down:>10}"), Ink::Plain);
-        push(&mut line, &format!("  {} ", look.pick("↑", "↑", "^")), Ink::Second);
-        push(&mut line, &format!("{up:>10}"), Ink::Plain);
+        for (speed, symbol, ink) in [
+            (peer.speed, look.pick("↓", "↓", "v"), Ink::Accent),
+            (peer.upload_speed, look.pick("↑", "↑", "^"), Ink::Second),
+        ] {
+            let (symbol, speed) =
+                if speed > 0 { (symbol, format::speed(speed)) } else { (" ", String::new()) };
+            push(&mut line, &format!("  {symbol} "), ink);
+            push(&mut line, &format!("{speed:>10}"), Ink::Plain);
+        }
         lines.push(line);
     }
     lines

@@ -3,6 +3,7 @@
     Name                              Progress              Speed    Time left
   ○ notes.pdf                         Queued
 ▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%   12.4 MB/s   1 min 53 s
+  ↓ debian-13.2.0-amd64-DVD-1.iso ▼   ━━╸───────  28%    9.1 MB/s    5 min 2 s
   ╭─ Choose files ───────────────────────────────────────────────────────────╮
   │ Alpine Images 3.23                                                       │
   │   [x] README.txt                                                4.0 kB   │
@@ -11,7 +12,6 @@
   │     [x] alpine-3.23-x86_64.iso                                  1.9 GB   │
   │   [x] virt/                                                    60.0 MB   │
   │     [x] alpine-virt-3.23.iso                                   60.0 MB   │
-  │                                                                          │
   │                                                                          │
   │ 3 of 4 files, 2.0 GB                                                     │
   ╰──────────────────────────────────────────────────────────────────────────╯

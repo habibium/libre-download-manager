@@ -460,7 +460,7 @@ impl AddForm {
                 self.rows(width.saturating_sub(4)).iter().map(|(_, height)| *height as u16).sum::<u16>() + 4
             }
         };
-        let height = rows.max(12).min(screen.height);
+        let height = rows.max(if matches!(self.stage, Stage::Files(_)) { 8 } else { 12 }).min(screen.height);
         let area = Rect {
             x: screen.x + (screen.width - width) / 2,
             y: screen.y + (screen.height - height) / 2,

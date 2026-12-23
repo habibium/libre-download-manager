@@ -270,10 +270,15 @@ impl Pty {
         }
     }
 
-    /// The terminal goes away, as when its window is closed.
-    pub fn hang_up(&mut self) {
+    /// As with Ctrl+S, or a connection that hangs.
+    pub fn stop_reading(&mut self) {
         self.is_over.store(true, Ordering::Relaxed);
         self.reader.take().unwrap().join().unwrap();
+    }
+
+    /// The terminal goes away, as when its window is closed.
+    pub fn hang_up(&mut self) {
+        self.stop_reading();
         (self.main, self.other) = (None, None);
     }
 

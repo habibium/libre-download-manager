@@ -3,6 +3,8 @@
     Name                              Progress              Speed    Time left
   ○ notes.pdf                         Queued
 ▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%   12.4 MB/s   1 min 53 s
+  ↓ debian-13.2.0-amd64-DVD-1.iso ▼   ━━╸───────  28%    9.1 MB/s    5 min 2 s
+  ↑ Alpine Images 3.23                Seeding · 1.1 MB/s
   ╭─ Choose files ───────────────────────────────────────────────────────────╮
   │                                                                          │
   │ Fetching the list of files. For a magnet link, other users have to send  │
@@ -10,11 +12,9 @@
   │                                                                          │
   │                                                                          │
   │                                                                          │
-  │                                                                          │
-  │                                                                          │
-  │                                                                          │
-  │                                                                          │
   ╰──────────────────────────────────────────────────────────────────────────╯
+
+
 
 
 

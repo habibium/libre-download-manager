@@ -5,8 +5,8 @@
  Overview   Files 4   Peers 2
 
  Peers  2 connected, 37 known
- 203.0.113.7:51413                          42%  ↓             ↑ 900.0 kB/s
- [2001:db8::17]:6881                        91%  ↓             ↑ 200.0 kB/s
+ 203.0.113.7:51413       qBittorrent 5.1    42%                ↑ 900.0 kB/s
+ [2001:db8::17]:6881     Transmission 4.1   91%                ↑ 200.0 kB/s
 
 
 

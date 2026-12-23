@@ -5,24 +5,23 @@ use std::{io, thread};
 
 use super::Message;
 
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
     Resized,
     /// Somebody else has asked us to stop for now, such as `kill -TSTP`.
-    #[cfg_attr(windows, expect(dead_code))]
     Suspend,
-    #[cfg_attr(windows, expect(dead_code))]
     Continued,
     /// With the number of the signal.
-    #[cfg_attr(windows, expect(dead_code))]
     End(i32),
 }
 
 pub fn listen(messages: &SyncSender<Message>) -> io::Result<()> {
+    #[cfg(unix)]
     platform::listen(messages.clone())?;
     let messages = messages.clone();
     thread::Builder::new().name("terminal".into()).spawn(move || {
-        let mut reader = platform::Reader::default();
+        let mut reader = platform::Reader::new();
         while let Ok(events) = reader.read() {
             if messages.send(Message::Terminal(events)).is_err() {
                 return;
@@ -60,12 +59,15 @@ mod platform {
     /// The main thread may hang in a write to a terminal that takes nothing any more.
     const PATIENCE: Duration = Duration::from_secs(2);
 
-    #[derive(Default)]
     pub struct Reader {
         parser: Parser,
     }
 
     impl Reader {
+        pub fn new() -> Self {
+            Self { parser: Parser::default() }
+        }
+
         /// Everything that is there, so that what was pasted into a terminal that does not say so
         /// can be told from what was typed. Fails when the terminal is gone.
         pub fn read(&mut self) -> io::Result<Vec<Event>> {
@@ -160,19 +162,19 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use std::io;
-    use std::sync::mpsc::SyncSender;
     use std::time::Duration;
 
     use crossterm::event::{self, Event};
 
-    use crate::tui::Message;
-
     const MAX_BATCH: usize = 4096;
 
-    #[derive(Default)]
     pub struct Reader;
 
     impl Reader {
+        pub fn new() -> Self {
+            Self
+        }
+
         /// Everything that is there: this console does not mark what is pasted.
         pub fn read(&mut self) -> io::Result<Vec<Event>> {
             let mut events = vec![event::read()?];
@@ -181,9 +183,5 @@ mod platform {
             }
             Ok(events)
         }
-    }
-
-    pub fn listen(_: SyncSender<Message>) -> io::Result<()> {
-        Ok(())
     }
 }

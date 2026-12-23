@@ -28,6 +28,7 @@ use crate::{Error, calendar, platform, torrent};
 use app::{Answer, App, Dirty, Order};
 use canvas::Canvas;
 use engine::Engine;
+#[cfg(unix)]
 use events::Signal;
 use screen::Screen;
 use session::Session;
@@ -40,6 +41,7 @@ const MAX_WAITING: usize = 256;
 pub enum Message {
     Terminal(Vec<Event>),
     TerminalLost,
+    #[cfg(unix)]
     Signal(Signal),
     Snapshot(Box<Snapshot>),
     Event(Box<EngineEvent>),
@@ -52,7 +54,8 @@ pub enum Message {
 enum End {
     Quit,
     TerminalLost,
-    #[cfg_attr(windows, expect(dead_code))]
+    /// With the number of the signal.
+    #[cfg(unix)]
     Signal(i32),
 }
 
@@ -92,6 +95,7 @@ pub fn run(links: Vec<String>) -> Result<(), Error> {
             }
             Ok(())
         }
+        #[cfg(unix)]
         Ok(End::Signal(number)) => {
             events::end_by(number);
             Ok(())
@@ -174,11 +178,14 @@ impl Program {
                 }
             }
             Message::TerminalLost => return Ok(Some(End::TerminalLost)),
+            #[cfg(unix)]
             Message::Signal(Signal::Resized) => self.app.needs_drawing(Dirty::Now),
+            #[cfg(unix)]
             Message::Signal(Signal::Continued) => self.start_over()?,
+            #[cfg(unix)]
             Message::Signal(Signal::End(number)) => return Ok(Some(End::Signal(number))),
+            #[cfg(unix)]
             Message::Signal(Signal::Suspend) => {
-                #[cfg(unix)]
                 events::stop()?;
                 self.start_over()?;
             }

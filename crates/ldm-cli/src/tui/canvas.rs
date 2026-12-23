@@ -108,6 +108,8 @@ impl<'a> Canvas<'a> {
             let columns = c.width().unwrap_or(0) as u16;
             self.make_room(end, y, columns);
             let cell = &mut self.buffer[(end, y)];
+            // Nothing of what was drawn below, such as a line behind a title.
+            cell.reset();
             cell.set_char(c);
             cell.set_style(style);
             for follower in end + 1..end + columns {
@@ -130,7 +132,9 @@ impl<'a> Canvas<'a> {
         let columns = widest(&text) as u16;
         for column in x..x + columns {
             self.make_room(column, y, 1);
-            self.buffer[(column, y)].set_symbol(COVERED).set_style(style);
+            let cell = &mut self.buffer[(column, y)];
+            cell.reset();
+            cell.set_style(style);
         }
         if text.chars().any(is_right_to_left) {
             text.push(LEFT_TO_RIGHT);

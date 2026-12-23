@@ -269,13 +269,13 @@ impl Columns {
         let percent = take(PERCENT);
         let bar = match area.width {
             0..70 => None,
-            70..90 => Some(10),
-            90..130 => Some(16),
+            70..100 => Some(10),
+            100..130 => Some(16),
             width => Some((width / 7).min(32)),
         };
         // One column between bar and percentage is enough.
         let bar = bar.map(|width| (take(width - 1), width));
-        let size = (area.width >= 82).then(|| take(SIZE));
+        let size = (area.width >= 100).then(|| take(SIZE));
         Self { name: area.x + 4, name_end: x + 1, size, bar, percent, speed, left, end }
     }
 }
@@ -366,7 +366,8 @@ fn draw_row(canvas: &mut Canvas<'_>, line: Rect, info: &DownloadInfo, columns: &
     if let (Some(x), Some(total)) = (columns.size, info.total) {
         canvas.right(x + SIZE, y, &format::size(total), Ink::Plain);
     }
-    let shows_progress = report::shows_progress(info);
+    // The reason of a failure needs the space more.
+    let shows_progress = report::shows_progress(info) && info.state != DownloadState::Failed;
     if shows_progress {
         if let Some((x, width)) = columns.bar {
             let bar = report::progress(info, info.fraction(), width.into(), look);
