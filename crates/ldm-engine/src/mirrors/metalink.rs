@@ -5,6 +5,11 @@ use std::borrow::Cow;
 
 use crate::checksum::{Algorithm, Checksum};
 
+/// Real ones have four levels.
+const MAX_DEPTH: usize = 32;
+/// Such as `#x10FFFF;`.
+const MAX_ENTITY: usize = 10;
+
 pub(crate) struct Metalink {
     pub checksum: Option<Checksum>,
     /// The best one first.
@@ -45,6 +50,9 @@ fn files(document: &str) -> Option<Vec<File>> {
     while let Some(token) = tokens.next()? {
         match token {
             Token::Open(name, own_attributes) => {
+                if path.len() == MAX_DEPTH {
+                    return None;
+                }
                 path.push(name);
                 attributes = own_attributes;
                 text.clear();
@@ -185,7 +193,9 @@ fn unescape(text: &str) -> Cow<'_, str> {
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('&') {
         plain.push_str(before);
-        let entity = after.split_once(';').and_then(|(name, after)| Some((character(name)?, after)));
+        // Only so far, or many of these signs would each search the whole document.
+        let end = after.bytes().take(MAX_ENTITY).position(|byte| byte == b';');
+        let entity = end.and_then(|end| Some((character(&after[..end])?, &after[end + 1..])));
         match entity {
             Some((c, after)) => {
                 plain.push(c);
@@ -305,5 +315,17 @@ mod tests {
         assert_eq!(unescape("&amp;&#65;&#x42;&nbsp;&&lt;"), "&AB&nbsp;&<");
         assert_eq!(attribute("a = \"1>\" b='2'", "b").as_deref(), Some("2"));
         assert_eq!(attribute("a b", "b"), None);
+    }
+
+    /// A megabyte of each took minutes when every sign searched the rest of the document.
+    #[test]
+    fn hostile_documents_are_cheap() {
+        let started = std::time::Instant::now();
+        let ampersands =
+            format!("<metalink><file name=\"a\"><url>{}</url></file></metalink>", "&".repeat(1 << 20));
+        assert!(parse(&ampersands, "a", 1).is_some());
+        assert!(parse(&"<a>".repeat(1 << 18), "a", 1).is_none());
+        assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+        assert_eq!(unescape("&#x10FFFF;&amp;&toolongtobetrue;&"), "\u{10ffff}&&toolongtobetrue;&");
     }
 }
