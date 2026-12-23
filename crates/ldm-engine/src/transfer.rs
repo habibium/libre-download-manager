@@ -13,7 +13,7 @@ use std::time::Duration;
 use ldm_types::DownloadState;
 use tokio::sync::watch;
 use tokio::task::{Id, JoinSet};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
 use crate::engine::Handle;
 use crate::limiter::Limiter;
@@ -38,6 +38,8 @@ const NEAR_THE_END: u64 = 2;
 const LIMITED: f64 = 0.85;
 /// Before a download with progress goes on with its mirrors alone.
 const ORIGIN_PATIENCE: Duration = Duration::from_secs(5);
+/// For their tests, if there is nobody else to ask.
+const MIRROR_PATIENCE: Duration = Duration::from_secs(20);
 /// How often one run may start over because the server does not stick to one file.
 const MAX_RESTARTS: u32 = 3;
 
@@ -345,15 +347,20 @@ impl Transfer {
         if self.file.is_none() || !self.is_resumable() || !has_progress || !self.scouts.tests_known {
             return false;
         }
-        loop {
-            {
-                let sources = self.shared.sources.lock().unwrap();
-                if sources.ready_mirrors() > 0 || !sources.is_testing() {
-                    return sources.ready_mirrors() > 0;
+        let mut stop = self.stop.clone();
+        let tested = async {
+            while self.shared.sources.lock().unwrap().is_testing() {
+                if self.shared.sources.lock().unwrap().ready_mirrors() > 0 {
+                    return;
                 }
+                sleep(PROGRESS_INTERVAL).await;
             }
-            sleep(PROGRESS_INTERVAL).await;
+        };
+        tokio::select! {
+            () = stopped(&mut stop) => return false,
+            _ = timeout(MIRROR_PATIENCE, tested) => {}
         }
+        self.shared.sources.lock().unwrap().ready_mirrors() > 0
     }
 
     /// Ends when mirrors have waited long enough for the origin to answer.

@@ -594,7 +594,7 @@ impl Inner {
             if mirror.is_refused {
                 sources.refuse(index, mirror.note.clone().unwrap_or_default());
             } else if distrusts_mirrors {
-                sources.leave_out(index, "Not used any more, because the file was damaged");
+                sources.leave_out(index, Some("Not used any more, because the file was damaged".to_owned()));
             }
         }
         sources

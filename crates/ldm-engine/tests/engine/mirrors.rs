@@ -422,6 +422,29 @@ fn switching_mirrors_off() {
     });
 }
 
+/// Nobody may wait for mirrors that are not going to be asked.
+#[test]
+fn a_dead_origin_with_mirrors_switched_off() {
+    run(async {
+        let settings = patch(|s| s.max_retries = Some(1));
+        let (mut t, [origin, mirror]) = network(["origin.test", "mirror.test"], settings).await;
+        origin.server.mount("/a.bin", announcing(&[&mirror]));
+        mirror.server.mount("/a.bin", slow(2 * MB));
+        let id = t.add(origin.url("/a.bin")).await;
+        t.wait(id, "both sources", |info| info.sources == 2 && info.downloaded > 4 * MB).await;
+        t.engine.update_settings(patch(|s| s.use_mirrors = Some(false))).await.unwrap();
+        origin.server.set_offline(true);
+        t.failed(id).await;
+        t.restart().await;
+        t.engine.resume(id).await.unwrap();
+        t.failed(id).await;
+
+        t.engine.update_settings(patch(|s| s.use_mirrors = Some(true))).await.unwrap();
+        t.engine.resume(id).await.unwrap();
+        assert!(t.delivers(id, content()).await.verified);
+    });
+}
+
 #[test]
 fn unacceptable_mirrors() {
     run(async {

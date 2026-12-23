@@ -1,5 +1,7 @@
 //! Runs the engine against a misbehaving server, through the public API only.
 
+#[cfg(not(target_vendor = "apple"))]
+mod addresses;
 mod changed;
 mod checksums;
 mod connections;

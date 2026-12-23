@@ -43,6 +43,8 @@ const TESTS_AT_ONCE: usize = 3;
 /// More than these do not help with the usual number of connections.
 const MAX_READY: usize = 4;
 const MAX_CANDIDATES: usize = 12;
+/// After so many that are much slower than the others, those have probably used up the line.
+const MAX_SLOW: usize = 4;
 /// Not worth the effort if less than this is missing.
 const MIN_MISSING: u64 = 4 * 1024 * 1024;
 /// Data from the origin to compare with, unless the file is small.
@@ -187,11 +189,10 @@ impl Scout {
         let mut waiting = VecDeque::new();
         for (index, mirror) in mirrors.iter().enumerate().take(count) {
             let index = index + 1;
-            if mirror.is_refused || mirror.is_announced && !uses_announced {
-                continue;
-            }
             match &objection {
-                Some(note) if mirror.is_announced => self.leave_out(index, note),
+                _ if mirror.is_refused => {}
+                _ if mirror.is_announced && !uses_announced => self.leave_out(index, Some(SWITCHED_OFF)),
+                Some(note) if mirror.is_announced => self.leave_out(index, Some(note)),
                 _ => waiting.push_back(index),
             }
         }
@@ -226,7 +227,7 @@ impl Scout {
             waiting.extend(self.enlist(mirror, &fetcher));
         }
         match objection {
-            Some(note) => waiting.into_iter().for_each(|index| self.leave_out(index, &note)),
+            Some(note) => waiting.into_iter().for_each(|index| self.leave_out(index, Some(&note))),
             None => self.test_all(waiting).await,
         }
     }
@@ -302,18 +303,24 @@ impl Scout {
         mirror.public_only = fetcher.public_only;
         let source = Arc::new(fetcher.source(&mirror.url, &[]));
         self.handle.record(|record| {
-            if record.url == mirror.url || record.mirrors.iter().any(|known| known.url == mirror.url) {
+            let mut sources = self.shared.sources.lock().unwrap();
+            if let Some(known) = record.mirrors.iter().position(|known| known.url == mirror.url) {
+                // Switched off when it was found, for example.
+                return Some(known + 1).filter(|&index| sources.is_left_out(index));
+            }
+            if record.url == mirror.url {
                 return None;
             }
-            let index = self.shared.sources.lock().unwrap().add(source, mirror.role, mirror.is_announced);
+            let index = sources.add(source, mirror.role, mirror.is_announced);
             record.mirrors.push(mirror);
             Some(index)
         })
     }
 
-    fn leave_out(&self, index: usize, note: &str) {
+    fn leave_out(&self, index: usize, note: Option<&str>) {
+        let note = note.map(str::to_owned);
         self.handle.record(|record| {
-            record.mirrors[index - 1].note = Some(note.to_owned());
+            record.mirrors[index - 1].note = note.clone();
             self.shared.sources.lock().unwrap().leave_out(index, note);
         });
     }
@@ -332,12 +339,19 @@ impl Scout {
         // Not as tasks of their own, so that all of it ends together with this one.
         let tester = || async {
             loop {
-                if self.shared.sources.lock().unwrap().ready_mirrors() >= MAX_READY {
+                let (ready, slow) = {
+                    let sources = self.shared.sources.lock().unwrap();
+                    (sources.ready_mirrors(), sources.slow_mirrors())
+                };
+                if ready >= MAX_READY {
                     sleep(POLL_INTERVAL).await;
                     continue;
                 }
                 let Some(index) = waiting.lock().unwrap().pop_front() else { return };
-                self.test(index).await;
+                match slow >= MAX_SLOW && ready > 0 {
+                    true => self.leave_out(index, None),
+                    false => self.test(index).await,
+                }
             }
         };
         let testers: [_; TESTS_AT_ONCE] = std::array::from_fn(|_| tester());
@@ -354,10 +368,10 @@ impl Scout {
             )
         });
         if is_announced && self.shared.segments.lock().unwrap().missing() < MIN_MISSING {
-            return self.leave_out(index, "Not needed for the little that is missing");
+            return self.leave_out(index, Some("Not needed for the little that is missing"));
         }
         if is_announced && !self.handle.settings().use_mirrors {
-            return self.leave_out(index, SWITCHED_OFF);
+            return self.leave_out(index, Some(SWITCHED_OFF));
         }
         self.shared.sources.lock().unwrap().test(index);
         let result = if is_covered { self.look_at(&source).await } else { self.compare(&source).await };

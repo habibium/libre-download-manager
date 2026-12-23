@@ -143,8 +143,8 @@ enum Standing {
     /// Nobody has looked at it so far.
     Untested,
     Testing,
-    /// Not used for a reason that is not its fault.
-    Unused(String),
+    /// Not used, perhaps for a reason that is not its fault.
+    Unused(Option<String>),
     Slow(Instant),
     Failed {
         until: Option<Instant>,
@@ -223,7 +223,8 @@ impl Member {
             Standing::Ready => self.quota.trouble().map(|error| error.message.clone()),
             Standing::Untested => None,
             Standing::Testing => Some("Being tested".to_owned()),
-            Standing::Unused(note) | Standing::Failed { note, .. } => Some(note.clone()),
+            Standing::Unused(note) => note.clone(),
+            Standing::Failed { note, .. } => Some(note.clone()),
             Standing::Slow(_) => Some("Much slower than the others".to_owned()),
         }
     }
@@ -279,8 +280,17 @@ impl Sources {
         self.members[member].standing = Standing::Ready;
     }
 
-    pub fn leave_out(&mut self, member: usize, note: impl Into<String>) {
-        self.members[member].standing = Standing::Unused(note.into());
+    pub fn leave_out(&mut self, member: usize, note: Option<String>) {
+        self.members[member].standing = Standing::Unused(note);
+    }
+
+    pub fn is_left_out(&self, member: usize) -> bool {
+        matches!(self.members[member].standing, Standing::Unused(_))
+    }
+
+    /// Mirrors that have turned out to be much slower than the others.
+    pub fn slow_mirrors(&self) -> usize {
+        self.members.iter().filter(|member| matches!(member.standing, Standing::Slow(_))).count()
     }
 
     /// For good.
@@ -594,5 +604,149 @@ impl Member {
         slowest.lane.dismiss();
         self.replace_after = Some(now + REPLACE_PAUSE.saturating_mul(1 << self.replacements.min(5)));
         self.replacements += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use tokio::time::advance;
+
+    use super::*;
+    use crate::source::{permanent, transient};
+    use crate::transport::{BoxFuture, Request, Response, Transport};
+
+    struct Nobody;
+
+    impl Transport for Nobody {
+        fn get<'a>(&'a self, _: Request) -> BoxFuture<'a, Result<Response, TransportError>> {
+            Box::pin(async { Err(transient("nobody is there")) })
+        }
+    }
+
+    fn source() -> Arc<Source> {
+        Arc::new(Source::new(Arc::new(Nobody), String::new(), Vec::new(), Timing::default()))
+    }
+
+    fn with_mirrors(count: usize) -> Sources {
+        let mut sources = Sources::new(source());
+        for _ in 0..count {
+            let index = sources.add(source(), SourceRole::Mirror, false);
+            sources.admit(index, Remote::default());
+        }
+        sources
+    }
+
+    fn situation(allowed: usize) -> Situation {
+        Situation {
+            now: Instant::now(),
+            allowed,
+            is_steady: false,
+            is_divisible: true,
+            uses_mirrors: true,
+            uses_announced: true,
+        }
+    }
+
+    /// Servers whose speed depends on the number of connections. Returns how many each has in the end.
+    async fn simulate(
+        sources: &mut Sources,
+        speeds: &[&dyn Fn(usize) -> f64],
+        allowed: usize,
+        seconds: f64,
+    ) -> Vec<usize> {
+        let mut lanes: Vec<Arc<Lane>> = Vec::new();
+        for _ in 0..(seconds * 10.0) as usize {
+            advance(Duration::from_millis(100)).await;
+            for gone in lanes.extract_if(.., |lane| lane.is_leaving()) {
+                sources.close_lane(&gone);
+            }
+            let mut counts = HashMap::new();
+            lanes.iter().for_each(|lane| *counts.entry(lane.member).or_insert(0) += 1);
+            for lane in &lanes {
+                let count = counts[&lane.member];
+                lane.count((speeds[lane.member](count) / count as f64 / 10.0) as usize);
+                lane.set(Activity::Receiving);
+            }
+            sources.measure(situation(allowed));
+            lanes.extend(sources.plan(situation(allowed)));
+            assert!(lanes.len() <= allowed, "{} connections", lanes.len());
+        }
+        (0..speeds.len()).map(|index| lanes.iter().filter(|lane| lane.member == index).count()).collect()
+    }
+
+    const MB: f64 = 1e6;
+
+    #[tokio::test(start_paused = true)]
+    async fn connections_go_where_they_bring_most() {
+        let each = |speed: f64| move |lanes: usize| speed * lanes as f64;
+        let all = |speed: f64| move |_: usize| speed;
+        // The servers limit each connection, and the mirror is three times as fast.
+        let lanes = simulate(&mut with_mirrors(1), &[&each(MB), &each(3.0 * MB)], 8, 20.0).await;
+        assert_eq!(lanes, [1, 7]);
+        // About the same speed: moving would only cost time.
+        let lanes = simulate(&mut with_mirrors(1), &[&each(MB), &each(1.1 * MB)], 8, 20.0).await;
+        assert!(lanes[0] >= 4 && lanes[1] >= 1, "{lanes:?}");
+        // They limit the client, so a few connections to each are best.
+        let speeds: [&dyn Fn(usize) -> f64; 3] = [&all(3.5 * MB), &all(1.8 * MB), &all(1.8 * MB)];
+        let lanes = simulate(&mut with_mirrors(2), &speeds, 8, 20.0).await;
+        assert!(lanes.iter().all(|&lanes| (1..=4).contains(&lanes)), "{lanes:?}");
+        // One connection cannot be divided.
+        assert_eq!(simulate(&mut with_mirrors(2), &speeds, 1, 5.0).await, [1, 0, 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_servers_get_out_of_the_way() {
+        let each = |speed: f64| move |lanes: usize| speed * lanes as f64;
+        let mut sources = with_mirrors(1);
+        assert_eq!(simulate(&mut sources, &[&each(MB), &each(0.02 * MB)], 8, 10.0).await, [8, 0]);
+        assert_eq!(sources.members()[1].state(), SourceState::Slow);
+        // The origin is kept, but does not cost more than one place.
+        let mut sources = with_mirrors(1);
+        assert_eq!(simulate(&mut sources, &[&each(0.02 * MB), &each(MB)], 8, 20.0).await, [1, 7]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mirrors_have_few_chances_and_the_origin_many() {
+        let mut sources = with_mirrors(1);
+        for index in [0, 1] {
+            for _ in 0..MIRROR_FAULTS {
+                sources.failed(index, transient("it broke"), false, false);
+            }
+        }
+        assert_eq!(sources.members()[0].state(), SourceState::Idle);
+        assert_eq!(sources.members()[1].state(), SourceState::Failed);
+        assert_eq!(sources.members()[1].note().as_deref(), Some("it broke"));
+        assert!(!sources.is_hopeful() && sources.ready_mirrors() == 0);
+        advance(SECOND_CHANCE).await;
+        for lane in sources.plan(situation(8)) {
+            sources.close_lane(&lane);
+        }
+        assert_eq!(sources.ready_mirrors(), 1);
+        sources.failed(1, permanent("it is gone"), false, false);
+        advance(SECOND_CHANCE * 100).await;
+        sources.plan(situation(8));
+        assert_eq!(sources.ready_mirrors(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_mirror_that_only_limits_connections_stays() {
+        let mut sources = with_mirrors(1);
+        let _lanes = sources.plan(situation(8));
+        assert_eq!(sources.members()[1].lanes.len(), 2);
+        for _ in 0..2 * MIRROR_FAULTS {
+            sources.failed(1, transient("too many connections"), true, false);
+        }
+        assert_eq!(sources.ready_mirrors(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_new_begins_when_the_end_is_near() {
+        let mut sources = with_mirrors(1);
+        let steady = Situation { is_steady: true, uses_mirrors: false, ..situation(8) };
+        assert_eq!(sources.plan(steady).len(), 4, "the first ones are needed in any case");
+        assert!(sources.plan(Situation { is_steady: true, ..situation(8) }).is_empty());
+        assert_eq!(sources.plan(situation(8)).len(), 2);
     }
 }
