@@ -5,12 +5,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ldm_engine::{Request, Route, Transport};
+use ldm_engine::{Request, Route, Transport, is_public};
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
-use url::{Host, Url};
+use url::Url;
 
-use crate::address::{is_credible, is_local};
+use crate::address::{self, is_credible};
 use crate::bencode::{self, Value};
 use crate::metainfo::{Hash, InfoHash};
 use crate::random;
@@ -59,38 +59,16 @@ pub async fn announce(
     announce: &Announce,
 ) -> Result<Answer, String> {
     let parsed = Url::parse(url).map_err(|_| "its address is not valid")?;
-    if !is_harmless(&parsed) {
-        return Err("its address leads into the own network".into());
+    match parsed.scheme() {
+        "udp" => over_udp(&parsed, announce).await,
+        _ => over_http(transport, &parsed, announce).await,
     }
-    let teller = match parsed.host() {
-        Some(Host::Ipv4(ip)) => ip.into(),
-        Some(Host::Ipv6(ip)) => ip.into(),
-        Some(Host::Domain("localhost")) => Ipv4Addr::LOCALHOST.into(),
-        // The transport does not tell, so it counts as a stranger.
-        _ => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-    };
-    let mut answer = match parsed.scheme() {
-        "udp" => return over_udp(&parsed, announce).await,
-        _ => over_http(transport, &parsed, announce).await?,
-    };
-    answer.peers.retain(|peer| is_credible(*peer, teller));
-    Ok(answer)
 }
 
-/// A torrent could otherwise make us send requests to any service on this computer or next to it.
-fn is_harmless(url: &Url) -> bool {
-    let is_own = match url.host() {
-        Some(Host::Ipv4(ip)) => is_local(ip.into()),
-        Some(Host::Ipv6(ip)) => is_local(ip.into()),
-        Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-        None => return false,
-    };
-    !is_own || url.scheme() == "udp" || is_announce(url)
-}
-
-/// Nothing but trackers answers there.
+/// Nothing but trackers answers there. With any other path, a torrent could make us send requests to
+/// services on this computer or next to it.
 fn is_announce(url: &Url) -> bool {
-    url.path().starts_with("/announce") && url.query().is_none()
+    url.path() == "/announce" && url.query().is_none()
 }
 
 async fn over_http(transport: &Arc<dyn Transport>, url: &Url, announce: &Announce) -> Result<Answer, String> {
@@ -99,18 +77,21 @@ async fn over_http(transport: &Arc<dyn Transport>, url: &Url, announce: &Announc
         headers: [("User-Agent", USER_AGENT), ("Accept-Encoding", "identity")]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .into(),
-        // Names may lead into the own network, too.
-        route: Route { public_only: !is_announce(url), ..Route::default() },
+        route: Route { public_only: !is_announce(url), public_redirects: true, ..Route::default() },
     };
     let exchange = async {
         let response = transport.get(request).await.map_err(|error| error.message)?;
-        let status = response.status;
+        let (status, teller) = (response.status, response.address.unwrap_or(address::UNKNOWN));
         let body = response.read_all(MAX_ANSWER).await.map_err(|error| error.message)?;
-        Ok::<_, String>((status, body))
+        Ok::<_, String>((status, teller, body))
     };
-    let (status, body) = timeout(HTTP_TIMEOUT, exchange).await.map_err(|_| "it does not answer")??;
+    let (status, teller, body) =
+        timeout(HTTP_TIMEOUT, exchange).await.map_err(|_| "it does not answer")??;
     match parse_answer(&body) {
-        Some(answer) => answer,
+        Some(answer) => answer.map(|mut answer| {
+            answer.peers.retain(|peer| is_credible(*peer, teller));
+            answer
+        }),
         None if status != 200 => Err(format!("it answered with status {status}")),
         None => Err("its answer makes no sense".into()),
     }
@@ -172,6 +153,10 @@ async fn over_udp(url: &Url, announce: &Announce) -> Result<Answer, String> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let addresses: Vec<SocketAddr> =
         tokio::net::lookup_host((host, port)).await.map_err(|_| "it was not found")?.collect();
+    let addresses = reachable(url, addresses);
+    if addresses.is_empty() {
+        return Err("its address leads into the own network".into());
+    }
     let first = |is_v4: bool| addresses.iter().copied().find(|address| address.is_ipv4() == is_v4);
     let ask = async |address: Option<SocketAddr>| match address {
         Some(address) => ask_udp(address, announce).await,
@@ -187,6 +172,15 @@ async fn over_udp(url: &Url, announce: &Announce) -> Result<Answer, String> {
         (Ok(answer), Err(_)) | (Err(_), Ok(answer)) => Ok(answer),
         (Err(_), Err(error)) => Err(error),
     }
+}
+
+/// Names may lead into the own network, too.
+fn reachable(url: &Url, mut addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    addresses.retain(|address| {
+        let ip = address.ip().to_canonical();
+        is_public(ip) || (is_announce(url) && !ip.is_multicast() && ip != Ipv4Addr::BROADCAST)
+    });
+    addresses
 }
 
 async fn ask_udp(address: SocketAddr, announce: &Announce) -> Result<Answer, String> {
@@ -328,14 +322,20 @@ mod tests {
     }
 
     #[test]
-    fn local_services_are_left_alone() {
-        let harmless = |url: &str| is_harmless(&Url::parse(url).unwrap());
-        assert!(harmless("http://t.example/anything?x=y"));
-        assert!(harmless("http://127.0.0.1:8080/announce"));
-        assert!(!harmless("http://127.0.0.1:8080/api/delete"));
-        assert!(!harmless("http://192.168.1.1/announce?reboot=1"));
-        assert!(!harmless("http://localhost/x"));
-        assert!(!harmless("http://[::1]/x"));
+    fn only_real_trackers_are_asked_in_the_own_network() {
+        let asked = |url: &str, address: &str| {
+            !reachable(&Url::parse(url).unwrap(), vec![address.parse().unwrap()]).is_empty()
+        };
+        for inside in ["127.0.0.1:1", "192.168.1.1:1", "100.64.0.1:1", "[::1]:1", "[::ffff:10.0.0.1]:1"] {
+            assert!(asked("udp://t.example/announce", inside));
+            for url in ["udp://t.example", "udp://t.example/announce/reboot", "udp://t.example/announce?a=1"]
+            {
+                assert!(!asked(url, inside), "{url} {inside}");
+            }
+        }
+        assert!(asked("udp://t.example/anything?x=y", "8.8.8.8:1"));
+        assert!(!asked("udp://t.example/announce", "239.255.255.250:1900"));
+        assert!(!asked("udp://t.example/announce", "255.255.255.255:1"));
     }
 
     #[test]

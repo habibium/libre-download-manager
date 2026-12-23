@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ldm_engine::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Priority, SettingsPatch};
-use ldm_engine::{Engine, EngineConfig, TorrentPatience};
+use ldm_engine::{Engine, EngineConfig, HttpTransport, TorrentPatience};
 use ldm_testserver::torrent::{TestTorrent, Tracker};
 use ldm_testserver::{Content, Resource, TestServer};
 use ldm_torrent::Client;
 use tempfile::TempDir;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::support::*;
 
@@ -347,5 +347,28 @@ fn a_folder_that_is_gone_is_said_so() {
         b.engine.resume(id).await.unwrap();
         b.state(id, DownloadState::Seeding).await;
         torrent.assert_files(&b.downloads());
+    });
+}
+
+/// Whoever runs a tracker, or only writes a link, must not choose what we ask services inside for.
+#[test]
+fn trackers_do_not_lead_into_the_own_network() {
+    run(async {
+        let inside = TestServer::start().await;
+        let service = inside.mount("/admin/reboot", Resource::html("done"));
+        let outside = TestServer::start().await;
+        let announce = outside.mount("/announce", Resource::redirect(302, service.url()));
+        let hosts = [("tracker.example".to_owned(), vec![([127, 0, 0, 1], outside.port()).into()])];
+        let home = tempfile::tempdir().unwrap();
+        let mut config = EngineConfig::new(home.path().join("state"), home.path().join("downloads"));
+        config.torrents = Some(Arc::new(Client::new(quiet())));
+        let transport = Arc::new(HttpTransport::with_hosts(hosts.into()));
+        let engine = Engine::open_with_transport(config, transport).await.unwrap();
+        let named = format!("http://tracker.example:{}", outside.port());
+        for tracker in [service.url(), format!("{named}/x"), format!("{named}/announce"), announce.url()] {
+            let link = folder().tracker(tracker).magnet();
+            let _ = timeout(Duration::from_secs(1), engine.inspect_torrent(Some(link), None)).await;
+        }
+        assert_eq!((announce.hits().len(), service.hits().len()), (2, 0));
     });
 }
