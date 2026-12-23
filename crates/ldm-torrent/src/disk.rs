@@ -55,6 +55,13 @@ impl Disk {
         (Self { jobs, task: tokio::spawn(writer.run(receiver)) }, results)
     }
 
+    /// One whose work somebody else does.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn idle() -> (Self, mpsc::UnboundedReceiver<Job>) {
+        let (jobs, receiver) = mpsc::unbounded_channel();
+        (Self { jobs, task: tokio::spawn(async { Ok(()) }) }, receiver)
+    }
+
     pub fn send(&self, job: Job) {
         let _ = self.jobs.send(job);
     }

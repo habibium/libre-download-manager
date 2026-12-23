@@ -9,7 +9,7 @@ publish.workspace = true
 
 [features]
 # Opens what reads the data of strangers to a fuzzer, see `fuzz`.
-fuzzing = ["tokio/rt-multi-thread"]
+fuzzing = ["tokio/rt-multi-thread", "tokio/test-util"]
 
 [dependencies]
 ldm-engine.workspace = true

@@ -1,0 +1,290 @@
+//! A torrent without connections. Whoever uses it plays all other users, and the disk.
+
+use std::io;
+use std::path::Path;
+
+use ldm_engine::{HttpTransport, TorrentNetwork, TorrentPlace, TorrentSettings};
+use tokio::sync::Semaphore;
+
+use super::*;
+use crate::Options;
+use crate::storage::Written;
+
+struct Host;
+
+impl TorrentHost for Host {
+    fn enter(&self, _: TorrentPhase) {}
+
+    fn save(&self, _: Vec<u8>) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn rename(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub struct Stage {
+    pub swarm: Swarm,
+    jobs: mpsc::UnboundedReceiver<Job>,
+    /// What was sent to somebody and not read yet. Without an entry, they do not listen.
+    outputs: HashMap<PeerId, mpsc::Receiver<Vec<u8>>>,
+    permits: Arc<Semaphore>,
+    count: u32,
+    _channels: Channels,
+}
+
+impl Stage {
+    pub fn new(meta: Arc<Metainfo>, folder: &Path) -> Self {
+        let place = TorrentPlace {
+            content: Arc::new([]),
+            directory: folder.to_owned(),
+            name: "stage".into(),
+            selected: None,
+            resume: None,
+        };
+        let settings = watch::channel(TorrentSettings::default()).1;
+        let network =
+            TorrentNetwork { transport: Arc::new(HttpTransport::new()), settings, cache: folder.to_owned() };
+        let options = Options { bootstrap: Arc::new([]), local_discovery: false };
+        let job = TorrentJob {
+            place,
+            peers: Vec::new(),
+            only_seed: false,
+            uploaded: 0,
+            host: Arc::new(Host),
+            traffic: Arc::new(TorrentTraffic::unlimited()),
+            network: network.clone(),
+            stop: watch::channel(false).1,
+        };
+        let running = Running::new(meta.clone(), &job);
+        let (storage, _) = Storage::open(meta.clone(), &job.place).expect("an empty folder");
+        let (disk, jobs) = Disk::idle();
+        let disk = (disk, mpsc::unbounded_channel().1);
+        let network = Network::start(Arc::new(options), network);
+        let (swarm, channels) = Swarm::start(meta, Arc::new(storage), running, network, &job, disk);
+        Self {
+            swarm,
+            jobs,
+            outputs: HashMap::new(),
+            permits: Arc::new(Semaphore::new(Semaphore::MAX_PERMITS)),
+            count: 0,
+            _channels: channels,
+        }
+    }
+
+    /// Somebody calls us from an address of their own, or answers if they have a `door`.
+    pub fn join(&mut self, is_fast: bool, door: Option<SocketAddr>) -> Option<PeerId> {
+        self.count += 1;
+        let [_, a, b, c] = self.count.to_be_bytes();
+        let address = door.unwrap_or(([8, a, b, c], 6881).into());
+        let mut peer_id = *b"-XX0000-________________".first_chunk::<20>().expect("long enough");
+        peer_id[16..].copy_from_slice(&self.count.to_be_bytes());
+        let info_hash = self.swarm.meta.info_hash;
+        let handshake = Handshake { info_hash, peer_id, has_extensions: true, is_fast, has_dht: false };
+        let (link, output) = self.swarm.admit(address, &handshake, door.is_none())?;
+        self.outputs.insert(link.id, output);
+        Some(link.id)
+    }
+
+    /// Reads nothing any more, as if the connection had just broken.
+    pub fn stop_listening(&mut self, id: PeerId) {
+        self.outputs.remove(&id);
+    }
+
+    pub fn is_there(&self, id: PeerId) -> bool {
+        self.swarm.peers.contains_key(&id)
+    }
+
+    pub fn says(&mut self, id: PeerId, message: Message) {
+        self.swarm.hear(id, Event::Message(message));
+    }
+
+    pub fn leaves(&mut self, id: PeerId) {
+        self.swarm.hear(id, Event::Gone);
+    }
+
+    pub fn follow_up(&mut self) {
+        self.swarm.follow_up();
+        self.check();
+    }
+
+    pub fn tick(&mut self) {
+        self.swarm.tick();
+        self.follow_up();
+    }
+
+    /// Blocks that they are asked for right now.
+    pub fn asked(&self, id: PeerId) -> Vec<Block> {
+        let mut asked: Vec<Block> =
+            self.swarm.peers.get(&id).into_iter().flat_map(|peer| &peer.asked).copied().collect();
+        asked.sort_unstable();
+        asked
+    }
+
+    pub fn delivers(&mut self, id: PeerId, block: Block, data: Vec<u8>) {
+        let permit = self.permits.clone().try_acquire_owned().expect("nobody closes it");
+        self.swarm.hear(id, Event::Data { block, data, permit });
+    }
+
+    pub fn work_of_the_disk(&mut self) {
+        while let Ok(job) = self.jobs.try_recv() {
+            match job {
+                Job::Write { block: Block { piece, index }, data, .. } => {
+                    let written =
+                        self.swarm.storage.write_block(piece, index, &data).expect("a disk that works");
+                    if written != Written::More {
+                        self.swarm.judge(piece, written == Written::Good);
+                    }
+                }
+                Job::Select(files) => {
+                    self.swarm.storage.select(&files).expect("a disk that works");
+                    self.swarm.start_over();
+                }
+            }
+        }
+    }
+
+    /// What has to be true at any time, whatever others do.
+    fn check(&mut self) {
+        assert!(self.swarm.peers.len() <= MAX_PEERS);
+        assert!(self.swarm.leaving.is_empty() && self.swarm.released.is_empty());
+        for peer in self.swarm.peers.values() {
+            assert!(peer.asked.len() <= MAX_WINDOW as usize);
+        }
+        let peers = &self.swarm.peers;
+        self.outputs.retain(|id, output| {
+            while output.try_recv().is_ok() {}
+            peers.contains_key(id)
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ldm_testserver::Content;
+    use ldm_testserver::torrent::TestTorrent;
+    use tempfile::TempDir;
+    use tokio::time::advance;
+
+    use super::*;
+
+    struct Play {
+        stage: Stage,
+        torrent: TestTorrent,
+        _folder: TempDir,
+    }
+
+    const KB: u64 = 1024;
+
+    /// Pieces of four blocks each.
+    fn play(pieces: u64) -> Play {
+        let torrent = TestTorrent::file("a.bin", Content::new(1, pieces * 64 * KB));
+        let folder = tempfile::tempdir().unwrap();
+        let meta = Arc::new(Metainfo::parse(&torrent.content()).unwrap());
+        Play { stage: Stage::new(meta, folder.path()), torrent, _folder: folder }
+    }
+
+    impl Play {
+        /// Has all pieces and is ready to send them.
+        fn helper(&mut self, is_fast: bool) -> PeerId {
+            let id = self.stage.join(is_fast, None).unwrap();
+            let all = Bitfield::full(self.stage.swarm.meta.pieces());
+            self.stage.says(id, Message::Bitfield(all.as_bytes().to_vec()));
+            self.stage.says(id, Message::Unchoke);
+            self.stage.follow_up();
+            id
+        }
+
+        fn delivers(&mut self, id: PeerId, block: Block, is_right: bool) {
+            let piece = self.torrent.piece(block.piece);
+            let mut data = piece.chunks(BLOCK as usize).nth(block.index as usize).unwrap().to_vec();
+            data[0] ^= u8::from(!is_right);
+            self.stage.delivers(id, block, data);
+        }
+
+        /// Sends everything they are asked for, until there is nothing more.
+        fn works(&mut self, id: PeerId) {
+            while let Some(&block) = self.stage.asked(id).first() {
+                self.delivers(id, block, true);
+                self.stage.work_of_the_disk();
+                self.stage.follow_up();
+            }
+        }
+
+        async fn seconds(&mut self, seconds: u32) {
+            for _ in 0..seconds {
+                advance(Duration::from_secs(1)).await;
+                self.stage.tick();
+            }
+        }
+
+        fn is_complete(&self) -> bool {
+            self.stage.swarm.have.is_full()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn everybody_may_leave_at_the_same_moment() {
+        for is_fast in [false, true] {
+            // More users than blocks, so most of them wait for something to do.
+            let mut play = play(2);
+            let ids: Vec<PeerId> = (0..60).map(|_| play.helper(is_fast)).collect();
+            let idle = ids.iter().filter(|id| play.stage.asked(**id).is_empty()).count();
+            assert!((30..60).contains(&idle));
+            ids.iter().for_each(|id| play.stage.stop_listening(*id));
+            play.stage.leaves(ids[0]);
+            play.stage.leaves(ids[1]);
+            play.stage.follow_up();
+            play.seconds(40).await;
+            assert!(play.stage.swarm.peers.is_empty());
+            let helper = play.helper(true);
+            play.works(helper);
+            assert!(play.is_complete());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silent_users_do_not_keep_the_last_block() {
+        let mut play = play(1);
+        let silent = [play.helper(false), play.helper(true), play.helper(true)];
+        assert!(silent.iter().all(|id| play.stage.asked(*id).len() == 4));
+        let late = play.helper(true);
+        assert!(play.stage.asked(late).is_empty());
+        play.seconds(11).await;
+        play.works(late);
+        assert!(play.is_complete());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn users_who_were_silent_before_do_not_keep_the_last_block() {
+        let mut play = play(1);
+        (0..3).for_each(|_| {
+            play.helper(false);
+        });
+        play.seconds(36).await;
+        let late = play.helper(true);
+        play.seconds(11).await;
+        play.works(late);
+        assert!(play.is_complete());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrong_block_and_many_silent_users_do_not_lock_a_piece() {
+        let mut play = play(2);
+        let liar = play.helper(false);
+        let wrong = play.stage.asked(liar)[0];
+        play.delivers(liar, wrong, false);
+        let silent: Vec<PeerId> = (0..10).map(|_| play.helper(false)).collect();
+        let honest = play.helper(true);
+        play.seconds(31).await;
+        let mut waited = 0;
+        while !play.is_complete() {
+            play.works(honest);
+            play.seconds(1).await;
+            waited += 1;
+            assert!(waited < 30, "still {:?}", play.stage.swarm.wanted.ones().collect::<Vec<_>>());
+        }
+        assert!(play.stage.is_there(silent[0]));
+    }
+}
