@@ -24,7 +24,7 @@ struct DownloadRow: View {
                         name
                         Marks(item: item)
                     }
-                    ProgressLines(item: item, note: host.note)
+                    ProgressLines(item: item, note: { host.note(on: $0) })
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

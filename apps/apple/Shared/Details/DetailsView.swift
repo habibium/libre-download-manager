@@ -54,7 +54,7 @@ private struct Hero: View {
             if item.state == .failed {
                 FailureCard(item: item, host: host)
             } else {
-                HeroProgress(item: item, note: host.note)
+                HeroProgress(item: item, note: { host.note(on: $0) })
                 HeroButtons(item: item, host: host)
             }
         }

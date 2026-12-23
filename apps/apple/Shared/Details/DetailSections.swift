@@ -189,7 +189,9 @@ struct AboutSection: View {
                     #endif
                 }
             }
-            ForEach(Fact.about(item.download, details)) { FactRow(fact: $0, copy: host.copy) }
+            ForEach(Fact.about(item.download, details)) { fact in
+                FactRow(fact: fact, copy: { host.copy($0) })
+            }
         }
     }
 }
