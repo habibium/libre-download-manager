@@ -1,9 +1,9 @@
 import AppKit
 import UserNotifications
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    // Lazy, because the initialiser inherited from NSObject belongs to no actor.
-    private(set) lazy var app = AppModel()
+    let app = AppModel()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before the launch has finished, or a click on a notification that started the app is lost.
