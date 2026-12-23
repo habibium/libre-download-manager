@@ -64,11 +64,15 @@ final class PhoneUITests: XCTestCase {
         app.element(with: "Continues only while this app is open").appears()
         try add("/slow.bin")
         if isPhone { app.element(with: "slow.bin").tap() }
-        app.element(with: "Original server").appears()
+        // What is further down does not exist before it is on screen.
+        app.element(with: "Parts").appears()
         Thread.sleep(forTimeInterval: 5)
         keepScreenshot("ios-light-details", of: app)
         app.buttons["Pause"].firstMatch.appears().tap()
         app.element(with: "Paused").appears()
+        app.swipeUp()
+        app.element(with: "Original server").appears()
+        keepScreenshot("ios-light-sources", of: app)
         goBack(from: "Details")
         app.buttons["Resume"].firstMatch.appears().tap()
         app.element(with: "/s").appears()

@@ -49,7 +49,7 @@ final class MacUITests: XCTestCase {
         keepScreenshot("mac-light-error", of: window)
 
         try add("/mirrored.bin")
-        app.element(with: "Original server").appears()
+        app.element(with: "Parts").appears()
         app.typeKey(.upArrow, modifierFlags: [.command, .option])
         app.element(with: "High priority").appears()
         // A few seconds make a line of the points in the graph.
@@ -83,7 +83,8 @@ final class MacUITests: XCTestCase {
         app.element(with: "readme.txt").appears()
         keepScreenshot("mac-dark-torrent", of: window)
         app.sheets.buttons["Add"].click()
-        app.element(with: "Peers").appears()
+        app.element(with: "Conference 2026").appears()
+        app.element(with: "Parts").appears()
         keepScreenshot("mac-dark-torrent-details", of: window)
 
         app.typeKey(",", modifierFlags: .command)

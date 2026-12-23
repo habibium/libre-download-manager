@@ -21,7 +21,7 @@ struct LibreDownloadManagerApp: App {
         Window("Downloads", id: "main") {
             MainView(app: delegate.app)
         }
-        .defaultSize(width: 980, height: 640)
+        .defaultSize(width: 1040, height: 720)
         .commands { AppCommands(app: delegate.app) }
 
         Settings {
