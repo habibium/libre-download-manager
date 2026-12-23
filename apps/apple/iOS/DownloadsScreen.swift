@@ -80,7 +80,9 @@ private struct DownloadsList: View {
         ScrollViewReader { scroller in
             List(selection: $phone.page) {
                 ForEach(downloads.list.visible) { item in
-                    ListRow(item: item, phone: phone).tag(PhoneModel.Page.download(item.id))
+                    ListRow(item: item, phone: phone)
+                        .tag(PhoneModel.Page.download(item.id))
+                        .selectionDisabled(phone.chosen != nil)
                 }
             }
             .listStyle(.plain)
