@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -269,11 +270,13 @@ pub async fn run(
         Err(error) => return TorrentOutcome::Failed(files::disk_error(&error)),
     };
     let _ = running.storage.set(storage.clone());
-    let is_checked = check(&meta, &storage, doubts, &job, &running.checked).await;
+    let checked = check(&meta, &storage, doubts, &job, &running.checked).await;
     running.checked.store(NOT_CHECKING, Ordering::Relaxed);
-    if !is_checked {
-        // Doubts remain, so the older state has to stay as it is.
-        return TorrentOutcome::Stopped;
+    // While doubts remain, the older state has to stay as it is.
+    match checked {
+        Ok(true) => {}
+        Ok(false) => return TorrentOutcome::Stopped,
+        Err(error) => return TorrentOutcome::Failed(files::disk_error(&error)),
     }
     if job.only_seed && !storage.is_complete() {
         return TorrentOutcome::Failed("the files are not at their place any more".into());
@@ -308,7 +311,7 @@ async fn check(
     doubts: Vec<u32>,
     job: &TorrentJob,
     checked: &AtomicU64,
-) -> bool {
+) -> io::Result<bool> {
     if !doubts.is_empty() {
         job.host.enter(TorrentPhase::Checking);
     }
@@ -318,20 +321,13 @@ async fn check(
         checked.store(done, Ordering::Relaxed);
         done += some.iter().map(|&piece| u64::from(meta.piece_size(piece))).sum::<u64>();
         if *job.stop.borrow() {
-            return false;
+            return Ok(false);
         }
         let (storage, some) = (storage.clone(), some.to_vec());
-        let compare = move || {
-            some.into_iter().for_each(|piece| {
-                storage.check(piece);
-            });
-        };
-        if tokio::task::spawn_blocking(compare).await.is_err() {
-            return false;
-        }
+        blocking(move || some.into_iter().try_for_each(|piece| storage.check(piece).map(|_| ()))).await?;
     }
     storage.accept();
-    true
+    Ok(true)
 }
 
 pub struct Channels {

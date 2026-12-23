@@ -116,11 +116,14 @@ impl Trial {
         let (storage, doubts) =
             Storage::open(self.meta.clone(), &place, &self.host).expect("the folder is there");
         for piece in doubts {
-            storage.check(piece);
+            storage.check(piece).expect("the files can be read");
         }
         storage.accept();
         for piece in storage.have().ones() {
-            assert!(storage.matches(piece).unwrap_or(false), "piece {piece} is not what it claims to be");
+            assert!(
+                storage.is_right(piece).is_ok_and(|is_right| is_right),
+                "piece {piece} is not what it claims to be"
+            );
         }
         self.storage = storage;
     }

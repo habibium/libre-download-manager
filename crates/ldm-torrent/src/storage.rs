@@ -7,6 +7,9 @@
 //! The state only ever claims what has been synced before, and is saved before anything is deleted
 //! that it claims. A partial file is only created if there is none yet: one that is gone took its
 //! data with it.
+//!
+//! A file is only gone if the system says that nothing has its name. Any other error may be over when
+//! the drive is back, so it ends the run and leaves the saved state as it is.
 
 pub mod layout;
 pub mod state;
@@ -70,11 +73,13 @@ impl Storage {
     ) -> io::Result<(Self, Vec<u32>)> {
         let mut state = State::load(&meta, place);
         state.is_changed = true;
-        if state.has_progress() && !place.directory.is_dir() {
-            // Most likely on a drive that is not plugged in right now.
+        let had_progress = state.has_progress();
+        let doubts = look_at_files(&meta, &root(&meta, place), &mut state);
+        // Most likely on a drive that is not plugged in, or not any more since the look at the files.
+        if had_progress && !place.directory.is_dir() {
             return Err(io::ErrorKind::NotConnected.into());
         }
-        let doubts = look_at_files(&meta, &root(&meta, place), &mut state);
+        let doubts = doubts?;
         let storage = Self::new(meta, place, state);
         storage.remove_dropped()?;
         storage.apply_selection(place.selected.as_deref(), host)?;
@@ -107,17 +112,25 @@ impl Storage {
         let is_chosen = |index: usize| chosen.as_ref().is_none_or(|files| files.contains(&(index as u32)));
         let storage = Self::new(meta.clone(), place, State::load(&meta, place));
         let files = storage.lock().files.clone();
-        let (mut ours, mut folders) = (Vec::new(), BTreeSet::new());
+        let (mut ours, mut folders, mut result) = (Vec::new(), BTreeSet::new(), Ok(()));
         for (index, file) in files.iter().enumerate().filter(|(index, _)| !meta.files[*index].is_padding) {
             let (part, target) = (storage.root.join(&file.part), storage.root.join(&file.name));
             let is_partial = file.status == Status::Open;
-            if is_partial && file.has_part && !exists(&part) && storage.lock().has_all(&meta, index) {
+            if is_partial
+                && file.has_part
+                && storage.lock().has_all(&meta, index)
+                && matches!(exists(&part), Ok(false))
+            {
                 // The engine ended right after giving it its name.
                 storage.lock().files[index].status = Status::Done;
             }
             let is_done = storage.lock().files[index].status == Status::Done;
-            if finished && is_done && storage.is_untouched(index) {
-                ours.push(target);
+            if finished && is_done {
+                match storage.is_untouched(index) {
+                    Ok(true) => ours.push(target),
+                    Ok(false) => {}
+                    Err(error) => result = Err(error),
+                }
             }
             // The last choice may not have been noted before a crash.
             if is_partial && (file.has_part || file.selected || is_chosen(index)) {
@@ -131,26 +144,34 @@ impl Storage {
         if !meta.is_file {
             ours.push(storage.root.join(SPILL));
         }
-        ours.iter().try_for_each(|path| remove_file(path))?;
+        // One that cannot be deleted is no reason to keep the others.
+        for path in &ours {
+            result = remove_file(path).and(result);
+        }
         // The deepest first; those that still hold something refuse to go.
         for folder in folders.iter().rev() {
             let _ = fs::remove_dir(folder);
         }
-        Ok(())
+        result
     }
 
     /// Whether a finished file still has the content of the torrent.
-    fn is_untouched(&self, index: usize) -> bool {
+    fn is_untouched(&self, index: usize) -> io::Result<bool> {
         let file = &self.meta.files[index];
         let FileState { name, modified, is_unsure, .. } = self.lock().files[index].clone();
         let path = self.root.join(name);
-        let Some(found) = modified_at(&path, file.length) else { return false };
+        let Some(found) = modified_at(&path, file.length)? else { return Ok(false) };
         if Some(found) == modified && !is_unsure {
-            return true;
+            return Ok(true);
         }
         // Another time alone says little, for instance after a copy from another drive. But what
         // cannot be compared as a whole may be the user's.
-        self.meta.pieces_of(file).all(|piece| self.matches(piece).unwrap_or(false))
+        for piece in self.meta.pieces_of(file) {
+            if !present(self.is_right(piece))?.unwrap_or(false) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// From the last run, if there was one.
@@ -225,7 +246,7 @@ impl Storage {
             return Ok(Written::Good);
         }
         // Whoever has sent the rest is not to blame then.
-        if self.disown_changed(piece) {
+        if self.disown_changed(piece)? {
             return Ok(Written::Spoiled);
         }
         self.lock().forget_piece(&self.meta, piece);
@@ -233,7 +254,7 @@ impl Storage {
     }
 
     /// Finished files with a part of this piece that somebody has changed or deleted.
-    fn disown_changed(&self, piece: u32) -> bool {
+    fn disown_changed(&self, piece: u32) -> io::Result<bool> {
         let mut has_changed = false;
         for (index, file) in self.meta.files_in(self.meta.piece_start(piece), self.piece_end(piece)) {
             let mut state = self.lock();
@@ -242,8 +263,11 @@ impl Storage {
             }
             let path = self.root.join(&state.files[index].name);
             let FileState { modified, is_unsure, .. } = state.files[index];
-            if is_unsure || modified.is_none() || modified_at(&path, file.length) != modified {
-                let status = if exists(&path) { Status::Foreign } else { Status::Open };
+            if is_unsure || modified.is_none() || modified_at(&path, file.length)? != modified {
+                let status = if exists(&path)? { Status::Foreign } else { Status::Open };
+                if status == Status::Open && !self.root.is_dir() {
+                    return Err(io::ErrorKind::NotConnected.into());
+                }
                 state.disown(&self.meta, index, status);
                 drop(state);
                 self.close(Home::File(index));
@@ -253,7 +277,7 @@ impl Storage {
         if has_changed {
             self.lock().forget_piece(&self.meta, piece);
         }
-        has_changed
+        Ok(has_changed)
     }
 
     pub fn read(&self, piece: u32, offset: u32, buffer: &mut [u8]) -> io::Result<()> {
@@ -288,14 +312,15 @@ impl Storage {
         (0..self.meta.blocks(piece)).map(digest).collect()
     }
 
-    /// Compares a doubtful piece with its hash and corrects the state.
-    pub fn check(&self, piece: u32) -> bool {
+    /// Compares a doubtful piece with its hash and corrects the state. After an error, that must not
+    /// be saved: it says nothing about this piece.
+    pub fn check(&self, piece: u32) -> io::Result<bool> {
         // It may have gone together with another one.
         if !self.has(piece) {
-            return false;
+            return Ok(false);
         }
-        if self.matches(piece).unwrap_or(false) {
-            return true;
+        if self.is_right(piece)? {
+            return Ok(true);
         }
         self.lock().forget_piece(&self.meta, piece);
         for (index, _) in self.meta.files_in(self.meta.piece_start(piece), self.piece_end(piece)) {
@@ -310,7 +335,7 @@ impl Storage {
                 self.close(Home::File(index));
             }
         }
-        false
+        Ok(false)
     }
 
     /// All doubtful pieces were compared.
@@ -349,7 +374,8 @@ impl Storage {
         // The state only follows once the data is there, so that an error leaves it right.
         for &index in &added {
             let part = self.root.join(&self.lock().files[index].part);
-            self.lock().files[index].has_part |= adopt(&part, self.meta.files[index].length);
+            let has_part = adopt(&part, self.meta.files[index].length)?;
+            self.lock().files[index].has_part |= has_part;
             for (piece, data) in self.shared_parts(index)? {
                 self.write_shared_part(Home::File(index), index, piece, &data)?;
             }
@@ -507,7 +533,7 @@ impl Storage {
         let home = Home::File(index);
         let part = self.root.join(&self.lock().files[index].part);
         let file = self.handle(home, false)?;
-        if !self.is_at_its_place(home, &part) {
+        if !self.is_at_its_place(home, &part)? {
             return Err(replaced());
         }
         files::complete(&file, &part, "", None)?;
@@ -537,7 +563,7 @@ impl Storage {
         let mut state = self.lock();
         let file = &mut state.files[index];
         (file.status, file.has_part) = (Status::Done, false);
-        file.modified = modified_at(&target, self.meta.files[index].length);
+        file.modified = modified_at(&target, self.meta.files[index].length)?;
         state.recount_file(&self.meta, index);
         state.is_changed = true;
         Ok(())
@@ -567,7 +593,8 @@ impl Storage {
                     Home::Spill => self.root.join(SPILL),
                 }
             };
-            if self.is_at_its_place(home, &path)
+            // If it cannot be read now, its older time leads to a comparison.
+            if matches!(self.is_at_its_place(home, &path), Ok(true))
                 && let Ok(found) = fs::metadata(&path)
             {
                 self.lock().note(home, modified(&found));
@@ -611,6 +638,14 @@ impl Storage {
             offset += length;
         }
         Ok(<Hash>::from(hasher.finalize()) == *self.meta.hash(piece))
+    }
+
+    /// As [`Self::matches`], for files that others may have cut: one that ends too early is wrong.
+    fn is_right(&self, piece: u32) -> io::Result<bool> {
+        match self.matches(piece) {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            result => result,
+        }
     }
 
     /// Returns where something was written.
@@ -694,7 +729,11 @@ impl Storage {
                 }
             }
         };
-        let is_new = create && !is_done && !is_there;
+        if !create && !is_done && !is_there {
+            // Nothing was ever written there.
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let is_new = !is_done && !is_there;
         let file = match (is_done, is_new) {
             (true, _) => File::open(&path)?,
             (_, true) => files::open_or_create(&path, length)?,
@@ -728,9 +767,9 @@ impl Storage {
     }
 
     /// Whether the file that was opened is still the one with this name.
-    fn is_at_its_place(&self, home: Home, path: &Path) -> bool {
+    fn is_at_its_place(&self, home: Home, path: &Path) -> io::Result<bool> {
         let opened = self.identities.lock().unwrap().get(&home).copied();
-        files::identity_at(path).is_ok_and(|found| opened == Some(found))
+        Ok(present(files::identity_at(path))?.is_some_and(|found| opened == Some(found)))
     }
 
     fn close(&self, home: Home) {
@@ -764,7 +803,7 @@ fn root(meta: &Metainfo, place: &TorrentPlace) -> PathBuf {
 
 /// Finds out how far the state can be trusted. Returns pieces that are only there if the files are
 /// still what they were.
-fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
+fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> io::Result<Vec<u32>> {
     let has_state = state.is_known;
     let mut doubtful = BTreeSet::new();
     for (index, file) in meta.files.iter().enumerate().filter(|(_, file)| !file.is_padding) {
@@ -776,11 +815,12 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
                 // The engine ended right after giving the file its name, or the state was lost.
                 let may_be_done = !has_state || (before.has_part && state.has_all(meta, index));
                 let look = |is_needed: bool, path: &Path| {
-                    is_needed.then(|| modified_at(path, file.length)).flatten()
+                    if is_needed { modified_at(path, file.length) } else { Ok(None) }
                 };
-                let done = look(may_be_done && !exists(&part), &target);
-                let partial = look(is_known, &part);
-                state.files[index].has_part = partial.is_some() || (before.has_part && exists(&part));
+                let has_part = exists(&part)?;
+                let done = look(may_be_done && !has_part, &target)?;
+                let partial = look(is_known, &part)?;
+                state.files[index].has_part = partial.is_some() || (before.has_part && has_part);
                 match (done, partial) {
                     (Some(modified), _) => {
                         (state.files[index].status, state.files[index].has_part) = (Status::Done, false);
@@ -792,21 +832,21 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
                     }
                     _ => {
                         state.disown(meta, index, Status::Open);
-                        state.files[index].has_part = adopt(&part, file.length);
+                        state.files[index].has_part = adopt(&part, file.length)?;
                         None
                     }
                 }
             }
-            Status::Done => match modified_at(&target, file.length) {
+            Status::Done => match modified_at(&target, file.length)? {
                 Some(modified) => (before.modified != Some(modified)).then_some(Doubt::Changed(modified)),
                 None => {
-                    let is_there = exists(&target);
+                    let is_there = exists(&target)?;
                     state.disown(meta, index, if is_there { Status::Foreign } else { Status::Open });
                     None
                 }
             },
             Status::Foreign => {
-                if !exists(&target) {
+                if !exists(&target)? {
                     state.disown(meta, index, Status::Open);
                 }
                 None
@@ -821,8 +861,8 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
             }
         }
     }
-    match fs::metadata(root.join(SPILL)) {
-        Ok(found) if has_state => {
+    match present(fs::metadata(root.join(SPILL)))? {
+        Some(found) if has_state => {
             state.has_spill = true;
             if state.spill_modified != Some(modified(&found)) {
                 state.doubts.insert(Home::Spill, Doubt::Changed(modified(&found)));
@@ -836,24 +876,35 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
         }
     }
     state.recount(meta);
-    doubtful.into_iter().filter(|&piece| state.have.get(piece)).collect()
+    Ok(doubtful.into_iter().filter(|&piece| state.have.get(piece)).collect())
 }
 
 /// Takes over a partial file from before a crash, or the one that reserves the name of a download.
 /// Nothing in it counts. Returns whether there is one.
-fn adopt(part: &Path, length: u64) -> bool {
-    exists(part) && files::open_or_create(part, length).is_ok()
+fn adopt(part: &Path, length: u64) -> io::Result<bool> {
+    Ok(exists(part)? && files::open_or_create(part, length).map(|_| true)?)
+}
+
+/// `None` if nothing has the name.
+fn present<T>(found: io::Result<T>) -> io::Result<Option<T>> {
+    match found {
+        // A folder on the way may be gone, or be a file of somebody else.
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        found => found.map(Some),
+    }
 }
 
 /// Whether anything has this name, even a dangling link.
-fn exists(path: &Path) -> bool {
-    path.symlink_metadata().is_ok()
+fn exists(path: &Path) -> io::Result<bool> {
+    Ok(present(path.symlink_metadata())?.is_some())
 }
 
 /// Of a file with exactly this length.
-fn modified_at(path: &Path, length: u64) -> Option<i64> {
-    let found = fs::metadata(path).ok()?;
-    (found.is_file() && found.len() == length).then(|| modified(&found))
+fn modified_at(path: &Path, length: u64) -> io::Result<Option<i64>> {
+    let found = present(fs::metadata(path))?.filter(|found| found.is_file() && found.len() == length);
+    Ok(found.map(|found| modified(&found)))
 }
 
 fn modified(file: &fs::Metadata) -> i64 {
@@ -866,13 +917,7 @@ fn replaced() -> io::Error {
 }
 
 fn remove_file(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        // A folder on the way may be gone, or be a file of somebody else.
-        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
-            Ok(())
-        }
-        result => result,
-    }
+    present(fs::remove_file(path)).map(|_| ())
 }
 
 fn numbered_path(path: &str, number: u32) -> String {

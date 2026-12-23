@@ -64,7 +64,7 @@ impl Fixture {
     /// With everything compared that has to be. Also returns the pieces that were wrong.
     fn reopen(&self) -> (Storage, Vec<u32>) {
         let (storage, doubts) = self.open();
-        let wrong = doubts.into_iter().filter(|&piece| !storage.check(piece)).collect();
+        let wrong = doubts.into_iter().filter(|&piece| !storage.check(piece).unwrap()).collect();
         storage.accept();
         (storage, wrong)
     }
@@ -302,7 +302,7 @@ fn a_crash_loses_only_what_was_not_saved() {
     drop(storage);
     let (storage, doubts) = f.open();
     assert_eq!(doubts, [1, 2], "a.bin was not touched since then");
-    doubts.iter().for_each(|&piece| assert!(storage.check(piece)));
+    doubts.iter().for_each(|&piece| assert!(storage.check(piece).unwrap()));
     assert_eq!(storage.wanted().ones().collect::<Vec<_>>(), [3, 4, 5]);
 }
 
@@ -346,7 +346,7 @@ fn files_that_others_have_changed_are_checked_again() {
     f.edit("Things/sub/b.bin.part", |bytes| bytes[50 * KB as usize] ^= 1);
     let (storage, doubts) = f.open();
     assert_eq!(doubts, [1, 2, 3]);
-    let good: Vec<_> = doubts.iter().map(|&piece| storage.check(piece)).collect();
+    let good: Vec<_> = doubts.iter().map(|&piece| storage.check(piece).unwrap()).collect();
     assert_eq!(good, [true, false, true]);
     assert_eq!(storage.wanted().ones().collect::<Vec<_>>(), [2, 4, 5]);
     f.fetch_all(&storage);
@@ -406,7 +406,7 @@ fn unknown_data_is_checked() {
     // The state was lost, the data was not.
     let (storage, doubts) = f.open();
     assert_eq!(doubts, [0, 1, 2, 3, 4, 5]);
-    assert!(doubts.iter().all(|&piece| storage.check(piece)));
+    assert!(doubts.iter().all(|&piece| storage.check(piece).unwrap()));
     storage.accept();
     storage.save(&f.host).unwrap();
     assert!(storage.is_complete());
@@ -918,4 +918,79 @@ fn an_empty_file_that_is_chosen_later_is_finished() {
     storage.save(&f.host).unwrap();
     assert!(storage.is_complete());
     assert_eq!(f.files(), ["Things/a.bin", "Things/empty"]);
+}
+
+/// Compares what is in doubt. Nothing is saved after an error, as in a real run.
+fn compare(storage: &Storage, doubts: &[u32]) -> io::Result<()> {
+    doubts.iter().try_for_each(|&piece| storage.check(piece).map(|_| ()))
+}
+
+/// A finished file and an unfinished one that both have to be compared at the next start.
+fn doubtful() -> Fixture {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch(&storage, 0..4);
+    storage.save(&f.host).unwrap();
+    drop(storage);
+    f.edit("Things/a.bin", |_| {});
+    f.edit("Things/sub/b.bin.part", |_| {});
+    f
+}
+
+/// Everything is still there and right, once it can be read again.
+fn assert_nothing_is_lost(f: &Fixture) {
+    let (storage, wrong) = f.reopen();
+    assert!(wrong.is_empty());
+    assert_eq!(storage.have().ones().collect::<Vec<_>>(), [0, 1, 2, 3]);
+    assert_eq!(storage.lock().files[0].status, Status::Done);
+}
+
+#[test]
+fn a_drive_that_vanishes_while_files_are_compared_costs_nothing() {
+    let f = doubtful();
+    let (storage, doubts) = f.open();
+    assert_eq!(doubts, [0, 1, 2, 3]);
+    #[cfg(windows)]
+    storage.handles.lock().unwrap().clear();
+    fs::rename(f.path("Things"), f.path("away")).unwrap();
+    assert!(compare(&storage, &doubts).is_err());
+    fs::rename(f.path("away"), f.path("Things")).unwrap();
+    assert_nothing_is_lost(&f);
+}
+
+/// What cannot be read right now is not gone.
+#[cfg(unix)]
+#[test]
+fn files_that_cannot_be_read_cost_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = doubtful();
+    let folder = f.path("Things");
+    let lock = |mode: u32| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    let is_denied = |result: io::Result<()>| result.unwrap_err().kind() == io::ErrorKind::PermissionDenied;
+    let (storage, doubts) = f.open();
+    lock(0);
+    if fs::read_dir(&folder).is_ok() {
+        return eprintln!("nothing is locked for this user");
+    }
+    // While they are compared, before that, and when they are to be deleted.
+    assert!(is_denied(compare(&storage, &doubts)));
+    assert!(is_denied(Storage::open(f.meta.clone(), &f.place(), &f.host).map(|_| ())));
+    assert!(is_denied(Storage::delete(f.meta.clone(), &f.place(), true)));
+    lock(0o755);
+    assert_nothing_is_lost(&f);
+
+    // While the neighbour of a finished file is loading.
+    let (storage, _) = f.reopen();
+    storage.lock().forget_piece(&f.meta, 1);
+    let data = f.torrent.piece(1);
+    let blocks: Vec<&[u8]> = data.chunks(BLOCK as usize).collect();
+    (0..3).for_each(|block| assert!(storage.write_block(1, block, blocks[block as usize]).is_ok()));
+    storage.close(Home::File(0));
+    lock(0);
+    assert!(is_denied(storage.write_block(1, 3, blocks[3]).map(|_| ())));
+    lock(0o755);
+    assert_eq!(storage.lock().files[0].status, Status::Done);
+    storage.close_all(&f.host, false).unwrap();
+    f.fetch(&f.reopen().0, 1..2);
 }
