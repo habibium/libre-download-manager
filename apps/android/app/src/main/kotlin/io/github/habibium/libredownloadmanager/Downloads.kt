@@ -195,9 +195,11 @@ class Downloads(
         }
     }
 
-    /** Returns once the download is in [items]. */
+    /** Returns once the download is in [items]. Main thread. */
     suspend fun add(request: AddRequest): ULong {
         val id = engine().add(request).id
+        // A torrent that was just removed is not added again, but comes back.
+        removal?.takeIf { id in it.ids }?.let(::undo)
         items.first { items -> items.any { it.id == id } }
         return id
     }

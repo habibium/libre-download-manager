@@ -36,7 +36,7 @@ private const val GB = 1000 * MB
 private const val TB = 1000 * GB
 
 /** Behaves like the engine without a network, for screenshots and tests of the screens. */
-class DemoEngine(start: List<Download>, private val listener: EngineListener) : EngineInterface, TorrentCalls {
+class DemoEngine(start: List<Download>, private val listener: EngineListener) : EngineInterface {
     private val downloads = start.associateByTo(sortedMapOf()) { it.id }
     private val files = mutableMapOf<ULong, List<TorrentFile>>()
     private val random = Random(7)

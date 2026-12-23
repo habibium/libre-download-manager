@@ -5,8 +5,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
-import io.github.habibium.libredownloadmanager.engine.Download
-import io.github.habibium.libredownloadmanager.engine.EngineException
 import io.github.habibium.libredownloadmanager.engine.EngineInterface
 import io.github.habibium.libredownloadmanager.engine.TorrentPreview
 import java.io.ByteArrayOutputStream
@@ -24,26 +22,16 @@ sealed interface TorrentSource {
     class File(val name: String, val base64: String) : TorrentSource
 }
 
-/** What the engine does for torrents beyond its generated interface. */
-interface TorrentCalls {
-    suspend fun inspectTorrent(url: String?, torrent: String?): TorrentPreview
-    suspend fun selectFiles(id: ULong, files: List<UInt>): Download
-}
-
+/** For a magnet link this asks other users and can take two minutes. To cancel ends the search. */
 suspend fun EngineInterface.inspect(source: TorrentSource): TorrentPreview = when (source) {
-    is TorrentSource.Link -> torrentCalls().inspectTorrent(source.link, null)
-    is TorrentSource.File -> torrentCalls().inspectTorrent(null, source.base64)
+    is TorrentSource.Link -> inspectTorrent(source.link, null)
+    is TorrentSource.File -> inspectTorrent(null, source.base64)
 }
-
-suspend fun EngineInterface.choose(id: ULong, files: List<UInt>): Download = torrentCalls().selectFiles(id, files)
-
-private fun EngineInterface.torrentCalls() = this as? TorrentCalls
-    ?: throw EngineException.Invalid("this version cannot show the files of a torrent yet")
 
 /** Reads torrent files that another app has handed over. */
 object TorrentFiles {
-    /** Torrents of terabytes stay below. */
-    const val MAX_BYTES = 10 shl 20
+    /** The engine takes no more either. */
+    const val MAX_BYTES = 16 shl 20
 
     class Unreadable : IOException()
 

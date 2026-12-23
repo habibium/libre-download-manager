@@ -69,7 +69,6 @@ import io.github.habibium.libredownloadmanager.Moments
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.Waiting
 import io.github.habibium.libredownloadmanager.asLong
-import io.github.habibium.libredownloadmanager.choose
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadDetails
 import io.github.habibium.libredownloadmanager.engine.DownloadState
@@ -149,7 +148,7 @@ fun DetailsScreen(app: App, item: DownloadItem, actions: Actions, beside: Boolea
             }
             sources(info, known)
             known.torrent?.let {
-                files(it, info, torrent, onChoose = { files -> app.downloads.launch { choose(info.id, files) } })
+                files(it, info, torrent, onChoose = { files -> app.downloads.launch { selectFiles(info.id, files) } })
                 peers(it, torrent)
             }
             about(info, known, actions)
