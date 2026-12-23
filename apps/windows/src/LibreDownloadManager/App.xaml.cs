@@ -25,8 +25,6 @@ public sealed partial class App : Application
         this.paths = paths;
         this.offer = offer;
         InitializeComponent();
-        MatchAccentColor();
-        system.ColorValuesChanged += (_, _) => dispatcher.TryEnqueue(MatchAccentColor);
     }
 
     [DynamicWindowsRuntimeCast(typeof(Style))]
@@ -43,6 +41,9 @@ public sealed partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Not in the constructor, which cannot read the resources yet.
+        MatchAccentColor();
+        system.ColorValuesChanged += (_, _) => dispatcher.TryEnqueue(MatchAccentColor);
         window = new MainWindow(
             EngineSession.Start(paths, new WindowsEngineLauncher()), AppMemory.Open(paths.StateDirectory));
         window.Activate();
