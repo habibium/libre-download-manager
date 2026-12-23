@@ -16,10 +16,13 @@ path = "src/bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
+default = ["torrents"]
+torrents = ["dep:ldm-torrent"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
 ldm-engine.workspace = true
+ldm-torrent = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uniffi = "0.33"
 

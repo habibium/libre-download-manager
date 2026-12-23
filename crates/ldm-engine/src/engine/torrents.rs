@@ -224,7 +224,8 @@ impl Engine {
                     }
                     None => (None, Vec::new()),
                 };
-                (magnet.info_hash, magnet.name, magnet.files, content, peers)
+                let name = content.as_ref().map(|(_, facts)| facts.name.clone()).or(magnet.name);
+                (magnet.info_hash, name, magnet.files, content, peers)
             }
         };
         let selected = match (&request.files, proposed) {

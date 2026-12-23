@@ -230,6 +230,7 @@ pub async fn run(
     };
     running.links.lock().unwrap().clear();
     running.sources.store(0, Ordering::Relaxed);
+    swarm.settle();
     let Swarm { disk, discovery, mut conversations, mut calls, .. } = swarm;
     calls.abort_all();
     conversations.abort_all();
@@ -813,7 +814,7 @@ impl Swarm {
             return;
         }
         self.is_complete = true;
-        self.account.left.store(0, Ordering::Relaxed);
+        self.settle();
         self.discovery.completed();
         self.spread_news();
         self.enter(TorrentPhase::Complete);
@@ -888,16 +889,21 @@ impl Swarm {
 
         self.running.sources.store(sources, Ordering::Relaxed);
         *self.running.problem.lock().unwrap() = self.discovery.problem();
-        let (stored, total) = self.storage.progress();
-        self.account.left.store(total.saturating_sub(stored), Ordering::Relaxed);
-        self.account.downloaded.store(self.traffic.received(), Ordering::Relaxed);
-        self.account.uploaded.store(self.uploaded_before + self.traffic.sent(), Ordering::Relaxed);
+        self.settle();
         if self.phase == TorrentPhase::Downloading
             && self.peers.is_empty()
             && now - self.lonely_since > Duration::from_secs(5)
         {
             self.enter(TorrentPhase::Connecting);
         }
+    }
+
+    /// Brings the numbers for the trackers up to date.
+    fn settle(&self) {
+        let (stored, total) = self.storage.progress();
+        self.account.left.store(total.saturating_sub(stored), Ordering::Relaxed);
+        self.account.downloaded.store(self.traffic.received(), Ordering::Relaxed);
+        self.account.uploaded.store(self.uploaded_before + self.traffic.sent(), Ordering::Relaxed);
     }
 
     /// Tells somebody about the others once a minute.

@@ -207,12 +207,17 @@ impl User {
     }
 
     pub fn files(&self) -> Vec<String> {
-        let mut found = Vec::new();
-        list(self.folder.path().to_owned(), "", &mut found);
+        let mut found = files_below(self.folder.path());
         found.retain(|name| !name.starts_with("cache"));
-        found.sort();
         found
     }
+}
+
+pub fn files_below(folder: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    list(folder.to_owned(), "", &mut found);
+    found.sort();
+    found
 }
 
 fn list(folder: PathBuf, prefix: &str, found: &mut Vec<String>) {

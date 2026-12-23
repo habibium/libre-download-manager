@@ -143,7 +143,15 @@ impl<'a> Connection<'a> {
         if request.method == Add::NAME && request.params["verify"] == true {
             return self.add_verified(id.unwrap_or_default(), request).await;
         }
-        let result = dispatch(self.server, request).await;
+        let result = if request.method == InspectTorrent::NAME {
+            tokio::select! {
+                result = dispatch(self.server, request) => result,
+                // Nobody waits for the answer any more, and looking for it costs others something.
+                () = hung_up(&mut self.reader) => return Err(io::ErrorKind::ConnectionAborted.into()),
+            }
+        } else {
+            dispatch(self.server, request).await
+        };
         let succeeded = result.is_ok();
         let answered = match id {
             Some(id) => self.respond(id, result).await,
@@ -238,6 +246,14 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
             answer::<SetPriority>(engine.set_priority(id, priority).await)
         }
         Details::NAME => answer::<Details>(engine.details(parse::<Details>(params)?.id)),
+        SelectFiles::NAME => {
+            let SelectFilesParams { id, files } = parse::<SelectFiles>(params)?;
+            answer::<SelectFiles>(engine.select_files(id, files).await)
+        }
+        InspectTorrent::NAME => {
+            let InspectParams { url, torrent } = parse::<InspectTorrent>(params)?;
+            answer::<InspectTorrent>(engine.inspect_torrent(url, torrent).await)
+        }
         GetStats::NAME => answer::<GetStats>(Ok(engine.stats().await)),
         PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
         ResumeAll::NAME => answer::<ResumeAll>(engine.resume_all().await.map(|()| Empty {})),
