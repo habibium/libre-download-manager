@@ -616,6 +616,36 @@ fn priorities_count_for_both_kinds() {
 }
 
 #[test]
+fn whoever_makes_way_keeps_the_place_in_the_queue() {
+    run(async {
+        let b = Bench::new().await;
+        b.engine.update_settings(patch(|p| p.max_concurrent = Some(1))).await.unwrap();
+        let first = b.add("torrent First 1000").await;
+        b.state(first, DownloadState::Downloading).await;
+        let second = b.add("torrent Second 1000").await;
+        let file = b.server.file("/a.bin", MB);
+        let request = AddRequest { priority: Priority::High, ..AddRequest::new(file.url()) };
+        let high = b.engine.add(request).await.unwrap().id;
+        completed(&b.engine, high).await;
+        b.state(first, DownloadState::Downloading).await;
+        assert_eq!(b.engine.get(second).unwrap().state, DownloadState::Queued);
+    });
+}
+
+#[test]
+fn a_lost_torrent_file_is_said_so() {
+    run(async {
+        let mut b = Bench::new().await;
+        let id = b.add_with("torrent Things 10", |request| request.start_paused = true).await;
+        fs::remove_file(b.root.join(format!("state/downloads/{id}.torrent"))).unwrap();
+        b.reopen().await;
+        b.engine.resume(id).await.unwrap();
+        let info = b.state(id, DownloadState::Failed).await;
+        assert_eq!(info.error.as_deref(), Some("the torrent file is gone, add it once more"));
+    });
+}
+
+#[test]
 fn a_limit_is_shared_with_other_downloads() {
     run(async {
         let b = Bench::new().await;

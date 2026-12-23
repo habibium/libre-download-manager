@@ -46,6 +46,7 @@ const MAX_NUMBER: u32 = 9999;
 
 const NOBODY: &str = "nobody who has this file is online right now";
 const NOT_READY: &str = "nobody who is online has the missing parts right now";
+const CONTENT_GONE: &str = "the torrent file is gone, add it once more";
 const UNSUPPORTED: &str = "this version cannot download torrents";
 
 /// How long a torrent waits for others.
@@ -733,6 +734,9 @@ impl Inner {
         let mut watcher = Watcher::new(self.clone(), id, live.clone());
         if self.torrent_place(id).await?.is_none() {
             let link = self.lock().entry(id)?.record.url.clone();
+            if !is_magnet(&link) {
+                return Err(Error::WrongState(CONTENT_GONE));
+            }
             let search = self.find_content(id, &client, link);
             tokio::select! {
                 () = stopped(&mut stop) => return Ok(TorrentOutcome::Stopped),
@@ -742,7 +746,7 @@ impl Inner {
         }
         self.claim_name(id, &client).await?;
         let place = self.torrent_place(id).await?;
-        let place = place.ok_or(Error::WrongState("the content of this torrent is gone"))?;
+        let place = place.ok_or(Error::WrongState(CONTENT_GONE))?;
         let (uploaded, peers) = {
             let mut state = self.lock();
             let entry = state.entry(id)?;
@@ -887,7 +891,6 @@ impl Inner {
             let (received, sent) = state.entry(id).map_or((0, 0), |entry| entry.measure_both(now_at));
             state.received_since += received;
             state.sent_since += sent;
-            let queue_position = state.take_queue_position();
             if let Some(entry) = state.downloads.get_mut(&id) {
                 let numbers = entry.running().map(|running| running.numbers());
                 let live = entry.live.take();
@@ -896,7 +899,6 @@ impl Inner {
                     .and_then(|live| live.torrent.as_ref())
                     .map_or(0, |live| live.traffic.sent());
                 let then = live.as_ref().map_or(DownloadState::Paused, |live| live.then);
-                let was_patient = live.is_none_or(|live| !live.gives_way);
                 let record = &mut entry.record;
                 let Some(torrent) = &mut record.torrent else { return };
                 torrent.uploaded += sent;
@@ -911,12 +913,7 @@ impl Inner {
                         DownloadState::Seeding
                     }
                     _ if torrent.is_complete => DownloadState::Completed,
-                    Ok(TorrentOutcome::Stopped) => {
-                        if !was_patient {
-                            record.queue_position = queue_position;
-                        }
-                        then
-                    }
+                    Ok(TorrentOutcome::Stopped) => then,
                     Ok(TorrentOutcome::Failed(message)) => {
                         (record.error, record.finished_at) = (Some(message), Some(now()));
                         DownloadState::Failed
@@ -1063,7 +1060,11 @@ impl State {
         if active < self.settings.max_concurrent as usize || !self.downloads.values().any(is_waiting) {
             return;
         }
-        if let Some(live) = self.downloads.get_mut(&id).and_then(|entry| entry.live.as_mut()) {
+        let queue_position = self.take_queue_position();
+        if let Some(entry) = self.downloads.get_mut(&id)
+            && let Some(live) = &mut entry.live
+        {
+            entry.record.queue_position = queue_position;
             (live.gives_way, live.then) = (true, DownloadState::Queued);
             let _ = live.stop.send(true);
         }
