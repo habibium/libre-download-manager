@@ -593,7 +593,8 @@ impl Item {
         let step = info.speed / TICKS_PER_SECOND;
         // Starts again before it ends, so that a scene can be looked at for long.
         let last = info.total.unwrap_or(u64::MAX) / 100 * 97;
-        if info.downloaded < last && info.state == DownloadState::Downloading {
+        let goes_on = info.downloaded < last && info.state == DownloadState::Downloading;
+        if goes_on {
             info.downloaded += step;
         }
         info.eta_seconds =
@@ -602,7 +603,9 @@ impl Item {
         let count = self.details.connections.len() as u64;
         for connection in &mut self.details.connections {
             connection.speed = random.around(info.speed / count.max(1));
-            connection.position = (connection.position + step / count.max(1)).min(connection.end);
+            if goes_on {
+                connection.position = (connection.position + step / count.max(1)).min(connection.end);
+            }
         }
         if is_second {
             for (history, value) in [
