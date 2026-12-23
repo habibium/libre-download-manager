@@ -15,7 +15,7 @@ public class DemoTests
         EngineClient client, Method<TParams, TResult> method, TParams parameters) =>
         client.CallAsync(method, parameters, TestContext.Current.CancellationToken);
 
-    private static void Draw(Figure? figure)
+    private static void Draw(string name, Figure? figure)
     {
         foreach (var width in figure is null ? [] : Widths)
         {
@@ -23,6 +23,7 @@ public class DemoTests
             Assert.DoesNotContain(picture.Layers, layer => layer.Data.Contains("NaN", StringComparison.Ordinal)
                 || layer.Data.Contains('∞', StringComparison.Ordinal));
             Assert.NotEmpty(figure.Description);
+            Svg.Save($"{name}-{width}", figure, width);
             for (var point = 0; point < figure.Points; point += Math.Max(figure.Points / 7, 1))
             {
                 Assert.NotEmpty(figure.ReadoutOf(point).Spoken);
@@ -45,8 +46,8 @@ public class DemoTests
 
         var statistics = new StatisticsViewModel(new FakeEngine(), () => downloads);
         statistics.Show(await Ask(client, Methods.Stats, new Empty()), DateTimeOffset.Now);
-        Draw(statistics.Speed);
-        Draw(statistics.EachDay);
+        Draw($"{scene}-all-speed", statistics.Speed);
+        Draw($"{scene}-days", statistics.EachDay);
 
         var view = new DetailsViewModel(new FakeEngine(), new FakeShell());
         foreach (var info in downloads.TakeLast(20))
@@ -58,8 +59,8 @@ public class DemoTests
             view.Take(await Ask(client, Methods.Details, new IdParams(info.Id)));
             Assert.NotEmpty(view.Headline);
             Assert.Equal(info.State == DownloadState.Failed, view.Remedies.Count > 0);
-            Draw(view.Speed);
-            Draw(view.Parts);
+            Draw($"{scene}-{info.Id}-speed", view.Speed);
+            Draw($"{scene}-{info.Id}-parts", view.Parts);
             Assert.All(view.Sources, source => Assert.NotEmpty(source.Spoken));
             Assert.All(view.Peers, peer => Assert.NotEmpty(peer.Spoken));
             Assert.All(view.Facts, fact => Assert.True(!fact.CanCopy || fact.CopyLabel.Length > 5));
