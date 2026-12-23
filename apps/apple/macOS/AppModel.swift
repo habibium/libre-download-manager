@@ -35,7 +35,9 @@ final class AppModel {
     @ObservationIgnored private var moving: DownloadID?
 
     init() {
-        engine = DaemonEngine(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+        // An engine of another version is replaced, except the one of UI tests that only pretends.
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        engine = DaemonEngine(version: UserDefaults.standard.bool(forKey: "LDMAnyEngine") ? nil : version)
         downloads = DownloadsModel(engine: engine)
         // For UI tests, which are slower than people.
         let secondsToUndo = UserDefaults.standard.integer(forKey: "LDMSecondsToUndo")
