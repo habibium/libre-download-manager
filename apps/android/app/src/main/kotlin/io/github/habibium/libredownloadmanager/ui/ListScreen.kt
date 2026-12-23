@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -306,18 +307,23 @@ private fun Overview(app: App, items: List<DownloadItem>, active: Boolean, actio
                     Arrangement.spacedBy(8.dp),
                 ) {
                     val history = remember(current) { current.speedHistory.toSamples() }
-                    // Large text has no room for the graph beside it.
-                    val beside = LocalDensity.current.fontScale < 1.5f
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            SpeedFigure(R.drawable.ic_arrow_downward, R.string.download_speed, current.speed)
-                            if (current.uploadSpeed > 0uL || seeding > 0) {
-                                SpeedFigure(R.drawable.ic_arrow_upward, R.string.upload_speed, current.uploadSpeed, small = true)
+                    BoxWithConstraints {
+                        // Enough for "999.9 MB/s" on one line.
+                        val figures = 148.dp * LocalDensity.current.fontScale
+                        val beside = maxWidth - figures >= 88.dp
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(if (beside) Modifier.width(figures) else Modifier) {
+                                    SpeedFigure(R.drawable.ic_arrow_downward, R.string.download_speed, current.speed)
+                                    if (current.uploadSpeed > 0uL || seeding > 0) {
+                                        SpeedFigure(R.drawable.ic_arrow_upward, R.string.upload_speed, current.uploadSpeed, small = true)
+                                    }
+                                }
+                                if (beside) Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.weight(1f).height(48.dp))
                             }
+                            if (!beside) Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth().height(48.dp))
                         }
-                        if (beside) Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.weight(1f).height(48.dp))
                     }
-                    if (!beside) Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth().height(48.dp))
                     val queued = states.count { it == DownloadState.QUEUED }
                     val texts = listOfNotNull(
                         pluralStringResource(R.plurals.running, running, running).takeIf { running > 0 },
