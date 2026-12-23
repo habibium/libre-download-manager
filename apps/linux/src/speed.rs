@@ -4,6 +4,8 @@ use adw::prelude::*;
 use gtk::glib;
 use ldm_ipc::types::format;
 
+use crate::widgets::spin_row;
+
 const DEFAULT_LIMIT: u64 = 1_000_000;
 const LOWEST_LIMIT: u64 = 1_000;
 const HIGHEST_LIMIT: u64 = 10_000_000_000;
@@ -15,8 +17,8 @@ pub struct SpeedLimit {
 }
 
 impl SpeedLimit {
-    pub fn new(subtitle: &str) -> Self {
-        let toggle = adw::SwitchRow::builder().title("Limit Speed").subtitle(subtitle).build();
+    pub fn new(title: &str, subtitle: &str) -> Self {
+        let toggle = adw::SwitchRow::builder().title(title).subtitle(subtitle).build();
         let adjustment = gtk::Adjustment::new(
             DEFAULT_LIMIT as f64,
             LOWEST_LIMIT as f64,
@@ -25,7 +27,7 @@ impl SpeedLimit {
             1_000_000.0,
             0.0,
         );
-        let value = adw::SpinRow::builder().title("Maximum").adjustment(&adjustment).build();
+        let value = spin_row("Maximum", &adjustment);
         value.connect_input(|row| {
             Some(parse(&row.text(), row.value() as u64).map(|speed| speed as f64).ok_or(()))
         });
