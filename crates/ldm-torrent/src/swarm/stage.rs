@@ -58,7 +58,7 @@ impl Stage {
             stop: watch::channel(false).1,
         };
         let running = Running::new(meta.clone(), &job);
-        let (storage, _) = Storage::open(meta.clone(), &job.place).expect("an empty folder");
+        let (storage, _) = Storage::open(meta.clone(), &job.place, &Host).expect("an empty folder");
         let (disk, jobs) = Disk::idle();
         let disk = (disk, mpsc::unbounded_channel().1);
         let network = Network::start(Arc::new(options), network);
@@ -139,7 +139,7 @@ impl Stage {
                     }
                 }
                 Job::Select(files) => {
-                    self.swarm.storage.select(&files).expect("a disk that works");
+                    self.swarm.storage.select(&files, &Host).expect("a disk that works");
                     self.swarm.start_over();
                 }
             }

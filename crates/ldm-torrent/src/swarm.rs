@@ -25,7 +25,7 @@ use crate::metainfo::{BLOCK, Metainfo};
 use crate::network::{Caller, Network};
 use crate::peer::{Conversation, Event, Events, Link, MAX_REQUESTS, call};
 use crate::picker::{Block, Candidate, PeerId, Picker, UNKNOWN};
-use crate::storage::{Doubts, Storage};
+use crate::storage::Storage;
 use crate::wire::{Handshake, Introduction, METADATA, Message, PEX, Request, pex_message};
 use crate::{CLIENT, random};
 
@@ -261,8 +261,8 @@ pub async fn run(
 ) -> TorrentOutcome {
     let place = job.place.clone();
     let opening = {
-        let meta = meta.clone();
-        blocking(move || Storage::open(meta, &place)).await
+        let (meta, host) = (meta.clone(), job.host.clone());
+        blocking(move || Storage::open(meta, &place, &*host)).await
     };
     let (storage, doubts) = match opening {
         Ok((storage, doubts)) => (Arc::new(storage), doubts),
@@ -305,43 +305,33 @@ pub async fn run(
 async fn check(
     meta: &Metainfo,
     storage: &Arc<Storage>,
-    doubts: Doubts,
+    doubts: Vec<u32>,
     job: &TorrentJob,
     checked: &AtomicU64,
 ) -> bool {
-    let Doubts { mut pieces, mut is_sample } = doubts;
-    if pieces.is_empty() {
-        return true;
-    }
-    if !is_sample {
+    if !doubts.is_empty() {
         job.host.enter(TorrentPhase::Checking);
     }
     let step = (CHECK_STEP / u64::from(meta.piece_length)).max(1) as usize;
-    loop {
-        let mut are_good = true;
-        let mut done = 0;
-        for some in pieces.chunks(step) {
-            if !is_sample {
-                checked.store(done, Ordering::Relaxed);
-            }
-            done += some.iter().map(|&piece| u64::from(meta.piece_size(piece))).sum::<u64>();
-            if *job.stop.borrow() {
-                return false;
-            }
-            let (storage, some) = (storage.clone(), some.to_vec());
-            let result = tokio::task::spawn_blocking(move || {
-                // Every single one, since looking at a piece also corrects the state.
-                some.into_iter().filter(|&piece| !storage.check(piece)).count() == 0
+    let mut done = 0;
+    for some in doubts.chunks(step) {
+        checked.store(done, Ordering::Relaxed);
+        done += some.iter().map(|&piece| u64::from(meta.piece_size(piece))).sum::<u64>();
+        if *job.stop.borrow() {
+            return false;
+        }
+        let (storage, some) = (storage.clone(), some.to_vec());
+        let compare = move || {
+            some.into_iter().for_each(|piece| {
+                storage.check(piece);
             });
-            are_good &= result.await.unwrap_or(false);
+        };
+        if tokio::task::spawn_blocking(compare).await.is_err() {
+            return false;
         }
-        if are_good || !is_sample {
-            return true;
-        }
-        is_sample = false;
-        pieces = storage.doubt_everything();
-        job.host.enter(TorrentPhase::Checking);
     }
+    storage.accept();
+    true
 }
 
 pub struct Channels {
@@ -440,7 +430,7 @@ impl Swarm {
                 }
                 Some(done) = done.recv() => match done {
                     Done::Piece { piece, is_good, digests } => self.judge(piece, is_good, digests),
-                    Done::Selected => self.start_over(),
+                    Done::Changed => self.start_over(),
                     Done::Saved => {
                         // Goes to the disk with the next change.
                         self.storage.remember_peers(self.best_peers());
@@ -974,7 +964,7 @@ impl Swarm {
         ids.into_iter().for_each(|id| self.weigh(id));
     }
 
-    /// The selection has changed.
+    /// The selection has changed, or somebody has changed a finished file.
     fn start_over(&mut self) {
         for (&id, peer) in &mut self.peers {
             peer.is_dry = false;

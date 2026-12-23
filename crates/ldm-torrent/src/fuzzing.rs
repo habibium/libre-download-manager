@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::task::{Context, Poll};
 
-use ldm_engine::{TorrentPlace, TorrentTraffic};
+use ldm_engine::{TorrentHost, TorrentPhase, TorrentPlace, TorrentTraffic};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::runtime::Runtime;
 use tokio::sync::{Semaphore, mpsc};
@@ -152,10 +152,24 @@ fn place(resume: Option<Vec<u8>>, selected: Option<Vec<u32>>) -> TorrentPlace {
     TorrentPlace { content: Arc::new([]), directory, name: "example".into(), selected, resume }
 }
 
+struct Host;
+
+impl TorrentHost for Host {
+    fn enter(&self, _: TorrentPhase) {}
+
+    fn save(&self, _: Vec<u8>) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn rename(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The part of a connection that comes after the greetings, with a torrent behind it.
 pub fn conversation(data: &[u8]) {
     let meta = example();
-    let (storage, _) = Storage::open(meta.clone(), &place(None, None)).expect("nothing to read");
+    let (storage, _) = Storage::open(meta.clone(), &place(None, None), &Host).expect("nothing to read");
     let (link, _messages) =
         Link::new(1, ([127, 0, 0, 1], 1).into(), true, data.len().is_multiple_of(2), b"-XX0000-abcdefghijkl");
     link.owed.store(3, std::sync::atomic::Ordering::Relaxed);
@@ -230,9 +244,9 @@ pub fn resume(data: &[u8]) {
     for selected in [None, Some(vec![1]), Some(vec![0, 2])] {
         let place = place(Some(data.to_vec()), selected);
         let state = State::load(&meta, &place);
-        let encoded = state.encode(&[]);
+        let encoded = state.encode();
         let again = State::load(&meta, &TorrentPlace { resume: Some(encoded.clone()), ..place.clone() });
-        assert_eq!(again.encode(&[]), encoded);
+        assert_eq!(again.encode(), encoded);
         let (insight, (stored, total)) = Storage::describe(&meta, &place);
         assert!(stored <= total && insight.map.len() == 256);
     }
@@ -279,7 +293,7 @@ mod tests {
                 vec![0; 24],
             ],
             "dht" => vec![answer.to_vec(), query.to_vec(), [&answer[..], &[0xff], query].concat()],
-            _ => vec![State::load(&example(), &place(None, None)).encode(&[])],
+            _ => vec![State::load(&example(), &place(None, None)).encode()],
         }
     }
 

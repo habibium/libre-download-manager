@@ -1,6 +1,6 @@
 //! What is on disk, and how it is saved.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use ldm_engine::types::MAP_CELLS;
@@ -30,6 +30,10 @@ pub struct FileState {
     pub part: String,
     pub selected: bool,
     pub status: Status,
+    /// The partial file is there, and ours.
+    pub has_part: bool,
+    /// When its data was changed for the last time by us, in nanoseconds since 1970.
+    pub modified: Option<i64>,
     /// Bytes on disk.
     stored: u64,
     /// Pieces that it still lacks.
@@ -47,11 +51,12 @@ impl FileState {
     }
 }
 
+/// What is wrong with a file since the last run, and when it was changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Fingerprint {
-    pub length: u64,
-    /// Nanoseconds since 1970.
-    pub modified: i64,
+pub enum Doubt {
+    Changed(i64),
+    /// Has the right name and length, but nothing says that it is ours.
+    Guessed(i64),
 }
 
 pub struct State {
@@ -62,14 +67,16 @@ pub struct State {
     pub files: Vec<FileState>,
     /// The pieces in the file with the leftovers, by position.
     pub spill: Vec<u32>,
+    pub has_spill: bool,
+    pub spill_modified: Option<i64>,
     pub dirty: BTreeSet<Home>,
     pub is_changed: bool,
     /// Read from a saved state.
     pub is_known: bool,
     /// Users who had something the last time.
     pub peers: Vec<SocketAddr>,
-    /// Empty if the last run did not end properly.
-    pub fingerprints: HashMap<usize, Fingerprint>,
+    /// Files whose pieces have not been compared yet.
+    pub doubts: BTreeMap<Home, Doubt>,
 }
 
 impl State {
@@ -82,6 +89,8 @@ impl State {
                 name,
                 selected: true,
                 status: Status::Open,
+                has_part: false,
+                modified: None,
                 stored: 0,
                 missing: 0,
             })
@@ -91,11 +100,13 @@ impl State {
             partial: BTreeMap::new(),
             files,
             spill: Vec::new(),
+            has_spill: false,
+            spill_modified: None,
             dirty: BTreeSet::new(),
             is_changed: false,
             is_known: false,
             peers: Vec::new(),
-            fingerprints: HashMap::new(),
+            doubts: BTreeMap::new(),
         };
         let is_known = place.resume.as_deref().and_then(|resume| state.read(meta, resume)).is_some();
         if !is_known {
@@ -137,15 +148,43 @@ impl State {
         self.spill = saved.list("spill")?.iter().map(number).collect::<Option<_>>()?;
         self.peers = compact_v4(saved.bytes("peers").unwrap_or_default());
         self.peers.extend(compact_v6(saved.bytes("peers6").unwrap_or_default()));
-        for entry in saved.list("files").unwrap_or_default() {
-            let [index, length, modified] = entry.list()? else { return None };
-            let print = Fingerprint { length: length.integer()? as u64, modified: modified.integer()? };
-            self.fingerprints.insert(number(index)? as usize, print);
+        if let Some(parts) = set("parts") {
+            parts.ones().for_each(|index| self.files[index as usize].has_part = true);
         }
+        for entry in saved.bytes("modified").unwrap_or_default().chunks_exact(12) {
+            let (index, modified) = entry.split_at(4);
+            let index = u32::from_le_bytes(index.try_into().ok()?);
+            self.files.get_mut(index as usize)?.modified =
+                Some(i64::from_le_bytes(modified.try_into().ok()?));
+        }
+        self.spill_modified = saved.integer("spill modified");
         Some(())
     }
 
-    pub fn encode(&self, fingerprints: &[(usize, Fingerprint)]) -> Vec<u8> {
+    /// All of it. Only right if everything that it claims is on disk.
+    pub fn encode(&self) -> Vec<u8> {
+        self.with_times(self.encode_claims())
+    }
+
+    /// Adds when the files were changed, which is only known once they are on disk.
+    pub fn with_times(&self, mut claims: Vec<u8>) -> Vec<u8> {
+        let times = self.files.iter().enumerate().filter_map(|(index, file)| Some((index, file.modified?)));
+        let times: Vec<u8> = times
+            .flat_map(|(index, modified)| {
+                (index as u32).to_le_bytes().into_iter().chain(modified.to_le_bytes())
+            })
+            .collect();
+        let mut times = Dictionary::default().with("modified", &times[..]);
+        if let Some(modified) = self.spill_modified {
+            times = times.with("spill modified", modified);
+        }
+        claims.pop();
+        claims.extend(&times.encode()[1..]);
+        claims
+    }
+
+    /// Which data is where.
+    pub fn encode_claims(&self) -> Vec<u8> {
         let set = |is_in: fn(&FileState) -> bool| {
             let mut set = Bitfield::new(self.files.len() as u32);
             for (index, _) in self.files.iter().enumerate().filter(|(_, file)| is_in(file)) {
@@ -157,6 +196,7 @@ impl State {
         let selected = set(|file| file.selected);
         let done = set(|file| file.status == Status::Done);
         let foreign = set(|file| file.status == Status::Foreign);
+        let parts = set(|file| file.has_part);
         let partial = self
             .partial
             .iter()
@@ -164,9 +204,6 @@ impl State {
         let renamed =
             self.files.iter().enumerate().filter(|(_, file)| files::part_name(&file.name) != file.part);
         let names = renamed.map(|(index, file)| Value::List(vec![number(index), file.name.as_str().into()]));
-        let prints = fingerprints.iter().map(|(index, print)| {
-            Value::List(vec![number(*index), (print.length as i64).into(), print.modified.into()])
-        });
         let (v4, v6): (Vec<SocketAddr>, Vec<SocketAddr>) = self.peers.iter().partition(|peer| peer.is_ipv4());
         let (v4, v6) = (compact(&v4), compact(&v6));
         Dictionary::default()
@@ -180,8 +217,12 @@ impl State {
             .with("partial", Value::List(partial.collect()))
             .with("names", Value::List(names.collect()))
             .with("spill", Value::List(self.spill.iter().map(|&piece| number(piece as usize)).collect()))
-            .with("files", Value::List(prints.collect()))
+            .with("parts", parts.as_bytes())
             .encode()
+    }
+
+    pub fn has_all(&self, meta: &Metainfo, index: usize) -> bool {
+        meta.pieces_of(&meta.files[index]).all(|piece| self.have.get(piece))
     }
 
     pub fn has_progress(&self) -> bool {
@@ -291,8 +332,41 @@ impl State {
 
     /// By a file that keeps its data.
     pub fn is_needed(&self, meta: &Metainfo, piece: u32) -> bool {
+        self.is_needed_without(meta, piece, usize::MAX)
+    }
+
+    /// By another one than this.
+    pub fn is_needed_without(&self, meta: &Metainfo, piece: u32, file: usize) -> bool {
         overlaps(meta, meta.piece_start(piece), u64::from(meta.piece_size(piece)))
-            .any(|(index, _)| self.files[index].is_kept())
+            .any(|(index, _)| index != file && self.files[index].is_kept())
+    }
+
+    /// What is at its place is not what we have put there, or nothing at all.
+    pub fn disown(&mut self, meta: &Metainfo, index: usize, status: Status) {
+        let file = &mut self.files[index];
+        (file.status, file.has_part, file.modified) = (status, false, None);
+        for piece in meta.pieces_of(&meta.files[index]) {
+            self.forget_piece(meta, piece);
+        }
+        self.recount_file(meta, index);
+        self.is_changed = true;
+    }
+
+    /// The last change by us.
+    pub fn note(&mut self, home: Home, modified: i64) {
+        // Until everything was compared, it is not known whether what was moved there is right.
+        let is_sure = self.doubts.is_empty();
+        if !is_sure {
+            self.doubts.insert(home, Doubt::Changed(modified));
+        }
+        *self.modified(home) = is_sure.then_some(modified);
+    }
+
+    pub fn modified(&mut self, home: Home) -> &mut Option<i64> {
+        match home {
+            Home::File(index) => &mut self.files[index].modified,
+            Home::Spill => &mut self.spill_modified,
+        }
     }
 
     /// By an unfinished file that is selected.

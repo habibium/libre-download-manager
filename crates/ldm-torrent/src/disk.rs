@@ -35,7 +35,8 @@ pub enum Done {
         /// Of its blocks, unless the piece was good from the beginning.
         digests: Vec<u64>,
     },
-    Selected,
+    /// Pieces may have come or gone.
+    Changed,
     /// Finished files have their names now.
     Saved,
     Failed(io::Error),
@@ -125,9 +126,11 @@ impl Writer {
                 }
             }
         };
-        if let Some((_, task)) = saving {
-            let _ = task.await;
-        }
+        let result = match saving {
+            Some((_, task)) => result
+                .and(task.await.unwrap_or_else(|_| Err(io::Error::other("internal error while saving")))),
+            None => result,
+        };
         let result = match result {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -139,13 +142,14 @@ impl Writer {
             }
         };
         let (storage, host) = (self.storage.clone(), self.host.clone());
-        let closed = blocking(move || storage.close_all(&*host)).await;
+        let is_sound = result.is_ok();
+        let closed = blocking(move || storage.close_all(&*host, is_sound)).await;
         result.and(closed)
     }
 
     async fn process(&self, batch: Vec<Job>) -> io::Result<()> {
         let (meta, storage, done) = (self.meta.clone(), self.storage.clone(), self.done.clone());
-        let wrong = self.wrong.clone();
+        let (host, wrong) = (self.host.clone(), self.wrong.clone());
         blocking(move || {
             for job in batch {
                 match job {
@@ -163,8 +167,8 @@ impl Writer {
                         }
                     }
                     Job::Select(files) => {
-                        storage.select(&files)?;
-                        let _ = done.send(Done::Selected);
+                        storage.select(&files, &*host)?;
+                        let _ = done.send(Done::Changed);
                     }
                 }
             }

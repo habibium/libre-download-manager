@@ -2,12 +2,16 @@
 //!
 //! A selected file is `<name>.part` until all of its pieces are checked and on disk. A piece that
 //! reaches into a file nobody wants keeps that part in one hidden file, so that it can still be
-//! checked and sent. The state only ever claims what has been synced before.
+//! checked and sent.
+//!
+//! The state only ever claims what has been synced before, and is saved before anything is deleted
+//! that it claims. A partial file is only created if there is none yet: one that is gone took its
+//! data with it.
 
 pub mod layout;
 pub mod state;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io;
 use std::net::SocketAddr;
@@ -18,15 +22,13 @@ use std::time::UNIX_EPOCH;
 use ldm_engine::{TorrentHost, TorrentInsight, TorrentPlace, files};
 use sha1::{Digest, Sha1};
 
-use self::state::{Fingerprint, State, Status};
+use self::state::{Doubt, FileState, State, Status};
 use crate::bitfield::Bitfield;
 use crate::metainfo::{BLOCK, Hash, Metainfo};
 
 /// Torrents may hold more files than a process may open.
 const MAX_HANDLES: usize = 32;
 const READ_BUFFER: usize = 256 * 1024;
-/// Of a state that was not closed properly, compared before it is trusted.
-const SAMPLES: usize = 24;
 const MAX_NUMBER: u32 = 9999;
 /// Cannot collide, since no name of a stranger starts with a dot.
 const SPILL: &str = ".unselected.part";
@@ -36,7 +38,9 @@ pub struct Storage {
     root: PathBuf,
     state: Mutex<State>,
     handles: Mutex<Vec<(Home, Arc<File>)>>,
-    /// Held while files change their names or are deleted.
+    /// The files that were opened, to notice when another one takes their place.
+    identities: Mutex<HashMap<Home, Identity>>,
+    /// Held while the state is saved and while files change their names or are deleted.
     structure: Mutex<()>,
 }
 
@@ -44,13 +48,6 @@ pub struct Storage {
 pub enum Home {
     File(usize),
     Spill,
-}
-
-/// Pieces that are said to be there, but have to be looked at first.
-pub struct Doubts {
-    pub pieces: Vec<u32>,
-    /// A few of many: if one of them is wrong, all are in doubt.
-    pub is_sample: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,25 +60,34 @@ pub enum Written {
 }
 
 impl Storage {
-    pub fn open(meta: Arc<Metainfo>, place: &TorrentPlace) -> io::Result<(Self, Doubts)> {
+    /// Also returns the pieces that have to be compared before they can be trusted.
+    pub fn open(
+        meta: Arc<Metainfo>,
+        place: &TorrentPlace,
+        host: &dyn TorrentHost,
+    ) -> io::Result<(Self, Vec<u32>)> {
         let mut state = State::load(&meta, place);
-        // From the first save on, the state no longer counts as closed.
         state.is_changed = true;
-        let root = root(&meta, place);
         if state.has_progress() && !place.directory.is_dir() {
             // Most likely on a drive that is not plugged in right now.
             return Err(io::ErrorKind::NotConnected.into());
         }
-        let doubts = look_at_files(&meta, &root, &mut state);
-        let storage = Self {
+        let doubts = look_at_files(&meta, &root(&meta, place), &mut state);
+        let storage = Self::new(meta, place, state);
+        storage.remove_dropped()?;
+        storage.apply_selection(place.selected.as_deref(), host)?;
+        Ok((storage, doubts))
+    }
+
+    fn new(meta: Arc<Metainfo>, place: &TorrentPlace, state: State) -> Self {
+        Self {
+            root: root(&meta, place),
             meta,
-            root,
             state: Mutex::new(state),
             handles: Mutex::default(),
+            identities: Mutex::default(),
             structure: Mutex::default(),
-        };
-        storage.apply_selection(place.selected.as_deref())?;
-        Ok((storage, doubts))
+        }
     }
 
     /// Without looking at the disk. Also returns the progress.
@@ -101,7 +107,7 @@ impl Storage {
                 continue;
             }
             let (part, target) = (root.join(&file.part), root.join(&file.name));
-            let was_renamed = is_renamed(meta, &state, index, &part, &target);
+            let was_renamed = file.status == Status::Open && !exists(&part) && state.has_all(meta, index);
             remove_file(&part)?;
             if finished && (file.status != Status::Open || was_renamed) {
                 remove_file(&target)?;
@@ -232,65 +238,95 @@ impl Storage {
 
     /// Compares a doubtful piece with its hash and corrects the state.
     pub fn check(&self, piece: u32) -> bool {
+        // It may have gone together with another one.
+        if !self.has(piece) {
+            return false;
+        }
         if self.matches(piece).unwrap_or(false) {
-            self.lock().finish_piece(&self.meta, piece);
             return true;
         }
-        let mut disowned = Vec::new();
-        {
+        self.lock().forget_piece(&self.meta, piece);
+        for (index, _) in self.meta.files_in(self.meta.piece_start(piece), self.piece_end(piece)) {
             let mut state = self.lock();
-            state.forget_piece(&self.meta, piece);
-            for (index, file) in self.meta.files_in(self.meta.piece_start(piece), self.piece_end(piece)) {
-                if state.files[index].status == Status::Done {
-                    // Whoever has changed a finished file since then may keep it.
-                    let was_ours = state.is_known;
-                    state.files[index].status = if was_ours { Status::Foreign } else { Status::Open };
-                    self.meta.pieces_of(file).for_each(|piece| state.forget_piece(&self.meta, piece));
-                    state.recount_file(&self.meta, index);
-                    disowned.push(Home::File(index));
-                }
+            let doubt = state.doubts.get(&Home::File(index)).copied();
+            if let Some(doubt) = doubt.filter(|_| state.files[index].status == Status::Done) {
+                // Whoever has changed a finished file since then may keep it.
+                let was_ours = matches!(doubt, Doubt::Changed(_));
+                state.disown(&self.meta, index, if was_ours { Status::Foreign } else { Status::Open });
+                state.doubts.remove(&Home::File(index));
+                drop(state);
+                self.close(Home::File(index));
             }
         }
-        disowned.into_iter().for_each(|home| self.close(home));
         false
     }
 
-    /// All that is said to be there.
-    pub fn doubt_everything(&self) -> Vec<u32> {
-        self.lock().have.ones().collect()
+    /// All doubtful pieces were compared.
+    pub fn accept(&self) {
+        let mut state = self.lock();
+        for (home, doubt) in std::mem::take(&mut state.doubts) {
+            let (Doubt::Changed(modified) | Doubt::Guessed(modified)) = doubt;
+            *state.modified(home) = Some(modified);
+        }
+        state.is_changed = true;
     }
 
     /// Moves the data that stays into its new place and deletes the rest of files that nobody wants
     /// any more. Finished ones stay.
-    pub fn select(&self, selected: &[u32]) -> io::Result<()> {
-        self.apply_selection(Some(selected))
+    pub fn select(&self, selected: &[u32], host: &dyn TorrentHost) -> io::Result<()> {
+        self.apply_selection(Some(selected), host)
     }
 
-    fn apply_selection(&self, selected: Option<&[u32]>) -> io::Result<()> {
+    fn apply_selection(&self, selected: Option<&[u32]>, host: &dyn TorrentHost) -> io::Result<()> {
         let _structure = self.structure.lock().unwrap();
         let (added, dropped) = self.lock().compare_selection(&self.meta, selected);
+        if added.is_empty() && dropped.is_empty() {
+            return Ok(());
+        }
+        // The state only follows once the data is there, so that an error leaves it right.
         for &index in &added {
-            let saved = self.shared_parts(index)?;
+            for (piece, data) in self.shared_parts(index)? {
+                self.write_shared_part(Home::File(index), index, piece, &data)?;
+            }
             self.lock().files[index].selected = true;
-            self.write_shared_parts(index, saved)?;
         }
         for &index in &dropped {
-            let saved = self.shared_parts(index)?;
-            self.lock().files[index].selected = false;
-            let saved: Vec<_> = {
-                let mut state = self.lock();
-                state.forget_inside(&self.meta, index);
-                saved.into_iter().filter(|(piece, _)| state.is_needed(&self.meta, *piece)).collect()
-            };
-            self.write_shared_parts(index, saved)?;
-            self.close(Home::File(index));
-            let part = self.root.join(&self.lock().files[index].part);
-            remove_file(&part)?;
-            self.remove_empty_folders(&part);
+            for (piece, data) in self.shared_parts(index)? {
+                if self.lock().is_needed_without(&self.meta, piece, index) {
+                    self.write_shared_part(Home::Spill, index, piece, &data)?;
+                }
+            }
+            let mut state = self.lock();
+            state.files[index].selected = false;
+            state.forget_inside(&self.meta, index);
         }
-        if !added.is_empty() || !dropped.is_empty() {
+        {
             let mut state = self.lock();
             state.recount(&self.meta);
+            state.is_changed = true;
+        }
+        if dropped.iter().any(|&index| self.lock().files[index].has_part) {
+            self.record(host, true)?;
+            self.remove_dropped()?;
+        }
+        Ok(())
+    }
+
+    /// The partial files of which the saved state claims nothing any more.
+    fn remove_dropped(&self) -> io::Result<()> {
+        let is_dropped = |file: &FileState| file.has_part && !file.selected && file.status == Status::Open;
+        let dropped: Vec<(usize, PathBuf)> = {
+            let state = self.lock();
+            let dropped = state.files.iter().enumerate().filter(|(_, file)| is_dropped(file));
+            dropped.map(|(index, file)| (index, self.root.join(&file.part))).collect()
+        };
+        for (index, part) in dropped {
+            self.close(Home::File(index));
+            remove_file(&part)?;
+            self.remove_empty_folders(&part);
+            let mut state = self.lock();
+            (state.files[index].has_part, state.files[index].modified) = (false, None);
+            state.doubts.remove(&Home::File(index));
             state.is_changed = true;
         }
         Ok(())
@@ -326,11 +362,14 @@ impl Storage {
         Ok(saved)
     }
 
-    fn write_shared_parts(&self, index: usize, saved: Vec<(u32, Vec<u8>)>) -> io::Result<()> {
-        for (piece, data) in saved {
-            let homes = self.write(piece, self.overlap(piece, index).0, &data)?;
-            self.lock().dirty.extend(homes);
-        }
+    fn write_shared_part(&self, home: Home, index: usize, piece: u32, data: &[u8]) -> io::Result<()> {
+        let start = self.overlap(piece, index).0;
+        let position = match home {
+            Home::File(_) => start - self.meta.files[index].start,
+            Home::Spill => self.spill_start(piece, true) + start - self.meta.piece_start(piece),
+        };
+        files::write_at(&*self.handle(home, true)?, data, position)?;
+        self.lock().dirty.insert(home);
         Ok(())
     }
 
@@ -339,17 +378,34 @@ impl Storage {
         (file.start.max(self.meta.piece_start(piece)), file.end().min(self.piece_end(piece)))
     }
 
-    /// Records what is on disk, and gives finished files their final names. The order matters: the
-    /// state must never claim what a power failure could still take away.
+    /// Records what is on disk, and gives finished files their final names.
     pub fn save(&self, host: &dyn TorrentHost) -> io::Result<()> {
-        let (resume, dirty, finished) = {
+        let _structure = self.structure.lock().unwrap();
+        self.save_and_finish(host)
+    }
+
+    fn save_and_finish(&self, host: &dyn TorrentHost) -> io::Result<()> {
+        if !self.lock().is_changed {
+            return Ok(());
+        }
+        let finished = self.lock().finished(&self.meta);
+        self.record(host, true)?;
+        for &index in &finished {
+            self.finish_file(index, host)?;
+        }
+        // What has arrived in the meantime has to be on disk as well before it is claimed.
+        if finished.is_empty() { Ok(()) } else { self.record(host, true) }
+    }
+
+    /// The order matters: the state must never claim what a power failure could still take away.
+    /// `is_strict` is off after an error, when files may be missing.
+    fn record(&self, host: &dyn TorrentHost, is_strict: bool) -> io::Result<()> {
+        let (claims, dirty) = {
             let mut state = self.lock();
-            if !std::mem::take(&mut state.is_changed) {
-                return Ok(());
-            }
-            (state.encode(&[]), std::mem::take(&mut state.dirty), state.finished(&self.meta))
+            state.is_changed = false;
+            (state.encode_claims(), std::mem::take(&mut state.dirty))
         };
-        let result = self.save_and_finish(host, resume, &dirty, &finished);
+        let result = self.sync_and_save(host, claims, &dirty, is_strict);
         if result.is_err() {
             let mut state = self.lock();
             state.dirty.extend(dirty);
@@ -358,45 +414,43 @@ impl Storage {
         result
     }
 
-    fn save_and_finish(
+    fn sync_and_save(
         &self,
         host: &dyn TorrentHost,
-        resume: Vec<u8>,
+        claims: Vec<u8>,
         dirty: &BTreeSet<Home>,
-        finished: &[usize],
+        is_strict: bool,
     ) -> io::Result<()> {
         for &home in dirty {
             match self.handle(home, false) {
-                Ok(file) => files::sync_data(&file)?,
-                // Deleted since then, because nobody wants it any more.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Ok(file) => {
+                    files::sync_data(&file)?;
+                    self.lock().note(home, modified(&file.metadata()?));
+                }
+                // Its older time shows that something is wrong with it.
+                Err(error) if error.kind() == io::ErrorKind::NotFound && !is_strict => {}
                 Err(error) => return Err(error),
             }
         }
-        host.save(resume)?;
-        if finished.is_empty() {
-            return Ok(());
-        }
-        let _structure = self.structure.lock().unwrap();
-        for &index in finished {
-            if self.lock().files[index].selected {
-                self.finish_file(index, host)?;
-            }
-        }
-        let resume = self.lock().encode(&[]);
+        let resume = self.lock().with_times(claims);
         host.save(resume)
     }
 
     fn finish_file(&self, index: usize, host: &dyn TorrentHost) -> io::Result<()> {
-        let file = self.handle(Home::File(index), true)?;
+        let home = Home::File(index);
         let part = self.root.join(&self.lock().files[index].part);
+        // Only an empty one can be complete without a partial file.
+        let file = self.handle(home, self.meta.files[index].length == 0)?;
+        if !self.is_at_its_place(home, &part) {
+            return Err(replaced());
+        }
         files::complete(&file, &part, "", None)?;
         drop(file);
-        self.close(Home::File(index));
+        self.close(home);
         let wanted = self.lock().files[index].name.clone();
         let mut name = wanted.clone();
+        let mut target = self.root.join(&name);
         for number in 1.. {
-            let target = self.root.join(&name);
             match files::rename_new(&part, &target) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number <= MAX_NUMBER => {}
                 renamed => {
@@ -407,37 +461,53 @@ impl Storage {
             }
             // Saved before renaming, so that the file is found after a crash.
             name = numbered_path(&wanted, number);
-            let resume = {
-                let mut state = self.lock();
-                state.files[index].name = name.clone();
-                state.encode(&[])
-            };
-            host.save(resume)?;
+            target = self.root.join(&name);
+            self.lock().files[index].name = name.clone();
+            self.record(host, true)?;
             if self.meta.is_file {
                 host.rename(&name)?;
             }
         }
         let mut state = self.lock();
-        state.files[index].status = Status::Done;
+        let file = &mut state.files[index];
+        (file.status, file.has_part) = (Status::Done, false);
+        file.modified = modified_at(&target, self.meta.files[index].length);
         state.recount_file(&self.meta, index);
+        state.is_changed = true;
         Ok(())
     }
 
-    /// The last save of a run. Notes how the files look, to recognise them next time.
-    pub fn close_all(&self, host: &dyn TorrentHost) -> io::Result<()> {
-        self.save(host)?;
+    /// The last save of a run. After an error, files keep their partial names.
+    pub fn close_all(&self, host: &dyn TorrentHost, is_sound: bool) -> io::Result<()> {
+        let _structure = self.structure.lock().unwrap();
+        if is_sound { self.save_and_finish(host) } else { self.record(host, false) }?;
         self.handles.lock().unwrap().clear();
-        if self.lock().is_complete(&self.meta) {
+        if is_sound && self.lock().is_complete(&self.meta) {
             self.drop_spill();
         }
-        let resume = {
-            let state = self.lock();
-            let known = state.files.iter().enumerate().filter_map(|(index, file)| {
-                let path = self.root.join(if file.status == Status::Open { &file.part } else { &file.name });
-                fingerprint(&path).map(|print| (index, print))
-            });
-            state.encode(&known.collect::<Vec<_>>())
-        };
+        // Some systems only note the time when a file is closed.
+        let opened: Vec<Home> = self.identities.lock().unwrap().keys().copied().collect();
+        for home in opened {
+            let path = {
+                let mut state = self.lock();
+                if state.modified(home).is_none() {
+                    continue;
+                }
+                match home {
+                    Home::File(index) if state.files[index].status == Status::Open => {
+                        self.root.join(&state.files[index].part)
+                    }
+                    Home::File(_) => continue,
+                    Home::Spill => self.root.join(SPILL),
+                }
+            };
+            if self.is_at_its_place(home, &path)
+                && let Ok(found) = fs::metadata(&path)
+            {
+                self.lock().note(home, modified(&found));
+            }
+        }
+        let resume = self.lock().encode();
         host.save(resume)
     }
 
@@ -451,6 +521,7 @@ impl Storage {
         slots.into_iter().for_each(|piece| {
             state.have.clear(piece);
         });
+        (state.has_spill, state.spill_modified) = (false, None);
         let _ = fs::remove_file(self.root.join(SPILL));
     }
 
@@ -512,10 +583,14 @@ impl Storage {
         if self.meta.files[file].is_padding {
             return None;
         }
-        let mut state = self.lock();
-        if state.files[file].is_kept() {
+        if self.lock().files[file].is_kept() {
             return Some((Home::File(file), 0));
         }
+        Some((Home::Spill, self.spill_start(piece, create)))
+    }
+
+    fn spill_start(&self, piece: u32, create: bool) -> u64 {
+        let mut state = self.lock();
         let slot = match state.spill.iter().position(|&other| other == piece) {
             Some(slot) => slot,
             None if create => {
@@ -525,9 +600,11 @@ impl Storage {
             // Beyond the end, so that reading fails.
             None => u32::MAX as usize,
         };
-        Some((Home::Spill, slot as u64 * u64::from(self.meta.piece_length)))
+        slot as u64 * u64::from(self.meta.piece_length)
     }
 
+    /// With `create`, a partial file is created if there is none yet. One that was there and is gone
+    /// is an error, since the state counts on its data.
     fn handle(&self, home: Home, create: bool) -> io::Result<Arc<File>> {
         let mut handles = self.handles.lock().unwrap();
         if let Some(position) = handles.iter().position(|(other, _)| *other == home) {
@@ -536,33 +613,55 @@ impl Storage {
             handles.push(entry);
             return Ok(file);
         }
-        let file = match home {
-            Home::Spill => {
-                let length = self.lock().spill.len() as u64 * u64::from(self.meta.piece_length);
-                let path = self.root.join(SPILL);
-                // Grows with every write.
-                let length = length.max(fs::metadata(&path).map_or(0, |file| file.len()));
-                if create { files::open_or_create(&path, length)? } else { open_to_write(&path)? }
-            }
-            Home::File(index) => {
-                let (path, is_done) = {
-                    let file = &self.lock().files[index];
+        let (path, length, is_there, is_done) = {
+            let state = self.lock();
+            match home {
+                Home::Spill => {
+                    let length = state.spill.len() as u64 * u64::from(self.meta.piece_length);
+                    (self.root.join(SPILL), length, state.has_spill, false)
+                }
+                Home::File(index) => {
+                    let (file, length) = (&state.files[index], self.meta.files[index].length);
                     let is_done = file.status != Status::Open;
-                    (self.root.join(if is_done { &file.name } else { &file.part }), is_done)
-                };
-                match (is_done, create) {
-                    (true, _) => File::open(path)?,
-                    (false, true) => files::open_or_create(&path, self.meta.files[index].length)?,
-                    (false, false) => open_to_write(&path)?,
+                    let name = if is_done { &file.name } else { &file.part };
+                    (self.root.join(name), length, file.has_part, is_done)
                 }
             }
         };
+        let is_new = create && !is_done && !is_there;
+        let file = match (is_done, is_new) {
+            (true, _) => File::open(&path)?,
+            (_, true) => files::open_or_create(&path, length)?,
+            _ => fs::OpenOptions::new().read(true).write(true).open(&path)?,
+        };
+        if !is_done {
+            let identity = identity(&file.metadata()?);
+            let mut identities = self.identities.lock().unwrap();
+            if !is_new && identities.get(&home).is_some_and(|before| *before != identity) {
+                return Err(replaced());
+            }
+            identities.insert(home, identity);
+        }
+        if is_new {
+            let mut state = self.lock();
+            *state.modified(home) = None;
+            match home {
+                Home::Spill => state.has_spill = true,
+                Home::File(index) => state.files[index].has_part = true,
+            }
+        }
         let file = Arc::new(file);
         if handles.len() >= MAX_HANDLES {
             handles.remove(0);
         }
         handles.push((home, file.clone()));
         Ok(file)
+    }
+
+    /// Whether the file that was opened is still the one with this name.
+    fn is_at_its_place(&self, home: Home, path: &Path) -> bool {
+        let opened = self.identities.lock().unwrap().get(&home).copied();
+        fs::metadata(path).is_ok_and(|found| opened == Some(identity(&found)))
     }
 
     fn close(&self, home: Home) {
@@ -594,96 +693,111 @@ fn root(meta: &Metainfo, place: &TorrentPlace) -> PathBuf {
     if meta.is_file { place.directory.clone() } else { place.directory.join(&place.name) }
 }
 
-/// Finds out how far the state can be trusted. Pieces without their files are forgotten at once.
-fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Doubts {
+/// Finds out how far the state can be trusted. Returns pieces that are only there if the files are
+/// still what they were.
+fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
     let has_state = state.is_known;
-    let (mut lost, mut changed, mut present) = (Vec::new(), Vec::new(), Vec::new());
-    for (index, file) in meta.files.iter().enumerate() {
-        if file.is_padding {
-            continue;
-        }
-        let (part, target) = (root.join(&state.files[index].part), root.join(&state.files[index].name));
-        let has_length = |path: &Path| fingerprint(path).is_some_and(|found| found.length == file.length);
-        // Without a state, a finished file is only recognised by its content.
-        if is_renamed(meta, state, index, &part, &target)
-            || (!has_state && !part.exists() && has_length(&target))
-        {
-            state.files[index].status = Status::Done;
-        }
-        if !state.files[index].is_kept() || file.length == 0 {
-            continue;
-        }
-        let path = if state.files[index].status == Status::Open { &part } else { &target };
-        match fingerprint(path) {
-            Some(now) if now.length == file.length => {
-                present.push(index);
-                if state.fingerprints.get(&index).is_some_and(|before| *before != now) {
-                    changed.push(index);
+    let mut doubtful = BTreeSet::new();
+    for (index, file) in meta.files.iter().enumerate().filter(|(_, file)| !file.is_padding) {
+        let before = state.files[index].clone();
+        let (part, target) = (root.join(&before.part), root.join(&before.name));
+        let doubt = match before.status {
+            Status::Open => {
+                let is_known = before.selected || before.has_part;
+                // The engine ended right after giving the file its name, or the state was lost.
+                let may_be_done = !has_state || (is_known && state.has_all(meta, index));
+                let done = modified_at(&target, file.length).filter(|_| may_be_done && !exists(&part));
+                let partial = modified_at(&part, file.length).filter(|_| is_known);
+                state.files[index].has_part = partial.is_some() || (before.has_part && exists(&part));
+                match (done, partial) {
+                    (Some(modified), _) => {
+                        (state.files[index].status, state.files[index].has_part) = (Status::Done, false);
+                        Some(Doubt::Guessed(modified))
+                    }
+                    _ if !before.selected => None,
+                    (_, Some(modified)) => {
+                        (before.modified != Some(modified)).then_some(Doubt::Changed(modified))
+                    }
+                    _ => {
+                        state.disown(meta, index, Status::Open);
+                        None
+                    }
                 }
             }
-            _ => lost.push(index),
+            Status::Done => match modified_at(&target, file.length) {
+                Some(modified) => (before.modified != Some(modified)).then_some(Doubt::Changed(modified)),
+                None => {
+                    let is_there = exists(&target);
+                    state.disown(meta, index, if is_there { Status::Foreign } else { Status::Open });
+                    None
+                }
+            },
+            Status::Foreign => {
+                if !exists(&target) {
+                    state.disown(meta, index, Status::Open);
+                }
+                None
+            }
+        };
+        if let Some(doubt) = doubt {
+            state.doubts.insert(Home::File(index), doubt);
+            doubtful.extend(meta.pieces_of(file));
+            // There may be data that nobody knows about.
+            if !has_state {
+                state.expect_all(meta, index);
+            }
         }
     }
-    if !has_state {
-        // There may be data that nobody knows about, unless this is the first start.
-        present.iter().for_each(|&index| state.expect_all(meta, index));
-        state.recount(meta);
-        return Doubts { pieces: state.have.ones().collect(), is_sample: false };
-    }
-    if fs::metadata(root.join(SPILL)).is_err() {
-        for piece in std::mem::take(&mut state.spill) {
-            state.forget_piece(meta, piece);
+    match fs::metadata(root.join(SPILL)) {
+        Ok(found) if has_state => {
+            state.has_spill = true;
+            if state.spill_modified != Some(modified(&found)) {
+                state.doubts.insert(Home::Spill, Doubt::Changed(modified(&found)));
+                doubtful.extend(&state.spill);
+            }
         }
-    }
-    for index in lost {
-        state.files[index].status = Status::Open;
-        meta.pieces_of(&meta.files[index]).for_each(|piece| state.forget_piece(meta, piece));
+        _ => {
+            for piece in std::mem::take(&mut state.spill) {
+                state.forget_piece(meta, piece);
+            }
+        }
     }
     state.recount(meta);
-    if state.fingerprints.is_empty() {
-        return Doubts { pieces: sample(meta, state, &present), is_sample: true };
-    }
-    let mut pieces: Vec<u32> = changed
-        .into_iter()
-        .flat_map(|index| meta.pieces_of(&meta.files[index]))
-        .filter(|&piece| state.have.get(piece))
-        .collect();
-    pieces.dedup();
-    Doubts { pieces, is_sample: false }
+    doubtful.into_iter().filter(|&piece| state.have.get(piece)).collect()
 }
 
-/// Some pieces of as many files as possible.
-fn sample(meta: &Metainfo, state: &State, present: &[usize]) -> Vec<u32> {
-    let mut pieces = BTreeSet::new();
-    let step = present.len().div_ceil(SAMPLES).max(1);
-    let per_file = (SAMPLES / present.len().max(1)).max(1);
-    for &index in present.iter().step_by(step) {
-        let there: Vec<u32> =
-            meta.pieces_of(&meta.files[index]).filter(|&piece| state.have.get(piece)).collect();
-        pieces.extend((0..per_file.min(there.len())).map(|_| there[crate::random::below(there.len())]));
-    }
-    pieces.into_iter().collect()
+/// Whether anything has this name, even a dangling link.
+fn exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
 }
 
-/// The engine ended right after giving the file its name.
-fn is_renamed(meta: &Metainfo, state: &State, index: usize, part: &Path, target: &Path) -> bool {
-    let file = &meta.files[index];
-    state.files[index].status == Status::Open
-        && file.length > 0
-        && meta.pieces_of(file).all(|piece| state.have.get(piece))
-        && !part.exists()
-        && fingerprint(target).is_some_and(|found| found.length == file.length)
+/// Of a file with exactly this length.
+fn modified_at(path: &Path, length: u64) -> Option<i64> {
+    let found = fs::metadata(path).ok()?;
+    (found.is_file() && found.len() == length).then(|| modified(&found))
 }
 
-fn fingerprint(path: &Path) -> Option<Fingerprint> {
-    let found = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
-    let modified = found.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-    Some(Fingerprint { length: found.len(), modified: modified.map_or(0, |time| time.as_nanos() as i64) })
+fn modified(file: &fs::Metadata) -> i64 {
+    let time = file.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    time.map_or(0, |time| time.as_nanos() as i64)
 }
 
-/// Handles are kept, so one that somebody has opened to read has to do for writing as well.
-fn open_to_write(path: &Path) -> io::Result<File> {
-    fs::OpenOptions::new().read(true).write(true).open(path)
+type Identity = (u64, u64);
+
+#[cfg(unix)]
+fn identity(file: &fs::Metadata) -> Identity {
+    use std::os::unix::fs::MetadataExt;
+    (file.dev(), file.ino())
+}
+
+/// The number of the file is not available here.
+#[cfg(windows)]
+fn identity(file: &fs::Metadata) -> Identity {
+    (std::os::windows::fs::MetadataExt::creation_time(file), 0)
+}
+
+fn replaced() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "somebody has moved or replaced it")
 }
 
 fn remove_file(path: &Path) -> io::Result<()> {
