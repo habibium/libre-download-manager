@@ -97,13 +97,7 @@ impl Window {
         ));
         list.add_controller(shortcuts(
             gtk::ShortcutScope::Local,
-            &[
-                ("Delete", "win.remove-current"),
-                ("KP_Delete", "win.remove-current"),
-                ("Menu", "win.current-menu"),
-                ("<Shift>F10", "win.current-menu"),
-                ("<Control>a", "win.select-all"),
-            ],
+            &[("Menu", "win.current-menu"), ("<Shift>F10", "win.current-menu")],
         ));
 
         let _ = imp.filter.set(filter);

@@ -106,7 +106,14 @@ impl Window {
         self.accept_drops();
         self.add_controller(shortcuts(
             gtk::ShortcutScope::Local,
-            &[("<Control>v", "win.paste"), ("Escape", "win.escape")],
+            // Text fields use some of these keys themselves and are asked first.
+            &[
+                ("<Control>v", "win.paste"),
+                ("<Control>a", "win.select-all"),
+                ("Delete", "win.remove-current"),
+                ("KP_Delete", "win.remove-current"),
+                ("Escape", "win.escape"),
+            ],
         ));
         self.connect_suspended_notify(|window| window.draw_progress());
         every_second(self, Self::ask_for_stats);
