@@ -43,6 +43,8 @@ final class PhoneUITests: XCTestCase {
         app.element(with: "/s").appears()
         keepScreenshot("ios-light-list", of: app)
         XCUIDevice.shared.appearance = .dark
+        // The system takes a moment to change its colours.
+        Thread.sleep(forTimeInterval: 2)
         keepScreenshot("ios-dark-list", of: app)
 
         app.buttons["More"].firstMatch.tap()
@@ -58,15 +60,15 @@ final class PhoneUITests: XCTestCase {
         app.element(with: "small.bin").appears()
     }
 
-    /// 100 MB with 2 MB/s per connection, so most of it has to arrive while the app is away.
+    /// 80 MB with 500 kB/s per connection, so most of it has to arrive while the app is away.
     func testGoesOnInTheBackground() throws {
-        try add("/changing.bin")
+        try add("/background.bin")
         app.element(with: "/s").appears()
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 40)
         app.activate()
         let finished = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'changing.bin' AND label ENDSWITH '100.0 MB'")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS 'background.bin' AND label ENDSWITH '80.0 MB'")).firstMatch
         XCTAssertTrue(finished.waitForExistence(timeout: 90))
         keepScreenshot("ios-light-finished", of: app)
     }
