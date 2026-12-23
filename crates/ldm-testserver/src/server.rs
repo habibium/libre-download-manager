@@ -19,6 +19,9 @@ const MAX_REQUEST_BODY: usize = 1024 * 1024;
 /// Small, so that "bytes sent" stays close to what the client has received.
 const SEND_BUFFER: u32 = 256 * 1024;
 
+/// How far a limited sender may get behind and catch up again.
+const BURST: Duration = Duration::from_millis(100);
+
 /// Runs on threads of its own, so that neither side slows the other down.
 /// Everything stops when this is dropped.
 pub struct TestServer {
@@ -109,6 +112,7 @@ impl TestServer {
             resource: Mutex::new(resource),
             responses: Mutex::default(),
             sent: AtomicU64::new(0),
+            due: Mutex::new(Instant::now()),
             cut: watch::Sender::new(0),
         });
         lock(&self.shared.mounts).insert(path.into(), mount.clone());
@@ -249,7 +253,17 @@ struct Mount {
     resource: Mutex<Resource>,
     responses: Mutex<Responses>,
     sent: AtomicU64,
+    /// When the next byte may go out, with a limited `bandwidth`.
+    due: Mutex<Instant>,
     cut: watch::Sender<u64>,
+}
+
+impl Mount {
+    fn reserve(&self, bytes: u64, bandwidth: u64) -> Instant {
+        let mut due = lock(&self.due);
+        *due = (*due).max(Instant::now() - BURST) + Duration::from_secs_f64(bytes as f64 / bandwidth as f64);
+        *due
+    }
 }
 
 #[derive(Default)]
@@ -655,15 +669,24 @@ impl Connection {
                 return Ok(if plan.drop_with_reset { After::Reset } else { After::Close });
             }
 
-            let rate = throttle.unwrap_or_else(|| lock(&mount.resource).throttle);
+            let (live_throttle, bandwidth) = {
+                let resource = lock(&mount.resource);
+                (resource.throttle, resource.bandwidth)
+            };
+            let rate = throttle.unwrap_or(live_throttle);
             let mut length = (end - position).min(body.slice(position).len() as u64);
             for fault in [&plan.stall_after, &plan.drop_after].into_iter().flatten() {
                 if fault.after > done {
                     length = length.min(fault.after - done);
                 }
             }
-            if rate > 0 {
-                length = length.min((rate / 50).max(1));
+            for limit in [rate, bandwidth].into_iter().filter(|&limit| limit > 0) {
+                length = length.min((limit / 50).max(1));
+            }
+            let damaged = plan.damage.clone().filter(|damage| !damage.is_empty());
+            if let Some(damage) = &damaged {
+                let boundary = [damage.start, damage.end].into_iter().find(|&edge| edge > position);
+                length = length.min(boundary.map_or(u64::MAX, |edge| edge - position));
             }
             if framing == Framing::Chunked {
                 // Odd sizes and an extension, both legal, to exercise the client's parser.
@@ -672,6 +695,11 @@ impl Connection {
                 self.write(format!("{length:x}{extension}\r\n").as_bytes()).await?;
             }
             let mut piece = &body.slice(position)[..length as usize];
+            let wrong: Vec<u8>;
+            if damaged.is_some_and(|damage| damage.contains(&position)) {
+                wrong = piece.iter().map(|byte| !byte).collect();
+                piece = &wrong;
+            }
             while !piece.is_empty() {
                 let written = self.write_some(piece).await?;
                 record.sent.fetch_add(written as u64, Ordering::SeqCst);
@@ -683,9 +711,14 @@ impl Connection {
             }
             position += length;
 
-            if rate > 0 {
-                let earliest = Instant::now() - Duration::from_millis(100);
-                due = due.max(earliest) + Duration::from_secs_f64(length as f64 / rate as f64);
+            if rate > 0 || bandwidth > 0 {
+                if rate > 0 {
+                    let earliest = Instant::now() - BURST;
+                    due = due.max(earliest) + Duration::from_secs_f64(length as f64 / rate as f64);
+                }
+                if bandwidth > 0 {
+                    due = due.max(mount.reserve(length, bandwidth));
+                }
                 tokio::select! {
                     _ = tokio::time::sleep_until(due.into()) => {}
                     _ = self.peer_closed() => return Ok(After::Close),

@@ -64,22 +64,15 @@ fn files_without_ranges_or_length_are_checked_too() {
     });
 }
 
-fn base64(content: Content) -> String {
-    let hash = content.sha256();
-    let bytes = (0..32).map(|i| u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).unwrap());
-    let bits: String = bytes.map(|byte| format!("{byte:08b}")).collect::<String>() + "00";
-    let digit = |i: usize| usize::from_str_radix(&bits[6 * i..6 * i + 6], 2).unwrap();
-    let alphabet: Vec<char> = ('A'..='Z').chain('a'..='z').chain('0'..='9').chain(['+', '/']).collect();
-    (0..43).map(|i| alphabet[digit(i)]).chain(['=']).collect()
-}
-
 #[test]
 fn servers_that_publish_a_checksum() {
     run(async {
         let t = Fixture::new().await;
         let content = content_for("/a.bin", 4 * MB);
-        let (digest, repr_digest) =
-            (format!("SHA-256={}", base64(content)), format!("sha-256=:{}:", base64(content)));
+        let (digest, repr_digest) = (
+            format!("SHA-256={}", content.sha256_base64()),
+            format!("sha-256=:{}:", content.sha256_base64()),
+        );
         let plain = t.server.mount("/plain", Resource::new(content));
         t.server.mount("/digest", Resource::new(content).header("Digest", &digest));
         t.server.mount("/repr", Resource::new(content).header("Repr-Digest", &repr_digest));
@@ -107,8 +100,7 @@ fn a_new_version_has_another_checksum() {
     run(async {
         let t = Fixture::new().await;
         let (old, new) = (Content::new(1, 8 * MB), Content::new(2, 8 * MB));
-        let labelled =
-            |content| Resource::new(content).header("Digest", &format!("SHA-256={}", base64(content)));
+        let labelled = |content| Resource::new(content).digest();
         let file = t.server.mount("/a.bin", labelled(old).throttle(MB));
         let id = t.add(file.url()).await;
         t.progress(id, 3 * MB).await;
