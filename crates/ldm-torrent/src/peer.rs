@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ldm_engine::TorrentTraffic;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::timeout;
 
@@ -173,7 +173,7 @@ impl Conversation {
         let _ = self.events.send((self.link.id, Event::Gone)).await;
     }
 
-    async fn listen(&self, input: OwnedReadHalf) -> io::Result<()> {
+    pub async fn listen(&self, input: impl AsyncRead + Unpin) -> io::Result<()> {
         let mut input = BufReader::with_capacity(READ_BUFFER, input);
         let gone = || io::Error::from(io::ErrorKind::ConnectionAborted);
         let mut metadata_requests = 0;
@@ -226,7 +226,7 @@ impl Conversation {
         }
     }
 
-    async fn take_data(&self, input: &mut BufReader<OwnedReadHalf>, part: Request) -> io::Result<Event> {
+    async fn take_data(&self, input: &mut (impl AsyncRead + Unpin), part: Request) -> io::Result<Event> {
         let nonsense = || io::Error::from(io::ErrorKind::InvalidData);
         let block = part.block();
         let is_block = part.piece < self.meta.pieces()

@@ -81,7 +81,7 @@ impl LocalPeers {
     }
 }
 
-fn parse(packet: &[u8], own_cookie: &str) -> Option<(u16, Vec<InfoHash>)> {
+pub fn parse(packet: &[u8], own_cookie: &str) -> Option<(u16, Vec<InfoHash>)> {
     let text = std::str::from_utf8(packet).ok()?;
     let mut lines = text.split("\r\n");
     lines.next().filter(|line| line.starts_with("BT-SEARCH * HTTP/1."))?;

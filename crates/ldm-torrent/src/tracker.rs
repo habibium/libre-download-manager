@@ -135,7 +135,7 @@ fn http_url(url: &Url, announce: &Announce) -> String {
     format!("{address}{separator}{query}")
 }
 
-fn parse_answer(body: &[u8]) -> Option<Result<Answer, String>> {
+pub fn parse_answer(body: &[u8]) -> Option<Result<Answer, String>> {
     let answer = bencode::parse(body)?;
     if let Some(reason) = answer.text("failure reason") {
         let reason: String = reason.chars().filter(|c| !c.is_control()).take(200).collect();
@@ -219,12 +219,16 @@ async fn ask_udp(address: SocketAddr, announce: &Announce) -> Result<Answer, Str
         .concat()
     })
     .await?;
-    let interval = answer.get(..4).and_then(|seconds| seconds.try_into().ok()).map(u32::from_be_bytes);
-    let interval = interval.ok_or("its answer makes no sense")?;
+    let mut answer = parse_udp_answer(&answer, address.is_ipv4()).ok_or("its answer makes no sense")?;
+    answer.peers.retain(|peer| is_credible(*peer, address.ip()));
+    Ok(answer)
+}
+
+pub fn parse_udp_answer(answer: &[u8], is_v4: bool) -> Option<Answer> {
+    let interval = u32::from_be_bytes(answer.get(..4)?.try_into().ok()?);
     let peers = answer.get(12..).unwrap_or_default();
-    let mut peers = if address.is_ipv4() { compact_v4(peers) } else { compact_v6(peers) };
-    peers.retain(|peer| is_credible(*peer, address.ip()));
-    Ok(Answer { peers, interval: Some(Duration::from_secs(interval.into())) })
+    let peers = if is_v4 { compact_v4(peers) } else { compact_v6(peers) };
+    Some(Answer { peers, interval: Some(Duration::from_secs(interval.into())) })
 }
 
 /// Returns what follows the transaction number.

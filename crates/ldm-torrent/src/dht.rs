@@ -639,6 +639,35 @@ fn bucket(own: &Hash, other: &Hash) -> usize {
     }
 }
 
+/// Feeds packets to a node, as if they had been asked for.
+#[cfg(any(test, feature = "fuzzing"))]
+pub async fn receive_anything(data: &[u8]) {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.expect("a free port");
+    let (commands, _receiver) = mpsc::channel(8);
+    let mut task = Task::new(socket, Arc::new([]), Vec::new(), commands);
+    let from = task.socket.local_addr().expect("a bound socket");
+    let (found, _peers) = mpsc::channel(64);
+    for (round, packet) in data.split(|byte| *byte == 0xff).enumerate() {
+        task.start_lookup([7; 20], Some(6881), Some(found.clone()));
+        let purpose = match round % 3 {
+            0 => Purpose::Lookup { lookup: task.next_lookup, address: from },
+            1 => Purpose::Ping(Some([9; 20])),
+            _ => Purpose::Announce,
+        };
+        let asked = bencode::parse(packet).and_then(|message| message.bytes("t")?.try_into().ok());
+        if let Some(number) = asked.map(u16::from_be_bytes) {
+            task.transactions.insert(number, Transaction { address: from, purpose, sent: Instant::now() });
+        }
+        task.queries = 0;
+        task.receive(packet, from).await;
+        task.advance_lookups().await;
+    }
+    assert!(task.transactions.len() <= MAX_TRANSACTIONS + data.len());
+    assert!(task.peers.len() <= MAX_HASHES && task.peers.values().all(|peers| peers.len() <= MAX_PEERS));
+    assert!(task.lookups.values().all(|lookup| lookup.candidates.len() <= MAX_CANDIDATES));
+    assert!(task.buckets.iter().all(|bucket| bucket.len() <= K));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

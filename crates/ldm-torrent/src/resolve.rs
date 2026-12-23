@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ldm_engine::Resolved;
 use sha1::{Digest, Sha1};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, timeout};
@@ -87,6 +87,16 @@ async fn fetch(
     if !other.has_extensions {
         return Err(useless());
     }
+    receive(&mut stream, hash, memory).await
+}
+
+/// After the greetings.
+pub async fn receive(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    hash: InfoHash,
+    memory: Arc<Semaphore>,
+) -> io::Result<Vec<u8>> {
+    let useless = || io::Error::from(io::ErrorKind::NotFound);
     let introduction = Introduction { client: CLIENT.into(), metadata: METADATA, ..Introduction::default() };
     let mut bytes = Vec::new();
     Message::Extended(0, introduction.encode()).encode(&mut bytes);
@@ -96,7 +106,7 @@ async fn fetch(
     let (mut size, mut missing) = (0, 0);
     let mut held = Vec::new();
     loop {
-        let message = timeout(PATIENCE, Message::read(&mut stream)).await??;
+        let message = timeout(PATIENCE, Message::read(stream)).await??;
         match message {
             Message::Extended(0, payload) if parts.is_empty() => {
                 let introduction = Introduction::decode(&payload).ok_or_else(useless)?;

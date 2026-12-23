@@ -8,6 +8,8 @@ mod client;
 mod dht;
 mod discovery;
 mod disk;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzzing;
 mod lsd;
 mod metainfo;
 mod network;

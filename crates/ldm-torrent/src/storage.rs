@@ -4,8 +4,8 @@
 //! reaches into a file nobody wants keeps that part in one hidden file, so that it can still be
 //! checked and sent. The state only ever claims what has been synced before.
 
-mod layout;
-mod state;
+pub mod layout;
+pub mod state;
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};

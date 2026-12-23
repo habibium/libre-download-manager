@@ -89,7 +89,7 @@ async fn find(transport: &Arc<dyn Transport>) -> Option<Router> {
 }
 
 /// Only what the router says about itself.
-fn location(answer: &[u8], from: IpAddr) -> Option<Url> {
+pub fn location(answer: &[u8], from: IpAddr) -> Option<Url> {
     let text = std::str::from_utf8(answer).ok()?;
     let mut headers = text.lines().filter_map(|line| line.split_once(':'));
     let (_, location) = headers.find(|(name, _)| name.eq_ignore_ascii_case("location"))?;
@@ -113,7 +113,7 @@ async fn describe(transport: &Arc<dyn Transport>, location: Url) -> Option<Route
 }
 
 /// The kind of the service that opens ports, and its address.
-fn service(description: &str) -> Option<(String, String)> {
+pub fn service(description: &str) -> Option<(String, String)> {
     description.split("<service>").skip(1).find_map(|service| {
         let service = service.split("</service>").next()?;
         let kind = element(service, "serviceType")?;

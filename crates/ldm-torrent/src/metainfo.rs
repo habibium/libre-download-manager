@@ -88,7 +88,10 @@ impl Metainfo {
         web_seeds: Vec<String>,
     ) -> Result<Self, String> {
         let damaged = || "this is not a valid torrent file".to_owned();
-        let parsed = bencode::parse(info).ok_or_else(damaged)?;
+        let (parsed, length) = bencode::parse_prefix(info).ok_or_else(damaged)?;
+        if length != info.len() {
+            return Err(damaged());
+        }
         let Some(hashes) = parsed.bytes("pieces") else {
             return Err(match parsed.integer("meta version") {
                 Some(2..) => {

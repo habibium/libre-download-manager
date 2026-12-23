@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Opens what reads the data of strangers to a fuzzer, see `fuzz`.
+fuzzing = ["tokio/rt-multi-thread"]
+
 [dependencies]
 ldm-engine.workspace = true
 getrandom = "0.4"
