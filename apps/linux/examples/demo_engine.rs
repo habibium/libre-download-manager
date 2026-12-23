@@ -622,7 +622,10 @@ impl Item {
     }
 }
 
-fn sources(item: &mut Item, sources: &[(&str, SourceRole, SourceState, u32, f64, Option<&str>)]) {
+/// Host, role, state, connections, share of the file and note.
+type SourceRow<'a> = (&'a str, SourceRole, SourceState, u32, f64, Option<&'a str>);
+
+fn sources(item: &mut Item, sources: &[SourceRow<'_>]) {
     let (speed, downloaded) = (item.pace as f64, item.info.downloaded as f64);
     item.details.sources = sources
         .iter()
