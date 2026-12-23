@@ -17,9 +17,10 @@ if [ $# -eq 0 ]; then set -- rust packages macos ios; fi
 
 work=$(mktemp -d /tmp/ldm-test.XXXX)
 server=""
+torrents=""
 simulators=()
 cleanup() {
-    if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
+    for process in $server $torrents; do kill "$process" 2>/dev/null || true; done
     LDM_STATE_DIR=$work/state "$programs/ldm" stop >/dev/null 2>&1 || true
     for simulator in ${simulators[@]+"${simulators[@]}"}; do xcrun simctl delete "$simulator" || true; done
     rm -rf "$work"
@@ -30,8 +31,19 @@ start_server() {
     if [ -n "$server" ]; then return; fi
     "$programs/ldm-testserver" --port 0 >"$work/server.log" &
     server=$!
-    until address=$(sed -n 's/^Index: \(.*\)\/$/\1/p' "$work/server.log") && [ -n "$address" ]; do sleep 0.1; done
+    until address=$(sed -n 's/^Index: \(.*\)\/$/\1/p' "$work/server.log") && [ -n "$address" ]; do
+        kill -0 "$server"
+        sleep 0.1
+    done
     export TEST_RUNNER_LDM_TEST_SERVER=$address
+
+    "$programs/examples/offer" >"$work/torrents.log" &
+    torrents=$!
+    until magnet=$(grep -m 1 '^magnet:' "$work/torrents.log"); do
+        kill -0 "$torrents"
+        sleep 0.1
+    done
+    export TEST_RUNNER_LDM_TEST_MAGNET=$magnet
 }
 
 # Arguments: name, scheme, destination.
@@ -60,9 +72,9 @@ test_mac() {
     export LDM_STATE_DIR=$work/state
     # Nothing goes to the real download folder, for which the system would ask the user.
     LDM_DAEMON=$PWD/build/programs/ldmd "$programs/ldm" settings download-dir "$work/Downloads"
+    # Slow enough for screenshots.
+    "$programs/ldm" settings speed-limit 1M
     "$programs/ldm" stop
-    # Shows what the app is busy with, should a test wait for it in vain.
-    (sleep 60 && sample "Libre Download Manager" 3 -file "$PWD/build/results/sample.txt" >/dev/null 2>&1) &
     TEST_RUNNER_LDM_TEST_STATE=$LDM_STATE_DIR ui_test macos macOS "platform=macOS"
 }
 
@@ -88,11 +100,12 @@ test_phone() {
         read -r type runtime < <(newest "$kind")
         simulator=$(xcrun simctl create "ldm-test-$kind" "$type" "$runtime")
         simulators+=("$simulator")
-        ui_test "$kind" iOS "platform=iOS Simulator,id=$simulator"
+        TEST_RUNNER_LDM_TEST_DEVICE=$kind ui_test "$kind" iOS "platform=iOS Simulator,id=$simulator"
     done
 }
 
 (cd "$root" && cargo build --locked -p ldmd -p ldm-cli -p ldm-native-host -p ldm-testserver)
+(cd "$root" && cargo build --locked -p ldm-torrent --example offer)
 scripts/generate.sh
 for part in "$@"; do
     case $part in

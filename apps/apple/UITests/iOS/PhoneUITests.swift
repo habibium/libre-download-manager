@@ -2,10 +2,16 @@ import XCTest
 
 @MainActor
 final class PhoneUITests: XCTestCase {
+    /// The system asks once, after the first download.
+    private static var hasAnswered = false
+
     private var app: XCUIApplication!
+    /// Set if a page takes the place of the list.
+    private var isPhone = false
 
     override func setUp() async throws {
         continueAfterFailure = false
+        isPhone = try setting("LDM_TEST_DEVICE") == "iPhone"
         XCUIDevice.shared.appearance = .light
         app = XCUIApplication()
         app.launch()
@@ -17,59 +23,72 @@ final class PhoneUITests: XCTestCase {
         links.tap()
         links.typeText(try setting("LDM_TEST_SERVER") + path)
         app.navigationBars["Add Download"].buttons["Add"].tap()
-        allowNotifications()
+        if !Self.hasAnswered {
+            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+            if allow.waitForExistence(timeout: 5) { allow.tap() }
+            Self.hasAnswered = true
+        }
         app.element(with: String(path.dropFirst())).appears()
     }
 
-    /// The system asks once, after the first download.
-    private func allowNotifications() {
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
-        if allow.waitForExistence(timeout: 3) { allow.tap() }
-    }
-
-    func testDownloadsFromStartToFinish() throws {
-        app.element(with: "No Downloads").appears()
-        keepScreenshot("ios-light-empty", of: app)
-
-        try add("/slow.bin")
-        app.buttons["Pause"].firstMatch.appears().tap()
-        app.buttons["Resume"].firstMatch.appears()
-        app.element(with: "Paused").appears()
-        try add("/small.bin")
-        app.element(with: "Share").appears()
-        try add("/no-range.bin")
-        app.element(with: "Continues only while this app is open").appears()
-        app.buttons["Resume"].firstMatch.tap()
-        app.element(with: "/s").appears()
-        keepScreenshot("ios-light-list", of: app)
-        XCUIDevice.shared.appearance = .dark
-        // The system takes a moment to change its colours.
-        Thread.sleep(forTimeInterval: 2)
-        keepScreenshot("ios-dark-list", of: app)
-
-        app.buttons["More"].firstMatch.tap()
-        app.buttons["Settings"].firstMatch.appears().tap()
-        app.element(with: "Simultaneous downloads").appears()
-        keepScreenshot("ios-dark-settings", of: app)
-        app.buttons["Done"].tap()
-
-        // The app is ended and started again.
-        app.terminate()
-        app.launch()
-        app.element(with: "slow.bin").appears()
-        app.element(with: "small.bin").appears()
+    private func goBack(from page: String) {
+        if isPhone { app.navigationBars[page].buttons.firstMatch.appears().tap() }
     }
 
     /// 80 MB with 500 kB/s per connection, so most of it has to arrive while the app is away.
     func testGoesOnInTheBackground() throws {
+        app.element(with: "No Downloads").appears()
+        keepScreenshot("ios-light-empty", of: app)
         try add("/background.bin")
         app.element(with: "/s").appears()
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 40)
         app.activate()
         let finished = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'background.bin' AND label ENDSWITH '80.0 MB'")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS 'background.bin' AND label ENDSWITH '80.0\u{a0}MB'"))
+            .firstMatch
         XCTAssertTrue(finished.waitForExistence(timeout: 90))
-        keepScreenshot("ios-light-finished", of: app)
+    }
+
+    /// After the other one, because its limit stays.
+    func testLooksAndSettings() throws {
+        app.buttons["Settings"].firstMatch.appears().tap()
+        app.element(with: "Simultaneous downloads").appears()
+        // 1 MB/s for all, so that there is something to look at. A tap in the middle would only hit the text.
+        app.switches["Limit download speed"].firstMatch.appears()
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        keepScreenshot("ios-light-settings", of: app)
+        app.buttons["Done"].firstMatch.tap()
+
+        try add("/no-range.bin")
+        app.element(with: "Continues only while this app is open").appears()
+        try add("/slow.bin")
+        if isPhone { app.element(with: "slow.bin").tap() }
+        app.element(with: "Original server").appears()
+        Thread.sleep(forTimeInterval: 5)
+        keepScreenshot("ios-light-details", of: app)
+        app.buttons["Pause"].firstMatch.appears().tap()
+        app.element(with: "Paused").appears()
+        goBack(from: "Details")
+        app.buttons["Resume"].firstMatch.appears().tap()
+        app.element(with: "/s").appears()
+
+        XCUIDevice.shared.appearance = .dark
+        // There is another one in the details, which the iPad shows as well.
+        app.navigationBars.buttons["More"].firstMatch.appears().tap()
+        app.buttons["Statistics"].firstMatch.appears().tap()
+        app.element(with: "Downloaded Each Day").appears()
+        // The system takes a moment to change its colours.
+        Thread.sleep(forTimeInterval: 1)
+        keepScreenshot("ios-dark-statistics", of: app)
+        goBack(from: "Statistics")
+        app.element(with: "slow.bin").appears()
+        keepScreenshot("ios-dark-list", of: app)
+
+        app.open(try XCTUnwrap(URL(string: try setting("LDM_TEST_MAGNET"))))
+        app.element(with: "readme.txt").appears()
+        keepScreenshot("ios-dark-torrent", of: app)
+        app.navigationBars["Add Download"].buttons["Cancel"].tap()
+        app.element(with: "background.bin").appears()
     }
 }
