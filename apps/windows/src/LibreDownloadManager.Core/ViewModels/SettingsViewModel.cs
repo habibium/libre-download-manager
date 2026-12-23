@@ -29,9 +29,17 @@ public sealed class SettingsViewModel : Observable
             shown = shown with { SpeedLimit = SpeedLimit.Value };
             Change(unsent with { SpeedLimit = SpeedLimit.Value });
         };
+        UploadLimit.Load(settings.UploadLimit);
+        UploadLimit.Changed += () =>
+        {
+            shown = shown with { UploadLimit = UploadLimit.Value };
+            Change(unsent with { UploadLimit = UploadLimit.Value });
+        };
     }
 
     public SpeedLimitViewModel SpeedLimit { get; } = new();
+    /// <summary>Of what torrents send to others.</summary>
+    public SpeedLimitViewModel UploadLimit { get; } = new();
 
     public string DownloadFolder => shown.DownloadDir;
 
@@ -59,10 +67,73 @@ public sealed class SettingsViewModel : Observable
             number => (shown with { MaxRetries = number }, unsent with { MaxRetries = number }));
     }
 
+    public bool UseMirrors
+    {
+        get => shown.UseMirrors;
+        set
+        {
+            if (value != shown.UseMirrors)
+            {
+                shown = shown with { UseMirrors = value };
+                Notify(nameof(UseMirrors));
+                Change(unsent with { UseMirrors = value });
+            }
+        }
+    }
+
+    /// <summary>One address per line.</summary>
+    public string GithubProxies
+    {
+        get => string.Join('\n', shown.GithubProxies);
+        set
+        {
+            Sequence<string> proxies = [.. Links.Lines(value)];
+            if (!proxies.Equals(shown.GithubProxies))
+            {
+                shown = shown with { GithubProxies = proxies };
+                Change(unsent with { GithubProxies = proxies });
+            }
+        }
+    }
+
+    public double SeedRatio
+    {
+        get => shown.SeedRatio;
+        set => SetNumber(
+            value, shown.SeedRatio, 0, Settings.MaxSeedRatio,
+            number => (shown with { SeedRatio = number }, unsent with { SeedRatio = number }));
+    }
+
+    public double TorrentPort
+    {
+        get => shown.TorrentPort;
+        set => SetNumber(
+            value, shown.TorrentPort, 0, ushort.MaxValue,
+            number => (shown with { TorrentPort = (ushort)number }, unsent with { TorrentPort = (ushort)number }));
+    }
+
+    public bool TorrentUpnp
+    {
+        get => shown.TorrentUpnp;
+        set
+        {
+            if (value != shown.TorrentUpnp)
+            {
+                shown = shown with { TorrentUpnp = value };
+                Notify(nameof(TorrentUpnp));
+                Change(unsent with { TorrentUpnp = value });
+            }
+        }
+    }
+
     public static string ExtensionFolder => Path.Combine(AppContext.BaseDirectory, "extension");
 
-    public void PickFolder(string path)
+    public async Task PickFolderAsync()
     {
+        if (await shell.PickFolderAsync(DownloadFolder) is not { } path)
+        {
+            return;
+        }
         shown = shown with { DownloadDir = path };
         Notify(nameof(DownloadFolder));
         Change(unsent with { DownloadDir = path });
@@ -81,16 +152,22 @@ public sealed class SettingsViewModel : Observable
         }
         shown = settings;
         SpeedLimit.Load(settings.SpeedLimit);
-        Notify(nameof(DownloadFolder));
-        Notify(nameof(MaxConcurrent));
-        Notify(nameof(Connections));
-        Notify(nameof(MaxRetries));
+        UploadLimit.Load(settings.UploadLimit);
+        foreach (var name in (ReadOnlySpan<string>)
+        [
+            nameof(DownloadFolder), nameof(MaxConcurrent), nameof(Connections), nameof(MaxRetries),
+            nameof(UseMirrors), nameof(GithubProxies), nameof(SeedRatio), nameof(TorrentPort), nameof(TorrentUpnp),
+        ])
+        {
+            Notify(name);
+        }
     }
 
     /// <summary>Sends what has not been sent yet, because the page or the window closes.</summary>
     public async Task FlushAsync()
     {
         SpeedLimit.Commit();
+        UploadLimit.Commit();
         if (unsent.IsEmpty)
         {
             return;
@@ -104,7 +181,7 @@ public sealed class SettingsViewModel : Observable
         }
         catch (EngineException error)
         {
-            shell.ShowMessage(error.Message);
+            shell.Show(new Notice(error.Message, IsError: true));
         }
         finally
         {

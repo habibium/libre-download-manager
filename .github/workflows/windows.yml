@@ -70,7 +70,9 @@ jobs:
       - name: Build the programs
         if: ${{ !cancelled() }}
         run: |
-          cargo build --locked -p ldmd -p ldm-testserver
+          cargo build --locked -p ldmd -p ldm-testserver -p ldm-demo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked -p ldm-torrent --example offer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --release --locked -p ldm-cli -p ldmd -p ldm-native-host -p ldm-testserver
       - name: Test and publish the app

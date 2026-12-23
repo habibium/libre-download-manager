@@ -1,5 +1,4 @@
 using LibreDownloadManager.Core.ViewModels;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -8,13 +7,11 @@ namespace LibreDownloadManager;
 public sealed partial class SettingsPage : UserControl
 {
     private readonly IShell shell;
-    private readonly WindowId window;
 
-    public SettingsPage(SettingsViewModel viewModel, IShell shell, WindowId window)
+    public SettingsPage(SettingsViewModel viewModel, IShell shell)
     {
         ViewModel = viewModel;
         this.shell = shell;
-        this.window = window;
         InitializeComponent();
     }
 
@@ -25,19 +22,26 @@ public sealed partial class SettingsPage : UserControl
     private static string Version =>
         $"Version {typeof(SettingsPage).Assembly.GetName().Version!.ToString(3)}, licensed under GPL-3.0-or-later";
 
-    private async void ChangeFolder_Click(object sender, RoutedEventArgs e)
+    /// <summary>Scrolls to how downloads get here from the browser.</summary>
+    public void ShowBrowserHelp() => Loaded += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        BrowserTitle.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false }));
+
+    private async void ChangeFolder_Click(object sender, RoutedEventArgs e) => await ViewModel.PickFolderAsync();
+
+    /// <summary>For the end of the page or the app, when a field does not lose its focus any more.</summary>
+    public Task FlushAsync()
     {
-        if (await Folders.PickAsync(window, ViewModel.DownloadFolder) is { } folder)
+        // Before that, the field is empty.
+        if (IsLoaded)
         {
-            ViewModel.PickFolder(folder);
+            ViewModel.GithubProxies = ProxiesBox.Text;
         }
+        return ViewModel.FlushAsync();
     }
 
-    private void OpenExtensionFolder_Click(object sender, RoutedEventArgs e) => shell.OpenFolder(ExtensionFolder);
+    private void ProxiesBox_LostFocus(object sender, RoutedEventArgs e) => ViewModel.GithubProxies = ProxiesBox.Text;
 
-    private void CopyExtensionFolder_Click(object sender, RoutedEventArgs e)
-    {
-        shell.CopyText(ExtensionFolder);
-        shell.ShowMessage("Path copied", isError: false);
-    }
+    private void OpenExtensionFolder_Click(object sender, RoutedEventArgs e) => shell.OpenFile(ExtensionFolder);
+
+    private void CopyExtensionFolder_Click(object sender, RoutedEventArgs e) => shell.Copy(ExtensionFolder, "Path copied");
 }

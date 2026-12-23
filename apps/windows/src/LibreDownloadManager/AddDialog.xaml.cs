@@ -1,23 +1,25 @@
+using LibreDownloadManager.Core;
 using LibreDownloadManager.Core.ViewModels;
-using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI.Core;
+using WinRT;
 
 namespace LibreDownloadManager;
 
 public sealed partial class AddDialog : ContentDialog
 {
-    private readonly WindowId window;
+    private readonly Func<Task<Offer>> pickTorrents;
 
-    public AddDialog(AddViewModel viewModel, WindowId window)
+    public AddDialog(AddViewModel viewModel, Func<Task<Offer>> pickTorrents)
     {
         ViewModel = viewModel;
-        this.window = window;
+        this.pickTorrents = pickTorrents;
         InitializeComponent();
+        Torrents.ItemsSource = viewModel.Torrents;
     }
 
     public AddViewModel ViewModel { get; }
@@ -29,7 +31,7 @@ public sealed partial class AddDialog : ContentDialog
     private async void Dialog_Opened(ContentDialog sender, ContentDialogOpenedEventArgs args)
     {
         LinksBox.Focus(FocusState.Programmatic);
-        if (ViewModel.Text.Length == 0 && ViewModel.Suggest(await MainWindow.ReadClipboardAsync()))
+        if (ViewModel.Suggest(await Dropped.ReadClipboardTextAsync()))
         {
             // Typing replaces the suggestion.
             LinksBox.SelectAll();
@@ -73,11 +75,29 @@ public sealed partial class AddDialog : ContentDialog
             InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
     }
 
-    private async void ChangeFolder_Click(object sender, RoutedEventArgs e)
+    private async void ChangeFolder_Click(object sender, RoutedEventArgs e) => await ViewModel.PickFolderAsync();
+
+    private async void TorrentFile_Click(object sender, RoutedEventArgs e) =>
+        await ViewModel.TakeAsync(await pickTorrents());
+
+    private void Content_DragOver(object sender, DragEventArgs e) => Dropped.Welcome(e, ViewModel.CanEdit);
+
+    private async void Content_Drop(object sender, DragEventArgs e)
     {
-        if (await Folders.PickAsync(window, ViewModel.Folder) is { } folder)
+        var deferral = e.GetDeferral();
+        var offer = await Dropped.ReadAsync(e.DataView);
+        deferral.Complete();
+        await ViewModel.TakeAsync(offer);
+    }
+
+    private static string DropLabel(string name) => $"Leave out {name}";
+
+    [DynamicWindowsRuntimeCast(typeof(Button))]
+    private void Drop_Click(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).Tag is TorrentSource torrent)
         {
-            ViewModel.PickFolder(folder);
+            ViewModel.Drop(torrent);
         }
     }
 }

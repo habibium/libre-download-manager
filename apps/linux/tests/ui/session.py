@@ -187,7 +187,7 @@ class Session:
         self.app = None
 
     def start_fake_engine(self, scene):
-        fake = self.spawn([self.programs / "examples/demo_engine", scene], "fake")
+        fake = self.spawn([self.programs / "ldm-demo", scene], "fake")
         wait_for(lambda: self.is_answering(), "the start of the fake engine")
         return fake
 

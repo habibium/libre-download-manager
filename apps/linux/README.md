@@ -39,15 +39,15 @@ of them.
 ## Made-up downloads
 
 ```sh
-cargo build -p ldm-gtk --example demo_engine
+cargo build -p ldm-demo
 apps/linux/tests/ui/run.py --screenshots /tmp/pictures      # every view, light and dark, narrow and wide
 ```
 
-`demo_engine` is an engine that pretends, with torrents, mirrors and errors in all variations. To look around in
+`ldm-demo` is an engine that pretends, with torrents, mirrors and errors in all variations. To look around in
 it yourself:
 
 ```sh
 export LDM_STATE_DIR=/tmp/ldm-demo
-target/debug/examples/demo_engine everyday &                # or extreme, many, failed, empty
+target/debug/ldm-demo everyday &                            # or extreme, many, failed, empty
 target/debug/ldm-gtk
 ```

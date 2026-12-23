@@ -5,8 +5,8 @@ using LibreDownloadManager.Core.Protocol;
 namespace LibreDownloadManager.Core.Engine;
 
 /// <summary>
-/// Keeps in touch with the engine for as long as the app runs. Three connections: events, commands,
-/// and adding downloads.
+/// Keeps in touch with the engine for as long as the app runs, over separate connections for events,
+/// commands, views and adding downloads.
 /// </summary>
 public sealed class EngineSession : IEngine, IDisposable
 {
@@ -22,6 +22,7 @@ public sealed class EngineSession : IEngine, IDisposable
     private readonly EnginePaths paths;
     private readonly IEngineLauncher launcher;
     private readonly Connection commands;
+    private readonly Connection queries;
     private readonly Connection adds;
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim wake = new(0);
@@ -36,6 +37,7 @@ public sealed class EngineSession : IEngine, IDisposable
         this.paths = paths;
         this.launcher = launcher;
         commands = new Connection(paths.Pipe, CommandTimeout);
+        queries = new Connection(paths.Pipe, CommandTimeout);
         adds = new Connection(paths.Pipe, Timeout.InfiniteTimeSpan);
     }
 
@@ -52,7 +54,16 @@ public sealed class EngineSession : IEngine, IDisposable
     public Task<TResult> CallAsync<TParams, TResult>(Method<TParams, TResult> method, TParams parameters) =>
         commands.CallAsync(method, parameters);
 
+    public Task<TResult> QueryAsync<TParams, TResult>(Method<TParams, TResult> method, TParams parameters) =>
+        queries.CallAsync(method, parameters);
+
     public Task<DownloadInfo> AddAsync(AddRequest request) => adds.CallAsync(Methods.Add, request);
+
+    public async Task<TorrentPreview> InspectAsync(InspectParams parameters, CancellationToken cancellation)
+    {
+        await using var client = await EngineClient.ConnectAsync(paths.Pipe, cancellation).ConfigureAwait(false);
+        return await client.CallAsync(Methods.InspectTorrent, parameters, cancellation).ConfigureAwait(false);
+    }
 
     public async Task ShutDownAsync()
     {

@@ -24,6 +24,8 @@ public class DownloadViewModelTests
     [InlineData(Completed, DownloadCommand.ShowInExplorer, "Show in Explorer", DownloadCommand.Open)]
     [InlineData(Paused, DownloadCommand.Resume, "Resume", DownloadCommand.Resume)]
     [InlineData(Failed, DownloadCommand.Resume, "Retry", DownloadCommand.Resume)]
+    [InlineData(Seeding, DownloadCommand.Pause, "Stop seeding", DownloadCommand.Open)]
+    [InlineData(Checking, DownloadCommand.Pause, "Pause", DownloadCommand.Pause)]
     [InlineData(Cancelled, DownloadCommand.Resume, "Download again", DownloadCommand.Resume)]
     [InlineData(Queued, DownloadCommand.Pause, "Pause", DownloadCommand.Pause)]
     [InlineData(Retrying, DownloadCommand.Pause, "Pause", DownloadCommand.Pause)]
@@ -35,16 +37,46 @@ public class DownloadViewModelTests
         Assert.True(download.Allows(main));
     }
 
-    [Theory]
-    [InlineData(Downloading, "Pause, Limit speed…|Copy link|Cancel, Remove from list")]
-    [InlineData(Paused, "Resume, Limit speed…|Copy link|Cancel, Remove from list")]
-    [InlineData(Failed, "Retry|Copy link|Cancel, Remove from list")]
-    [InlineData(Cancelled, "Download again|Copy link|Remove from list")]
-    [InlineData(Completed, "Open, Show in Explorer|Copy link|Remove from list, Delete file…")]
-    public void The_menu_offers_what_is_possible(DownloadState state, string expected)
+    [Fact]
+    public void The_button_of_a_failed_download_helps_with_the_reason()
     {
-        var menu = new DownloadViewModel(Info(1, state)).Menu;
-        Assert.Equal(expected, string.Join('|', menu.Select(group => string.Join(", ", group.Select(entry => entry.Label)))));
+        var download = new DownloadViewModel(Info(1, Failed) with { Error = "the disk is full" });
+        Assert.Equal((DownloadCommand.FreeSpace, "Free up space"), (download.MainCommand, download.MainLabel));
+        Assert.Equal(
+            [DownloadCommand.FreeSpace, DownloadCommand.ChooseFolder, DownloadCommand.Resume], download.Advice!.Remedies);
+    }
+
+    [Theory]
+    [InlineData(Downloading, "Pause, Limit speed…|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
+    [InlineData(Paused, "Resume, Limit speed…|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
+    [InlineData(Failed, "Retry, Start over|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
+    [InlineData(Cancelled, "Download again|Priority: High, *Normal, Low|Copy link|Remove from list")]
+    [InlineData(Completed, "Open, Show in Explorer|Copy link|Remove from list, Move file to Recycle Bin")]
+    [InlineData(Seeding, "Open, Show in Explorer, Stop seeding|Copy link|Remove from list, Move file to Recycle Bin")]
+    public void The_menu_offers_what_is_possible(DownloadState state, string expected) =>
+        Assert.Equal(expected, Describe(DownloadMenu.For([new DownloadViewModel(Info(1, state))])));
+
+    [Fact]
+    public void The_menu_of_several_downloads_offers_what_one_of_them_can_do()
+    {
+        DownloadViewModel Of(ulong id, DownloadState state, Priority priority = Priority.Normal) =>
+            new(Info(id, state) with { Priority = priority });
+        Assert.Equal(
+            "Pause, Resume|Priority: High, Normal, Low|Copy links|Remove from list",
+            Describe(DownloadMenu.For([Of(1, Downloading), Of(2, Paused, Priority.High)])));
+        Assert.Equal("Copy links|Remove from list", Describe(DownloadMenu.For([Of(1, Completed), Of(2, Completed)])));
+        Assert.Empty(DownloadMenu.For([]));
+    }
+
+    private static string Describe(IReadOnlyList<MenuGroup> menu) => string.Join('|', menu.Select(group =>
+        (group.Title is null ? "" : $"{group.Title}: ")
+        + string.Join(", ", group.Entries.Select(entry => (entry.IsChecked ? "*" : "") + entry.Label))));
+
+    [Fact]
+    public void Screen_readers_hear_what_symbols_show()
+    {
+        var download = new DownloadViewModel(Info(1, Paused, 50) with { Priority = Priority.High, Verified = true });
+        Assert.Equal("Paused, 50\u00A0%, high priority, verified", download.Spoken);
     }
 
     [Fact]
