@@ -27,6 +27,7 @@ our client, so that a library can still take its place; the tests of the engine 
 | `swarm` | One torrent: whom to call, whom to ask for what, whom to send something |
 | `peer`, `wire` | A connection and its messages: BEP 3, 6, 9, 10, 11 |
 | `picker` | The order of blocks: begun pieces, then the rarest; at the very end the same block from several users |
+| `turn` | Whose turn it is to send a piece again that was wrong |
 | `storage`, `disk` | Files, checks and the saved state |
 | `discovery` | Trackers over HTTP and UDP (BEP 3, 12, 15, 23), DHT (BEP 5, 32), neighbours (BEP 14) |
 | `network` | What all torrents share: port, DHT, connections. Exists only while one of them runs |
@@ -41,14 +42,33 @@ no tracker has named is forgotten.
 **Choosing.** Eight users get something at a time, those who give the most first; one place goes to somebody by
 chance and changes every 30 seconds. When the torrent is complete, those who take it the fastest come first.
 
-**Wrong data.** If a piece does not match its hash, a single user has to send all of it again, first one who has
-sent something good before. As soon as it is right, its blocks are compared with those that were wrong, and
-whoever has sent them is shut out. Nobody is shut out on suspicion. Several users may share an address, so for
-those whom we call it is only the port that is banned, until there are three liars behind the same address.
+**Wrong data.** A piece that does not match its hash comes from a single user from then on, first from one who
+has sent something good before. If it is wrong again, that user is shut out. The turn passes to somebody else
+after 10 seconds without a block, or after 10 seconds and half a second for every block, and up to half as much
+again by chance. Whatever was sent in it is dropped, so nobody can hide among others.
 
-**Silence.** Whoever does not send for 30 seconds loses what they were asked for. At the end, when the same block
-is asked for up to three times, a request counts for 10 seconds. A piece that has to come from a single user goes
-on to the next one after 10 seconds without a block, or after 10 seconds and half a second for every block.
+| Such a piece is right in the end, as long as one honest user stays, because | |
+|---|---|
+| Every other turn goes to whoever has waited the longest | nobody is passed over for ever, not even in favour of those who come again and again |
+| With every turn, a user has twice as much time | slow users get to the end as well. For the silence, 160 seconds are the most, as a connection ends if a block takes longer than 150 |
+| After too much time, only somebody unknown or faster takes over | several slow users do not start over in turns |
+| A user has one such piece at a time | the time for a second one does not run while they send the first |
+
+Our own limits do not count as silence. Once the piece is right, it is compared with all that was sent for it
+before, and whoever has sent something else is shut out, even if they never finished it. Nobody is shut out on
+suspicion. Several users may share an address, so for those whom we call it is only the port that is banned,
+until there are three liars behind the same address.
+
+**Silence.** Whoever does not send for 30 seconds loses what they were asked for, and is asked again 10 seconds
+later: with less than half a kilobyte per second, a block may still be on its way. At the end, when the same
+block is asked for up to three times, a request counts for 10 seconds.
+
+**Places.** Torrents that load something get up to 80 connections each, those that only send share the rest, at
+least 10 each if there are enough. When another one begins to load, the others let go of whom they need least
+within a second. A quarter of the places of a torrent is only for those whom we call, and one address (for IPv6,
+the network with the first 64 bits) gets a fifth at most in each direction. When all places are taken and
+somebody new comes, whoever has nothing and wants nothing gives way after 10 seconds, and everybody else after
+90 seconds without any exchange, but never for somebody from an address with as many users.
 
 ## Files
 
@@ -62,6 +82,8 @@ on to the next one after 10 seconds without a block, or after 10 seconds and hal
 - Padding files of hybrid torrents never appear. Their indexes are left out, so a list may have gaps.
 - A partial file is only created if there is none yet. If one is moved, deleted or replaced while it loads, the
   torrent fails, and the next attempt fetches it again. After an error no file gets its final name.
+- A file is only gone if the system says that nothing has its name. After any other error, such as those of a
+  drive that was unplugged, the torrent fails and the saved state stays as it is.
 - Removing with `delete_file` deletes the files of the torrent and folders that are empty then. Without it,
   unfinished files go and finished ones stay. `cancel` deletes both, because it starts from zero.
 - A finished file that somebody has edited is theirs and always stays. If only its time is another one, its
@@ -70,9 +92,10 @@ on to the next one after 10 seconds without a block, or after 10 seconds and hal
 
 ## Surviving a crash
 
-Every two seconds the files are synced, and only then the state says which pieces and blocks they hold, and when
-each file was changed. It is also saved before anything is deleted that it claims. The state is `<id>.resume` and
-the content `<id>.torrent`, next to the record of the download.
+Every two seconds the files are synced, and only then the state says which pieces and blocks they hold, and
+when each file was changed. It is also saved before anything is deleted that it claims, and before a partial
+file takes the place of a finished one that is gone. The state is `<id>.resume` and the content `<id>.torrent`,
+next to the record of the download.
 
 | At the next start | What happens |
 |---|---|
@@ -80,6 +103,8 @@ the content `<id>.torrent`, next to the record of the download.
 | They are not, because somebody has changed an unfinished file or the engine was killed while it was written | all of its pieces are compared, wrong ones fetched again |
 | Somebody has changed a finished file | it stays as it is and is not sent any more |
 | A file is gone | it is fetched again |
+| It cannot be looked at, or fails while it is compared | the torrent fails, and the state from before counts at the next attempt |
+| The last run ended with an error before a file was synced | all of its pieces are compared |
 | The state is gone or damaged | everything that is there is compared |
 
 The same holds if a finished file changes while its neighbour is loading: the piece between them then takes its
@@ -106,7 +131,7 @@ Until then the engine keeps running, also across restarts.
 
 | | At most |
 |---|---|
-| Connections | 80 per torrent and 250 together; 40 and 80 on phones |
+| Connections | 80 per torrent and 250 together; 40 and 80 on phones. See *Places* above |
 | Known users | 2000 per torrent. New ones take the place of those who did not answer |
 | Data waiting for the disk | 8 MB together |
 | Requests of one user | 500 |
@@ -124,9 +149,10 @@ tracker can redirect us there.
 
 Nothing that comes in may cause a panic, because the release profile aborts then. `crates/ldm-torrent/fuzz`
 holds a fuzzer for everything that reads it, and for whole sequences: several users who lie, fall silent and
-vanish, and everything that may happen to files, with crashes in between. Every test run tries the same functions
-with random changes. Letting somebody go concerns the others, who may have to go as well, so in `swarm` nobody
-goes in the middle of something else; `follow_up` does that afterwards.
+vanish, users with slow lines and bad manners who send pieces again, and everything that may happen to files,
+with crashes in between. Every test run tries the same functions with random changes. Letting somebody go
+concerns the others, who may have to go as well, so in `swarm` nobody goes in the middle of something else;
+`follow_up` does that afterwards.
 
 ## Resource use
 
@@ -134,7 +160,7 @@ Measured on Linux x86-64 with the release profile:
 
 | | Without | With |
 |---|---|---|
-| `ldmd` on disk | 2.82 MB | 3.41 MB |
+| `ldmd` on disk | 2.83 MB | 3.53 MB |
 | Memory while idle | 4 MB | 4 MB |
 | Memory with a torrent and 80 connections | | 11 MB |
 
