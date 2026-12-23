@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ldm_engine::{Request, Transport};
+use ldm_engine::{Request, Route, Transport};
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
 use url::{Host, Url};
@@ -85,7 +85,12 @@ fn is_harmless(url: &Url) -> bool {
         Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
         None => return false,
     };
-    !is_own || url.scheme() == "udp" || (url.path().starts_with("/announce") && url.query().is_none())
+    !is_own || url.scheme() == "udp" || is_announce(url)
+}
+
+/// Nothing but trackers answers there.
+fn is_announce(url: &Url) -> bool {
+    url.path().starts_with("/announce") && url.query().is_none()
 }
 
 async fn over_http(transport: &Arc<dyn Transport>, url: &Url, announce: &Announce) -> Result<Answer, String> {
@@ -94,6 +99,8 @@ async fn over_http(transport: &Arc<dyn Transport>, url: &Url, announce: &Announc
         headers: [("User-Agent", USER_AGENT), ("Accept-Encoding", "identity")]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .into(),
+        // Names may lead into the own network, too.
+        route: Route { public_only: !is_announce(url), ..Route::default() },
     };
     let exchange = async {
         let response = transport.get(request).await.map_err(|error| error.message)?;

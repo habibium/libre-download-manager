@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ldm_types::{DownloadId, DownloadState, Priority, Settings};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::checksum::{Checksum, announced};
 use crate::disk;
 use crate::engine::TorrentRecord;
-use crate::segments::Span;
+use crate::mirrors::Mirror;
+use crate::segments::{Span, Stretch};
+use crate::source::content_range;
 use crate::statistics::Statistics;
 use crate::transport::Response;
 
@@ -58,6 +61,14 @@ impl Remote {
             && (self.total.is_none() || total.is_none() || self.total == total)
     }
 
+    /// Both descriptions come from the same server.
+    pub fn is_same_version(&self, other: &Self) -> bool {
+        match (&self.etag, &other.etag) {
+            (Some(etag), Some(other)) => etag == other,
+            _ => self.last_modified == other.last_modified,
+        }
+    }
+
     /// The server says itself that this is another version of the file.
     pub fn is_new_version(&self, response: &Response) -> bool {
         self.same_validator(response) == Some(false) && !self.is_replaced_by_message(response)
@@ -89,6 +100,45 @@ fn media_type(response: &Response) -> Option<String> {
     (!essence.is_empty()).then(|| essence.to_ascii_lowercase())
 }
 
+/// What a server says about the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Published {
+    pub checksum: Checksum,
+    /// It came over HTTPS all the way, so nobody else can have made it up.
+    pub is_authentic: bool,
+}
+
+impl Published {
+    pub fn from_headers(response: &Response) -> Option<Self> {
+        let redirects = response.redirects.iter().map(|redirect| (&redirect.url, &redirect.headers, true));
+        // Some servers describe the part instead of the file.
+        let is_whole = response.status == 200
+            || content_range(response).is_some_and(|(start, end, total)| start == 0 && Some(end) == total);
+        let last = is_whole.then_some((&response.url, &response.headers, false));
+        let mut is_authentic = true;
+        let mut best: Option<Self> = None;
+        for (url, headers, is_redirect) in redirects.chain(last) {
+            is_authentic &= url.starts_with("https:");
+            if let Some(checksum) = announced(headers, is_redirect) {
+                let published = Self { checksum, is_authentic };
+                if best.as_ref().is_none_or(|best| published.is_better_than(best)) {
+                    best = Some(published);
+                }
+            }
+        }
+        best
+    }
+
+    /// Whoever has it may take the file from anybody.
+    pub fn is_proof(&self) -> bool {
+        self.is_authentic && self.checksum.algorithm.is_strong()
+    }
+
+    pub fn is_better_than(&self, other: &Self) -> bool {
+        (self.is_proof(), self.checksum.algorithm) > (other.is_proof(), other.checksum.algorithm)
+    }
+}
+
 /// Holds cookies until the download is finished, so there is no `Debug`.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Record {
@@ -105,6 +155,9 @@ pub(crate) struct Record {
     /// Length of the file that a client has verified. Nothing else will do.
     pub expected_size: Option<u64>,
     pub spans: Vec<Span>,
+    /// What of them is not from the origin.
+    #[serde(default)]
+    pub foreign: Vec<Stretch>,
     pub connections: Option<u32>,
     pub speed_limit: u64,
     pub state: DownloadState,
@@ -120,10 +173,18 @@ pub(crate) struct Record {
     pub handed_over: bool,
     #[serde(default)]
     pub priority: Priority,
+    /// Given by the user.
+    #[serde(default, deserialize_with = "valid_or_none")]
+    pub checksum: Option<Checksum>,
+    /// For the version in `remote`.
     #[serde(default)]
-    pub checksum: Option<String>,
+    pub published: Option<Published>,
+    /// [`Stretch::source`] is the place in here, counted from 1.
     #[serde(default)]
-    pub mirrors: Vec<String>,
+    pub mirrors: Vec<Mirror>,
+    /// With parts from mirrors the file was damaged, so the rest comes from the origin alone.
+    #[serde(default)]
+    pub distrusts_mirrors: bool,
     /// How long it was running, and its highest speed.
     #[serde(default)]
     pub active_seconds: u64,
@@ -155,6 +216,12 @@ impl Attachment {
     }
 }
 
+/// A value from an older version must not cost the whole record.
+fn valid_or_none<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Checksum>, D::Error> {
+    let text = Option::<String>::deserialize(deserializer)?;
+    Ok(text.and_then(|text| Checksum::parse(&text).ok()))
+}
+
 impl Record {
     /// Everything that a new one does not say differently.
     pub fn new(id: DownloadId, queue_position: u64) -> Self {
@@ -170,6 +237,7 @@ impl Record {
             remote: None,
             expected_size: None,
             spans: Vec::new(),
+            foreign: Vec::new(),
             connections: None,
             speed_limit: 0,
             state: DownloadState::Queued,
@@ -181,7 +249,9 @@ impl Record {
             handed_over: false,
             priority: Priority::Normal,
             checksum: None,
+            published: None,
             mirrors: Vec::new(),
+            distrusts_mirrors: false,
             active_seconds: 0,
             peak_speed: 0,
             verified: false,
@@ -198,11 +268,44 @@ impl Record {
         self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
     }
 
+    /// All that the finished file has to match. A strong one from the user settles it.
+    pub fn checksums(&self) -> Vec<Checksum> {
+        let is_settled = self.checksum.as_ref().is_some_and(|checksum| checksum.algorithm.is_strong());
+        let published = self.published.as_ref().filter(|_| !is_settled).map(|published| &published.checksum);
+        self.checksum.iter().chain(published).cloned().collect()
+    }
+
+    pub fn learn(&mut self, published: Published) {
+        if self.published.as_ref().is_none_or(|known| published.is_better_than(known)) {
+            self.published = Some(published);
+        }
+    }
+
+    /// The file is complete, so the single stretches do not matter any more.
+    pub fn count_shares(&mut self) {
+        for stretch in std::mem::take(&mut self.foreign) {
+            self.mirrors[stretch.source - 1].downloaded += stretch.end - stretch.start;
+        }
+    }
+
+    /// The next file may be another version. Those that sent damaged data stay out of it.
+    pub fn forget_version(&mut self) {
+        self.published = None;
+        self.spans.clear();
+        self.foreign.clear();
+        self.verified = false;
+        self.distrusts_mirrors = false;
+        self.mirrors.retain(|mirror| !mirror.is_announced || mirror.is_suspect);
+        for mirror in self.mirrors.iter_mut().filter(|mirror| !mirror.is_suspect) {
+            (mirror.is_refused, mirror.note) = (false, None);
+        }
+    }
+
     pub fn forget_progress(&mut self) {
+        self.forget_version();
         self.part = None;
         self.remote = None;
         self.expected_size = None;
-        self.spans.clear();
         self.finalizing = false;
         if let Some(torrent) = &mut self.torrent {
             (torrent.is_claimed, torrent.is_complete, torrent.downloaded) = (false, false, 0);

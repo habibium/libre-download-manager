@@ -61,6 +61,22 @@ impl Content {
         hex(&hasher.finalize())
     }
 
+    /// As in HTTP headers.
+    pub fn sha256_base64(&self) -> String {
+        const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let hash = self.sha256();
+        let bytes: Vec<u32> =
+            (0..32).map(|i| u32::from_str_radix(&hash[2 * i..][..2], 16).unwrap()).collect();
+        let mut text = String::new();
+        for group in bytes.chunks(3) {
+            let bits = group.iter().fold(0, |bits, byte| bits << 8 | byte) << (8 * (3 - group.len()));
+            text.extend(
+                (0..=group.len()).map(|i| char::from(ALPHABET[(bits >> (18 - 6 * i) & 63) as usize])),
+            );
+        }
+        text + "="
+    }
+
     /// `Ok(None)` when the file is identical, otherwise what is wrong with it.
     pub fn compare_file(&self, path: &Path) -> io::Result<Option<String>> {
         let mut file = File::open(path)?;
@@ -160,6 +176,7 @@ mod tests {
             Content::new(1, 0).sha256(),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+        assert_eq!(Content::new(1, 0).sha256_base64(), "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=");
     }
 
     #[test]

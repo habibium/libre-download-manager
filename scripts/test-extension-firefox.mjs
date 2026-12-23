@@ -23,6 +23,7 @@ import {
   ldm,
   log,
   magnet,
+  onlineChecks,
   options,
   popupChecks,
   port,
@@ -875,7 +876,7 @@ routes["/frame-with-download"] = (request, response) => {
   sendPage(response, `<script>location.href = "/${name}.bin"</script>`);
 };
 
-await run(checks, {
+await run({ ...checks, ...onlineChecks((url) => page.click(url)) }, {
   reset,
   last,
   async finish() {

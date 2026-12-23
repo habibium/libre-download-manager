@@ -13,6 +13,7 @@ use ldm_types::{Peer, TorrentFile};
 use tokio::sync::watch;
 
 use crate::limiter::Limiter;
+use crate::sources::Sources;
 use crate::transport::{BoxFuture, Transport};
 use crate::worker::Shared;
 
@@ -184,7 +185,7 @@ pub struct TorrentTraffic {
 impl TorrentTraffic {
     pub fn unlimited() -> Self {
         let limiter = || Arc::new(Limiter::new(0));
-        Self::new(Arc::new(Shared::new(&[], 0)), limiter(), limiter())
+        Self::new(Arc::new(Shared::new(&[], &[], Sources::none(), 0)), limiter(), limiter())
     }
 
     pub(crate) fn new(

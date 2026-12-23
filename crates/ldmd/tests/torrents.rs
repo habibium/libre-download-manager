@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use ldm_ipc::protocol::*;
 use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Kind, SettingsPatch};
 use ldm_ipc::{Client, Error};
-use ldm_testserver::{Body, Content, Resource, TestServer};
 use ldm_testserver::torrent::{TestTorrent, Tracker};
+use ldm_testserver::{Body, Content, Resource, TestServer};
 use support::{Daemon, Home, call, wait};
 use swarm::User;
 

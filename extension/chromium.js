@@ -1,5 +1,6 @@
 import { showAccepted } from "./badge.js";
 import { cookiesFor } from "./cookies.js";
+import { isReleaseFile } from "./github.js";
 import { addDownload, discardDownload } from "./host.js";
 import { wantsCapture } from "./settings.js";
 
@@ -62,7 +63,7 @@ async function takeOver(item, response) {
     const filename = item.filename.split(/[\\/]/).pop();
     if (!(await wantsCapture(size, filename))) return;
 
-    const url = finalUrl(item);
+    const url = isReleaseFile(item.url) ? item.url : finalUrl(item);
     // The engine rejects a wrong length, or a web page in place of a file whose name says
     // otherwise. With neither to go by it could end up with, say, the login page.
     if (size === undefined && !/\.\w+$/.test(filename)) return;

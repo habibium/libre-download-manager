@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -27,6 +28,19 @@ pub struct Request {
     /// Complete list, including `Cookie` and `Range`. Credentials must not
     /// follow a redirect to another origin.
     pub headers: Vec<(String, String)>,
+    pub route: Route,
+}
+
+/// Which addresses of a host to use, if it has several.
+#[derive(Debug, Clone, Default)]
+pub struct Route {
+    /// Refuse to connect to this computer or its own network, also after a redirect. Set for
+    /// addresses that come from strangers.
+    pub public_only: bool,
+    /// The best one first.
+    pub prefer: Vec<IpAddr>,
+    /// Only if there is no other.
+    pub avoid: Vec<IpAddr>,
 }
 
 impl fmt::Debug for Request {
@@ -43,6 +57,18 @@ pub struct Response {
     /// Lower-case names.
     pub headers: Vec<(String, String)>,
     pub body: Box<dyn Body>,
+    /// The answers that led here, in their order.
+    pub redirects: Vec<Redirect>,
+    /// Who has sent this, if the transport knows.
+    pub address: Option<IpAddr>,
+}
+
+pub struct Redirect {
+    /// The one that was asked for.
+    pub url: String,
+    /// Lower-case names.
+    pub headers: Vec<(String, String)>,
+    pub address: Option<IpAddr>,
 }
 
 impl Response {

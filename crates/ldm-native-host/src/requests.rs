@@ -104,8 +104,9 @@ fn add(download: Download) -> Result<Response, String> {
 }
 
 fn add_request(download: Download) -> Result<AddRequest, String> {
-    let has_scheme =
-        |scheme: &str| download.url.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme));
+    let has_scheme = |scheme: &str| {
+        download.url.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    };
     if has_scheme("magnet:?") {
         return Ok(AddRequest::new(download.url));
     }

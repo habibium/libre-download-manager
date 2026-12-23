@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ldm_engine::{Request, Transport};
+use ldm_engine::{Request, Route, Transport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -100,7 +100,8 @@ pub fn location(answer: &[u8], from: IpAddr) -> Option<Url> {
 
 async fn describe(transport: &Arc<dyn Transport>, location: Url) -> Option<Router> {
     let host = location.host_str()?.to_owned();
-    let request = Request { url: location.to_string(), headers: vec![("User-Agent".into(), CLIENT.into())] };
+    let headers = vec![("User-Agent".into(), CLIENT.into())];
+    let request = Request { url: location.to_string(), headers, route: Route::default() };
     let description =
         timeout(TIMEOUT, async { transport.get(request).await.ok()?.read_all(MAX_ANSWER).await.ok() });
     let description = String::from_utf8_lossy(&description.await.ok()??).into_owned();

@@ -20,6 +20,7 @@ use url::Url;
 
 use super::{Engine, Entry, Inner, Live, State, now, run_blocking};
 use crate::error::Error;
+use crate::sources::Sources;
 use crate::store::{Attachment, Record};
 use crate::torrent::{
     RunningTorrent, TorrentClient, TorrentFacts, TorrentHost, TorrentInsight, TorrentJob, TorrentNetwork,
@@ -381,12 +382,14 @@ impl Engine {
         let files = facts.files.iter().zip(insight.downloaded.iter().copied().chain(std::iter::repeat(0)));
         let info = entry.info();
         let record = &entry.record;
+        let average = info.downloaded.checked_div(record.active_seconds);
         Ok(Some(DownloadDetails {
             id,
             map: insight.map,
             speed_history: entry.history.samples(),
             upload_history: entry.upload_history.samples(),
-            average_speed: info.downloaded.checked_div(record.active_seconds).unwrap_or(info.speed),
+            // Whole seconds make it look faster than it was.
+            average_speed: average.map_or(info.speed, |speed| speed.min(record.peak_speed)),
             peak_speed: record.peak_speed,
             active_seconds: record.active_seconds,
             torrent: Some(TorrentDetails {
@@ -510,6 +513,19 @@ impl Entry {
         }
     }
 
+    /// With the numbers of a torrent up to now, which otherwise come at the end of a run.
+    pub(super) fn record_to_save(&self) -> Record {
+        let mut record = self.record.clone();
+        let live = self.live.as_ref().and_then(|live| live.torrent.as_ref());
+        if let (Some(torrent), Some(live)) = (&mut record.torrent, live) {
+            torrent.uploaded += live.traffic.sent();
+            if let Some(numbers) = live.running.get().map(|running| running.numbers()) {
+                (torrent.downloaded, torrent.total) = (numbers.downloaded, Some(numbers.total));
+            }
+        }
+        record
+    }
+
     /// Returns what was sent since the last time.
     pub(super) fn measure_upload(&mut self, now: Instant, time: Duration) -> u64 {
         let Some(torrent) = self.live.as_ref().and_then(|live| live.torrent.as_ref()) else { return 0 };
@@ -526,6 +542,16 @@ impl Entry {
 }
 
 impl Inner {
+    /// So that a crash does not make a torrent give everything once more.
+    pub(super) async fn save_torrents(self: &Arc<Self>) {
+        let running: Vec<DownloadId> = {
+            let state = self.lock();
+            let running = state.downloads.values().filter(|entry| entry.running().is_some());
+            running.map(|entry| entry.record.id).collect()
+        };
+        let _ = self.save_all(&running).await;
+    }
+
     fn torrent_client(&self) -> Result<&Arc<dyn TorrentClient>> {
         self.torrents.client.as_ref().ok_or_else(|| Error::Invalid(UNSUPPORTED.into()))
     }
@@ -666,7 +692,7 @@ impl Inner {
         let id = entry.record.id;
         let Some(torrent) = &entry.record.torrent else { return };
         let is_seeding = torrent.is_complete;
-        let shared = Arc::new(Shared::new(&[], entry.record.speed_limit));
+        let shared = Arc::new(Shared::new(&[], &[], Sources::none(), entry.record.speed_limit));
         let traffic =
             TorrentTraffic::new(shared.clone(), self.limiter.clone(), self.torrents.upload_limiter.clone());
         let live = Arc::new(LiveTorrent {
@@ -1119,7 +1145,7 @@ impl TorrentHost for Host {
             let mut state = self.inner.lock();
             let entry = state.entry(self.id).map_err(io::Error::other)?;
             entry.record.filename = name.to_owned();
-            entry.record.clone()
+            entry.record_to_save()
         };
         self.inner.store.read().unwrap().save_download(record)
     }

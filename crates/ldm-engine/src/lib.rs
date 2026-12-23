@@ -3,6 +3,7 @@
 //! Knows nothing about processes, sockets or IPC, so that phones can link it as
 //! a library. All network access goes through [`Transport`].
 
+mod checksum;
 mod disk;
 mod engine;
 mod error;
@@ -10,11 +11,13 @@ mod filename;
 mod history;
 mod http;
 mod limiter;
+mod mirrors;
 #[cfg(target_os = "macos")]
 mod quarantine;
 mod segments;
 mod sharing;
 mod source;
+mod sources;
 mod statistics;
 mod store;
 mod torrent;
@@ -31,7 +34,7 @@ pub use torrent::{
     TorrentJob, TorrentNetwork, TorrentNumbers, TorrentOutcome, TorrentPhase, TorrentPlace, TorrentSettings,
     TorrentTraffic,
 };
-pub use transport::{Body, BoxFuture, Request, Response, Transport, TransportError};
+pub use transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transport, TransportError};
 
 /// Lets a [`TorrentClient`] treat files as the engine does.
 pub mod files {

@@ -93,6 +93,7 @@ pub struct DownloadInfo {
     pub state: DownloadState,
     /// `None` when the server did not announce a length.
     pub total: Option<u64>,
+    /// While a large file is being checked, how much of it is compared.
     pub downloaded: u64,
     /// Bytes per second, smoothed.
     pub speed: u64,
@@ -186,9 +187,9 @@ pub struct AddRequest {
     /// With `verify`, also reject when the server announces another length or none.
     pub expected_size: Option<u64>,
     pub priority: Priority,
-    /// `sha256:` and the hash in hexadecimal; also `sha1:`, `sha512:` and `md5:`.
+    /// `sha256:` and the hash in hexadecimal or Base64; also `sha1:`, `sha512:` and `md5:`.
     pub checksum: Option<String>,
-    /// Other addresses of the same file. They get neither cookies nor extra headers.
+    /// Other addresses of the same file, up to 32. They get neither cookies nor extra headers.
     pub mirrors: Vec<String>,
     /// Content of a `.torrent` file in Base64.
     pub torrent: Option<String>,
@@ -268,7 +269,9 @@ impl Default for Settings {
             speed_limit: 0,
             max_retries: 8,
             use_mirrors: true,
-            github_proxies: ["https://gh-proxy.com", "https://ghfast.top"].map(str::to_owned).into(),
+            github_proxies: ["https://gh-proxy.com", "https://gh-proxy.org", "https://ghfast.top"]
+                .map(str::to_owned)
+                .into(),
             upload_limit: 0,
             seed_ratio: 100,
             torrent_port: 0,
