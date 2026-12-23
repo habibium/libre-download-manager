@@ -19,6 +19,7 @@ const ALONE_SECONDS: f64 = 0.2;
 /// A server that has not even answered loses the range to another server after this time. Its own
 /// connections wait, because some servers answer one request at a time.
 const UNANSWERED_SECONDS: f64 = 4.0;
+const MUCH_FASTER: f64 = 4.0;
 /// When a segment is divided by speed, neither side gets less than this part of it.
 const LEAST_PART: f64 = 0.1;
 const RATE_WINDOW_SECONDS: f64 = 0.5;
@@ -149,11 +150,18 @@ impl Segment {
         if remaining > 0 && silent >= patience {
             return Some(self.claimed);
         }
-        let worthwhile = match self.speed() {
-            None => remaining >= MIN_BLIND_SPLIT,
-            Some(speed) => remaining >= 2 * MIN_SPLIT && remaining as f64 >= speed * MIN_SECONDS_LEFT,
+        let Some(speed) = self.speed() else {
+            return (remaining >= MIN_BLIND_SPLIT).then(|| self.divide(taker));
         };
-        worthwhile.then(|| self.divide(taker))
+        if (remaining as f64) < speed * MIN_SECONDS_LEFT {
+            return None;
+        }
+        // Too little to divide goes to whoever is much faster, all of it.
+        let is_outpaced = remaining > 0 && taker.speed.is_some_and(|other| other >= speed * MUCH_FASTER);
+        match remaining >= 2 * MIN_SPLIT {
+            true => Some(self.divide(taker)),
+            false => is_outpaced.then_some(self.claimed),
+        }
     }
 
     /// So that both sides end at the same time.

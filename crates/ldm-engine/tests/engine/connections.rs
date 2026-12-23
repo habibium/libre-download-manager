@@ -158,3 +158,23 @@ mod addresses {
         });
     }
 }
+
+/// Nobody divides the little that a slow connection has left at the end.
+#[test]
+fn the_last_bytes_do_not_wait_for_a_slow_connection() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
+        let content = content_for("/a.bin", 12 * MB);
+        let requests = AtomicUsize::new(0);
+        let resource = Resource::new(content).throttle(3 * MB).hook(move |_, resource| {
+            if requests.fetch_add(1, Ordering::SeqCst) == 1 {
+                resource.throttle = 15 * KB;
+            }
+        });
+        let file = t.server.mount("/a.bin", resource);
+        let start = Instant::now();
+        let id = t.add(file.url()).await;
+        t.delivers(id, content).await;
+        assert!(start.elapsed().as_secs_f64() < 4.0, "{:?} instead of 1.3 s", start.elapsed());
+    });
+}
