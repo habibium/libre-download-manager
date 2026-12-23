@@ -90,7 +90,7 @@
             </local:SettingCard>
 
             <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Torrents" />
-            <local:SettingCard Description="In percent of its size. A torrent stops sending after that, with 0 at once" Header="Send back to others">
+            <local:SettingCard Description="How much of its size a torrent sends before it stops, in percent. 0 stops at once" Header="Send back to others">
                 <NumberBox
                     Width="{StaticResource FieldWidth}"
                     AutomationProperties.AutomationId="SeedRatio"
