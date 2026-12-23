@@ -30,6 +30,8 @@ data class Help(@param:StringRes val text: Int, val steps: List<Step>) {
             fun says(vararg parts: String) = parts.any { error.contains(it, ignoreCase = true) }
             val status = Regex("answered (\\d{3})").find(error)?.groupValues?.get(1)?.toInt()
             return when {
+                // Goes on with what a tracker has answered, so it comes first.
+                error.startsWith("nobody") -> Help(R.string.help_nobody, Step.Retry)
                 says("disk is full") -> Help(R.string.help_disk_full, Step.FreeSpace, Step.Retry)
                 says("download folder", "cannot write") -> Help(R.string.help_folder, Step.ChooseFolder, Step.Retry)
                 says("checksum") -> Help(R.string.help_checksum, Step.StartOver)
@@ -39,6 +41,8 @@ data class Help(@param:StringRes val text: Int, val steps: List<Step>) {
                 status == 404 || status == 410 -> Help(R.string.help_gone, Step.OpenWebsite, Step.Retry)
                 status == 429 || status == 503 || status == 509 -> Help(R.string.help_busy, Step.Retry)
                 status != null && status >= 500 -> Help(R.string.help_server, Step.Retry)
+                says("torrent file is gone") -> Help(R.string.help_torrent_gone, Step.Retry)
+                says("not at their place") -> Help(R.string.help_files_moved, Step.Retry)
                 says("certificate") -> Help(R.string.help_certificate, Step.Retry, Step.OpenWebsite)
                 says("redirect", "invalid url", "invalid host") -> Help(R.string.help_broken_link, Step.OpenWebsite)
                 localNetworkBlocked -> Help(R.string.help_local_network, Step.AllowLocalNetwork, Step.Retry)

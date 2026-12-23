@@ -121,6 +121,9 @@
     <string name="help_broken_link">The link seems to be broken. The website may have a better one.</string>
     <string name="help_local_network">The server is in your own network, and Android does not let this app connect to it yet.</string>
     <string name="help_unreachable">The server may be down, or this network may block it. Try again later or in another network.</string>
+    <string name="help_nobody">The people who have this torrent may be offline. Many come back within a day, so keep it and try again later.</string>
+    <string name="help_torrent_gone">Remove this entry and add the magnet link or torrent file once more.</string>
+    <string name="help_files_moved">Something has moved or deleted them. Trying again downloads what is missing.</string>
     <string name="help_unknown">Trying again continues where it stopped.</string>
 
     <!-- Questions -->

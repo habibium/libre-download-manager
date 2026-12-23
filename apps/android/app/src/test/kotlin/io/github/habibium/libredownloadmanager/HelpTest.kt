@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HelpTest {
-    /** Texts of the engine, from `ldm-engine/src/{source,http,transfer,worker}.rs`. */
+    /** Texts of the engine, from `ldm-engine/src/{source,http,transfer,worker,engine/torrents}.rs`. */
     @Test
     fun everyErrorHasAWayOut() {
         for ((error, step) in listOf(
@@ -25,6 +25,10 @@ class HelpTest {
             "the server redirects in circles" to Step.OpenWebsite,
             "the certificate of example.com has expired" to Step.Retry,
             "cannot find the server example.com" to Step.Retry,
+            "nobody who has this file is online right now (tracker example.org: the server answered 404 Not Found)" to Step.Retry,
+            "nobody who is online has the missing parts right now" to Step.Retry,
+            "the torrent file is gone, add it once more" to Step.Retry,
+            "the files are not at their place any more" to Step.Retry,
         )) {
             assertEquals(error, step, Help.of(error).steps.first())
             assertNotEquals(error, R.string.help_unknown, Help.of(error).text)
