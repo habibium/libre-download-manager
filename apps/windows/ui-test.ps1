@@ -318,8 +318,8 @@ if ($env:CI -and (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinu
 }
 
 try {
-    # Nobody outside of this computer hears of the torrents. PowerShell may drop an empty variable.
-    $env:LDM_TORRENT_NODES = '127.0.0.1:9'
+    # Nobody outside of this computer hears of the torrents. PowerShell would drop an empty list.
+    $env:LDM_TORRENT_NODES = ','
     $env:LDM_STATE_DIR = Join-Path $Work 'state'
     $env:LDM_SOCKET = "\\.\pipe\$PipeName"
     if (-not (Test-Path (Join-Path $App 'ldmd.exe'))) {
