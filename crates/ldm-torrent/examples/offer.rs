@@ -1,5 +1,7 @@
 //! Offers two torrents on this computer, to try the apps without the public. Ends with Ctrl+C.
 //!
+//! The first argument is the port of the server, 8802 if missing.
+//!
 //! Everything comes at full speed, so limit the speed in the app to have something to look at.
 
 #[path = "../tests/swarm/support.rs"]
@@ -14,8 +16,10 @@ use support::{MB, User};
 
 #[tokio::main(worker_threads = 2)]
 async fn main() {
-    let address: SocketAddr = ([127, 0, 0, 1], 8802).into();
-    let server = TestServer::bind(address).expect("port 8802 is free");
+    let port =
+        std::env::args().nth(1).map_or(8802, |port| port.parse().expect("the first argument is a port"));
+    let address: SocketAddr = ([127, 0, 0, 1], port).into();
+    let server = TestServer::bind(address).expect("the port is free, or give another one");
     let tracker = Tracker::start().await;
     let folder = [
         ("Talks/01 Opening.mkv", Content::new(1, 60 * MB)),
@@ -48,6 +52,6 @@ async fn main() {
     let ports: Vec<String> = seeds.iter().map(|seed| seed.address().port().to_string()).collect();
     println!("For an Android device, forward the ports of the server, the tracker and the seeds:");
     let tracker = tracker.http().split([':', '/']).nth(4).unwrap_or_default().to_owned();
-    println!("for port in 8802 {tracker} {}; do adb reverse tcp:$port tcp:$port; done", ports.join(" "));
+    println!("for port in {port} {tracker} {}; do adb reverse tcp:$port tcp:$port; done", ports.join(" "));
     std::future::pending::<()>().await;
 }
