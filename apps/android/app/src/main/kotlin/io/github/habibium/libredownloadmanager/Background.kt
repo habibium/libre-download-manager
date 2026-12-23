@@ -94,7 +94,8 @@ class Background(private val app: App) {
     fun showWaiting() {
         val waiting = app.waiting.value ?: if (requestedUnmetered) Waiting.Unmetered else Waiting.Network
         val progress = currentProgress().copy(waiting = waiting)
-        if (progress.downloads > 0) app.notifications.showWaiting(progress)
+        // Nobody waits for a torrent that is only sent to others.
+        if (progress.downloads > 0 && !progress.seeding) app.notifications.showWaiting(progress)
     }
 
     fun currentNotification() = app.notifications.progress(currentProgress())

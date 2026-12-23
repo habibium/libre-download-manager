@@ -197,6 +197,7 @@
     <string name="resumable_unknown">Not known yet</string>
     <string name="checksum">Checksum</string>
     <string name="verified_yes">Yes, the file matches its checksum</string>
+    <string name="verified_torrent">Yes, every piece matches the torrent</string>
     <string name="verified_later">Checked at the end</string>
     <string name="pieces">Pieces</string>
     <string name="pieces_value">%1$d of %2$s</string>

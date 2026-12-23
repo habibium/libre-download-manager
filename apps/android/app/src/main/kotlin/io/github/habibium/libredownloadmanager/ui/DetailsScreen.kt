@@ -585,7 +585,7 @@ private fun facts(info: Download, details: DownloadDetails): List<Fact> = buildL
     }
     details.checksum?.let { add(Fact(R.string.checksum, it, copies = true)) }
     if (info.verified) {
-        add(Fact(R.string.verified, stringResource(R.string.verified_yes)))
+        add(Fact(R.string.verified, stringResource(if (info.kind == Kind.TORRENT) R.string.verified_torrent else R.string.verified_yes)))
     } else if (details.checksum != null && !info.state.isFinished) {
         add(Fact(R.string.verified, stringResource(R.string.verified_later)))
     }
