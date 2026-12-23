@@ -1,5 +1,5 @@
 use adw::prelude::*;
-use ldm_ipc::types::{DownloadDetails, DownloadInfo, DownloadState, Kind, format};
+use ldm_ipc::types::{DownloadDetails, DownloadInfo, DownloadState, format};
 
 use crate::chart::{Chart, KeyFigure, SpeedFigure};
 use crate::widgets::{Stat, card, wrapping};
@@ -42,11 +42,11 @@ impl SpeedSection {
             || info.speed > 0
             || info.upload_speed > 0
             || matches!(info.state, DownloadState::Downloading | DownloadState::Seeding);
-        let is_sending = info.kind == Kind::Torrent && details.upload_history.iter().any(|&speed| speed > 0);
-        let speed = |value: u64| is_live.then(|| format::speed(value));
-        self.now.set(speed(info.speed).filter(|_| !is_sending).as_deref());
-        self.receiving.set(speed(info.speed).filter(|_| is_sending).as_deref());
-        self.sending.set(speed(info.upload_speed).filter(|_| is_sending).as_deref());
+        let sends = details.upload_history.iter().any(|&speed| speed > 0);
+        let [now, receiving, sending] = current(info, sends, is_live).map(|speed| speed.map(format::speed));
+        self.now.set(now.as_deref());
+        self.receiving.set(receiving.as_deref());
+        self.sending.set(sending.as_deref());
         self.average.set(Some(&format::speed(details.average_speed)));
         self.highest.set(Some(&format::speed(details.peak_speed)));
         let limits = [info.speed_limit, limit_of_all];
@@ -58,5 +58,32 @@ impl SpeedSection {
             is_live,
             is_compact: false,
         });
+    }
+}
+
+/// Values for "Now", "Receiving" and "Sending". One direction needs no name, unless it is sending.
+fn current(info: &DownloadInfo, sends: bool, is_live: bool) -> [Option<u64>; 3] {
+    let is_complete = info.state == DownloadState::Seeding;
+    [
+        (is_live && !sends && !is_complete).then_some(info.speed),
+        (is_live && sends && !is_complete).then_some(info.speed),
+        (is_live && (sends || is_complete)).then_some(info.upload_speed),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::info;
+
+    #[test]
+    fn only_directions_that_matter_are_named() {
+        let with = |state| DownloadInfo { speed: 5, upload_speed: 2, ..info(1, state) };
+        let downloading = with(DownloadState::Downloading);
+        assert_eq!(current(&downloading, false, true), [Some(5), None, None]);
+        assert_eq!(current(&downloading, true, true), [None, Some(5), Some(2)]);
+        // What the last seconds of the download have left behind is of no interest.
+        assert_eq!(current(&with(DownloadState::Seeding), false, true), [None, None, Some(2)]);
+        assert_eq!(current(&with(DownloadState::Paused), true, false), [None, None, None]);
     }
 }
