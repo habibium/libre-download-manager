@@ -4,11 +4,13 @@ use ldm_types::Priority;
 
 /// What a download asks for that has not reached its share before.
 const HEADROOM: f64 = 1.25;
-const LEAST_DEMAND: f64 = 64_000.0;
+const LEAST_DEMAND: u64 = 64_000;
 /// Below this part of its share, a download is held back by its server and not by us.
 const SATURATED: f64 = 0.9;
 /// So that no connection breaks for lack of any data, as far as the limit allows it.
 const LEAST_SHARE: u64 = 8_000;
+/// Those who get little or nothing keep no more than a quarter of the limit from the others, however many.
+const RESERVED: u64 = 4;
 
 pub(crate) struct Claim {
     pub priority: Priority,
@@ -28,9 +30,11 @@ fn weight(priority: Priority) -> f64 {
 
 /// The new shares, in the same order. What one cannot use goes to the others.
 pub(crate) fn divide(limit: u64, claims: &[Claim]) -> Vec<u64> {
+    let portion = limit / (RESERVED * claims.len().max(1) as u64);
+    let least = LEAST_DEMAND.min(portion) as f64;
     let demand = |claim: &Claim| {
         let is_held_back_elsewhere = claim.share > 0 && (claim.speed as f64) < claim.share as f64 * SATURATED;
-        if is_held_back_elsewhere { (claim.speed as f64 * HEADROOM).max(LEAST_DEMAND) } else { f64::INFINITY }
+        if is_held_back_elsewhere { (claim.speed as f64 * HEADROOM).max(least) } else { f64::INFINITY }
     };
     let mut shares = vec![None; claims.len()];
     let mut left = limit as f64;
@@ -56,12 +60,12 @@ pub(crate) fn divide(limit: u64, claims: &[Claim]) -> Vec<u64> {
             break;
         }
     }
-    raise_to_least(limit, shares.into_iter().map(Option::unwrap_or_default).collect())
+    raise_to_least(LEAST_SHARE.min(portion), shares.into_iter().map(Option::unwrap_or_default).collect())
 }
 
 /// What the poorest get comes from the others, so that the sum stays below the limit.
-fn raise_to_least(limit: u64, shares: Vec<f64>) -> Vec<u64> {
-    let least = LEAST_SHARE.min(limit / shares.len().max(1) as u64) as f64;
+fn raise_to_least(least: u64, shares: Vec<f64>) -> Vec<u64> {
+    let least = least as f64;
     let missing: f64 = shares.iter().map(|share| (least - share).max(0.0)).sum();
     let spare: f64 = shares.iter().map(|share| (share - least).max(0.0)).sum();
     let adjusted =
@@ -108,7 +112,7 @@ mod tests {
     #[test]
     fn nobody_starves() {
         let shares = divide(50_000, &[claim(Priority::High, 0, 0), claim(Priority::Low, 0, 0)]);
-        assert_eq!(shares, [42_000, LEAST_SHARE]);
+        assert_eq!(shares, [43_750, 6250]);
     }
 
     #[test]
@@ -128,5 +132,15 @@ mod tests {
         let shares =
             divide(2_000_000, &[claim(Priority::High, 0, 1_880_000), claim(Priority::Low, 120_000, 120_000)]);
         assert_eq!(shares, [64_000, 1_936_000]);
+    }
+
+    #[test]
+    fn the_dead_leave_most_of_a_low_limit_to_the_living() {
+        let shares = divide(50_000, &[claim(Priority::High, 0, 47_000), claim(Priority::Low, 3000, 3000)]);
+        assert_eq!(shares, [6250, 43_750]);
+        let mut many: Vec<Claim> = (0..7).map(|_| claim(Priority::Normal, 0, 2000)).collect();
+        many.push(claim(Priority::Normal, 2000, 2000));
+        let shares = divide(16_000, &many);
+        assert!(shares[7] >= 12_000 && shares.iter().sum::<u64>() <= 16_000, "{shares:?}");
     }
 }

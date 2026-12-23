@@ -238,12 +238,18 @@ impl Engine {
             (None, Some(files)) => checked_selection(&files, content.as_ref().map(|(_, facts)| facts)).ok(),
             (None, None) => None,
         };
-        // Two requests for the same torrent must not both find that it is new.
-        let _guard = self.inner.changes.lock().await;
-        let existing = self.inner.lock().find_torrent(&info_hash);
-        if let Some(id) = existing {
-            return self.add_again(id, request).await.map(|info| (info, false));
-        }
+        let _adding = loop {
+            let adding = self.inner.adding.lock().await;
+            let existing = self.inner.lock().find_torrent(&info_hash);
+            let Some(id) = existing else { break adding };
+            // That one may have to wait for its drive, which is no reason to keep others from adding.
+            drop(adding);
+            match self.add_again(id, request).await {
+                // Somebody was removing it.
+                Err(Error::NotFound(_)) => {}
+                result => return result.map(|info| (info, false)),
+            }
+        };
         let suggestion = request.filename.as_deref().and_then(filename::sanitize);
         // That of the torrent file says nothing about what is in there.
         let suggestion = suggestion.filter(|name| !is_torrent_name(name));
@@ -293,6 +299,7 @@ impl Engine {
 
     /// Points to what is there already. Starts it again if it had been given up.
     async fn add_again(&self, id: DownloadId, request: &AddRequest) -> Result<DownloadInfo> {
+        let _turn = self.inner.turn(id).await?;
         let info = self.get(id)?;
         let was_given_up = matches!(info.state, DownloadState::Failed | DownloadState::Cancelled);
         if was_given_up && !request.start_paused {
@@ -304,7 +311,7 @@ impl Engine {
     /// Changes which files of a torrent are fetched, before or while that happens.
     pub async fn select_files(&self, id: DownloadId, files: Vec<u32>) -> Result<DownloadInfo> {
         let client = self.inner.torrent_client()?.clone();
-        let _guard = self.inner.changes.lock().await;
+        let _turn = self.inner.turn(id).await?;
         if self.inner.lock().entry(id)?.record.torrent.is_none() {
             return Err(Error::WrongState("only torrents have files to choose from"));
         }
@@ -750,6 +757,7 @@ impl Inner {
         self.claim_name(id, &client).await?;
         let place = self.torrent_place(id).await?;
         let place = place.ok_or(Error::WrongState(CONTENT_GONE))?;
+        let chosen = place.selected.clone();
         let (uploaded, peers) = {
             let mut state = self.lock();
             let entry = state.entry(id)?;
@@ -767,7 +775,17 @@ impl Inner {
             network: self.torrent_network(),
             stop: stop.clone(),
         });
-        let _ = live.running.set(running);
+        let _ = live.running.set(running.clone());
+        {
+            // Whoever has chosen other files since `place` was read has not reached it yet.
+            let mut state = self.lock();
+            let torrent = state.entry(id)?.record.torrent.as_ref();
+            if let Some(selected) = torrent.and_then(|torrent| torrent.selected.clone())
+                && chosen.as_ref() != Some(&selected)
+            {
+                running.select(selected);
+            }
+        }
         let mut run = std::pin::pin!(run);
         tokio::select! {
             outcome = &mut run => Ok(outcome),
@@ -1004,6 +1022,10 @@ impl Watcher {
                     (entry.record.state, entry.record.error) = (DownloadState::Downloading, None);
                 }
             }
+            if entry.record.state == DownloadState::Checking {
+                // Nobody is asked for anything as long as that takes.
+                self.received_at = last;
+            }
             if sent != self.sent || !is_seeding {
                 (self.sent, self.sent_at) = (sent, last);
             }
@@ -1017,9 +1039,7 @@ impl Watcher {
                 if is_boring || torrent.has_given_enough(settings.seed_ratio) {
                     entry.stop();
                 }
-            } else if entry.record.state != DownloadState::Checking
-                && last - self.received_at > inner.torrents.patience.download
-            {
+            } else if last - self.received_at > inner.torrents.patience.download {
                 self.received_at = last;
                 entry.dry_spells += 1;
                 let numbers = entry.running().map(|running| running.numbers()).unwrap_or_default();

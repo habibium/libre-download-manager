@@ -16,9 +16,9 @@ use ldm_types::{
     SettingsPatch, Snapshot, SourceRole,
 };
 use tokio::runtime;
-use tokio::sync::{broadcast, watch};
-use tokio::task::JoinError;
-use tokio::time::Instant;
+use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, broadcast, watch};
+use tokio::task::{JoinError, JoinSet};
+use tokio::time::{Instant, sleep};
 
 use crate::checksum::Checksum;
 use crate::error::Error;
@@ -104,6 +104,9 @@ pub struct Timing {
     /// Doubles with every attempt in a row, up to `backoff_max`.
     pub backoff_base: Duration,
     pub backoff_max: Duration,
+    /// How long a command waits until a transfer that it stops has saved everything. A drive that hangs
+    /// must not keep somebody from using the others.
+    pub ending: Duration,
 }
 
 impl Default for Timing {
@@ -113,6 +116,7 @@ impl Default for Timing {
             stall: Duration::from_secs(30),
             backoff_base: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
+            ending: Duration::from_secs(30),
         }
     }
 }
@@ -154,8 +158,17 @@ struct Inner {
     /// Callers may poll our futures outside of Tokio, for example from Swift or Kotlin.
     runtime: runtime::Handle,
     torrents: torrents::Torrents,
-    /// One change at a time, so that nobody restarts what is being deleted.
-    changes: tokio::sync::Mutex<()>,
+    /// Taken for reading to change single downloads, and for writing to stop or hand over all of them.
+    changes: Arc<tokio::sync::RwLock<()>>,
+    /// Two requests for the same torrent must not both find that it is new.
+    adding: tokio::sync::Mutex<()>,
+}
+
+/// The right to change a download, which only one has at a time, so that nobody restarts what is being
+/// deleted. The others stay usable, even if this one waits for its drive.
+struct Turn {
+    _own: OwnedMutexGuard<()>,
+    _all: OwnedRwLockReadGuard<()>,
 }
 
 struct State {
@@ -178,6 +191,7 @@ struct State {
 
 struct Entry {
     record: Record,
+    turn: Arc<tokio::sync::Mutex<()>>,
     history: History,
     upload_history: History,
     live: Option<Live>,
@@ -225,6 +239,15 @@ impl Live {
             active_before,
             torrent: None,
         }
+    }
+}
+
+impl Entry {
+    /// Takes back a pause that has not come to an end yet.
+    fn goes_on_after_all(&mut self) -> bool {
+        let pausing =
+            self.live.as_mut().filter(|live| live.is_ending() && live.then == DownloadState::Paused);
+        pausing.map(|live| live.then = DownloadState::Queued).is_some()
     }
 }
 
@@ -298,7 +321,8 @@ impl Engine {
             events: broadcast::Sender::new(EVENT_BACKLOG),
             runtime: runtime::Handle::current(),
             torrents,
-            changes: tokio::sync::Mutex::new(()),
+            changes: Arc::default(),
+            adding: tokio::sync::Mutex::default(),
         });
         inner.start_queued(&mut inner.lock());
         Ok(Self { _stop_on_drop: Arc::new(StopOnDrop(inner.clone())), inner })
@@ -455,9 +479,10 @@ impl Engine {
         self.inner.lock().entry(id).map(|entry| entry.info())
     }
 
-    /// Returns once the partial data and state are safely on disk.
+    /// Returns once the partial data and state are safely on disk, or when the drive takes too long. Then
+    /// it is paused as soon as that has answered.
     pub async fn pause(&self, id: DownloadId) -> Result<DownloadInfo> {
-        let _guard = self.inner.changes.lock().await;
+        let _turn = self.inner.turn(id).await?;
         if !self.inner.lock().entry(id)?.record.state.can_pause() {
             return Err(Error::WrongState("only queued and running downloads can be paused"));
         }
@@ -467,7 +492,10 @@ impl Engine {
 
     /// Continues a paused, retries a failed, restarts a cancelled download.
     pub async fn resume(&self, id: DownloadId) -> Result<DownloadInfo> {
-        let _guard = self.inner.changes.lock().await;
+        let _turn = self.inner.turn(id).await?;
+        if self.inner.lock().entry(id)?.goes_on_after_all() {
+            return self.get(id);
+        }
         if !self.inner.lock().entry(id)?.record.state.can_resume() {
             return Err(Error::WrongState("this download is not paused, failed or cancelled"));
         }
@@ -477,11 +505,11 @@ impl Engine {
 
     /// Stops and deletes the partial data, but keeps the entry.
     pub async fn cancel(&self, id: DownloadId) -> Result<DownloadInfo> {
-        let _guard = self.inner.changes.lock().await;
+        let _turn = self.inner.turn(id).await?;
         if !self.inner.lock().entry(id)?.record.state.can_cancel() {
             return Err(Error::WrongState("this download is already finished"));
         }
-        self.inner.stop(&[id], DownloadState::Cancelled).await;
+        self.inner.stop_for_good(&[id]).await?;
         let torrents = self.inner.torrent_places(&[id]).await;
         let part = {
             let mut state = self.inner.lock();
@@ -509,7 +537,7 @@ impl Engine {
     /// Forgets the download. Partial data is always deleted, a finished file
     /// only with `delete_file`.
     pub async fn remove(&self, id: DownloadId, delete_file: bool) -> Result<()> {
-        let _guard = self.inner.changes.lock().await;
+        let _turn = self.inner.turn(id).await?;
         self.inner.lock().entry(id)?;
         self.inner.remove(&[id], delete_file).await
     }
@@ -544,7 +572,7 @@ impl Engine {
     }
 
     pub async fn pause_all(&self) -> Result<()> {
-        let _guard = self.inner.changes.lock().await;
+        let _all = self.inner.changes.read().await;
         let ids = self.inner.ids_where(DownloadState::can_pause);
         self.inner.stop(&ids, DownloadState::Paused).await;
         Ok(())
@@ -552,7 +580,10 @@ impl Engine {
 
     /// Paused downloads only; failed and cancelled ones stay as they are.
     pub async fn resume_all(&self) -> Result<()> {
-        let _guard = self.inner.changes.lock().await;
+        let _all = self.inner.changes.read().await;
+        for entry in self.inner.lock().downloads.values_mut() {
+            entry.goes_on_after_all();
+        }
         let ids = self.inner.ids_where(|state| state == DownloadState::Paused);
         self.inner.enqueue(&ids).await;
         Ok(())
@@ -560,8 +591,15 @@ impl Engine {
 
     /// Drops completed, failed and cancelled entries; finished files stay.
     pub async fn clear_finished(&self) -> Result<()> {
-        let _guard = self.inner.changes.lock().await;
-        let ids = self.inner.ids_where(DownloadState::is_finished);
+        let _all = self.inner.changes.read().await;
+        // Somebody may be starting one of them again, or still be deleting what is left of it.
+        let (ids, _turns): (Vec<_>, Vec<_>) = {
+            let state = self.inner.lock();
+            let finished = state.downloads.values().filter(|entry| entry.record.state.is_finished());
+            finished
+                .filter_map(|entry| Some((entry.record.id, entry.turn.clone().try_lock_owned().ok()?)))
+                .unzip()
+        };
         self.inner.remove(&ids, false).await
     }
 
@@ -633,7 +671,7 @@ impl Engine {
     /// until `release`. Meanwhile the downloads are back in the queue, with
     /// their progress and place, and do not use up their retries.
     pub async fn hold(&self) {
-        let _guard = self.inner.changes.lock().await;
+        let _all = self.inner.changes.write().await;
         let ended = {
             let mut state = self.inner.lock();
             state.held = true;
@@ -662,6 +700,12 @@ impl Engine {
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+
+    /// It may be gone when the turn comes.
+    async fn turn(&self, id: DownloadId) -> Result<Turn> {
+        let own = self.lock().entry(id)?.turn.clone();
+        Ok(Turn { _own: own.lock_owned().await, _all: self.changes.clone().read_owned().await })
     }
 
     /// Call with the state locked, so that events arrive in the right order.
@@ -713,7 +757,9 @@ impl Inner {
                 .values()
                 .filter(|entry| entry.record.state == DownloadState::Queued && entry.live.is_none())
                 .min_by_key(|entry| {
-                    (entry.has_yielded, Reverse(entry.record.priority), entry.record.queue_position)
+                    // Among those that have yielded, the priority would always bring back the same one.
+                    let priority = (!entry.has_yielded).then_some(entry.record.priority);
+                    (Reverse(priority), entry.record.queue_position)
                 })
                 .map(|entry| (entry.record.id, entry.record.priority, entry.has_yielded));
             let Some((id, priority, has_yielded)) = next else { return };
@@ -826,7 +872,8 @@ impl Inner {
 
     /// Stops downloads and waits for them. Queued ones change state at once,
     /// so that none of them takes over a slot that is just becoming free.
-    async fn stop(self: &Arc<Self>, ids: &[DownloadId], then: DownloadState) {
+    /// False if one of them still waits for its drive. It ends as intended when that answers.
+    async fn stop(self: &Arc<Self>, ids: &[DownloadId], then: DownloadState) -> bool {
         let mut ended = Vec::new();
         {
             let mut state = self.lock();
@@ -846,8 +893,20 @@ impl Inner {
                 }
             }
         }
-        self.wait_for(ended).await;
+        if !self.wait_for(ended).await {
+            return false;
+        }
         let _ = self.save_all(ids).await;
+        true
+    }
+
+    /// Before the files are deleted, which nobody may write to any more.
+    async fn stop_for_good(self: &Arc<Self>, ids: &[DownloadId]) -> Result<()> {
+        if self.stop(ids, DownloadState::Cancelled).await {
+            return Ok(());
+        }
+        let message = "the drive with this file does not respond. Try again when it does";
+        Err(Error::Io(io::Error::new(io::ErrorKind::TimedOut, message)))
     }
 
     async fn enqueue(self: &Arc<Self>, ids: &[DownloadId]) {
@@ -869,7 +928,7 @@ impl Inner {
     }
 
     async fn remove(self: &Arc<Self>, ids: &[DownloadId], delete_files: bool) -> Result<()> {
-        self.stop(ids, DownloadState::Cancelled).await;
+        self.stop_for_good(ids).await?;
         let torrents = self.torrent_places(ids).await;
         let mut files = Vec::new();
         {
@@ -901,9 +960,23 @@ impl Inner {
         state.requeue_running()
     }
 
-    async fn wait_for(&self, ended: Vec<watch::Receiver<()>>) {
-        for mut ended in ended {
-            while ended.changed().await.is_ok() {}
+    /// False if that takes too long.
+    async fn wait_for(&self, ended: Vec<watch::Receiver<()>>) -> bool {
+        if ended.is_empty() {
+            return true;
+        }
+        let all = async {
+            for mut ended in ended {
+                while ended.changed().await.is_ok() {}
+            }
+        };
+        // Spawned because the caller may be outside of Tokio, which `sleep` does not survive.
+        let patience = self.timing.ending;
+        let mut too_long = JoinSet::new();
+        too_long.spawn_on(async move { sleep(patience).await }, &self.runtime);
+        tokio::select! {
+            () = all => true,
+            _ = too_long.join_next() => false,
         }
     }
 
@@ -1006,6 +1079,7 @@ impl Entry {
     fn new(record: Record, initial: Option<Response>) -> Self {
         Self {
             record,
+            turn: Arc::default(),
             history: History::default(),
             upload_history: History::default(),
             live: None,

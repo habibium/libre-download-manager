@@ -65,6 +65,7 @@ pub fn config(root: &Path) -> EngineConfig {
         stall: Duration::from_millis(1500),
         backoff_base: Duration::from_millis(50),
         backoff_max: Duration::from_millis(500),
+        ending: Duration::from_secs(20),
     };
     config
 }

@@ -3,7 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,17 @@ struct Fake {
     /// What somebody has behind any magnet link.
     behind: Mutex<Option<String>>,
     deleted: Mutex<Vec<(String, bool)>>,
+    /// The drive does not answer, so nothing comes to an end.
+    is_hanging: Arc<AtomicBool>,
+    while_starting: Mutex<Option<Hook>>,
+}
+
+struct Hook(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hook")
+    }
 }
 
 struct Run {
@@ -140,6 +151,10 @@ impl TorrentClient for Fake {
     }
 
     fn start(&self, job: TorrentJob) -> (Arc<dyn RunningTorrent>, BoxFuture<'static, TorrentOutcome>) {
+        let hook = self.while_starting.lock().unwrap().take();
+        if let Some(Hook(hook)) = hook {
+            hook();
+        }
         let facts = self.read(&job.place.content).unwrap();
         let total = sizes(&facts.files, job.place.selected.as_deref());
         let downloaded = job.place.resume.as_ref().map_or(0, |resume| resume.len() as u64);
@@ -157,6 +172,7 @@ impl TorrentClient for Fake {
         });
         self.runs.lock().unwrap().push(run.clone());
         let (handle, mut stop) = (run.clone(), job.stop);
+        let is_hanging = self.is_hanging.clone();
         let work = async move {
             handle.host.enter(if handle.only_seed {
                 TorrentPhase::Complete
@@ -164,6 +180,9 @@ impl TorrentClient for Fake {
                 TorrentPhase::Downloading
             });
             let _ = stop.wait_for(|stop| *stop).await;
+            while is_hanging.load(Ordering::Relaxed) {
+                sleep(Duration::from_millis(10)).await;
+            }
             let saved = vec![b'x'; handle.numbers().downloaded as usize];
             let host = handle.host.clone();
             tokio::task::spawn_blocking(move || host.save(saved)).await.unwrap().unwrap();
@@ -490,6 +509,112 @@ fn a_choice_among_very_many_files_is_cheap() {
         assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
         assert_eq!(details.files.iter().filter(|file| file.selected).count(), count / 2);
         assert_eq!(b.engine.get(id).unwrap().total, Some(count as u64 / 2));
+    });
+}
+
+#[test]
+fn the_dead_take_turns_whatever_their_priority() {
+    run(async {
+        let b = Bench::new().await;
+        b.engine
+            .update_settings(patch(|p| (p.max_concurrent, p.max_retries) = (Some(1), Some(3))))
+            .await
+            .unwrap();
+        b.add_with("torrent High 1000", |request| request.priority = Priority::High).await;
+        b.add_with("torrent Low 1000", |request| request.priority = Priority::Low).await;
+        b.run(4).await;
+        let names: Vec<_> =
+            b.fake.runs.lock().unwrap().iter().take(4).map(|run| run.place.name.clone()).collect();
+        assert_eq!(names, ["High", "Low", "High", "Low"]);
+    });
+}
+
+#[test]
+fn a_long_comparison_is_no_silence() {
+    run(async {
+        let b = Bench::new().await;
+        let id = b.add("torrent Things 1000").await;
+        let run = b.run(1).await;
+        run.host.enter(TorrentPhase::Checking);
+        b.state(id, DownloadState::Checking).await;
+        sleep(Duration::from_millis(1200)).await;
+        run.host.enter(TorrentPhase::Downloading);
+        b.state(id, DownloadState::Downloading).await;
+        sleep(Duration::from_millis(400)).await;
+        assert_eq!(b.engine.get(id).unwrap().state, DownloadState::Downloading);
+    });
+}
+
+#[test]
+fn a_choice_reaches_a_torrent_that_is_just_starting() {
+    run(async {
+        let b = Bench::new().await;
+        let id = b.add_with("torrent Things 10 20 30", |request| request.start_paused = true).await;
+        let (engine, runtime) = (b.engine.clone(), tokio::runtime::Handle::current());
+        let choose = move || {
+            let choice = std::thread::spawn(move || runtime.block_on(engine.select_files(id, vec![1])));
+            choice.join().unwrap().unwrap();
+        };
+        // Resuming comes first, so that the choice does not have to wait for its turn.
+        let resuming = b.engine.resume(id);
+        *b.fake.while_starting.lock().unwrap() = Some(Hook(Box::new(choose)));
+        resuming.await.unwrap();
+        let run = b.run(1).await;
+        eventually("the choice", || *run.selected.lock().unwrap() == Some(vec![1])).await;
+    });
+}
+
+#[test]
+fn a_drive_that_hangs_does_not_block_the_others() {
+    run(async {
+        let mut b = Bench::new().await;
+        b.engine.shutdown().await;
+        let mut config = config_with(&b.root, &b.fake);
+        config.timing.ending = Duration::from_millis(800);
+        b.engine = Engine::open(config).await.unwrap();
+        let hanging = b.add("torrent Things 1000").await;
+        b.run(1).await;
+        let file = b.server.mount("/a.bin", Resource::new(Content::new(1, 50 * MB)).throttle(MB));
+        let other = b.engine.add(AddRequest::new(file.url())).await.unwrap().id;
+        b.state(other, DownloadState::Downloading).await;
+
+        b.fake.is_hanging.store(true, Ordering::Relaxed);
+        let pausing = tokio::spawn({
+            let engine = b.engine.clone();
+            async move { engine.pause(hanging).await }
+        });
+        sleep(Duration::from_millis(100)).await;
+        let others = async {
+            assert_eq!(b.engine.pause(other).await.unwrap().state, DownloadState::Paused);
+            b.engine.resume(other).await.unwrap();
+            b.add("torrent More 1000").await;
+        };
+        tokio::time::timeout(Duration::from_millis(400), others).await.expect("they wait for the drive");
+        assert!(!pausing.is_finished());
+        pausing.await.unwrap().unwrap();
+        let error = b.engine.remove(hanging, true).await.unwrap_err();
+        assert!(error.to_string().contains("does not respond"), "{error}");
+        assert!(b.fake.deleted.lock().unwrap().is_empty());
+
+        b.fake.is_hanging.store(false, Ordering::Relaxed);
+        b.state(hanging, DownloadState::Cancelled).await;
+        b.engine.remove(hanging, true).await.unwrap();
+        assert_eq!(b.fake.deleted.lock().unwrap().len(), 1);
+    });
+}
+
+/// Two clicks in a row.
+#[test]
+fn everything_goes_on_if_resuming_follows_at_once() {
+    run(async {
+        let b = Bench::new().await;
+        let id = b.add("torrent Things 1000").await;
+        b.run(1).await;
+        let (paused, resumed) = tokio::join!(b.engine.pause_all(), b.engine.resume_all());
+        paused.unwrap();
+        resumed.unwrap();
+        b.run(2).await;
+        b.state(id, DownloadState::Downloading).await;
     });
 }
 

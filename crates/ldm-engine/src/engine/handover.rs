@@ -59,7 +59,7 @@ impl Engine {
     /// those with credentials, which other downloaders may send to the target
     /// of a redirect.
     pub async fn hand_over(&self, piece_size: u64) -> Vec<HandOver> {
-        let _guard = self.inner.changes.lock().await;
+        let _all = self.inner.changes.write().await;
         let ids: Vec<_> = {
             let mut state = self.inner.lock();
             let running = state.downloads.values_mut().filter(|entry| entry.live.is_some());
@@ -105,7 +105,7 @@ impl Engine {
     /// Checks a fetched piece and adds it to the download. An error leaves the
     /// download as it was.
     pub async fn take_back(&self, id: DownloadId, piece: FetchedPiece) -> Result<DownloadInfo> {
-        let _guard = self.inner.changes.lock().await;
+        let _turn = self.inner.turn(id).await?;
         let headers = piece.headers.into_iter().map(|(name, value)| (name.to_ascii_lowercase(), value));
         let response = Response {
             status: piece.status,
@@ -139,7 +139,7 @@ impl Engine {
 
     /// Continues everything that was handed over.
     pub async fn end_hand_over(&self) {
-        let _guard = self.inner.changes.lock().await;
+        let _all = self.inner.changes.write().await;
         let mut ids = Vec::new();
         {
             let mut state = self.inner.lock();
