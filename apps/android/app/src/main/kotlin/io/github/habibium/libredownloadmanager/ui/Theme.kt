@@ -2,7 +2,8 @@ package io.github.habibium.libredownloadmanager.ui
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -22,7 +23,7 @@ fun AppTheme(content: @Composable () -> Unit) {
         dark -> darkColors
         else -> lightColors
     }
-    MaterialTheme(colorScheme = colors, content = content)
+    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), content = content)
 }
 
 // Generated with Material's tonal spot scheme from the green of the icon, #2B7038.

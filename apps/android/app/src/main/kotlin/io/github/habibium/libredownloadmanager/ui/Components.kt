@@ -2,18 +2,26 @@ package io.github.habibium.libredownloadmanager.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -21,13 +29,20 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -44,18 +59,100 @@ fun Symbol(@DrawableRes icon: Int, modifier: Modifier = Modifier, description: S
 }
 
 @Composable
-fun SymbolButton(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    IconButton(onClick, modifier) { Symbol(icon, description = stringResource(label)) }
+fun SymbolButton(
+    @DrawableRes icon: Int,
+    @StringRes label: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    IconButton(onClick, modifier, enabled) { Symbol(icon, description = stringResource(label)) }
 }
+
+/** Pages are a shade darker than the cards on them. */
+val pageColor: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainer
+val cardColor: Color @Composable get() = MaterialTheme.colorScheme.surfaceBright
+
+/** The bar of a page whose content scrolls below it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun pageBarColors() = TopAppBarDefaults.topAppBarColors(containerColor = pageColor, scrolledContainerColor = pageColor)
+
+@Composable
+fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = cardColor) {
+        Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+/** A title and, beside or below it, what the chart under it shows in figures. */
+@Composable
+fun Heading(title: String, modifier: Modifier = Modifier, figures: String? = null) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        Arrangement.spacedBy(12.dp),
+        itemVerticalAlignment = Alignment.Bottom,
+    ) {
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        if (!figures.isNullOrEmpty()) {
+            Text(
+                figures.keepUnits(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** A figure with its name, as in "Average 13.8 MB/s". */
+@Composable
+fun Figure(name: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier.semantics(mergeDescendants = true) {}) {
+        Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value.keepUnits(), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** One of a few choices that are all visible. */
+@Composable
+fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val scrolls = LocalDensity.current.fontScale >= 1.3f
+    Row(
+        modifier.fillMaxWidth().then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier).selectableGroup(),
+        Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, (option, label) ->
+            ToggleButton(
+                checked = option == selected,
+                onCheckedChange = { onSelect(option) },
+                modifier = (if (scrolls) Modifier else Modifier.weight(1f)).semantics { role = Role.RadioButton },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+            ) { Text(label, maxLines = 1) }
+        }
+    }
+}
+
+/** Keeps "5.0 GB" on one line. */
+fun String.keepUnits() = replace(numberBeforeUnit, "\u00a0")
+
+private val numberBeforeUnit = Regex("(?<=[0-9]) (?=[A-Za-z])")
 
 /** An icon that only illustrates the text beside or below it. */
 @Composable
-fun RoundIcon(@DrawableRes icon: Int, size: Dp, modifier: Modifier = Modifier) {
+fun RoundIcon(
+    @DrawableRes icon: Int,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.secondaryContainer,
+) {
     Surface(
         modifier = modifier.size(size),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        color = color,
     ) {
         Box(contentAlignment = Alignment.Center) { Symbol(icon, modifier = Modifier.size(size * 0.55f)) }
     }
