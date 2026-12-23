@@ -6,7 +6,7 @@ using LibreDownloadManager.Core.ViewModels;
 
 namespace LibreDownloadManager.Core.Tests;
 
-/// <summary>Torrents against the real engine, with nobody there who has the files.</summary>
+/// <summary>Torrents against the real engine.</summary>
 public sealed class TorrentTests : IDisposable
 {
     private static readonly string Content = Convert.ToBase64String(Torrent("Holiday", ("a.bin", 20_000), ("docs/b.txt", 100), ("c.iso", 40_000)));
@@ -49,11 +49,17 @@ public sealed class TorrentTests : IDisposable
         }
     }
 
-    /// <summary>Adds the torrent through the dialog, once its files are listed.</summary>
+    /// <summary>Adds a torrent that nobody has.</summary>
     private async Task<DownloadViewModel> AddAsync(Action<AddViewModel> change)
     {
         var file = Path.Combine(engine.Downloads, "holiday.torrent");
         await File.WriteAllBytesAsync(file, Convert.FromBase64String(Content), TestContext.Current.CancellationToken);
+        return await AddAsync(Offer.FromFiles([file]), change);
+    }
+
+    /// <summary>Through the dialog, once the files are listed.</summary>
+    private async Task<DownloadViewModel> AddAsync(Offer offer, Action<AddViewModel> change)
+    {
         _ = ListenAsync();
         await Eventually.True(() => main.CanAdd);
         shell.WhileAdding = async add =>
@@ -63,10 +69,34 @@ public sealed class TorrentTests : IDisposable
             change(add);
             Assert.True(await add.SubmitAsync(), add.Error);
         };
-        await main.OpenAddDialogAsync(Offer.FromFiles([file]));
+        await main.OpenAddDialogAsync(offer);
         await Eventually.True(() => main.List.Visible.Count == 1);
         return main.List.Visible[0];
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Fetches_the_chosen_files_from_others(bool fromMagnet) => UiThread.RunAsync(async () =>
+    {
+        using var others = new TorrentOffer();
+        var (name, url, magnet) = await others.FolderAsync();
+        var download = await AddAsync(Offer.FromText(fromMagnet ? magnet : url), add =>
+        {
+            Assert.StartsWith("5 files", add.Files.Summary, StringComparison.Ordinal);
+            add.Files.Choose(add.Files.Rows.First(row => row.Name == "Talks"), isChosen: false);
+        });
+        main.Details.Show(download);
+        main.Details.IsOpen = true;
+        await Eventually.True(() => download.Info.State.HasFile);
+        Assert.Equal((name, true, (5UL << 20) + 2000), (download.Filename, download.IsVerified, download.Info.Downloaded));
+        await Eventually.True(() => main.Details.Files.HasFiles && main.Details.Facts.Any(fact => fact.Label == "Info hash"));
+
+        var folder = Path.Combine(engine.Downloads, name);
+        Assert.Equal(2_000, new FileInfo(Path.Combine(folder, "readme.txt")).Length);
+        Assert.Equal(2 << 20, new FileInfo(Path.Combine(folder, "Slides", "opening.pdf")).Length);
+        Assert.False(Directory.Exists(Path.Combine(folder, "Talks")));
+    });
 
     [Fact]
     public Task Chooses_files_before_and_after_adding() => UiThread.RunAsync(async () =>
