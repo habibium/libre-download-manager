@@ -4,7 +4,7 @@ use adw::prelude::*;
 use gtk::pango;
 use ldm_ipc::types::{DownloadDetails, Source, SourceRole, SourceState, format};
 
-use crate::widgets::{set_fraction, set_text};
+use crate::widgets::{capitalized, set_fraction, set_text};
 
 pub struct SourcesSection {
     pub root: adw::PreferencesGroup,
@@ -139,15 +139,13 @@ fn describe(source: &Source) -> String {
         SourceRole::Proxy => "Proxy",
     };
     let state = match (source.state, &source.note, source.connections) {
-        (SourceState::Slow, note, _) => {
-            format!("Not used any more: {}", note.as_deref().unwrap_or("much slower than the others"))
-        }
-        (SourceState::Failed, Some(note), _) => format!("Not used: {note}"),
-        (SourceState::Failed, None, _) => "Not used: it did not work".into(),
-        (SourceState::Idle, _, _) if source.downloaded > 0 => "Not in use now".into(),
-        (SourceState::Idle, _, _) => "Not needed so far".into(),
         (SourceState::Active, _, 1) => "1 connection".into(),
         (SourceState::Active, _, count) => format!("{count} connections"),
+        (_, Some(note), _) => capitalized(note),
+        (SourceState::Slow, ..) => "Much slower than the others".into(),
+        (SourceState::Failed, ..) => "Does not work".into(),
+        (SourceState::Idle, ..) if source.downloaded > 0 => "Not in use now".into(),
+        (SourceState::Idle, ..) => "Not needed so far".into(),
     };
     format!("{role} · {state}")
 }
@@ -177,13 +175,8 @@ mod tests {
         };
         assert_eq!(source(SourceState::Active, None), "Mirror · 2 connections");
         assert_eq!(source(SourceState::Idle, None), "Mirror · Not needed so far");
-        assert_eq!(
-            source(SourceState::Failed, Some("it has another version")),
-            "Mirror · Not used: it has another version"
-        );
-        assert_eq!(
-            source(SourceState::Slow, None),
-            "Mirror · Not used any more: much slower than the others"
-        );
+        assert_eq!(source(SourceState::Idle, Some("Being tested")), "Mirror · Being tested");
+        assert_eq!(source(SourceState::Failed, Some("no answer")), "Mirror · No answer");
+        assert_eq!(source(SourceState::Slow, None), "Mirror · Much slower than the others");
     }
 }

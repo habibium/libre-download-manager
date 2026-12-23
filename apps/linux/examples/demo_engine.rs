@@ -699,7 +699,7 @@ fn everyday(world: &mut World) {
         &[
             ("download.blender.example", Origin, Active, 3, 0.31, None),
             ("mirror.example.edu", Mirror, Active, 4, 0.52, None),
-            ("gh-proxy.example.com", Proxy, Slow, 0, 0.05, Some("only 90.0 kB/s")),
+            ("gh-proxy.example.com", Proxy, Slow, 0, 0.05, Some("Much slower than the others")),
             ("ftp.example.net", Mirror, Active, 1, 0.12, None),
             (
                 "mirror.example.jp",
@@ -707,7 +707,7 @@ fn everyday(world: &mut World) {
                 SourceState::Failed,
                 0,
                 0.0,
-                Some("it has another version of the file"),
+                Some("The file there is a different one"),
             ),
         ],
     );
@@ -801,7 +801,7 @@ fn failed(world: &mut World) {
         ("backup.img", "the disk is full"),
         ("photos.zip", "no permission to write to the download folder"),
         ("nightly.tar.gz", "the server now offers a different file"),
-        ("release.iso", "the checksum does not match: the file is damaged or was changed"),
+        ("release.iso", "the file does not match its SHA-256 checksum"),
         ("map.osm.pbf", "cannot connect to maps.example.org: Connection timed out"),
         ("driver.run", "the certificate of drivers.example.org has expired"),
     ] {

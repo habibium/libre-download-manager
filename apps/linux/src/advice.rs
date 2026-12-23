@@ -176,7 +176,7 @@ mod tests {
             ("no permission to write to the download folder", Step::ChooseFolder),
             ("the download folder is not available", Step::Retry),
             ("File too large (os error 27)", Step::ChooseFolder),
-            ("the checksum does not match", Step::StartOver),
+            ("the file does not match its SHA-256 checksum", Step::StartOver),
             ("the certificate of a.test has expired", Step::OpenPage),
             ("cannot connect to a.test: Connection refused", Step::Retry),
             ("something new", Step::Retry),

@@ -179,6 +179,11 @@ pub fn dim_label(text: &str) -> gtk::Label {
         .build()
 }
 
+pub fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// Keeps numbers and their units on one line: "220.0 MB", "26 %", "2 min 10 s".
 pub fn unbreakable(text: &str) -> String {
     const UNITS: [&str; 11] = ["%", "B", "kB", "MB", "GB", "TB", "PB", "s", "min", "h", "d"];

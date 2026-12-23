@@ -19,6 +19,8 @@ use ldm_ipc::protocol::{
 use ldm_ipc::types::{AddRequest, DownloadInfo, TorrentPreview};
 use ldm_ipc::{Client, Error, Notification, Paths};
 
+use crate::widgets::capitalized;
+
 const FIRST_RETRY: Duration = Duration::from_millis(500);
 const LAST_RETRY: Duration = Duration::from_secs(30);
 /// A connection that lasted this long was healthy, so the backoff starts over.
@@ -325,8 +327,7 @@ fn describe(error: &Error) -> String {
         }
         error => error.to_string(),
     };
-    let mut chars = text.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    capitalized(&text)
 }
 
 fn is_gone(error: &Error) -> bool {

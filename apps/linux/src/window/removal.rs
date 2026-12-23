@@ -170,6 +170,9 @@ impl Window {
     /// For a file that has changed on the server.
     pub(super) fn start_over(&self, info: &DownloadInfo) {
         let id = info.id;
+        if info.downloaded == 0 {
+            return self.send::<Resume>(Id { id });
+        }
         self.confirm(
             "Start Over?",
             &format!("The part of “{}” downloaded so far will be deleted.", info.filename),

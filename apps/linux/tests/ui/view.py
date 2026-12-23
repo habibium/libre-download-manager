@@ -91,7 +91,7 @@ class View:
         # Until it has come to rest.
         time.sleep(0.3)
         self.scroll_to(node)
-        if node.get_role_name() == "button" and button == "left":
+        if node.get_role_name() == "button" and button == "left" and node.get_n_actions():
             # As screen readers do: GTK tells positions of buttons that are off by their padding.
             node.do_action(0)
         else:

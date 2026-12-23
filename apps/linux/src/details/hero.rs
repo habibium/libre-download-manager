@@ -9,7 +9,7 @@ use ldm_ipc::types::{DownloadInfo, DownloadState, Priority};
 use crate::advice::{self, Step};
 use crate::menus::{self, MainAction};
 use crate::row::file_icon;
-use crate::widgets::{set_fraction, set_running, set_text, unbreakable, without_hyphens};
+use crate::widgets::{capitalized, set_fraction, set_running, set_text, unbreakable, without_hyphens};
 
 pub struct Hero {
     pub root: gtk::Box,
@@ -265,9 +265,7 @@ fn is_possible(step: Step, info: &DownloadInfo) -> bool {
 
 /// The engine writes reasons for the middle of a sentence.
 fn sentence(reason: &str) -> String {
-    let reason = advice::plain(reason);
-    let mut chars = reason.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    capitalized(&advice::plain(reason))
 }
 
 #[cfg(test)]

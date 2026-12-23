@@ -674,6 +674,8 @@ impl AddDialog {
         };
         let items = self.items(&options);
         let total = items.len();
+        // A text field that is switched off with the focus in it does not notice, and GTK warns.
+        self.set_focus(gtk::Widget::NONE);
         self.set_busy(true);
 
         let engine = imp.engine.get().unwrap().clone();

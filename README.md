@@ -29,6 +29,10 @@ for another place. Run it again to upgrade; running downloads continue with the 
 
 If `ldm` is not found afterwards, add `~/.local/bin` to your `PATH`.
 
+Paste links with Ctrl+V, or drop them onto the window, also magnet links and torrent files. Click a download to
+see its speed, a map of its parts and the servers it comes from. The button with the bars shows how much you
+have downloaded each day. Removing can be undone with Ctrl+Z, and Ctrl+? lists all keys.
+
 ## Windows
 
 Windows 10 version 2004 or newer, on x64 or ARM64. There is no download yet:
@@ -369,6 +373,7 @@ make test-rust              # unit and integration tests
 make test-extension         # needs Node.js 22 and Chromium; uses a throwaway profile
 make test-extension-firefox FIREFOX=/path/to/firefox   # also needs openssl and zip
 make test-install           # installs into a temporary directory
+make test-linux-ui          # uses the Linux app like a person would; see apps/linux/README.md
 ```
 
 To try a build without touching your own downloads, set `LDM_STATE_DIR` to an empty directory.
@@ -385,8 +390,8 @@ open apps/apple/LibreDownloadManager.xcodeproj
 Their logic is in two Swift packages that also build and run their tests on Linux.
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,
-[docs/protocol.md](docs/protocol.md) the local API. The Windows app has a
-[README](apps/windows/README.md) of its own.
+[docs/protocol.md](docs/protocol.md) the local API, [docs/design.md](docs/design.md) how all apps should look. The
+[Linux app](apps/linux/README.md) and the [Windows app](apps/windows/README.md) have a README of their own.
 
 ## License
 

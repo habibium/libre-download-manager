@@ -11,6 +11,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -198,11 +199,15 @@ class Session:
                 port = free.getsockname()[1]
         self.spawn([self.programs / "ldm-testserver", "--port", str(port)], "server")
 
-        def is_listening():
-            with socket.socket() as probe:
-                return probe.connect_ex(("127.0.0.1", port)) == 0
+        def has_files():
+            """It listens before it has them."""
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/small.bin", timeout=2) as answer:
+                    return answer.status == 200
+            except OSError:
+                return False
 
-        wait_for(is_listening, "the start of the test server")
+        wait_for(has_files, "the start of the test server")
         return f"http://127.0.0.1:{port}"
 
     def is_answering(self):

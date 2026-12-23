@@ -106,6 +106,40 @@ def all_options_arrive_at_the_engine(case):
 
 
 @test
+def mirrors_help_and_say_what_they_do(case):
+    case.real_engine()
+    view = case.view
+    case.session.resize(1200, 900)
+    view.key("ctrl+n")
+    view.type(case.server + "/mirrored.bin")
+    view.click("More Options")
+    view.click("Mirrors (Optional)")
+    other = case.server.replace("127.0.0.1", "localhost")
+    view.type(f"{other}/mirror-a.bin {other}/mirror-damaged.bin")
+    view.find("Mirrors: 2")
+    view.click("Add", "button")
+    view.click("mirrored.bin", "list item")
+    wait_for(lambda: len(view.find_all("localhost")) >= 2, "both mirrors")
+    view.find("Mirror · ")
+    view.find("Original server · ")
+
+
+@test
+def a_checksum_that_does_not_match_is_an_error(case):
+    case.real_engine()
+    case.add("/small.bin", checksum=f"sha256:{HASH}")
+    view = case.view
+    wait_for(lambda: case.engine.state("small.bin") == "failed", "the error")
+    view.click("small.bin", "list item")
+    view.find("The file does not match its SHA-256 checksum")
+    view.find("Start Over", "button")
+    view.find("SHA-256 Checksum")
+    case.add("/digest.bin")
+    wait_for(lambda: case.engine.state("digest.bin") == "completed", "the download")
+    wait_for(lambda: "verified" in case.row("digest.bin").get_description(), "the mark for a verified file")
+
+
+@test
 def details_follow_the_download(case):
     case.real_engine()
     case.add("/slow.bin", speed_limit=400_000)
