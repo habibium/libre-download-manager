@@ -18,9 +18,10 @@ if [ $# -eq 0 ]; then set -- rust packages macos ios; fi
 work=$(mktemp -d /tmp/ldm-test.XXXX)
 server=""
 torrents=""
+demo=""
 simulators=()
 cleanup() {
-    for process in $server $torrents; do kill "$process" 2>/dev/null || true; done
+    for process in $server $torrents $demo; do kill "$process" 2>/dev/null || true; done
     LDM_STATE_DIR=$work/state "$programs/ldm" stop >/dev/null 2>&1 || true
     for simulator in ${simulators[@]+"${simulators[@]}"}; do xcrun simctl delete "$simulator" || true; done
     rm -rf "$work"
@@ -37,7 +38,7 @@ start_server() {
     done
     export TEST_RUNNER_LDM_TEST_SERVER=$address
 
-    "$programs/examples/offer" >"$work/torrents.log" &
+    "$programs/examples/offer" 0 >"$work/torrents.log" &
     torrents=$!
     until magnet=$(grep -m 1 '^magnet:' "$work/torrents.log"); do
         kill -0 "$torrents"
@@ -75,7 +76,9 @@ test_mac() {
     # Slow enough for screenshots.
     "$programs/ldm" settings speed-limit 1M
     "$programs/ldm" stop
-    TEST_RUNNER_LDM_TEST_STATE=$LDM_STATE_DIR ui_test macos macOS "platform=macOS"
+    LDM_STATE_DIR=$work/demo "$programs/ldm-demo" everyday &
+    demo=$!
+    TEST_RUNNER_LDM_TEST_STATE=$LDM_STATE_DIR TEST_RUNNER_LDM_TEST_DEMO=$work/demo ui_test macos macOS "platform=macOS"
 }
 
 # Prints the device type and the runtime of an installed simulator with the newest iOS.
@@ -104,7 +107,7 @@ test_phone() {
     done
 }
 
-(cd "$root" && cargo build --locked -p ldmd -p ldm-cli -p ldm-native-host -p ldm-testserver)
+(cd "$root" && cargo build --locked -p ldmd -p ldm-cli -p ldm-native-host -p ldm-testserver -p ldm-demo)
 (cd "$root" && cargo build --locked -p ldm-torrent --example offer)
 scripts/generate.sh
 for part in "$@"; do

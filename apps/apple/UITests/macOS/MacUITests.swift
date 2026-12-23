@@ -11,9 +11,9 @@ final class MacUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(dark: Bool = false) throws {
+    private func launch(dark: Bool = false, state: String = "LDM_TEST_STATE") throws {
         app = XCUIApplication()
-        app.launchEnvironment["LDM_STATE_DIR"] = try setting("LDM_TEST_STATE")
+        app.launchEnvironment["LDM_STATE_DIR"] = try setting(state)
         // Torrents only ask the tracker of the test.
         app.launchEnvironment["LDM_TORRENT_NODES"] = ""
         app.launchArguments = [
@@ -75,6 +75,24 @@ final class MacUITests: XCTestCase {
         app.typeKey("i", modifierFlags: [.command, .shift])
         app.element(with: "Downloaded Each Day").appears()
         keepScreenshot("mac-dark-statistics", of: window)
+    }
+
+    /// Pictures with full charts, from an engine that pretends.
+    func testMadeUpDownloads() throws {
+        for dark in [false, true] {
+            try launch(dark: dark, state: "LDM_TEST_DEMO")
+            let look = dark ? "dark" : "light"
+            for name in ["blender", "Big Buck Bunny"] {
+                app.element(with: name).appears().click()
+                app.element(with: "Parts").appears()
+                keepScreenshot("mac-\(look)-demo-\(name.prefix(3).lowercased())", of: window)
+            }
+            app.typeKey("i", modifierFlags: [.command, .shift])
+            app.element(with: "Downloaded Each Day").appears()
+            keepScreenshot("mac-\(look)-demo-statistics", of: window)
+            app.typeKey("q", modifierFlags: .command)
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        }
     }
 
     func testTorrentsAndSettings() throws {
