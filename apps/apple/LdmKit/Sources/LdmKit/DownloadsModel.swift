@@ -13,9 +13,6 @@ public enum EngineConnection: Sendable, Equatable {
 @MainActor
 @Observable
 public final class DownloadsModel {
-    /// Progress of all downloads is drawn together.
-    static let progressInterval = Duration.milliseconds(500)
-    static let statisticsInterval = Duration.seconds(1)
     /// In rounds of the statistics. Other programs fill drives as well, but not from one second to the
     /// next.
     static let roundsPerSpaceCheck = 10
@@ -113,7 +110,7 @@ public final class DownloadsModel {
         guard !isDrawingScheduled, isOnScreen else { return }
         isDrawingScheduled = true
         Task { [weak self] in
-            try? await Task.sleep(for: Self.progressInterval)
+            await Beat.next()
             self?.isDrawingScheduled = false
             self?.drawProgress()
         }
@@ -138,7 +135,7 @@ public final class DownloadsModel {
                 if round % Self.roundsPerSpaceCheck == 0 { await checkSpace() }
                 round += 1
             }
-            try? await Task.sleep(for: Self.statisticsInterval)
+            await Beat.next(after: Beat.interval)
         }
     }
 

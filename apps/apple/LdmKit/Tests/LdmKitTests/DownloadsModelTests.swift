@@ -41,12 +41,26 @@ struct DownloadsModelTests {
         #expect(model.list[2]?.download.downloaded == 50)
     }
 
+    /// Whatever they show, they draw it in one frame.
+    @Test func allBeatsFallTogether() async throws {
+        let clock = ContinuousClock()
+        async let first: Void = Beat.next()
+        try await Task.sleep(for: .milliseconds(20))
+        async let second: Void = Beat.next()
+        await first
+        let time = clock.now
+        await second
+        let distance = clock.now - time
+        // Unless a beat fell between them.
+        #expect(distance < .milliseconds(100) || distance > .milliseconds(400), "\(distance)")
+    }
+
     @Test func aStateChangeIsDrawnAtOnceAndOutdatesProgress() async throws {
         show(download(1, .downloading))
         model.receive(.updated(download(1, .downloading, downloaded: 50)))
         model.receive(.updated(download(1, .completed, downloaded: 100)))
         #expect(model.list[1]?.state == .completed)
-        try await Task.sleep(for: DownloadsModel.progressInterval * 2)
+        try await Task.sleep(for: Beat.interval * 2)
         #expect(model.list[1]?.state == .completed)
         #expect(model.list[1]?.download.downloaded == 100)
     }
@@ -55,7 +69,7 @@ struct DownloadsModelTests {
         show(download(1, .downloading))
         model.isOnScreen = false
         model.receive(.updated(download(1, .downloading, downloaded: 50)))
-        try await Task.sleep(for: DownloadsModel.progressInterval * 2)
+        try await Task.sleep(for: Beat.interval * 2)
         #expect(model.list[1]?.download.downloaded == 0)
         model.isOnScreen = true
         #expect(model.list[1]?.download.downloaded == 50)

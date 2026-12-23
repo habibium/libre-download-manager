@@ -78,6 +78,7 @@ struct TorrentTests {
         details.toggle(talk.id)
         try await until("the other file") { existing("Conference 2026/Talks/01 Opening.mkv") == [true] }
 
+        try await until("seeding") { model.list[id]?.state == .seeding }
         model.perform(.pause, on: [id])
         try await until("the end of seeding") { model.list[id]?.state == .completed }
     }

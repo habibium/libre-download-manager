@@ -6,7 +6,6 @@ import Observation
 @MainActor
 @Observable
 public final class DetailsModel {
-    static let interval = Duration.seconds(1)
     /// Turns a series of check marks into one change.
     static let settlingTime = Duration.milliseconds(500)
 
@@ -41,7 +40,7 @@ public final class DetailsModel {
             {
                 show(details, of: download, limitOfAll: downloads.settings?.speedLimit ?? 0)
             }
-            try? await Task.sleep(for: Self.interval)
+            await Beat.next(after: Beat.interval)
         }
     }
 
