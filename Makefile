@@ -18,11 +18,17 @@ XPI := target/libre-download-manager-$(VERSION).xpi
 # A Firefox binary; an archive from mozilla.org will do.
 FIREFOX ?= firefox
 
+# Where bash and fish look by themselves; for zsh, see README.md.
+BASH_COMPLETION := $(DATADIR)/bash-completion/completions/ldm
+ZSH_COMPLETION := $(DATADIR)/zsh/site-functions/_ldm
+FISH_COMPLETION := $(DATADIR)/fish/vendor_completions.d/ldm.fish
+
 INSTALLED := \
 	$(PROGRAMS:%=$(BINDIR)/%) \
 	$(ICONS:%=$(DATADIR)/icons/hicolor/%) \
 	$(DATADIR)/applications/$(APP_ID).desktop \
 	$(DATADIR)/metainfo/$(APP_ID).metainfo.xml \
+	$(BASH_COMPLETION) $(ZSH_COMPLETION) $(FISH_COMPLETION) \
 	$(APPDIR)/register-browsers.sh \
 	$(EXTENSION:%=$(APPDIR)/extension/%)
 
@@ -61,6 +67,9 @@ install: build
 		install -Dm644 "extension/$$file" "$(DESTDIR)$(APPDIR)/extension/$$file" || exit 1; \
 	done
 	install -Dm755 -t "$(DESTDIR)$(APPDIR)" scripts/register-browsers.sh
+	install -Dm644 crates/ldm-cli/completions/ldm.bash "$(DESTDIR)$(BASH_COMPLETION)"
+	install -Dm644 crates/ldm-cli/completions/_ldm "$(DESTDIR)$(ZSH_COMPLETION)"
+	install -Dm644 crates/ldm-cli/completions/ldm.fish "$(DESTDIR)$(FISH_COMPLETION)"
 	install -Dm644 -t "$(DESTDIR)$(DATADIR)/metainfo" $(DATA)/$(APP_ID).metainfo.xml
 	install -d "$(DESTDIR)$(DATADIR)/applications"
 	@# With the full path, because a desktop's search path often lacks ~/.local/bin.

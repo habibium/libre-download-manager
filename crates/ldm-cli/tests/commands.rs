@@ -124,6 +124,31 @@ fn colours_only_where_somebody_sees_them() {
 }
 
 #[test]
+fn bash_completes_commands_ids_and_files() {
+    let home = Home::new();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/completions/ldm.bash");
+    fs::write(home.path().join("my file.torrent"), "").unwrap();
+    fs::write(home.path().join("other.txt"), "").unwrap();
+    let complete = |words: &str| {
+        let body = format!(
+            "ldm() {{ '{LDM}' \"$@\"; }}; . '{script}'; COMP_WORDS=({words}); COMP_CWORD=$((${{#COMP_WORDS[@]}} - 1)); \
+             _ldm; printf '%s|' \"${{COMPREPLY[@]}}\""
+        );
+        let output = home.command("bash").args(["--norc", "-c", &body]).output().unwrap();
+        assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    assert_eq!(complete("ldm pri"), "priority|");
+    assert_eq!(complete("ldm add --pr"), "--priority|");
+    assert_eq!(complete("ldm add ''"), "my file.torrent|");
+    assert_eq!(complete("ldm settings mirrors ''"), "on|off|");
+    assert_eq!(complete("ldm pause ''"), "all|");
+    let server = TestServer::start_blocking();
+    home.run(&["add", &server.file("/a.bin", 10).url(), "--paused"]);
+    assert_eq!(complete("ldm pause ''"), "1|all|");
+}
+
+#[test]
 fn completing_does_not_start_an_engine() {
     let home = Home::new();
     assert_eq!(home.run(&["complete", "ids"]), "");

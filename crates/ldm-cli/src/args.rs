@@ -683,4 +683,41 @@ mod tests {
         assert!(parsed("stop now").unwrap_err().contains("'now'"));
         assert!(parsed("list --delete-file").is_err());
     }
+
+    #[test]
+    fn the_shells_complete_everything_in_the_help() {
+        let shells = [
+            ("bash", include_str!("../completions/ldm.bash"), "--"),
+            ("zsh", include_str!("../completions/_ldm"), "--"),
+            ("fish", include_str!("../completions/ldm.fish"), "-l "),
+        ];
+        let is_name = |c: char| c.is_ascii_lowercase() || c == '-';
+        let commands = HELP.split("Commands:").nth(1).unwrap().split("Options:").next().unwrap();
+        let commands = commands.lines().filter_map(|line| line.strip_prefix("  "));
+        let commands = commands.map(|line| line.split(' ').next().unwrap()).filter(|word| !word.is_empty());
+        let options = [HELP, ADD_HELP].into_iter().flat_map(|help| help.split("--").skip(1));
+        let options: Vec<&str> = options
+            .map(|rest| rest.split(|c| !is_name(c)).next().unwrap())
+            .filter(|name| !name.is_empty())
+            .collect();
+        assert!(options.contains(&"from-file") && options.contains(&"select"), "{options:?}");
+        let commands: Vec<&str> = commands.collect();
+        assert!(commands.contains(&"priority") && commands.len() > 12, "{commands:?}");
+        for (shell, script, dashes) in shells {
+            let has = |word: &str| {
+                script.match_indices(word).any(|(at, _)| {
+                    !script[..at].ends_with(is_name) && !script[at + word.len()..].starts_with(is_name)
+                })
+            };
+            for command in commands.iter().copied().chain(Key::ALL.map(Key::name)) {
+                assert!(has(command), "{shell} does not know {command}");
+            }
+            for option in &options {
+                let option = format!("{dashes}{option}");
+                let found = script.match_indices(&option);
+                let mut ends = found.map(|(at, _)| &script[at + option.len()..]);
+                assert!(ends.any(|rest| !rest.starts_with(is_name)), "{shell} does not know {option}");
+            }
+        }
+    }
 }
