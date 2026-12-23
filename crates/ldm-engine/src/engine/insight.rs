@@ -44,7 +44,8 @@ impl Engine {
             speed_history: entry.history.samples(),
             connections: parts,
             sources,
-            average_speed: average_speed.unwrap_or(info.speed),
+            // Whole seconds make it look faster than it was.
+            average_speed: average_speed.map_or(info.speed, |speed| speed.min(record.peak_speed)),
             peak_speed: record.peak_speed,
             active_seconds: record.active_seconds,
             checksum: record.checksums().first().map(Checksum::to_string),
