@@ -9,7 +9,7 @@ mod swarm;
 use std::fs;
 
 use ldm_testserver::Content;
-use ldm_testserver::torrent::TestTorrent;
+use ldm_testserver::torrent::{TestTorrent, Tracker};
 use serde_json::Value;
 use support::{Home, eventually, text};
 use swarm::User;
@@ -23,10 +23,11 @@ fn from_the_list_of_files_to_the_disk() {
     ];
     let torrent = TestTorrent::folder("Things", &files);
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let seed = runtime.block_on(async {
-        let seed = User::seed(&torrent).started();
+    let (_seed, link, _tracker) = runtime.block_on(async {
+        let (seed, tracker) = (User::seed(&torrent).started(), Tracker::start().await);
         seed.complete().await;
-        seed
+        let link = tracker.magnet(&torrent, &[seed.address()]);
+        (seed, link, tracker)
     });
     let home = Home::new();
     let run = |arguments: &[&str]| {
@@ -35,7 +36,6 @@ fn from_the_list_of_files_to_the_disk() {
         assert!(output.status.success(), "{arguments:?}: {}", text(&output.stderr));
         text(&output.stdout)
     };
-    let link = torrent.magnet(&[seed.address()]);
     let list = run(&["files", &link]);
     assert!(list.starts_with("Things") && list.contains(" 1  [x]") && list.contains("read me.txt"), "{list}");
     fs::write(home.path().join("things.torrent"), torrent.content()).unwrap();

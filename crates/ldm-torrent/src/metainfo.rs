@@ -1,6 +1,7 @@
 //! The content of a `.torrent` file.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use ldm_engine::types::TorrentFile;
@@ -8,6 +9,7 @@ use ldm_engine::{MagnetFacts, TorrentFacts};
 use sha1::{Digest, Sha1};
 use url::Url;
 
+use crate::address::{self, is_credible};
 use crate::bencode::{self, Dictionary, Value};
 
 pub const BLOCK: u32 = 16 * 1024;
@@ -283,7 +285,7 @@ pub struct Magnet {
     pub info_hash: InfoHash,
     pub name: Option<String>,
     pub trackers: Vec<String>,
-    pub peers: Vec<std::net::SocketAddr>,
+    pub peers: Vec<SocketAddr>,
     pub files: Option<Vec<u32>>,
 }
 
@@ -308,7 +310,11 @@ impl Magnet {
                 }
                 "dn" if !value.trim().is_empty() => magnet.name = Some(value.into_owned()),
                 "so" => magnet.files = selection(&value),
-                "x.pe" => magnet.peers.extend(value.parse::<std::net::SocketAddr>()),
+                // A handshake holds bytes that the link has chosen, and other services may obey them.
+                "x.pe" => {
+                    let peer = value.parse::<SocketAddr>().ok();
+                    magnet.peers.extend(peer.filter(|peer| is_credible(*peer, address::UNKNOWN)));
+                }
                 key if key == "tr" || key.starts_with("tr.") => {
                     if let Some(tracker) = tracker_url(&value)
                         && magnet.trackers.len() < MAX_TRACKERS
@@ -460,7 +466,7 @@ mod tests {
         let hash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
         let magnet = Magnet::parse(&format!(
             "magnet:?xt=urn:btih:{}&dn=A%20b+c&tr=udp%3A%2F%2Ft.example%3A80&tr.1=http://u.example/a&tr=wss://x.y\
-             &x.pe=127.0.0.1:7&x.pe=[::1]:8&so=0,2,4-6",
+             &x.pe=8.8.8.8:7&x.pe=[2001:4860:4860::8888]:8&x.pe=127.0.0.1:6379&x.pe=192.168.1.1:80&so=0,2,4-6",
             hash.to_uppercase()
         ))
         .unwrap();

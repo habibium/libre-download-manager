@@ -71,7 +71,9 @@ fn a_magnet_link_leads_to_the_same_torrent() {
         let seed = User::seed(&torrent).started();
         seed.complete().await;
         let mut user = User::new(&torrent);
-        let resolved = user.client.resolve(&torrent.magnet(&[seed.address()]), user.network()).await;
+        let tracker = Tracker::start().await;
+        let link = tracker.magnet(&torrent, &[seed.address()]);
+        let resolved = user.client.resolve(&link, user.network()).await;
         let facts = user.client.read(&resolved.content).unwrap();
         assert_eq!(facts.info_hash, torrent.hash_text());
         (user.content, user.peers) = (resolved.content.to_vec(), resolved.peers);

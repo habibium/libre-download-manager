@@ -72,7 +72,7 @@ fn a_look_a_choice_and_a_download() {
     let home = Home::new();
     let daemon = start(&home, &[]);
     let mut client = daemon.client();
-    let link = offer.torrent.magnet(&[offer.seed.address()]);
+    let link = offer.torrent.magnet();
     let preview =
         call::<InspectTorrent>(&mut client, InspectParams { url: Some(link.clone()), torrent: None });
     assert_eq!((preview.name.as_str(), preview.total), ("Things", 6 * MB));
@@ -126,7 +126,7 @@ fn hanging_up_ends_the_search() {
     let daemon = start(&home, &["--idle-exit", "2"]);
     let mut raw = daemon.raw();
     let request = serde_json::json!({
-        "jsonrpc": "2.0", "id": 1, "method": "torrent.inspect", "params": { "url": unknown.magnet(&[]) }
+        "jsonrpc": "2.0", "id": 1, "method": "torrent.inspect", "params": { "url": unknown.magnet() }
     });
     raw.send(format!("{request}\n").as_bytes()).unwrap();
     let hash = unknown.info_hash().to_vec();

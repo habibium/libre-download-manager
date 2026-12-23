@@ -310,9 +310,9 @@ fn removal_takes_only_what_belongs_to_the_torrent() {
 #[test]
 fn a_magnet_link_from_a_look_to_the_end() {
     run(async {
-        let (torrent, _tracker, seed) = offered(folder()).await;
+        let (torrent, _tracker, _seed) = offered(folder()).await;
         let b = Bench::new().await;
-        let link = torrent.magnet(&[seed.address()]);
+        let link = torrent.magnet();
         let preview = b.engine.inspect_torrent(Some(link.clone()), None).await.unwrap();
         assert_eq!(
             (preview.name.as_str(), preview.files.len(), preview.total),

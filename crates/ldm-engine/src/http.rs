@@ -29,7 +29,7 @@ use url::{Host, Position, Url};
 
 use crate::transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transport, TransportError};
 
-pub(crate) use address::is_public;
+pub use address::is_public;
 use resolver::Resolver;
 
 const MAX_REDIRECTS: usize = 20;

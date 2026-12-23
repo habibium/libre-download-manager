@@ -39,12 +39,7 @@ async fn main() {
         let path = format!("/{path}.torrent");
         let mut file = Resource::html("").content_type("application/x-bittorrent");
         file.body = Body::Bytes(torrent.content().into());
-        println!(
-            "{}\n{}\n{}\n",
-            torrent.name,
-            server.mount(&path, file).url(),
-            torrent.magnet(&[seed.address()])
-        );
+        println!("{}\n{}\n{}\n", torrent.name, server.mount(&path, file).url(), torrent.magnet());
         seeds.push(seed);
     }
     let ports: Vec<String> = seeds.iter().map(|seed| seed.address().port().to_string()).collect();

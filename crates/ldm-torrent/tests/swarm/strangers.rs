@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ldm_engine::TorrentClient;
 use ldm_testserver::Content;
-use ldm_testserver::torrent::TestTorrent;
+use ldm_testserver::torrent::{TestTorrent, Tracker};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -279,10 +279,12 @@ fn false_metadata_is_not_believed() {
             }
         });
         let user = User::new(&torrent);
-        let search = user.client.resolve(&torrent.magnet(&[liar]), user.network());
+        let tracker = Tracker::start().await;
+        let search = user.client.resolve(&tracker.magnet(&torrent, &[liar]), user.network());
         assert!(timeout(Duration::from_secs(1), search).await.is_err());
         assert!(was_asked.load(Ordering::Relaxed));
-        let found = user.client.resolve(&torrent.magnet(&[liar, seed.address()]), user.network()).await;
+        let link = tracker.magnet(&torrent, &[seed.address()]);
+        let found = user.client.resolve(&link, user.network()).await;
         assert_eq!(user.client.read(&found.content).unwrap().info_hash, torrent.hash_text());
     });
 }
