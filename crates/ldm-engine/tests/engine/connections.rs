@@ -96,7 +96,7 @@ mod addresses {
     fn slow_connections_move_to_a_better_address() {
         run(async {
             let content = content_for("/a.bin", 80 * MB);
-            let (t, _servers, [slow, fast]) =
+            let (t, _servers, [_, fast]) =
                 cdn(4, |index| Resource::new(content).throttle(if index == 0 { 100 * KB } else { 3 * MB }))
                     .await;
             let start = Instant::now();

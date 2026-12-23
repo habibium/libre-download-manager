@@ -4,13 +4,16 @@ mod changed;
 mod checksums;
 mod connections;
 mod events;
+mod github;
 mod handover;
 mod headers;
 mod hold;
 mod impostors;
 mod insight;
 mod limits;
+mod mirrors;
 mod names;
+mod network;
 mod priority;
 #[cfg(target_os = "macos")]
 mod quarantine;
