@@ -161,8 +161,8 @@
     <string name="share_ratio">Of its size</string>
     <string name="parts_title">Parts</string>
     <string name="parts_description">Parts of the file: %1$s</string>
-    <string name="parts_legend">From the beginning of the file to its end. The stronger the colour, the more is there.</string>
-    <string name="parts_legend_connections">From the beginning of the file to its end. The stronger the colour, the more is there. Dots mark where the connections are.</string>
+    <string name="parts_legend">The file from its beginning to its end. The stronger the colour, the more is there.</string>
+    <string name="parts_legend_connections">The file from its beginning to its end. The stronger the colour, the more is there. Dots are connections.</string>
     <plurals name="connections_count">
         <item quantity="one">%1$d connection</item>
         <item quantity="other">%1$d connections</item>
@@ -184,8 +184,8 @@
     <string name="peers_figures">%1$d connected, %2$d known</string>
     <string name="show_all_peers">Show all %1$d</string>
     <string name="unknown_client">Unknown program</string>
-    <string name="down">↓ %1$s</string>
-    <string name="up">↑ %1$s</string>
+    <string name="down">↓\u00a0%1$s</string>
+    <string name="up">↑\u00a0%1$s</string>
     <string name="about_title">About</string>
     <string name="added_at">Added</string>
     <string name="finished_at">Finished</string>

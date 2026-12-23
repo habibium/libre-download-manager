@@ -78,7 +78,7 @@ fun FileRow(
                 node.name,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium.asWritten(),
+                style = MaterialTheme.typography.bodyMedium.asName(),
                 color = if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val percent = Format.percent(node.downloaded, node.size)

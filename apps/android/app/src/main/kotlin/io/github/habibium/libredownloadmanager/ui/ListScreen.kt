@@ -34,11 +34,13 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -71,6 +73,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -293,32 +296,33 @@ private fun Overview(app: App, items: List<DownloadItem>, active: Boolean, actio
         val current = stats
         if (moving && current != null) {
             Surface(shape = MaterialTheme.shapes.large, color = cardColor) {
-                Row(
+                Column(
                     Modifier.fillMaxWidth()
                         .clickable(onClickLabel = stringResource(R.string.show_statistics), onClick = onStatistics)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    Arrangement.spacedBy(16.dp),
-                    Alignment.CenterVertically,
+                    Arrangement.spacedBy(8.dp),
                 ) {
-                    val queued = states.count { it == DownloadState.QUEUED }
-                    Column(Modifier.weight(1f)) {
-                        SpeedFigure(R.drawable.ic_arrow_downward, R.string.download_speed, current.speed)
-                        if (current.uploadSpeed > 0uL || seeding > 0) {
-                            SpeedFigure(R.drawable.ic_arrow_upward, R.string.upload_speed, current.uploadSpeed, small = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            SpeedFigure(R.drawable.ic_arrow_downward, R.string.download_speed, current.speed)
+                            if (current.uploadSpeed > 0uL || seeding > 0) {
+                                SpeedFigure(R.drawable.ic_arrow_upward, R.string.upload_speed, current.uploadSpeed, small = true)
+                            }
                         }
-                        val texts = listOfNotNull(
-                            pluralStringResource(R.plurals.running, running, running).takeIf { running > 0 },
-                            pluralStringResource(R.plurals.queued, queued, queued).takeIf { queued > 0 },
-                            pluralStringResource(R.plurals.seeding, seeding, seeding).takeIf { seeding > 0 },
-                        )
-                        Text(
-                            texts.joinToString(" · ").keepUnits(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        val history = remember(current) { current.speedHistory.toSamples() }
+                        Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.weight(1f).height(48.dp))
                     }
-                    val history = remember(current) { current.speedHistory.toSamples() }
-                    Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.weight(1f).height(48.dp))
+                    val queued = states.count { it == DownloadState.QUEUED }
+                    val texts = listOfNotNull(
+                        pluralStringResource(R.plurals.running, running, running).takeIf { running > 0 },
+                        pluralStringResource(R.plurals.queued, queued, queued).takeIf { queued > 0 },
+                        pluralStringResource(R.plurals.seeding, seeding, seeding).takeIf { seeding > 0 },
+                    )
+                    Text(
+                        texts.joinToString(" · ").keepUnits(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -336,7 +340,7 @@ fun SpeedFigure(icon: Int, @StringRes name: Int, speed: ULong, small: Boolean = 
     val description = stringResource(name)
     val text = Format.speed(speed)
     Row(
-        Modifier.semantics(mergeDescendants = true) { contentDescription = "$description $text" },
+        Modifier.clearAndSetSemantics { contentDescription = "$description $text" },
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
@@ -364,7 +368,11 @@ fun SpaceWarning(space: Space, actions: Actions) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            TextButton(actions::freeSpace, Modifier.align(Alignment.End)) { Text(stringResource(R.string.free_space_action)) }
+            TextButton(
+                actions::freeSpace,
+                Modifier.align(Alignment.End),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+            ) { Text(stringResource(R.string.free_space_action)) }
         }
     }
 }
@@ -410,7 +418,7 @@ private fun SelectionBar(count: Int, scrolling: TopAppBarScrollBehavior, onAll: 
 @Composable
 private fun SelectionToolbar(chosen: List<Download>, actions: Actions, onDone: () -> Unit) {
     var priorityOpen by remember { mutableStateOf(false) }
-    HorizontalFloatingToolbar(expanded = true) {
+    HorizontalFloatingToolbar(expanded = true, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
         SymbolButton(R.drawable.ic_pause, R.string.pause, enabled = chosen.any { it.canPause }, onClick = {
             actions.pause(chosen)
             onDone()

@@ -144,7 +144,7 @@ fun DetailsScreen(app: App, item: DownloadItem, actions: Actions, beside: Boolea
                 section("speed") { SpeedCard(info, known, moving) }
             }
             if (info.uploaded > 0uL || known.uploadHistory.any { it > 0uL }) section("sent") { SentCard(info, known, moving) }
-            if (known.map.isNotEmpty() && !info.hasFile && info.state != DownloadState.CANCELLED) {
+            if (known.map.isNotEmpty() && !info.hasFile && hasProgress(info)) {
                 section("parts") { PartsCard(info, known) }
             }
             sources(info, known)
@@ -178,7 +178,7 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
                     Text(
                         info.filename,
                         Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge.asWritten(),
+                        style = MaterialTheme.typography.titleLarge.asName(),
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -196,7 +196,7 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
             }
         }
         val fraction = info.fraction?.toFloat()
-        if (fraction != null && !info.hasFile && info.state != DownloadState.CANCELLED) {
+        if (fraction != null && !info.hasFile && hasProgress(info)) {
             val total = info.total?.asLong() ?: 0
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -246,6 +246,9 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
         }
     }
 }
+
+/** Before anything has arrived, an empty bar and map only make sense if that is about to change. */
+private fun hasProgress(info: Download) = !info.state.isFinished || info.downloaded > 0uL
 
 /** Without the reason of a failure, which has a card of its own. */
 @Composable

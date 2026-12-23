@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -45,6 +46,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
@@ -126,6 +129,7 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
                 checked = option == selected,
                 onCheckedChange = { onSelect(option) },
                 modifier = (if (scrolls) Modifier else Modifier.weight(1f)).semantics { role = Role.RadioButton },
+                colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
@@ -157,6 +161,10 @@ fun RoundIcon(
         Box(contentAlignment = Alignment.Center) { Symbol(icon, modifier = Modifier.size(size * 0.55f)) }
     }
 }
+
+/** For names of files. They break after a hyphen, but words are never divided, because no language is given. */
+@Composable
+fun TextStyle.asName() = asWritten().copy(hyphens = Hyphens.Auto, localeList = LocaleList("und"))
 
 /**
  * For text that does not follow the language of the system, such as file names and the engine's English. Its

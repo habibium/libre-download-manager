@@ -406,7 +406,7 @@ private fun TorrentCard(entry: TorrentEntry, onChoose: () -> Unit, onRemove: (()
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Symbol(R.drawable.ic_hub)
                 Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.titleSmall.asWritten())
+                    Text(name, style = MaterialTheme.typography.titleSmall.asName())
                     val text = entry.problem ?: preview?.let {
                         stringResource(R.string.files_chosen, entry.chosen?.size ?: it.files.size, it.files.size, Format.size(entry.size))
                     }

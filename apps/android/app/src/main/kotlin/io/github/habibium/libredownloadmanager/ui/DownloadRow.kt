@@ -17,6 +17,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -112,7 +113,7 @@ fun DownloadRow(
                         Modifier.weight(1f, fill = false),
                         maxLines = if (largeText) 4 else 2,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall.asWritten(),
+                        style = MaterialTheme.typography.titleSmall.asName(),
                     )
                     Marks(info)
                 }
@@ -121,6 +122,8 @@ fun DownloadRow(
                     LinearProgressIndicator(
                         progress = { item.info.fraction?.toFloat() ?: 0f },
                         modifier = Modifier.fillMaxWidth(),
+                        // The usual track has the colour of a selected row.
+                        trackColor = if (selected == true || shown) cardColor else ProgressIndicatorDefaults.linearTrackColor,
                     )
                 }
                 Text(
