@@ -16,7 +16,8 @@
         DragOver="Root_DragOver"
         Drop="Root_Drop"
         KeyboardAcceleratorPlacementMode="Hidden"
-        Loaded="Root_Loaded">
+        Loaded="Root_Loaded"
+        PreviewKeyDown="Root_PreviewKeyDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />

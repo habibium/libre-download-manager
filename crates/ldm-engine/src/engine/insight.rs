@@ -90,7 +90,8 @@ impl Inner {
     pub(super) async fn save_statistics(self: &Arc<Self>) {
         let inner = self.clone();
         let saved = run_blocking(&self.runtime, move || {
-            let store = inner.store.lock().unwrap();
+            let _lane = inner.save_lanes[0].lock().unwrap();
+            let store = inner.store.read().unwrap();
             let statistics = inner.lock().statistics.clone();
             store.save_statistics(&statistics)
         });

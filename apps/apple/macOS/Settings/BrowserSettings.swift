@@ -3,16 +3,13 @@ import LdmDaemon
 import SwiftUI
 
 struct BrowserSettings: View {
-    let setup: BrowserSetup
+    @Bindable var setup: BrowserSetup
 
     var body: some View {
         Form {
             Section {
-                Toggle(
-                    "Take over downloads from browsers",
-                    isOn: Binding(get: { @MainActor in setup.isOn }, set: { @MainActor in setup.setOn($0) })
-                )
-                .disabled(!setup.canRegister)
+                Toggle("Take over downloads from browsers", isOn: $setup.isOn)
+                    .disabled(!setup.canRegister)
                 if setup.isOn, setup.canRegister {
                     ForEach(setup.browsers) { browser in
                         LabeledContent(browser.name) {

@@ -93,15 +93,15 @@ struct SettingsEditorTests {
     }
 
     @Test func aSeriesOfClicksIsOneUpdate() async {
-        for number in 9...12 { editor.setConnections(number) }
-        editor.setMaxRetries(5)
+        for number in 9...12 { editor.connections = number }
+        editor.maxRetries = 5
         #expect(editor.values.connections == 12)
         #expect(await eventually { !engine.changes.isEmpty })
         #expect(engine.changes == [SettingsChange(connections: 12, maxRetries: 5)])
     }
 
     @Test func olderValuesDoNotJumpBack() async {
-        editor.setConnections(12)
+        editor.connections = 12
         editor.follow(EngineSettings(downloadDirectory: "/downloads", connections: 3))
         #expect(editor.values.connections == 12)
         await editor.flush()

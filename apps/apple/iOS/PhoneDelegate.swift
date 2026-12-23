@@ -3,6 +3,7 @@ import LdmKit
 import UIKit
 import UserNotifications
 
+@MainActor
 final class PhoneDelegate: NSObject, UIApplicationDelegate {
     let phone = PhoneModel()
 

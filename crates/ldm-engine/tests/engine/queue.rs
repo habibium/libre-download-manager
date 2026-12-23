@@ -171,7 +171,9 @@ fn hundreds_of_small_files() {
             t.delivers(id, file.content()).await;
         }
         assert_eq!(t.files().len(), 300);
-        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        // Syncing takes 35 ms on some Windows machines.
+        let limit = Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
+        assert!(start.elapsed() < limit, "{:?}", start.elapsed());
     });
 }
 

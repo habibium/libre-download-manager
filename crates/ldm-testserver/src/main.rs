@@ -156,6 +156,9 @@ fn sections(port: u16) -> Vec<Section> {
                 file("/large.bin", 5 * GB, "5 GB"),
                 file("/empty.bin", 0, "zero bytes, range requests yield 416"),
                 entry("/slow.bin", 30 * MB, "30 MB, 300 KB/s per connection", &|r| r.throttle(300 * KB)),
+                entry("/background.bin", 80 * MB, "80 MB, 500 KB/s per connection", &|r| {
+                    r.throttle(500 * KB)
+                }),
                 entry("/no-range.bin", 30 * MB, "30 MB, 3 MB/s, no range support", &|r| {
                     r.ranges(Ranges::No).throttle(3 * MB)
                 }),

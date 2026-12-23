@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
@@ -16,6 +16,7 @@ use ldm_types::{
 };
 use tokio::runtime;
 use tokio::sync::{broadcast, watch};
+use tokio::task::JoinError;
 use tokio::time::Instant;
 
 use crate::error::Error;
@@ -36,6 +37,7 @@ pub use handover::{FetchedPiece, HandOver, Piece};
 const EVENT_BACKLOG: usize = 256;
 /// Of a download while one with a higher priority is running.
 const OUTRANKED_CONNECTIONS: u32 = 2;
+const SAVE_LANES: usize = 16;
 
 /// Set by the engine itself, because a wrong value would break the transfer.
 const RESERVED_HEADERS: [&str; 12] = [
@@ -127,7 +129,10 @@ impl Drop for StopOnDrop {
 
 struct Inner {
     state: Mutex<State>,
-    store: Mutex<Store>,
+    /// Read to save something, written only to close it.
+    store: RwLock<Store>,
+    /// Saving waits for the disk. Different downloads need not wait for each other.
+    save_lanes: [Mutex<()>; SAVE_LANES],
     transport: Arc<dyn Transport>,
     timing: Timing,
     limiter: Arc<Limiter>,
@@ -220,7 +225,8 @@ impl Engine {
                 measured: None,
                 received_since: 0,
             }),
-            store: Mutex::new(store),
+            store: RwLock::new(store),
+            save_lanes: Default::default(),
             transport,
             timing: config.timing,
             events: broadcast::Sender::new(EVENT_BACKLOG),
@@ -504,7 +510,8 @@ impl Engine {
         };
         let inner = self.inner.clone();
         run_blocking(&self.inner.runtime, move || {
-            let store = inner.store.lock().unwrap();
+            let _lane = inner.save_lanes[0].lock().unwrap();
+            let store = inner.store.read().unwrap();
             let current = inner.lock().settings.clone();
             store.save_settings(&current)
         })
@@ -554,7 +561,7 @@ impl Engine {
         self.inner.save_statistics().await;
         let inner = self.inner.clone();
         // The state may be opened again from here on, even while clones of this engine exist.
-        let _ = self.inner.runtime.spawn_blocking(move || inner.store.lock().unwrap().close()).await;
+        let _ = self.inner.runtime.spawn_blocking(move || inner.store.write().unwrap().close()).await;
     }
 }
 
@@ -748,20 +755,23 @@ impl Inner {
     /// Writes the latest version of each download, or deletes its file if it is gone.
     /// Problems are logged, so callers that can live with an older state may ignore them.
     async fn save_all(self: &Arc<Self>, ids: &[DownloadId]) -> io::Result<()> {
-        let mut outcome = Ok(());
-        for &id in ids {
-            // Cloned while the store is locked, so an older version never replaces a newer one.
+        let save = |id: DownloadId| {
             let inner = self.clone();
-            let result = run_blocking(&self.runtime, move || {
-                let store = inner.store.lock().unwrap();
+            self.runtime.spawn_blocking(move || {
+                // Cloned while the lane is locked, so an older version never replaces a newer one.
+                let _lane = inner.save_lanes[id as usize % SAVE_LANES].lock().unwrap();
+                let store = inner.store.read().unwrap();
                 let record = inner.lock().downloads.get(&id).map(|entry| entry.record.clone());
                 match record {
                     Some(record) => store.save_download(record),
                     None => store.delete_download(id),
                 }
             })
-            .await;
-            if let Err(error) = result {
+        };
+        let saves: Vec<_> = ids.iter().map(|&id| (id, save(id))).collect();
+        let mut outcome = Ok(());
+        for (id, save) in saves {
+            if let Err(error) = joined(save.await) {
                 eprintln!("cannot save the state of download {id}: {error}");
                 outcome = Err(match error {
                     Error::Io(error) => error,
@@ -1032,7 +1042,11 @@ async fn run_blocking<T: Send + 'static>(
     runtime: &runtime::Handle,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T> {
-    match runtime.spawn_blocking(work).await {
+    joined(runtime.spawn_blocking(work).await)
+}
+
+fn joined<T>(result: std::result::Result<io::Result<T>, JoinError>) -> Result<T> {
+    match result {
         Ok(result) => Ok(result?),
         Err(error) => Err(Error::Io(io::Error::other(error))),
     }
