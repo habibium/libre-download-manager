@@ -29,7 +29,6 @@ impl Default for AboutSection {
             .tooltip_text("Open Folder")
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
-            .action_name("win.open-folder")
             .build();
         folder.row.add_suffix(&open);
         let section = Self {
@@ -69,6 +68,7 @@ impl AboutSection {
         self.address.set(Some(info.url.as_str()).filter(|url| !url.is_empty()));
         self.folder.set(Some(&folder::display(&info.directory)));
         self.open.set_action_target_value(Some(&info.id.to_variant()));
+        self.open.set_action_name(Some("win.open-folder"));
         self.added.set(date(info.created_at).as_deref());
         let has_ended = info.state.has_file() || info.state.is_finished();
         self.finished.set(info.finished_at.filter(|_| has_ended).and_then(date).as_deref());

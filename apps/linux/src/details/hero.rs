@@ -140,7 +140,7 @@ impl Hero {
         if *self.shown_buttons.borrow() != buttons {
             self.buttons.remove_all();
             for button in &buttons {
-                self.buttons.append(&labelled_button(button.action, button.is_suggested));
+                self.buttons.append(&labelled_button(button.action, button.is_suggested, info));
             }
             self.buttons.set_visible(!buttons.is_empty());
             self.shown_buttons.replace(buttons);
@@ -155,9 +155,12 @@ impl Hero {
     }
 }
 
-fn labelled_button(action: MainAction, is_suggested: bool) -> gtk::Button {
+fn labelled_button(action: MainAction, is_suggested: bool, info: &DownloadInfo) -> gtk::Button {
     let content = adw::ButtonContent::builder().icon_name(action.icon).label(action.label).build();
-    let button = gtk::Button::builder().child(&content).action_name(action.action).build();
+    let button = gtk::Button::builder().child(&content).build();
+    // The target comes first, because an action does not accept a missing one.
+    button.set_action_target_value(Some(&info.id.to_variant()));
+    button.set_action_name(Some(action.action));
     if is_suggested {
         button.add_css_class("suggested-action");
     }
@@ -249,9 +252,7 @@ impl ErrorCard {
         self.steps.remove_all();
         for (index, &step) in advice.steps.iter().filter(|step| is_possible(**step, info)).enumerate() {
             let action = MainAction { icon: step.icon(), label: step.label(), action: step.action() };
-            let button = labelled_button(action, index == 0);
-            button.set_action_target_value(Some(&info.id.to_variant()));
-            self.steps.append(&button);
+            self.steps.append(&labelled_button(action, index == 0, info));
         }
         self.shown.replace(Some(wanted));
     }
