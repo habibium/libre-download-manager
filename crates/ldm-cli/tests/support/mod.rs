@@ -284,7 +284,9 @@ impl Pty {
 
     /// The terminal goes away, as when its window is closed.
     pub fn hang_up(&mut self) {
-        self.stop_reading();
+        if self.reader.is_some() {
+            self.stop_reading();
+        }
         (self.main, self.other) = (None, None);
     }
 
@@ -303,7 +305,8 @@ impl Pty {
             )
         };
         eventually("the terminal to be restored", || state() == expected);
-        let after = tcgetattr(self.other.as_ref().unwrap()).unwrap();
+        // The Mac takes the other end away from everybody once the program that controls it has ended.
+        let after = tcgetattr(self.main.as_ref().unwrap()).unwrap();
         assert_eq!(after.local_modes, self.before.local_modes);
         assert_eq!(after.input_modes, self.before.input_modes);
         assert_eq!(after.output_modes, self.before.output_modes);
@@ -316,6 +319,8 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        // On the Mac, not even a killed program ends before somebody has read what it wrote.
+        self.hang_up();
         let _ = self.child.wait();
     }
 }

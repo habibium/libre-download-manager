@@ -259,11 +259,13 @@ fn it_ends_when_the_terminal_is_gone() {
 fn a_terminal_that_takes_nothing_cannot_hold_it() {
     let home = Home::new();
     home.run(&["list"]);
-    let mut screen = home.screen(&["tui"]);
+    // If it controlled the terminal, the Mac would let it end only after somebody has read the rest.
+    let mut screen = Pty::start_with(home.ldm(&["tui"]), 80, 24, false);
     screen.wait_for("No downloads");
     screen.stop_reading();
-    // Far more than the system keeps for a terminal, so that a write has to wait.
-    for _ in 0..400 {
+    // Far more than the system keeps for a terminal, so that a write has to wait. The Mac keeps no
+    // more than 1024 keys.
+    for _ in 0..300 {
         screen.send("s?\x0c");
     }
     thread::sleep(Duration::from_millis(500));
