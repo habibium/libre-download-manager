@@ -6,25 +6,36 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, pango};
-use ldm_ipc::types::{DownloadInfo, DownloadState};
+use ldm_ipc::types::{DownloadInfo, DownloadState, Kind, Priority};
 
+use crate::menus;
 use crate::model::Download;
+use crate::widgets::set_running;
 
 mod imp {
     use super::*;
 
-    #[derive(Default)]
+    #[derive(Default, glib::Properties)]
+    #[properties(wrapper_type = super::DownloadRow)]
     pub struct DownloadRow {
+        /// Shows a check box instead of the buttons.
+        #[property(get, set = Self::set_selecting)]
+        pub selecting: Cell<bool>,
+
+        pub check: gtk::CheckButton,
         pub icon: gtk::Image,
         pub name: gtk::Label,
+        pub priority: gtk::Image,
+        pub verified: gtk::Image,
         pub progress: gtk::ProgressBar,
         pub summary: gtk::Label,
+        pub buttons: gtk::Box,
         pub main_button: gtk::Button,
         pub menu_button: gtk::MenuButton,
         pub context_menu: RefCell<Option<gtk::PopoverMenu>>,
         pub list_item: glib::WeakRef<gtk::ListItem>,
         pub bound: RefCell<Option<(Download, glib::SignalHandlerId)>>,
-        pub shown_state: Cell<Option<DownloadState>>,
+        pub shown: RefCell<Option<Look>>,
     }
 
     #[glib::object_subclass]
@@ -34,6 +45,7 @@ mod imp {
         type ParentType = gtk::Box;
     }
 
+    #[glib::derived_properties]
     impl ObjectImpl for DownloadRow {
         fn constructed(&self) {
             self.parent_constructed();
@@ -47,6 +59,49 @@ mod imp {
 
     impl WidgetImpl for DownloadRow {}
     impl BoxImpl for DownloadRow {}
+
+    impl DownloadRow {
+        fn set_selecting(&self, selecting: bool) {
+            self.selecting.set(selecting);
+            self.check.set_visible(selecting);
+            self.buttons.set_visible(!selecting);
+        }
+    }
+}
+
+/// Everything but the progress.
+#[derive(PartialEq)]
+pub struct Look {
+    name: String,
+    state: DownloadState,
+    status: String,
+    priority: Priority,
+    is_verified: bool,
+}
+
+impl Look {
+    fn of(info: &DownloadInfo) -> Self {
+        Self {
+            name: info.filename.clone(),
+            state: info.state,
+            status: info.text.status.clone(),
+            priority: info.priority,
+            is_verified: info.verified,
+        }
+    }
+
+    fn spoken(&self) -> String {
+        let mut parts = vec![self.status.as_str()];
+        match self.priority {
+            Priority::High => parts.push("high priority"),
+            Priority::Normal => {}
+            Priority::Low => parts.push("low priority"),
+        }
+        if self.is_verified {
+            parts.push("verified");
+        }
+        parts.join(", ")
+    }
 }
 
 glib::wrapper! {
@@ -65,9 +120,14 @@ impl DownloadRow {
     fn build(&self) {
         let imp = self.imp();
         self.set_spacing(12);
-        self.set_margin_top(9);
-        self.set_margin_bottom(9);
-        self.set_margin_start(6);
+        self.add_css_class("download");
+
+        // The whole row is the target.
+        imp.check.set_can_target(false);
+        imp.check.set_can_focus(false);
+        imp.check.set_visible(false);
+        imp.check.set_valign(gtk::Align::Center);
+        imp.check.set_accessible_role(gtk::AccessibleRole::Presentation);
 
         imp.icon.set_pixel_size(24);
         imp.icon.set_accessible_role(gtk::AccessibleRole::Presentation);
@@ -79,6 +139,14 @@ impl DownloadRow {
             tooltip.set_text(Some(&name.text()));
             name.layout().is_ellipsized()
         });
+        imp.priority.add_css_class("dimmed");
+        imp.verified.set_icon_name(Some("verified-symbolic"));
+        imp.verified.set_tooltip_text(Some("Verified"));
+        imp.verified.add_css_class("dimmed");
+        let title = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        title.append(&imp.name);
+        title.append(&imp.priority);
+        title.append(&imp.verified);
 
         imp.progress.update_property(&[gtk::accessible::Property::Label("Progress")]);
 
@@ -95,7 +163,7 @@ impl DownloadRow {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        text.append(&imp.name);
+        text.append(&title);
         text.append(&imp.progress);
         text.append(&imp.summary);
 
@@ -112,16 +180,16 @@ impl DownloadRow {
             move |button| button.set_menu_model(row.menu().as_ref())
         ));
 
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        buttons.append(&imp.main_button);
-        buttons.append(&imp.menu_button);
+        imp.buttons.append(&imp.main_button);
+        imp.buttons.append(&imp.menu_button);
 
+        self.append(&imp.check);
         self.append(&imp.icon);
         self.append(&text);
-        self.append(&buttons);
+        self.append(&imp.buttons);
 
-        let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
-        click.connect_pressed(glib::clone!(
+        let secondary = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        secondary.connect_pressed(glib::clone!(
             #[weak(rename_to = row)]
             self,
             move |click, _, x, y| {
@@ -129,7 +197,65 @@ impl DownloadRow {
                 row.open_context_menu(Some((x, y)));
             }
         ));
-        self.add_controller(click);
+        self.add_controller(secondary);
+
+        let primary = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
+        primary.connect_released(glib::clone!(
+            #[weak(rename_to = row)]
+            self,
+            move |click, _, _, _| {
+                let several = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
+                if !click.current_event_state().intersects(several) && !row.selecting() {
+                    row.activate_download("win.details");
+                }
+            }
+        ));
+        self.add_controller(primary);
+
+        // While selecting, a click adds or removes this one and leaves the others alone.
+        let toggle = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        toggle.connect_pressed(glib::clone!(
+            #[weak(rename_to = row)]
+            self,
+            move |click, _, _, _| {
+                let extends = click.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+                if row.selecting() && !extends {
+                    click.set_state(gtk::EventSequenceState::Claimed);
+                    row.toggle();
+                }
+            }
+        ));
+        self.add_controller(toggle);
+
+        let hold = gtk::GestureLongPress::builder().touch_only(true).build();
+        hold.connect_pressed(glib::clone!(
+            #[weak(rename_to = row)]
+            self,
+            move |hold, _, _| {
+                if !row.selecting() {
+                    hold.set_state(gtk::EventSequenceState::Claimed);
+                    let _ = row.activate_action("win.select", None);
+                    row.toggle();
+                }
+            }
+        ));
+        self.add_controller(hold);
+    }
+
+    fn toggle(&self) {
+        if let Some(item) = self.imp().list_item.upgrade() {
+            let _ =
+                self.activate_action("list.select-item", Some(&(item.position(), true, false).to_variant()));
+        }
+    }
+
+    pub fn activate_download(&self, action: &str) {
+        if let Some(info) = self.info() {
+            let _ = self.activate_action(action, Some(&info.id.to_variant()));
+        }
     }
 
     pub fn bind(&self, download: &Download, list_item: &gtk::ListItem) {
@@ -148,9 +274,13 @@ impl DownloadRow {
         if let Some((download, handler)) = self.imp().bound.take() {
             download.disconnect(handler);
         }
-        self.imp().shown_state.set(None);
+        self.imp().shown.take();
         self.close_context_menu();
         self.imp().menu_button.popdown();
+    }
+
+    pub fn follow_selection(&self, list_item: &gtk::ListItem) {
+        list_item.bind_property("selected", &self.imp().check, "active").sync_create().build();
     }
 
     pub fn info(&self) -> Option<Rc<DownloadInfo>> {
@@ -159,22 +289,16 @@ impl DownloadRow {
 
     fn show(&self, info: &DownloadInfo) {
         let imp = self.imp();
-        let state_changed = imp.shown_state.replace(Some(info.state)) != Some(info.state);
-        if state_changed || imp.name.text() != info.filename {
-            imp.name.set_text(&info.filename);
-            imp.icon.set_from_gicon(&file_icon(&info.filename));
-            if let Some(list_item) = imp.list_item.upgrade() {
-                list_item.set_accessible_label(&info.filename);
-                list_item.set_accessible_description(&info.text.status);
-            }
+        let look = Look::of(info);
+        if imp.shown.borrow().as_ref() != Some(&look) {
+            self.show_look(info, &look);
+            imp.shown.replace(Some(look));
         }
         imp.summary.set_text(&info.text.summary);
-        if state_changed {
-            self.show_state(info);
-        }
         // No bar for an unknown length: a pulsing one redraws at the full frame rate and
         // says less than the size and speed below it.
-        let fraction = info.fraction().filter(|_| !info.state.is_finished());
+        let is_over = info.state.is_finished() || info.state.has_file();
+        let fraction = info.fraction().filter(|_| !is_over);
         imp.progress.set_visible(fraction.is_some());
         // GTK redraws even when the fraction stays the same.
         if let Some(fraction) = fraction.filter(|&fraction| fraction != imp.progress.fraction()) {
@@ -182,8 +306,20 @@ impl DownloadRow {
         }
     }
 
-    fn show_state(&self, info: &DownloadInfo) {
+    fn show_look(&self, info: &DownloadInfo, look: &Look) {
         let imp = self.imp();
+        if imp.name.text() != info.filename {
+            imp.name.set_text(&info.filename);
+        }
+        imp.icon.set_from_gicon(&file_icon(info));
+        if let Some(list_item) = imp.list_item.upgrade() {
+            list_item.set_accessible_label(&info.filename);
+            list_item.set_accessible_description(&look.spoken());
+        }
+        set_running(&imp.progress, info.state.is_active());
+        show_priority(&imp.priority, info.priority);
+        imp.verified.set_visible(info.verified);
+
         let failed = info.state == DownloadState::Failed;
         for (class, active) in [("error", failed), ("dimmed", !failed)] {
             if active {
@@ -193,25 +329,25 @@ impl DownloadRow {
             }
         }
 
-        let (icon, label, action) = main_action(info.state);
-        imp.main_button.set_icon_name(icon);
-        imp.main_button.set_tooltip_text(Some(label));
-        imp.main_button.update_property(&[gtk::accessible::Property::Label(label)]);
+        let main = menus::main_action(info);
+        imp.main_button.set_icon_name(main.icon);
+        imp.main_button.set_tooltip_text(Some(main.label.trim_end_matches('…')));
+        imp.main_button.update_property(&[gtk::accessible::Property::Label(main.label)]);
         imp.main_button.set_action_target_value(Some(&info.id.to_variant()));
-        imp.main_button.set_action_name(Some(action));
+        imp.main_button.set_action_name(Some(main.action));
 
         // An open menu must not offer what is no longer possible.
         for popover in
             [imp.menu_button.popover(), imp.context_menu.borrow().clone().and_upcast()].into_iter().flatten()
         {
             if let Some(menu) = popover.downcast_ref::<gtk::PopoverMenu>().filter(|menu| menu.is_visible()) {
-                menu.set_menu_model(Some(&menu_for(info)));
+                menu.set_menu_model(Some(&menus::for_download(self, info)));
             }
         }
     }
 
     fn menu(&self) -> Option<gio::MenuModel> {
-        self.info().map(|info| menu_for(&info).upcast())
+        self.info().map(|info| menus::for_download(self, &info).upcast())
     }
 
     /// Without a position the menu belongs to the whole row, as after a key press.
@@ -247,7 +383,28 @@ impl DownloadRow {
     }
 }
 
-fn file_icon(filename: &str) -> gio::ThemedIcon {
+pub fn show_priority(image: &gtk::Image, priority: Priority) {
+    let (icon, text) = match priority {
+        Priority::High => ("priority-high-symbolic", "High priority"),
+        Priority::Normal => return image.set_visible(false),
+        Priority::Low => ("priority-low-symbolic", "Low priority"),
+    };
+    image.set_icon_name(Some(icon));
+    image.set_tooltip_text(Some(text));
+    image.update_property(&[gtk::accessible::Property::Label(text)]);
+    image.set_visible(true);
+}
+
+pub fn file_icon(info: &DownloadInfo) -> gio::ThemedIcon {
+    // A torrent often is a folder, whose name says nothing about a type.
+    if info.kind == Kind::Torrent && !info.filename.contains('.') {
+        return gio::ThemedIcon::new("folder-symbolic");
+    }
+    icon_for(&info.filename)
+}
+
+/// Picks a symbolic icon by the ending of the name.
+pub fn icon_for(filename: &str) -> gio::ThemedIcon {
     let (content_type, _) = gio::content_type_guess(Some(filename), None);
     let icon = gio::content_type_get_symbolic_icon(&content_type).downcast::<gio::ThemedIcon>();
     // The names end with full-colour fallbacks, which are out of place next to symbolic icons.
@@ -256,46 +413,4 @@ fn file_icon(filename: &str) -> gio::ThemedIcon {
     names.retain(|name| name.ends_with("-symbolic"));
     names.push("text-x-generic-symbolic".into());
     gio::ThemedIcon::from_names(&names.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
-/// Icon, label and action of the button that is always in reach.
-fn main_action(state: DownloadState) -> (&'static str, &'static str, &'static str) {
-    match state {
-        DownloadState::Completed => ("folder-open-symbolic", "Show in Folder", "win.show-in-folder"),
-        DownloadState::Paused => ("media-playback-start-symbolic", "Resume", "win.resume"),
-        DownloadState::Failed => ("view-refresh-symbolic", "Retry", "win.resume"),
-        DownloadState::Cancelled => ("view-refresh-symbolic", "Download Again", "win.resume"),
-        _ => ("media-playback-pause-symbolic", "Pause", "win.pause"),
-    }
-}
-
-fn menu_for(info: &DownloadInfo) -> gio::Menu {
-    let state = info.state;
-    let menu = gio::Menu::new();
-    let section = |entries: &[(bool, &str, &str)]| {
-        let section = gio::Menu::new();
-        for (_, label, action) in entries.iter().filter(|(shown, ..)| *shown) {
-            let item = gio::MenuItem::new(Some(label), None);
-            item.set_action_and_target_value(Some(action), Some(&info.id.to_variant()));
-            section.append_item(&item);
-        }
-        menu.append_section(None, &section);
-    };
-
-    let completed = state == DownloadState::Completed;
-    let (_, resume, _) = main_action(state);
-    section(&[
-        (completed, "Open", "win.open"),
-        (completed, "Show in Folder", "win.show-in-folder"),
-        (state.can_pause(), "Pause", "win.pause"),
-        (state.can_resume(), resume, "win.resume"),
-        (!state.is_finished(), "Limit Speed…", "win.limit-speed"),
-    ]);
-    section(&[(true, "Copy Link", "win.copy-link")]);
-    section(&[
-        (state.can_cancel(), "Cancel", "win.cancel"),
-        (true, "Remove From List", "win.remove"),
-        (completed, "Delete File", "win.delete-file"),
-    ]);
-    menu
 }

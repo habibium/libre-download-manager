@@ -1,15 +1,26 @@
-mod add_dialog;
+mod add;
+mod advice;
 mod application;
 mod chart;
+mod checksum;
+mod details;
 mod engine;
+mod files;
 mod folder;
+mod help;
 mod links;
+mod memory;
+mod menus;
 mod model;
 mod preferences;
 mod preferred_width;
 mod renderer;
 mod row;
+mod space;
 mod speed;
+mod statistics;
+mod ticker;
+mod widgets;
 mod window;
 
 use gtk::prelude::*;

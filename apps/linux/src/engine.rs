@@ -1,18 +1,22 @@
 //! Talks to the background engine without ever blocking the main loop.
 //!
-//! Three connections, each on its own thread: events, commands, and adding
-//! downloads, which may have to wait for a slow server.
+//! Each kind of work has a connection and a thread of its own: events, commands, what the visible views
+//! ask for every second, and adding downloads, which may have to wait for a slow server.
 
 use std::cell::OnceCell;
 use std::io::ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset, NotFound, WouldBlock};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use ldm_ipc::protocol::{Add, Empty, EngineInfo, Info, Method, PROTOCOL_VERSION, Shutdown};
-use ldm_ipc::types::{AddRequest, DownloadInfo};
+use ldm_ipc::protocol::{
+    Add, Empty, EngineInfo, Info, InspectParams, InspectTorrent, Method, PROTOCOL_VERSION, Shutdown,
+    error_code,
+};
+use ldm_ipc::types::{AddRequest, DownloadInfo, TorrentPreview};
 use ldm_ipc::{Client, Error, Notification, Paths};
 
 const FIRST_RETRY: Duration = Duration::from_millis(500);
@@ -22,7 +26,8 @@ const HEALTHY: Duration = Duration::from_secs(10);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often to look whether somebody else has started the engine again.
 const RETURN_POLL: Duration = Duration::from_secs(3);
-const EXIT_GRACE: Duration = Duration::from_secs(1);
+/// Long enough to remove a few hundred downloads.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
 
 pub enum Message {
     Notification(Box<Notification>),
@@ -35,6 +40,7 @@ pub enum Message {
 pub struct Engine {
     paths: Paths,
     commands: OnceCell<Worker>,
+    questions: OnceCell<Worker>,
     adds: OnceCell<Worker>,
     retry: mpsc::Sender<()>,
     stop_requested: Arc<AtomicBool>,
@@ -52,12 +58,27 @@ impl Engine {
             let (paths, stop_requested) = (paths.clone(), stop_requested.clone());
             move || follow(&paths, &messages, &wake, &stop_requested)
         });
-        let engine = Self { paths, commands: OnceCell::new(), adds: OnceCell::new(), retry, stop_requested };
+        let engine = Self {
+            paths,
+            commands: OnceCell::new(),
+            questions: OnceCell::new(),
+            adds: OnceCell::new(),
+            retry,
+            stop_requested,
+        };
         (engine, receiver)
     }
 
     pub fn retry_now(&self) {
         let _ = self.retry.send(());
+    }
+
+    pub fn state_dir(&self) -> &Path {
+        &self.paths.state_dir
+    }
+
+    fn commands(&self) -> &Worker {
+        self.commands.get_or_init(|| Worker::spawn("engine-commands", &self.paths, Some(COMMAND_TIMEOUT)))
     }
 
     /// Errors are ready to be shown to the user.
@@ -66,9 +87,28 @@ impl Engine {
         M::Params: Clone + Send + 'static,
         M::Output: Send + 'static,
     {
+        self.commands().call::<M>(params).await.map_err(|error| describe(&error))
+    }
+
+    /// Nobody waits for the answer, so this also works while the app exits.
+    pub fn post<M: Method>(&self, params: M::Params)
+    where
+        M::Params: Clone + Send + 'static,
+    {
+        self.commands().post(Box::new(move |connection| {
+            let _ = connection.call::<M>(params);
+        }));
+    }
+
+    /// For views that are kept up to date. Never waits behind a command.
+    pub async fn ask<M: Method>(&self, params: M::Params) -> Result<M::Output, String>
+    where
+        M::Params: Clone + Send + 'static,
+        M::Output: Send + 'static,
+    {
         let worker = self
-            .commands
-            .get_or_init(|| Worker::spawn("engine-commands", &self.paths, Some(COMMAND_TIMEOUT)));
+            .questions
+            .get_or_init(|| Worker::spawn("engine-questions", &self.paths, Some(COMMAND_TIMEOUT)));
         worker.call::<M>(params).await.map_err(|error| describe(&error))
     }
 
@@ -77,13 +117,16 @@ impl Engine {
         worker.call::<Add>(request).await.map_err(|error| describe(&error))
     }
 
+    /// Takes as long as other people need to answer, so it has a connection of its own.
+    pub async fn inspect(&self, torrent: InspectParams) -> Result<TorrentPreview, String> {
+        let worker = Worker::spawn("engine-inspection", &self.paths, None);
+        worker.call::<InspectTorrent>(torrent).await.map_err(|error| describe(&error))
+    }
+
     /// Stops the engine and keeps it stopped.
     pub async fn shut_down(&self) -> Result<(), String> {
         self.stop_requested.store(true, Ordering::Relaxed);
-        let worker = self
-            .commands
-            .get_or_init(|| Worker::spawn("engine-commands", &self.paths, Some(COMMAND_TIMEOUT)));
-        match worker.call::<Shutdown>(Empty {}).await {
+        match self.commands().call::<Shutdown>(Empty {}).await {
             Err(error) if !is_gone(&error) => {
                 self.stop_requested.store(false, Ordering::Relaxed);
                 Err(describe(&error))
@@ -252,6 +295,11 @@ impl Worker {
         result.recv().await.unwrap_or(Err(Error::Disconnected))
     }
 
+    fn post(&self, job: Job) {
+        // Only fails when the app has exited.
+        let _ = self.jobs.try_send(job);
+    }
+
     fn finish(&self) {
         self.jobs.close();
         let _ = self.finished.recv_timeout(EXIT_GRACE);
@@ -272,6 +320,9 @@ fn describe(error: &Error) -> String {
             "the download engine is not running".into()
         }
         Error::Io(error) if error.kind() == WouldBlock => "the download engine does not answer".into(),
+        Error::Rpc(error) if error.code == error_code::METHOD_NOT_FOUND => {
+            "this version of the download engine cannot do that yet".into()
+        }
         error => error.to_string(),
     };
     let mut chars = text.chars();
@@ -290,6 +341,8 @@ fn is_gone(error: &Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use ldm_ipc::protocol::RpcError;
+
     use super::*;
 
     #[test]
@@ -297,6 +350,8 @@ mod tests {
         let refused = Error::Io(std::io::ErrorKind::ConnectionRefused.into());
         assert_eq!(describe(&refused), "The download engine is not running");
         assert_eq!(describe(&Error::Disconnected), "The download engine closed the connection");
+        let unknown = RpcError { code: error_code::METHOD_NOT_FOUND, message: "unknown method".into() };
+        assert_eq!(describe(&Error::Rpc(unknown)), "This version of the download engine cannot do that yet");
     }
 
     #[test]

@@ -15,8 +15,8 @@ pub struct SpeedLimit {
 }
 
 impl SpeedLimit {
-    pub fn new(subtitle: &str) -> Self {
-        let toggle = adw::SwitchRow::builder().title("Limit Speed").subtitle(subtitle).build();
+    pub fn new(title: &str, subtitle: &str) -> Self {
+        let toggle = adw::SwitchRow::builder().title(title).subtitle(subtitle).build();
         let adjustment = gtk::Adjustment::new(
             DEFAULT_LIMIT as f64,
             LOWEST_LIMIT as f64,
