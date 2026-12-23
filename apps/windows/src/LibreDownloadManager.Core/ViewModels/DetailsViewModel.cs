@@ -46,7 +46,7 @@ public sealed class DetailsViewModel : Observable
 
     /// <summary>"1.2 GB of 4.7 GB · 26 %"</summary>
     public string Progress => Info is not { } info ? "" : info.Total is { } total && !info.State.HasFile
-        ? $"{Format.Size(info.Downloaded)} of {Format.Size(total)} · {Format.Percent(info.Fraction ?? 0)}"
+        ? Format.Unbroken($"{Format.Size(info.Downloaded)} of {Format.Size(total)} · {Format.Percent(info.Fraction ?? 0)}")
         : info.Downloaded > 0 ? Format.Size(info.Downloaded) : "";
 
     /// <summary>"2 min 10 s left"</summary>

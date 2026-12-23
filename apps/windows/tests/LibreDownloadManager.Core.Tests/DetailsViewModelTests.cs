@@ -52,7 +52,7 @@ public class DetailsViewModelTests
         view.Show(new DownloadViewModel(Info(1, Downloading, 40) with { Speed = 2_500_000, Priority = Priority.High, Resumable = true }));
         view.Take(Running);
         Assert.Equal("Downloading · High priority", view.Headline);
-        Assert.Equal("40 B of 100 B · 40\u00A0%", view.Progress);
+        Assert.Equal("40\u00A0B of 100\u00A0B · 40\u00A0%", view.Progress);
         Assert.Equal(["2.5 MB/s Now", "2.0 MB/s Average", "3.0 MB/s Highest"], view.SpeedNumbers.Select(number => $"{number.Value} {number.Label}"));
         Assert.Equal("2 connections with 1.0\u00A0MB/s to 2.0\u00A0MB/s each", view.PartsText);
         Assert.Equal((true, true), (view.ShowsParts, view.ShowsConnections));
