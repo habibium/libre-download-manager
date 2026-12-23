@@ -198,13 +198,18 @@ public struct DisplayText: Codable, Sendable, Equatable {
         self.summary = summary
     }
 
+    /// The engine writes for terminals, too, where every space is the same.
+    public init(engineStatus: String, size: String, speed: String, eta: String, upload: String, summary: String) {
+        self.init(
+            status: Format.unbreakable(engineStatus), size: Format.unbreakable(size), speed: Format.unbreakable(speed),
+            eta: Format.unbreakable(eta), upload: Format.unbreakable(upload), summary: Format.unbreakable(summary))
+    }
+
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        func text(_ key: CodingKeys) throws -> String {
-            Format.unbreakable(try values.decodeIfPresent(String.self, forKey: key) ?? "")
-        }
+        func text(_ key: CodingKeys) throws -> String { try values.decodeIfPresent(String.self, forKey: key) ?? "" }
         self.init(
-            status: try text(.status), size: try text(.size), speed: try text(.speed), eta: try text(.eta),
+            engineStatus: try text(.status), size: try text(.size), speed: try text(.speed), eta: try text(.eta),
             upload: try text(.upload), summary: try text(.summary))
     }
 }

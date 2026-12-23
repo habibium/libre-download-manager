@@ -12,11 +12,14 @@ public struct EndedDownloads: Sendable {
         switch message {
         case .snapshot(let downloads, _):
             let ended = downloads.filter { running.contains($0.id) && hasEnded($0) }
-            running = Set(downloads.filter(\.state.canPause).map(\.id))
+            running = Set(downloads.filter(isRunning).map(\.id))
             return ended
         case .added(let download), .updated(let download):
-            if download.state.canPause {
+            if isRunning(download) {
                 running.insert(download.id)
+            } else if download.state == .checking {
+                // The end of a download, or a torrent that only looks at what it has.
+                return []
             } else if running.remove(download.id) != nil, hasEnded(download) {
                 return [download]
             }
@@ -29,8 +32,12 @@ public struct EndedDownloads: Sendable {
         }
     }
 
+    private func isRunning(_ download: Download) -> Bool {
+        download.state == .queued || download.state.isActive && download.state != .checking
+    }
+
     private func hasEnded(_ download: Download) -> Bool {
-        download.state == .completed || download.state == .failed
+        download.state.hasFile || download.state == .failed
     }
 }
 
@@ -39,7 +46,8 @@ extension Download {
     /// the server has answered.
     public var continuesInBackground: Bool? {
         guard state.isActive else { return nil }
-        if resumable == false { return false }
+        // The system knows web servers, but no peers.
+        if resumable == false || kind == .torrent { return false }
         // Credentials stay in the app, as the system may send them to the target of a redirect.
         if let components = URLComponents(string: url), components.user != nil || components.password != nil {
             return false

@@ -261,6 +261,32 @@ struct HandOverTests {
         #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int == 100_000_001)
     }
 
+    @Test func detailsAndStatisticsArrive() async throws {
+        defer { finish() }
+        let phone = await Phone(home: home)
+        let id = try await phone.add(address + "/plain.bin")
+        phone.model.raisePriority(of: [id])
+        let details = DetailsModel(downloads: phone.model)
+        let following = Task { await details.follow(id) }
+        defer { following.cancel() }
+        try await until("the map") { details.map != nil }
+        #expect(details.map?.cells.count == 256)
+        try await until("the priority") { phone.model.list[id]?.priority == .high }
+        let statistics = try await phone.engine.statistics()
+        #expect(statistics.freeSpace ?? 0 > 0)
+        do {
+            _ = try await phone.engine.inspect(.file("ZGU="))
+            Issue.record("this is no torrent")
+        } catch {
+            #expect(!error.message.isEmpty)
+        }
+        phone.model.perform(.remove, on: [id])
+        phone.model.commitRemoval()
+        try await until("the removal") { phone.model.list.isEmpty }
+        for _ in 0..<100 where await !phone.engine.downloads().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await phone.engine.downloads().isEmpty)
+    }
+
     @Test func errorPagesAreNotPieces() async throws {
         defer { finish() }
         let phone = await Phone(home: home)

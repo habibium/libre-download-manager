@@ -26,6 +26,17 @@ struct BookkeepingTests {
         #expect(ended.update(with: .updated(download(3, .failed))).map(\.id) == [3])
     }
 
+    @Test func aTorrentEndsWhenItHasEverything() {
+        var ended = EndedDownloads()
+        // Only looks at its files, for example after a start of the app.
+        _ = ended.update(with: .snapshot([download(1, .checking)], settings))
+        #expect(ended.update(with: .updated(download(1, .seeding))).isEmpty)
+        _ = ended.update(with: .updated(download(2, .downloading)))
+        #expect(ended.update(with: .updated(download(2, .checking))).isEmpty)
+        #expect(ended.update(with: .updated(download(2, .seeding))).map(\.id) == [2])
+        #expect(ended.update(with: .updated(download(2, .completed))).isEmpty)
+    }
+
     @Test func aSnapshotDoesNotHideAnEnd() {
         var ended = EndedDownloads()
         _ = ended.update(with: .snapshot([download(1, .downloading)], settings))
@@ -36,6 +47,9 @@ struct BookkeepingTests {
         #expect(download(1, .downloading, resumable: true).continuesInBackground == true)
         #expect(download(1, .downloading, resumable: false).continuesInBackground == false)
         #expect(download(1, .connecting).continuesInBackground == nil)
+        var torrent = download(1, .downloading, resumable: true)
+        torrent.kind = .torrent
+        #expect(torrent.continuesInBackground == false)
         #expect(download(1, .paused, resumable: false).continuesInBackground == nil)
         #expect(download(1, .downloading, resumable: true, url: "https://me:pw@a.test/").continuesInBackground == false)
     }
