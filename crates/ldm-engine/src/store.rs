@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::checksum::{Checksum, announced};
 use crate::disk;
+use crate::mirrors::Mirror;
 use crate::segments::{Span, Stretch};
 use crate::source::content_range;
 use crate::statistics::Statistics;
@@ -57,6 +58,14 @@ impl Remote {
         self.same_validator(response) != Some(false)
             && !self.is_replaced_by_message(response)
             && (self.total.is_none() || total.is_none() || self.total == total)
+    }
+
+    /// Both descriptions come from the same server.
+    pub fn is_same_version(&self, other: &Self) -> bool {
+        match (&self.etag, &other.etag) {
+            (Some(etag), Some(other)) => etag == other,
+            _ => self.last_modified == other.last_modified,
+        }
     }
 
     /// The server says itself that this is another version of the file.
@@ -169,8 +178,12 @@ pub(crate) struct Record {
     /// For the version in `remote`.
     #[serde(default)]
     pub published: Option<Published>,
+    /// [`Stretch::source`] is the place in here, counted from 1.
     #[serde(default)]
-    pub mirrors: Vec<String>,
+    pub mirrors: Vec<Mirror>,
+    /// With parts from mirrors the file was damaged, so the rest comes from the origin alone.
+    #[serde(default)]
+    pub distrusts_mirrors: bool,
     /// How long it was running, and its highest speed.
     #[serde(default)]
     pub active_seconds: u64,
@@ -209,15 +222,32 @@ impl Record {
         }
     }
 
-    pub fn forget_progress(&mut self) {
-        self.part = None;
-        self.remote = None;
+    /// The file is complete, so the single stretches do not matter any more.
+    pub fn count_shares(&mut self) {
+        for stretch in std::mem::take(&mut self.foreign) {
+            self.mirrors[stretch.source - 1].downloaded += stretch.end - stretch.start;
+        }
+    }
+
+    /// The next file may be another version. Those that sent damaged data stay out of it.
+    pub fn forget_version(&mut self) {
         self.published = None;
-        self.expected_size = None;
         self.spans.clear();
         self.foreign.clear();
-        self.finalizing = false;
         self.verified = false;
+        self.distrusts_mirrors = false;
+        self.mirrors.retain(|mirror| !mirror.is_announced || mirror.is_suspect);
+        for mirror in self.mirrors.iter_mut().filter(|mirror| !mirror.is_suspect) {
+            (mirror.is_refused, mirror.note) = (false, None);
+        }
+    }
+
+    pub fn forget_progress(&mut self) {
+        self.forget_version();
+        self.part = None;
+        self.remote = None;
+        self.expected_size = None;
+        self.finalizing = false;
     }
 
     /// Unfinished without a transfer of our own.

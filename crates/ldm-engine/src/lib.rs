@@ -11,6 +11,7 @@ mod filename;
 mod history;
 mod http;
 mod limiter;
+mod mirrors;
 #[cfg(target_os = "macos")]
 mod quarantine;
 mod segments;

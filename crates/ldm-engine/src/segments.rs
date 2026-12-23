@@ -239,6 +239,27 @@ pub(crate) fn fill(spans: &[Span], start: u64, end: u64) -> Vec<Span> {
     merge(filled.flatten().collect())
 }
 
+/// What the origin has sent, as far as it is on disk.
+pub(crate) struct Own(Vec<(u64, u64)>);
+
+impl Own {
+    pub fn total(&self) -> u64 {
+        self.0.iter().map(|(start, end)| end - start).sum()
+    }
+
+    /// Up to `length` bytes at a random place.
+    pub fn pick(&self, random: u64, length: u64) -> Option<(u64, u64)> {
+        let mut offset = random.checked_rem(self.total())?;
+        let &(start, end) = self.0.iter().find(|(start, end)| {
+            let is_here = offset < end - start;
+            offset -= if is_here { 0 } else { end - start };
+            is_here
+        })?;
+        let from = (start + offset).min(end.saturating_sub(length)).max(start);
+        Some((from, end.min(from + length)))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Next {
     /// Fetch this segment, starting at `Segments::range`.
@@ -307,6 +328,22 @@ impl Segments {
     /// Where the bytes in `spans` came from, if not from the origin.
     pub fn foreign(&self) -> &[Stretch] {
         &self.foreign
+    }
+
+    pub fn own(&self) -> Own {
+        let mut foreign = self.foreign.clone();
+        foreign.sort_unstable_by_key(|stretch| stretch.start);
+        let mut own = Vec::new();
+        for segment in &self.list {
+            let mut position = segment.start;
+            for stretch in foreign.iter().filter(|s| s.end > segment.start && s.start < segment.written) {
+                own.push((position, stretch.start.max(position)));
+                position = position.max(stretch.end);
+            }
+            own.push((position, segment.written.max(position)));
+        }
+        own.retain(|(start, end)| start < end);
+        Own(own)
     }
 
     pub fn missing(&self) -> u64 {
@@ -615,6 +652,13 @@ mod tests {
         segments.claim(second, 1000);
         segments.wrote(second, 1000);
         assert_eq!(segments.foreign().len(), 1);
+        let own = segments.own();
+        assert_eq!(own.0, [(0, 2000), (start + 2000, start + 3000)]);
+        assert_eq!(own.total(), 3000);
+        assert_eq!(own.pick(0, 100), Some((0, 100)));
+        assert_eq!(own.pick(1999, 100), Some((1900, 2000)));
+        assert_eq!(own.pick(3000 + 2500, 5000), Some((start + 2000, start + 3000)));
+        assert_eq!(Segments::default().own().pick(5, 5), None);
 
         assert_eq!(without(&[], 10), [Span { start: 0, done: 10, end: 10 }]);
         let stretch = |start, end| Stretch { start, end, source: 1 };

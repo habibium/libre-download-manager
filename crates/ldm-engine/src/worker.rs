@@ -14,7 +14,7 @@ use crate::checksum::Algorithm;
 use crate::disk;
 use crate::limiter::Limiter;
 use crate::segments::{Next, Progress, Segments, Span, Stretch, Taker, UNKNOWN_END};
-use crate::source::{Source, content_length, content_range, status_fault, transient};
+use crate::source::{content_length, content_range, status_fault, transient};
 use crate::sources::{Activity, Lane, Sources};
 use crate::transport::{Body, Response, TransportError};
 
@@ -44,10 +44,10 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub fn new(spans: &[Span], foreign: &[Stretch], origin: Source, speed_limit: u64) -> Self {
+    pub fn new(spans: &[Span], foreign: &[Stretch], sources: Sources, speed_limit: u64) -> Self {
         Self {
             segments: Mutex::new(Segments::from_spans(spans, foreign)),
-            sources: Mutex::new(Sources::new(Arc::new(origin))),
+            sources: Mutex::new(sources),
             sources_changed: Notify::new(),
             received: AtomicU64::new(0),
             connections: AtomicU32::new(0),

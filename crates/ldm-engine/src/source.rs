@@ -13,6 +13,8 @@ use crate::transport::{Request, Response, Route, Transport, TransportError};
 use crate::worker::Fault;
 
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(600);
+const STRANGER_RESPONSE: Duration = Duration::from_secs(10);
+const STRANGER_STALL: Duration = Duration::from_secs(8);
 const DEFAULT_USER_AGENT: &str = concat!("LibreDownloadManager/", env!("CARGO_PKG_VERSION"));
 
 /// Everything needed to ask a server for the file.
@@ -45,6 +47,21 @@ impl Source {
         Self { transport, url, headers, timing, public_only: false, target, addresses }
     }
 
+    /// For an address that did not come from the user, or not together with this download.
+    pub fn of_stranger(
+        transport: Arc<dyn Transport>,
+        url: String,
+        headers: Vec<(String, String)>,
+        timing: Timing,
+        public_only: bool,
+    ) -> Self {
+        // The download does not depend on it, so there is less reason to be patient.
+        let response = timing.response.min(STRANGER_RESPONSE);
+        let stall = timing.stall.min(STRANGER_STALL);
+        let timing = Timing { response, stall, ..timing };
+        Self { public_only, ..Self::new(transport, url, headers, timing) }
+    }
+
     /// Asks at the address of the file. `range` is `start..end`; an open end asks for the rest.
     pub async fn get(
         &self,
@@ -68,9 +85,7 @@ impl Source {
                 return answer;
             }
             self.target.lock().unwrap().take_if(|known| *known == target);
-            if answer.is_err() {
-                return answer;
-            }
+            answer?;
         }
         let response = self.get(Some(range), if_range).await?;
         if response.status == 206 {

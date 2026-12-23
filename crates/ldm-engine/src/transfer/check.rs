@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use ldm_types::DownloadState;
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::time::{MissedTickBehavior, interval, sleep};
 
 use super::{PROGRESS_INTERVAL, Transfer};
 use crate::checksum::{Checksum, mismatch};
@@ -13,10 +14,13 @@ use crate::worker::{Fault, blocking, stopped};
 
 /// Smaller files are read before anybody could follow the progress.
 const MIN_SHOWN: u64 = 64 * 1024 * 1024;
+const CHECKSUM_PATIENCE: Duration = Duration::from_secs(2);
 
 impl Transfer {
     /// Fails with [`Fault::Mismatch`] if the file is not what it should be.
     pub(super) async fn check(&mut self) -> Result<(), Fault> {
+        self.await_checksum().await?;
+        self.scouts.tasks.shutdown().await;
         let (path, checksums) = self.handle.record(|record| (record.part_path(), record.checksums()));
         let Some(path) = path.filter(|_| !checksums.is_empty()) else { return Ok(()) };
         let is_large = self.shared.segments.lock().unwrap().received() >= MIN_SHOWN;
@@ -33,6 +37,20 @@ impl Transfer {
                 Ok(())
             }
         }
+    }
+
+    /// GitHub may answer a moment after a small file is complete.
+    async fn await_checksum(&mut self) -> Result<(), Fault> {
+        let is_known =
+            self.handle.record(|record| record.checksums().iter().any(|c| c.algorithm.is_strong()));
+        if let Some(mut has_checksum) = self.scouts.has_checksum.take().filter(|_| !is_known) {
+            tokio::select! {
+                () = stopped(&mut self.stop) => return Err(Fault::Stopped),
+                _ = has_checksum.wait_for(|known| *known) => {}
+                () = sleep(CHECKSUM_PATIENCE) => {}
+            }
+        }
+        Ok(())
     }
 
     async fn compare(

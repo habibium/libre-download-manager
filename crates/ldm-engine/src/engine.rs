@@ -12,7 +12,7 @@ use std::{fs, io};
 use ldm_types::format::{TextInput, display_text};
 use ldm_types::{
     AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind, Priority, Settings,
-    SettingsPatch, Snapshot,
+    SettingsPatch, Snapshot, SourceRole,
 };
 use tokio::runtime;
 use tokio::sync::{broadcast, watch};
@@ -21,10 +21,12 @@ use tokio::time::Instant;
 use crate::checksum::Checksum;
 use crate::error::Error;
 use crate::history::History;
-use crate::http::HttpTransport;
+use crate::http::{HttpTransport, has_credentials};
 use crate::limiter::Limiter;
+use crate::mirrors::{Fetcher, GitHub, Mirror};
 use crate::segments::UNKNOWN_END;
 use crate::source::{Source, announced_length};
+use crate::sources::Sources;
 use crate::statistics::Statistics;
 use crate::store::{Record, Remote, Store, ignore_missing};
 use crate::transfer::{Outcome, Transfer, suggested_name};
@@ -35,6 +37,7 @@ use crate::{Result, filename};
 pub use handover::{FetchedPiece, HandOver, Piece};
 
 const EVENT_BACKLOG: usize = 256;
+const MAX_MIRRORS: usize = 32;
 /// Of a download while one with a higher priority is running.
 const OUTRANKED_CONNECTIONS: u32 = 2;
 
@@ -130,6 +133,7 @@ struct Inner {
     state: Mutex<State>,
     store: Mutex<Store>,
     transport: Arc<dyn Transport>,
+    github: Arc<GitHub>,
     timing: Timing,
     limiter: Arc<Limiter>,
     events: broadcast::Sender<EngineEvent>,
@@ -223,6 +227,7 @@ impl Engine {
             }),
             store: Mutex::new(store),
             transport,
+            github: Arc::default(),
             timing: config.timing,
             events: broadcast::Sender::new(EVENT_BACKLOG),
             runtime: runtime::Handle::current(),
@@ -237,6 +242,7 @@ impl Engine {
         let url = parse_url(&request.url)?;
         let checksum = request.checksum.as_deref().map(str::trim).filter(|text| !text.is_empty());
         let checksum = checksum.map(Checksum::parse).transpose().map_err(Error::Invalid)?;
+        let mirrors = checked_mirrors(&request.mirrors, &url)?;
         if request.directory.as_deref().is_some_and(|directory| !directory.is_absolute()) {
             return Err(Error::Invalid("the download folder must be an absolute path".into()));
         }
@@ -281,7 +287,8 @@ impl Engine {
                 priority: request.priority,
                 checksum,
                 published: None,
-                mirrors: request.mirrors,
+                mirrors,
+                distrusts_mirrors: false,
                 active_seconds: 0,
                 peak_speed: 0,
                 verified: false,
@@ -578,6 +585,25 @@ impl Inner {
         Source::new(self.transport.clone(), url, headers, self.timing.clone())
     }
 
+    /// The mirrors are not used before they have been tested.
+    fn sources(&self, origin: Arc<Source>, mirrors: &[Mirror], distrusts_mirrors: bool) -> Sources {
+        let mut sources = Sources::new(origin);
+        for mirror in mirrors {
+            let source = self.fetcher(mirror.public_only).source(&mirror.url, &[]);
+            let index = sources.add(Arc::new(source), mirror.role, mirror.is_announced);
+            if mirror.is_refused {
+                sources.refuse(index, mirror.note.clone().unwrap_or_default());
+            } else if distrusts_mirrors {
+                sources.leave_out(index, "Not used any more, because the file was damaged");
+            }
+        }
+        sources
+    }
+
+    fn fetcher(&self, public_only: bool) -> Fetcher {
+        Fetcher { transport: self.transport.clone(), timing: self.timing.clone(), public_only }
+    }
+
     fn ids_where(&self, filter: impl Fn(DownloadState) -> bool) -> Vec<DownloadId> {
         let state = self.lock();
         state
@@ -614,7 +640,8 @@ impl Inner {
         let id = entry.record.id;
         let record = &entry.record;
         let origin = self.source(record.url.clone(), record.headers.clone());
-        let shared = Arc::new(Shared::new(&record.spans, &record.foreign, origin, record.speed_limit));
+        let sources = self.sources(Arc::new(origin), &record.mirrors, record.distrusts_mirrors);
+        let shared = Arc::new(Shared::new(&record.spans, &record.foreign, sources, record.speed_limit));
         let initial = entry.initial.take();
         let (stop, stopped) = watch::channel(false);
         let (running, ended) = watch::channel(());
@@ -849,6 +876,7 @@ impl Entry {
             ),
             None => (record.downloaded(), 0, 0),
         };
+        let sources = self.live.as_ref().map_or(0, |live| live.shared.sources.lock().unwrap().active());
         let eta_seconds =
             total.filter(|_| speed > 0).map(|total| total.saturating_sub(downloaded).div_ceil(speed));
         let text = display_text(&TextInput {
@@ -879,7 +907,7 @@ impl Entry {
             finished_at: record.finished_at,
             kind: Kind::Http,
             priority: record.priority,
-            sources: connections.min(1),
+            sources: sources as u32,
             uploaded: 0,
             upload_speed: 0,
             verified: record.verified,
@@ -937,6 +965,25 @@ impl Handle {
 
     pub async fn save(&self) -> io::Result<()> {
         self.inner.save(self.id).await
+    }
+
+    pub fn fetcher(&self, public_only: bool) -> Fetcher {
+        self.inner.fetcher(public_only)
+    }
+
+    pub fn github(&self) -> Arc<GitHub> {
+        self.inner.github.clone()
+    }
+
+    /// Changes the mirrors in the record and those in use together, since parts of the file refer to
+    /// them by their place.
+    pub fn change_mirrors(&self, shared: &Shared, change: impl FnOnce(&mut Record)) {
+        self.record(|record| {
+            change(record);
+            let mut sources = shared.sources.lock().unwrap();
+            let origin = sources.members()[0].source.clone();
+            *sources = self.inner.sources(origin, &record.mirrors, record.distrusts_mirrors);
+        });
     }
 
     pub fn settings(&self) -> Settings {
@@ -1005,6 +1052,23 @@ fn parse_url(text: &str) -> Result<String> {
         "http" | "https" => Ok(url.into()),
         scheme => Err(Error::Invalid(format!("only http and https URLs are supported, not {scheme}"))),
     }
+}
+
+fn checked_mirrors(urls: &[String], url: &str) -> Result<Vec<Mirror>> {
+    if urls.len() > MAX_MIRRORS {
+        return Err(Error::Invalid(format!("at most {MAX_MIRRORS} mirrors are possible")));
+    }
+    let mut mirrors: Vec<Mirror> = Vec::new();
+    for text in urls.iter().filter(|text| !text.trim().is_empty()) {
+        let mirror = parse_url(text).map_err(|error| Error::Invalid(format!("{}: {error}", text.trim())))?;
+        if has_credentials(&mirror) {
+            return Err(Error::Invalid("the address of a mirror must not contain a password".into()));
+        }
+        if mirror != url && mirrors.iter().all(|known| known.url != mirror) {
+            mirrors.push(Mirror::new(mirror, SourceRole::Mirror, false));
+        }
+    }
+    Ok(mirrors)
 }
 
 /// The headers to send, with those that belong to the engine left out.

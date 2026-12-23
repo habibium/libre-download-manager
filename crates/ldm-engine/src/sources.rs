@@ -125,6 +125,7 @@ struct Tracked {
 #[derive(Debug, Clone, PartialEq)]
 enum Standing {
     Ready,
+    Testing,
     /// Not used for a reason that is not its fault.
     Unused(String),
     Slow(Instant),
@@ -191,7 +192,7 @@ impl Member {
     pub fn state(&self) -> SourceState {
         match self.standing {
             Standing::Ready if self.connections() > 0 => SourceState::Active,
-            Standing::Ready | Standing::Unused(_) => SourceState::Idle,
+            Standing::Ready | Standing::Testing | Standing::Unused(_) => SourceState::Idle,
             Standing::Slow(_) => SourceState::Slow,
             Standing::Failed { .. } => SourceState::Failed,
         }
@@ -201,6 +202,7 @@ impl Member {
     pub fn note(&self) -> Option<String> {
         match &self.standing {
             Standing::Ready => self.quota.trouble().map(|error| error.message.clone()),
+            Standing::Testing => Some("Being tested".to_owned()),
             Standing::Unused(note) | Standing::Failed { note, .. } => Some(note.clone()),
             Standing::Slow(_) => Some("Much slower than the others".to_owned()),
         }
@@ -215,8 +217,10 @@ pub(crate) struct Situation {
     pub allowed: usize,
     /// More connections would not help, because of a limit or because the end is near.
     pub is_steady: bool,
-    /// Parts can be fetched in any order, and from others than the origin.
+    /// Parts can be fetched in any order.
     pub is_divisible: bool,
+    /// And from others than the origin.
+    pub uses_mirrors: bool,
     /// [`ldm_types::Settings::use_mirrors`].
     pub uses_announced: bool,
 }
@@ -224,8 +228,6 @@ pub(crate) struct Situation {
 /// The origin and its mirrors. The origin comes first and is never given up.
 pub(crate) struct Sources {
     members: Vec<Member>,
-    /// Nobody else is trusted any more, because the file came out damaged.
-    is_origin_alone: bool,
     timing: Timing,
 }
 
@@ -233,7 +235,7 @@ impl Sources {
     pub fn new(origin: Arc<Source>) -> Self {
         let timing = origin.timing.clone();
         let origin = Member::new(origin, SourceRole::Origin, false, Standing::Ready);
-        Self { members: vec![origin], is_origin_alone: false, timing }
+        Self { members: vec![origin], timing }
     }
 
     pub fn members(&self) -> &[Member] {
@@ -247,8 +249,7 @@ impl Sources {
 
     /// Returns its index. It is not used before [`Self::admit`].
     pub fn add(&mut self, source: Arc<Source>, role: SourceRole, is_announced: bool) -> usize {
-        let standing = Standing::Unused("Being tested".to_owned());
-        self.members.push(Member::new(source, role, is_announced, standing));
+        self.members.push(Member::new(source, role, is_announced, Standing::Testing));
         self.members.len() - 1
     }
 
@@ -267,31 +268,25 @@ impl Sources {
         self.members[member].retire(Standing::Failed { until: None, note: note.into() });
     }
 
-    /// The mirrors belong to a file that the origin does not have any more.
-    pub fn forget_mirrors(&mut self) {
-        self.members.truncate(1);
-    }
-
-    pub fn rely_on_origin(&mut self) {
-        self.is_origin_alone = true;
-    }
-
-    pub fn is_origin_alone(&self) -> bool {
-        self.is_origin_alone
-    }
-
     /// Mirrors that could send right away.
     pub fn ready_mirrors(&self) -> usize {
         let is_ready = |member: &&Member| member.standing == Standing::Ready;
-        if self.is_origin_alone { 0 } else { self.members.iter().skip(1).filter(is_ready).count() }
+        self.members.iter().skip(1).filter(is_ready).count()
+    }
+
+    pub fn is_testing(&self) -> bool {
+        self.members.iter().any(|member| member.standing == Standing::Testing)
     }
 
     /// The origin has just answered with `remote`, or has `failed`. `is_single` if it must not get
     /// more than one request at a time.
-    pub fn begin(&mut self, remote: &Remote, is_single: bool) {
+    pub fn begin(&mut self, remote: &Remote, failed: Option<TransportError>, is_single: bool) {
         let origin = &mut self.members[0];
         origin.remote = Arc::new(remote.clone());
         origin.quota = if is_single { Quota::new(1, false) } else { Quota::default() };
+        if let Some(error) = failed {
+            origin.quota.failed(Instant::now(), 0, error, false, false, |count| self.timing.backoff(count));
+        }
     }
 
     pub fn open_lane(&mut self, member: usize) -> Arc<Lane> {
@@ -351,7 +346,7 @@ impl Sources {
     pub fn wakes_at(&self) -> Option<Instant> {
         let of = |member: &Member| match &member.standing {
             Standing::Ready => member.quota.wakes_at(),
-            Standing::Unused(_) => None,
+            Standing::Testing | Standing::Unused(_) => None,
             Standing::Slow(until) => Some(*until),
             Standing::Failed { until, .. } => *until,
         };
@@ -362,7 +357,7 @@ impl Sources {
     pub fn is_hopeful(&self) -> bool {
         let is_pausing =
             |member: &Member| member.standing == Standing::Ready && member.quota.wakes_at().is_some();
-        !self.is_origin_alone && self.members.iter().skip(1).any(is_pausing)
+        self.members.iter().skip(1).any(is_pausing)
     }
 
     /// Why the origin sends nothing.
@@ -373,11 +368,7 @@ impl Sources {
     fn is_usable(&self, index: usize, situation: Situation) -> bool {
         let member = &self.members[index];
         let is_permitted = !member.is_announced || situation.uses_announced;
-        index == 0
-            || situation.is_divisible
-                && !self.is_origin_alone
-                && is_permitted
-                && member.standing == Standing::Ready
+        index == 0 || situation.uses_mirrors && is_permitted && member.standing == Standing::Ready
     }
 
     /// How many connections each source should have. Everybody gets a chance to show what it can do;

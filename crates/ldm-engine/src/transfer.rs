@@ -17,7 +17,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until};
 
 use crate::engine::Handle;
 use crate::limiter::Limiter;
-use crate::segments::{Next, Segments, Taker, UNKNOWN_END};
+use crate::mirrors::{Lead, Scout};
+use crate::segments::{Next, Segments, Taker, UNKNOWN_END, without};
 use crate::source::{
     Source, accepts_ranges, content_length, content_range, permanent, status_fault, total_length, transient,
     unsatisfied_total,
@@ -35,6 +36,8 @@ const SPEED_WINDOW: Duration = Duration::from_secs(4);
 const NEAR_THE_END: u64 = 2;
 /// A speed limit, and not the servers, sets the pace from this part of it on.
 const LIMITED: f64 = 0.85;
+/// Before a download with progress goes on with its mirrors alone.
+const ORIGIN_PATIENCE: Duration = Duration::from_secs(5);
 /// How often one run may start over because the server does not stick to one file.
 const MAX_RESTARTS: u32 = 3;
 
@@ -61,6 +64,18 @@ pub(crate) struct Transfer {
     restarts: u32,
     /// Answers with the whole file, unchanged, where only the rest was wanted.
     ignored_ranges: u32,
+    scouts: Scouts,
+}
+
+/// The search for mirrors of the current version of the file.
+#[derive(Default)]
+struct Scouts {
+    lead: Option<Lead>,
+    tests_known: bool,
+    explores: bool,
+    /// Turns true as soon as it is known whether somebody has published a checksum.
+    has_checksum: Option<watch::Receiver<bool>>,
+    tasks: JoinSet<()>,
 }
 
 impl Transfer {
@@ -84,10 +99,18 @@ impl Transfer {
             single: false,
             restarts: 0,
             ignored_ranges: 0,
+            scouts: Scouts::default(),
         }
     }
 
-    pub async fn run(mut self, mut initial: Option<Response>) -> Outcome {
+    pub async fn run(mut self, initial: Option<Response>) -> Outcome {
+        let outcome = self.attempt(initial).await;
+        // They use the entry of the download, which may be gone soon.
+        self.scouts.tasks.shutdown().await;
+        outcome
+    }
+
+    async fn attempt(&mut self, mut initial: Option<Response>) -> Outcome {
         let mut failures = 0;
         loop {
             let before = self.shared.received.load(Ordering::Relaxed);
@@ -102,7 +125,11 @@ impl Transfer {
             match fault {
                 Fault::Stopped => return Outcome::Stopped,
                 Fault::Local(message) => return Outcome::Failed(message),
+                Fault::Mismatch(_) if self.has_foreign_parts() => self.return_to_origin().await,
                 Fault::Mismatch(algorithm) => {
+                    if let Some(file) = self.scouts.lead.as_ref().and_then(Lead::release_file) {
+                        self.handle.github().forget(&file).await;
+                    }
                     self.throw_away().await;
                     let message = format!("the file does not match its {} checksum", algorithm.label());
                     return Outcome::Failed(message);
@@ -146,8 +173,14 @@ impl Transfer {
             return Ok(());
         }
         self.handle.set_state(DownloadState::Connecting, None);
-        let first = self.open(initial).await?;
-        let ranges_proven = first.1.status == 206;
+        self.test_known_mirrors();
+        let (first, failed) = match self.open(initial).await {
+            Ok(first) => (Some(first), None),
+            Err(Fault::Net { error, .. }) if self.can_go_on_without_origin().await => (None, Some(error)),
+            Err(fault) => return Err(fault),
+        };
+        // Without an answer, it has been proven before.
+        let ranges_proven = first.as_ref().is_none_or(|(_, response)| response.status == 206);
         self.handle.set_state(DownloadState::Downloading, None);
 
         let (stop_workers, workers_stop) = watch::channel(false);
@@ -163,12 +196,13 @@ impl Transfer {
             remote.ranges.then(|| tokio::spawn(checkpoint_regularly(self.handle.clone(), session.clone())));
 
         let mut workers = Workers::default();
-        let lane = {
+        {
             let mut sources = self.shared.sources.lock().unwrap();
-            sources.begin(&remote, !remote.ranges || self.single);
-            sources.open_lane(0)
-        };
-        workers.spawn(&session, lane, Some(first));
+            sources.begin(&remote, failed, !remote.ranges || self.single);
+            if first.is_some() {
+                workers.spawn(&session, sources.open_lane(0), first);
+            }
+        }
         let mut result = self.supervise(&session, &mut workers).await;
 
         // Workers write to the file until they have ended, so nothing may
@@ -196,12 +230,22 @@ impl Transfer {
         progress.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut speed = SpeedMeter::new(self.shared.received.load(Ordering::Relaxed));
         loop {
-            let (lanes, wake) = {
+            let situation = self.situation(session);
+            let (lanes, wake, is_hopeful) = {
                 let mut sources = self.shared.sources.lock().unwrap();
-                (sources.plan(self.situation()), sources.wakes_at())
+                (sources.plan(situation), sources.wakes_at(), sources.is_hopeful())
             };
             for lane in lanes {
                 workers.spawn(session, lane, None);
+            }
+            if workers.is_empty() && !is_hopeful {
+                // Whatever the mirrors did, only the origin decides.
+                let trouble = self.shared.sources.lock().unwrap().trouble();
+                return Err(trouble.unwrap_or_else(|| transient("no server is left")).into());
+            }
+            if session.ranges_proven.load(Ordering::Relaxed) {
+                self.test_known_mirrors();
+                self.explore();
             }
             tokio::select! {
                 biased;
@@ -214,7 +258,7 @@ impl Transfer {
                                 return Ok(());
                             }
                         }
-                        Err(Fault::NoRanges) => {
+                        Err(Fault::NoRanges) if lane.member == 0 => {
                             if !self.shared.segments.lock().unwrap().collapse() {
                                 return Err(Fault::NoRanges);
                             }
@@ -224,7 +268,10 @@ impl Transfer {
                             });
                             self.shared.sources.lock().unwrap().collapse();
                         }
-                        Err(fault @ Fault::Net { .. }) if workers.is_empty() => return Err(fault),
+                        Err(Fault::Changed | Fault::NoRanges) if lane.member > 0 => {
+                            let mut sources = self.shared.sources.lock().unwrap();
+                            sources.refuse(lane.member, "It does not send the same file any more");
+                        }
                         Err(Fault::Net { error, crowded, progressed }) => {
                             let mut sources = self.shared.sources.lock().unwrap();
                             sources.failed(lane.member, error, crowded, progressed);
@@ -235,16 +282,16 @@ impl Transfer {
                 _ = progress.tick() => {
                     let received = self.shared.received.load(Ordering::Relaxed);
                     self.shared.speed.store(speed.update(received), Ordering::Relaxed);
-                    let situation = self.situation();
                     self.shared.sources.lock().unwrap().measure(situation);
                     self.handle.emit();
                 }
                 () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => {}
+                () = self.shared.sources_changed.notified() => {}
             }
         }
     }
 
-    fn situation(&self) -> Situation {
+    fn situation(&self, session: &Session) -> Situation {
         let speed = self.shared.speed.load(Ordering::Relaxed);
         let missing = self.shared.segments.lock().unwrap().missing();
         let limits = [&self.shared.limiter, &self.shared.share, &*self.global_limiter];
@@ -257,8 +304,92 @@ impl Transfer {
                     || limit.is_some_and(|limit| speed as f64 >= limit as f64 * LIMITED)),
             // The only stream of a file without range support must not end early.
             is_divisible: self.is_resumable(),
+            uses_mirrors: !self.single && session.ranges_proven.load(Ordering::Relaxed),
             uses_announced: self.handle.settings().use_mirrors,
         }
+    }
+
+    fn scout(&self) -> Option<Scout> {
+        let remote = self.remote.clone().filter(|_| self.is_resumable() && !self.single)?;
+        let total = remote.total.filter(|&total| total > 0)?;
+        let is_alone = self.handle.record(|record| record.distrusts_mirrors);
+        (!is_alone).then(|| Scout { handle: self.handle.clone(), shared: self.shared.clone(), remote, total })
+    }
+
+    fn test_known_mirrors(&mut self) {
+        if !self.scouts.tests_known
+            && let Some(scout) = self.scout()
+        {
+            self.scouts.tests_known = true;
+            let count = self.shared.sources.lock().unwrap().members().len() - 1;
+            self.scouts.tasks.spawn(scout.test_known(count));
+        }
+    }
+
+    fn explore(&mut self) {
+        if !self.scouts.explores
+            && self.handle.settings().use_mirrors
+            && let Some(lead) = &self.scouts.lead
+            && let Some(scout) = self.scout()
+        {
+            self.scouts.explores = true;
+            let (sender, receiver) = watch::channel(false);
+            self.scouts.has_checksum = lead.release_file().map(|_| receiver);
+            self.scouts.tasks.spawn(scout.explore(lead.clone(), sender));
+        }
+    }
+
+    /// The origin does not answer. That is no reason to stop while there are mirrors for the rest.
+    async fn can_go_on_without_origin(&self) -> bool {
+        let has_progress = self.shared.segments.lock().unwrap().received() > 0;
+        if self.file.is_none() || !self.is_resumable() || !has_progress || !self.scouts.tests_known {
+            return false;
+        }
+        loop {
+            {
+                let sources = self.shared.sources.lock().unwrap();
+                if sources.ready_mirrors() > 0 || !sources.is_testing() {
+                    return sources.ready_mirrors() > 0;
+                }
+            }
+            sleep(PROGRESS_INTERVAL).await;
+        }
+    }
+
+    /// Ends when mirrors have waited long enough for the origin to answer.
+    async fn mirrors_lose_patience(&self) {
+        let has_progress = self.shared.segments.lock().unwrap().received() > 0;
+        if !self.is_resumable() || !has_progress {
+            return std::future::pending().await;
+        }
+        sleep(ORIGIN_PATIENCE).await;
+        while self.shared.sources.lock().unwrap().ready_mirrors() == 0 {
+            sleep(PROGRESS_INTERVAL).await;
+        }
+    }
+
+    fn has_foreign_parts(&self) -> bool {
+        !self.shared.segments.lock().unwrap().foreign().is_empty()
+    }
+
+    /// The file is damaged, and mirrors have sent parts of it. Those are fetched again.
+    async fn return_to_origin(&mut self) {
+        self.scouts.tasks.shutdown().await;
+        let foreign = self.shared.segments.lock().unwrap().foreign().to_vec();
+        self.handle.change_mirrors(&self.shared, |record| {
+            let total = record.remote.as_ref().and_then(|remote| remote.total).unwrap_or(0);
+            record.spans = without(&foreign, total);
+            record.foreign.clear();
+            record.distrusts_mirrors = true;
+            for stretch in &foreign {
+                let mirror = &mut record.mirrors[stretch.source - 1];
+                mirror.is_suspect = true;
+                mirror.is_refused = true;
+                mirror.note = Some("The file did not match its checksum with the parts from here".to_owned());
+            }
+            *self.shared.segments.lock().unwrap() = Segments::from_spans(&record.spans, &[]);
+        });
+        let _ = self.handle.save().await;
     }
 
     fn is_resumable(&self) -> bool {
@@ -401,7 +532,8 @@ impl Transfer {
     }
 
     /// Remembers what else there is to know from an answer that is the file.
-    fn accept(&self, response: &Response) {
+    fn accept(&mut self, response: &Response) {
+        self.scouts.lead = Some(Lead::new(response));
         self.source.remember(response);
         if let Some(address) = response.address {
             self.source.addresses().agrees(address);
@@ -434,6 +566,7 @@ impl Transfer {
         tokio::select! {
             () = stopped(&mut stop) => Err(Fault::Stopped),
             response = self.source.get(range, if_range) => Ok(response?),
+            () = self.mirrors_lose_patience() => Err(transient("the server does not respond").into()),
         }
     }
 
@@ -481,10 +614,12 @@ impl Transfer {
         let segments = Segments::whole(end, remote.ranges);
         let spans = segments.spans();
         *self.shared.segments.lock().unwrap() = segments;
+        self.scouts.tasks.shutdown().await;
+        self.scouts = Scouts::default();
         self.remote = Some(remote.clone());
-        self.handle.record(|record| {
+        self.handle.change_mirrors(&self.shared, |record| {
+            record.forget_version();
             record.remote = Some(remote);
-            record.published = None;
             record.spans = spans;
         });
         let _ = self.handle.save().await;
@@ -571,6 +706,7 @@ impl Transfer {
             record.finalizing = false;
             if renamed.is_ok() {
                 record.part = None;
+                record.count_shares();
             }
         });
         renamed
