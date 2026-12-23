@@ -302,6 +302,9 @@ private fun Overview(app: App, items: List<DownloadItem>, active: Boolean, actio
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     Arrangement.spacedBy(8.dp),
                 ) {
+                    val history = remember(current) { current.speedHistory.toSamples() }
+                    // Large text has no room for the graph beside it.
+                    val beside = LocalDensity.current.fontScale < 1.5f
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             SpeedFigure(R.drawable.ic_arrow_downward, R.string.download_speed, current.speed)
@@ -309,9 +312,9 @@ private fun Overview(app: App, items: List<DownloadItem>, active: Boolean, actio
                                 SpeedFigure(R.drawable.ic_arrow_upward, R.string.upload_speed, current.uploadSpeed, small = true)
                             }
                         }
-                        val history = remember(current) { current.speedHistory.toSamples() }
-                        Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.weight(1f).height(48.dp))
+                        if (beside) Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.weight(1f).height(48.dp))
                     }
+                    if (!beside) Sparkline(history, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth().height(48.dp))
                     val queued = states.count { it == DownloadState.QUEUED }
                     val texts = listOfNotNull(
                         pluralStringResource(R.plurals.running, running, running).takeIf { running > 0 },
