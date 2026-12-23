@@ -146,6 +146,8 @@ class Session:
 
     def stop(self):
         self.close_app()
+        # It has a session of its own, and unfinished downloads would keep it alive.
+        self.stop_engine()
         for process in reversed(self.processes):
             process.terminate()
         for process in self.processes:
