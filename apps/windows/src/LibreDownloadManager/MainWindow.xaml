@@ -17,7 +17,8 @@
         Drop="Root_Drop"
         KeyboardAcceleratorPlacementMode="Hidden"
         Loaded="Root_Loaded"
-        PreviewKeyDown="Root_PreviewKeyDown">
+        PreviewKeyDown="Root_PreviewKeyDown"
+        SizeChanged="Root_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -30,10 +31,34 @@
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="ms-appx:///Assets/AppIcon.png" />
             </TitleBar.IconSource>
+            <TitleBar.RightHeader>
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Button
+                        AccessKey="S"
+                        AutomationProperties.AutomationId="Statistics"
+                        AutomationProperties.Name="Statistics"
+                        Click="Statistics_Click"
+                        Style="{StaticResource IconButtonStyle}"
+                        ToolTipService.ToolTip="Statistics (Ctrl+2)">
+                        <FontIcon FontSize="16" Glyph="&#xE9D2;" />
+                    </Button>
+                    <Button
+                        x:Name="SettingsButton"
+                        AccessKey="E"
+                        AutomationProperties.AutomationId="Settings"
+                        AutomationProperties.Name="Settings"
+                        Click="Settings_Click"
+                        IsEnabled="False"
+                        Style="{StaticResource IconButtonStyle}"
+                        ToolTipService.ToolTip="Settings (Ctrl+,)">
+                        <FontIcon FontSize="16" Glyph="&#xE713;" />
+                    </Button>
+                </StackPanel>
+            </TitleBar.RightHeader>
         </TitleBar>
 
-        <local:MainPage x:Name="Main" Grid.Row="1" />
-        <Border x:Name="SettingsHost" Grid.Row="1" />
+        <local:DownloadsPage x:Name="Downloads" Grid.Row="1" />
+        <Border x:Name="PageHost" Grid.Row="1" />
 
         <!-- The brushes of an InfoBar are translucent, so it needs a ground of its own above the list. -->
         <Border
