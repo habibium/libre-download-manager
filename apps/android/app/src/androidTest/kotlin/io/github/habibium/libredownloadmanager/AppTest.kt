@@ -62,7 +62,8 @@ class AppTest {
     fun tidyUp() = runBlocking { clearDownloads() }
 
     private fun await(text: String) = compose.waitUntil(20_000) {
-        compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+        // A window that takes a new intent is paused for a moment, and does not count as one then.
+        compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
     }
 
     private fun intent(action: String, link: String? = null, type: String? = null) =
@@ -318,9 +319,7 @@ class AppTest {
         ActivityScenario.launch<AddActivity>(offer("$SERVER/first.zip")).use {
             await("first.zip")
             app.startActivity(offer("$SERVER/second.zip"))
-            compose.waitUntil(20_000) {
-                compose.onAllNodes(hasText("$SERVER/first.zip\n$SERVER/second.zip")).fetchSemanticsNodes().isNotEmpty()
-            }
+            await("$SERVER/first.zip\n$SERVER/second.zip")
         }
     }
 
