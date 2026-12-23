@@ -209,21 +209,27 @@ impl Storage {
 
     /// Compares a doubtful piece with its hash and corrects the state.
     pub fn check(&self, piece: u32) -> bool {
-        let is_good = self.matches(piece).unwrap_or(false);
-        let mut state = self.lock();
-        if is_good {
-            state.finish_piece(&self.meta, piece);
-        } else {
+        if self.matches(piece).unwrap_or(false) {
+            self.lock().finish_piece(&self.meta, piece);
+            return true;
+        }
+        let mut disowned = Vec::new();
+        {
+            let mut state = self.lock();
             state.forget_piece(&self.meta, piece);
-            // Whoever changed a finished file since then may keep it.
             for (index, file) in self.meta.files_in(self.meta.piece_start(piece), self.piece_end(piece)) {
                 if state.files[index].status == Status::Done {
-                    state.files[index].status = Status::Foreign;
+                    // Whoever has changed a finished file since then may keep it.
+                    let was_ours = state.is_known;
+                    state.files[index].status = if was_ours { Status::Foreign } else { Status::Open };
                     self.meta.pieces_of(file).for_each(|piece| state.forget_piece(&self.meta, piece));
+                    state.recount_file(&self.meta, index);
+                    disowned.push(Home::File(index));
                 }
             }
         }
-        is_good
+        disowned.into_iter().for_each(|home| self.close(home));
+        false
     }
 
     /// All that is said to be there.
@@ -570,14 +576,18 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Doubts {
     let has_state = state.is_known;
     let (mut lost, mut changed, mut present) = (Vec::new(), Vec::new(), Vec::new());
     for (index, file) in meta.files.iter().enumerate() {
-        if file.is_padding || file.length == 0 {
+        if file.is_padding {
             continue;
         }
         let (part, target) = (root.join(&state.files[index].part), root.join(&state.files[index].name));
-        if state.files[index].status == Status::Open && is_renamed(meta, state, index, &part, &target) {
+        let has_length = |path: &Path| fingerprint(path).is_some_and(|found| found.length == file.length);
+        // Without a state, a finished file is only recognised by its content.
+        if is_renamed(meta, state, index, &part, &target)
+            || (!has_state && !part.exists() && has_length(&target))
+        {
             state.files[index].status = Status::Done;
         }
-        if !state.files[index].is_kept() {
+        if !state.files[index].is_kept() || file.length == 0 {
             continue;
         }
         let path = if state.files[index].status == Status::Open { &part } else { &target };
@@ -593,9 +603,7 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Doubts {
     }
     if !has_state {
         // There may be data that nobody knows about, unless this is the first start.
-        for index in &present {
-            state.expect_all(meta, *index);
-        }
+        present.iter().for_each(|&index| state.expect_all(meta, index));
         state.recount(meta);
         return Doubts { pieces: state.have.ones().collect(), is_sample: false };
     }

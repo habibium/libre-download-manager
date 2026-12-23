@@ -13,7 +13,7 @@ use ldm_engine::{
 };
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, watch};
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::address::is_credible;
@@ -123,6 +123,8 @@ impl RunningTorrent for Running {
 /// Another user with a connection.
 struct Peer {
     link: Arc<Link>,
+    /// Closes the connection.
+    conversation: AbortHandle,
     id: [u8; 20],
     pieces: Bitfield,
     /// What we wait for.
@@ -484,7 +486,7 @@ impl Swarm {
             buffered: self.network.buffered.clone(),
             events: self.events.clone(),
         };
-        self.conversations.spawn(async move {
+        let conversation = self.conversations.spawn(async move {
             conversation.run(stream, messages).await;
             drop(permit);
         });
@@ -494,6 +496,7 @@ impl Swarm {
             id,
             Peer {
                 link,
+                conversation,
                 id: handshake.peer_id,
                 pieces: Bitfield::new(self.meta.pieces()),
                 asked: HashSet::new(),
@@ -777,7 +780,13 @@ impl Swarm {
         self.picker.want(&self.meta, &self.wanted, &self.storage.partial());
         if self.is_complete && !self.storage.is_complete() {
             self.is_complete = false;
-            self.lonely_since = Instant::now();
+            let now = Instant::now();
+            self.lonely_since = now;
+            // They were let go because there was nothing left to ask for.
+            self.known
+                .values_mut()
+                .filter(|known| known.failures == 0)
+                .for_each(|known| known.next_try = now);
             self.enter(if self.peers.is_empty() {
                 TorrentPhase::Connecting
             } else {
@@ -811,13 +820,16 @@ impl Swarm {
     fn part(&mut self, id: PeerId) {
         self.release_all(id);
         let Some(peer) = self.peers.remove(&id) else { return };
+        peer.conversation.abort();
         self.picker.peer_gone(&peer.pieces);
         self.running.links.lock().unwrap().remove(&id);
         if self.peers.is_empty() {
             self.lonely_since = Instant::now();
         }
         if !peer.link.is_incoming {
-            self.set_free(peer.link.address, peer.received == 0 && peer.sent == 0);
+            let was_useful =
+                [&peer.link.received, &peer.link.sent].iter().any(|bytes| bytes.load(Ordering::Relaxed) > 0);
+            self.set_free(peer.link.address, !was_useful);
         }
     }
 

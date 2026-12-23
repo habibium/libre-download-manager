@@ -389,9 +389,26 @@ fn unknown_data_is_checked() {
     fs::rename(folder.join("sub/b.bin"), folder.join("sub/b.bin.part")).unwrap();
     // The state was lost, the data was not.
     let (storage, doubts) = f.open();
-    assert_eq!(doubts.pieces, [1, 2, 3, 4]);
+    assert_eq!(doubts.pieces, [0, 1, 2, 3, 4, 5]);
     let good: Vec<_> = doubts.pieces.iter().map(|&piece| storage.check(piece)).collect();
-    assert_eq!(good, [false, true, true, false], "the neighbours are not known to be ours");
+    assert_eq!(good, [true; 6]);
+    storage.save(&f.host).unwrap();
+    assert!(storage.is_complete());
+    f.torrent.assert_files(f.folder.path());
+}
+
+#[test]
+fn a_foreign_file_with_the_same_name_and_length_stays() {
+    let f = Fixture::new(TestTorrent::file("a.bin", Content::new(1, 100 * KB)));
+    let path = f.folder.path().join("a.bin");
+    fs::write(&path, vec![7; 100 * KB as usize]).unwrap();
+    let (storage, doubts) = f.open();
+    doubts.pieces.iter().for_each(|&piece| assert!(!storage.check(piece)));
+    assert!(!storage.is_complete());
+    f.fetch_all(&storage);
+    storage.close_all(&f.host).unwrap();
+    assert_eq!(f.files(), ["a (1).bin", "a.bin"]);
+    assert_eq!(fs::read(&path).unwrap(), vec![7; 100 * KB as usize]);
 }
 
 #[test]
