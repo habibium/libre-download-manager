@@ -119,8 +119,7 @@ class EngineTest {
         val id = app.downloads.add(AddRequest(url = "$SERVER/small.bin", directory = folder))
         assertEquals("$folder/small.bin", awaitState(id, DownloadState.COMPLETED).path)
         clearDownloads()
-        shell("rm -r '/sdcard/Documents/LDM test'")
-        Unit
+        assertTrue(File(Folders.root(Folders.Place.Documents), "LDM test").deleteRecursively())
     }
 
     @Test

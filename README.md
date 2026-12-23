@@ -118,9 +118,10 @@ adb install app/build/outputs/apk/release/app-arm64-v8a-release.apk
 Without a signing key of your own, the APK is signed with the debug key of your computer, which is enough to
 install it yourself. [docs/android.md](docs/android.md) explains signing, testing and how the app works.
 
-To add a download, paste its link into the app or share the link from another app. In Firefox for Android,
-switch on **Manage downloads with another app** in the download settings, and Firefox offers the app for each
-download. Files that need a login do not work this way, because Firefox passes on the link only.
+To add a download, paste its link into the app or share the link from another app. Magnet links and torrent
+files open the app by themselves. In Firefox for Android, switch on **Manage downloads with another app** in the
+download settings, and Firefox offers the app for each download. Files that need a login do not work this way,
+because Firefox passes on the link only.
 
 Downloads go on when you leave the app and end up in the `Download` folder, or in a folder of your choice
 within `Download` or `Documents`.

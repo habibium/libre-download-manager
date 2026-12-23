@@ -210,7 +210,7 @@ class AppTest {
             assertEquals(Priority.HIGH, moved.priority)
         }
         clearDownloads()
-        shell("rmdir '/sdcard/Download/LDM test'")
+        assertTrue(File(Folders.downloads, "LDM test").delete())
     }
 
     private fun shareFile(name: String, content: ByteArray): Uri {

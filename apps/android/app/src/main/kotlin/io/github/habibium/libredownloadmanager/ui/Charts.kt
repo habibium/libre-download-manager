@@ -120,7 +120,8 @@ private class AxisLabel(val y: Float, val text: TextLayoutResult)
 private class Axis(scope: CacheDrawScope, measurer: TextMeasurer, style: TextStyle, top: Long, unit: String, below: Float) {
     val plot: Plot
     val labels: List<AxisLabel>
-    private val inside: Boolean
+    /** The labels are above their lines instead of beside the plot. */
+    val inside: Boolean
 
     init {
         with(scope) {
@@ -261,7 +262,9 @@ private fun SpeedChart(
                         plotted { drawLine(colors.text, Offset(plot.left, y), Offset(size.width, y), 1.5.dp.toPx(), pathEffect = dashes) }
                         val above = y - limitText.size.height - 2.dp.toPx()
                         val place = if (above >= 0) above else y + 2.dp.toPx()
-                        label(limitText, colors.text, Offset(size.width - limitText.size.width, place))
+                        // Beside the axis, away from the newest values.
+                        val x = if (axis.inside) size.width - limitText.size.width else plot.left + 4.dp.toPx()
+                        label(limitText, colors.text, Offset(x, place))
                     }
                     plotted {
                         drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
