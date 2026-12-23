@@ -34,13 +34,21 @@ our client, so that a library can still take its place; the tests of the engine 
 
 **Finding others.** Of each tier one working tracker is asked, all tiers at the same time. HTTP requests take
 the transport of the engine. **Private** torrents only use their trackers: no DHT, no lists of users from others,
-no calls into the own network, and nobody gets their content from us.
+no calls into the own network, and nobody gets their content from us. A magnet link does not say whether its
+torrent is private, so the search behind it tells nobody but the trackers about us, and if it is, everybody whom
+no tracker has named is forgotten.
 
 **Choosing.** Eight users get something at a time, those who give the most first; one place goes to somebody by
 chance and changes every 30 seconds. When the torrent is complete, those who take it the fastest come first.
 
-**Wrong data.** If a piece does not match its hash, a single user has to send all of it again. Whoever then
-sends something wrong is shut out.
+**Wrong data.** If a piece does not match its hash, a single user has to send all of it again, first one who has
+sent something good before. As soon as it is right, its blocks are compared with those that were wrong, and
+whoever has sent them is shut out. Nobody is shut out on suspicion. Several users may share an address, so for
+those whom we call it is only the port that is banned, until there are three liars behind the same address.
+
+**Silence.** Whoever does not send for 30 seconds loses what they were asked for. At the end, when the same block
+is asked for up to three times, a request counts for 10 seconds. A piece that has to come from a single user goes
+on to the next one after 10 seconds without a block, or after 10 seconds and half a second for every block.
 
 ## Files
 
@@ -52,22 +60,30 @@ sends something wrong is shut out.
 - Pieces reach into neighbours that nobody wants. These parts are in one hidden file, `.unselected.part`, as
   long as the torrent runs, and never under the name of the file.
 - Padding files of hybrid torrents never appear. Their indexes are left out, so a list may have gaps.
+- A partial file is only created if there is none yet. If one is moved, deleted or replaced while it loads, the
+  torrent fails, and the next attempt fetches it again. After an error no file gets its final name.
 - Removing with `delete_file` deletes the files of the torrent and folders that are empty then. Without it,
   unfinished files go and finished ones stay. `cancel` deletes both, because it starts from zero.
+- A finished file that somebody has edited is theirs and always stays. If only its time is another one, its
+  content decides, and if that cannot be compared as a whole, it stays as well. The `.part` next to a finished
+  file is not ours either.
 
 ## Surviving a crash
 
-Every two seconds the files are synced, and only then the state says which pieces and blocks they hold. The
-state is `<id>.resume` and the content `<id>.torrent`, next to the record of the download.
+Every two seconds the files are synced, and only then the state says which pieces and blocks they hold, and when
+each file was changed. It is also saved before anything is deleted that it claims. The state is `<id>.resume` and
+the content `<id>.torrent`, next to the record of the download.
 
 | At the next start | What happens |
 |---|---|
-| The last run ended properly, and length and time of every file are the same | goes on at once |
-| It did not end properly | up to 24 pieces are compared; if one is wrong, all of them |
-| Somebody has changed an unfinished file | its pieces are compared, wrong ones fetched again |
+| Length and time of a file are the same | its pieces count at once |
+| They are not, because somebody has changed an unfinished file or the engine was killed while it was written | all of its pieces are compared, wrong ones fetched again |
 | Somebody has changed a finished file | it stays as it is and is not sent any more |
 | A file is gone | it is fetched again |
 | The state is gone or damaged | everything that is there is compared |
+
+The same holds if a finished file changes while its neighbour is loading: the piece between them then takes its
+part from others, and nobody is blamed for it.
 
 While that takes a while, the state is `checking`.
 
@@ -91,19 +107,26 @@ Until then the engine keeps running, also across restarts.
 | | At most |
 |---|---|
 | Connections | 80 per torrent and 250 together; 40 and 80 on phones |
-| Known users | 2000 per torrent |
+| Known users | 2000 per torrent. New ones take the place of those who did not answer |
 | Data waiting for the disk | 8 MB together |
 | Requests of one user | 500 |
 | Open files | 32 per torrent |
 | `.torrent` file | 16 MB, a million values, 32 levels |
-| Metadata from others | 16 MB, 32 MB for all who send it at once |
+| Metadata from others | 16 MB, 32 MB for all who send it at once. If that is not enough, whoever holds the most gives way. 20 seconds without a part of it end the exchange, and it must not take longer than 20 seconds and one for every 16 KB |
+| Messages that cost us much, such as lists of all pieces | 5 at once, then one in 10 seconds |
 | DHT | 8 nodes per bucket, 256 torrents of others with 64 users each, 120 answers per second |
 
-Addresses that strangers name are only used if they are public, unless the stranger is in the same network.
-Trackers in the own network must have the path `/announce`.
+What is public is defined once, in `ldm-engine/src/http/address.rs`. Addresses that strangers name are only used
+if they are public, or no closer to us than the stranger: a neighbour may name others in the same network, but
+not this computer. A magnet link comes from a stranger, so users that it names (`x.pe`) have to be public.
+Trackers in the own network must have the path `/announce` and nothing after it, over HTTP and UDP, and no
+tracker can redirect us there.
 
 Nothing that comes in may cause a panic, because the release profile aborts then. `crates/ldm-torrent/fuzz`
-holds a fuzzer for everything that reads it, and every test run tries the same functions with random changes.
+holds a fuzzer for everything that reads it, and for whole sequences: several users who lie, fall silent and
+vanish, and everything that may happen to files, with crashes in between. Every test run tries the same functions
+with random changes. Letting somebody go concerns the others, who may have to go as well, so in `swarm` nobody
+goes in the middle of something else; `follow_up` does that afterwards.
 
 ## Resource use
 
@@ -128,6 +151,7 @@ magnet link. Both probably used all that the line had.
 | Version 2 (BEP 52) | Hybrid torrents work through their first version. Those with version 2 alone are refused, with that reason |
 | Web seeds (BEP 19) | Ignored, so a torrent without users does not load even if a server has it |
 | Several files first, or in order | Rare pieces come first in all selected files |
+| Partial files under another name | If a finished file is deleted while another program has a file with the name of its partial one there, fetching it again takes that name |
 
 ## Try it
 

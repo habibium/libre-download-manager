@@ -18,7 +18,9 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import quote
 
 import libtorrent as lt
 
@@ -53,6 +55,26 @@ def eventually(what, condition, describe=lambda: ""):
     raise AssertionError(f"waited in vain for {what} {describe()}")
 
 
+def tracker(peers):
+    """Tells everybody about the same users. Returns its address."""
+    ports = b"".join(bytes([127, 0, 0, 1]) + int(peer.rsplit(":", 1)[1]).to_bytes(2, "big") for peer in peers)
+    answer = b"d8:intervali60e5:peers%d:%se" % (len(ports), ports)
+
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}/announce"
+
+
 class Torrent:
     """Random files, and a torrent of them made by libtorrent."""
 
@@ -79,7 +101,9 @@ class Torrent:
         self.v1 = str(self.info.info_hashes().v1)
 
     def magnet(self, peers=()):
-        return f"magnet:?xt=urn:btih:{self.v1}" + "".join(f"&x.pe={peer}" for peer in peers)
+        link = f"magnet:?xt=urn:btih:{self.v1}"
+        # Ours does not follow a link itself into the own network.
+        return f"{link}&tr={quote(tracker(peers), safe='')}" if peers else link
 
     def check(self, folder):
         for path, expected in self.hashes.items():
