@@ -23,8 +23,13 @@ use crate::metainfo::{Hash, InfoHash};
 use crate::wire::{HANDSHAKE, Handshake, compact, compact_v4, compact_v6};
 use crate::{Options, tracker, upnp};
 
+const IS_PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 /// Of all torrents together.
-const MAX_CONNECTIONS: usize = if cfg!(any(target_os = "android", target_os = "ios")) { 80 } else { 250 };
+const MAX_CONNECTIONS: usize = if IS_PHONE { 80 } else { 250 };
+/// Of one torrent.
+pub const MAX_PEERS: usize = if IS_PHONE { 40 } else { 80 };
+/// What torrents that only send keep while others are loading, unless there are too many of them.
+const FEW_PEERS: usize = 10;
 /// Blocks of 16 KiB that wait to be written.
 const MAX_BUFFERED: usize = 512;
 /// Callers that have not said yet what they want, for each kind of address. The oldest gives way.
@@ -41,6 +46,14 @@ pub struct Caller {
     pub permit: OwnedSemaphorePermit,
 }
 
+type Torrents = Arc<Mutex<HashMap<InfoHash, Entry>>>;
+
+/// A torrent that runs, until nobody receives its callers any more.
+struct Entry {
+    callers: mpsc::Sender<Caller>,
+    is_loading: bool,
+}
+
 pub struct Network {
     pub peer_id: Hash,
     pub environment: TorrentNetwork,
@@ -49,7 +62,7 @@ pub struct Network {
     /// 0 while nobody can call us.
     pub port: watch::Receiver<u16>,
     options: Arc<Options>,
-    doors: Arc<Mutex<HashMap<InfoHash, mpsc::Sender<Caller>>>>,
+    torrents: Torrents,
     dht: OnceCell<Vec<Arc<Dht>>>,
     local: OnceCell<Option<Arc<LocalPeers>>>,
     tasks: Mutex<Vec<AbortHandle>>,
@@ -64,7 +77,7 @@ impl Network {
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             port,
             options,
-            doors: Arc::default(),
+            torrents: Arc::default(),
             dht: OnceCell::new(),
             local: OnceCell::new(),
             tasks: Mutex::default(),
@@ -72,7 +85,7 @@ impl Network {
         });
         let door = Door {
             network: Arc::downgrade(&network),
-            doors: network.doors.clone(),
+            torrents: network.torrents.clone(),
             connections: network.connections.clone(),
         };
         network.keep(tokio::spawn(door.keep_open(environment, port_sender)).abort_handle());
@@ -84,12 +97,27 @@ impl Network {
     }
 
     /// Callers who ask for this torrent get to it until the receiver is dropped.
-    pub fn answer(&self, hash: InfoHash) -> mpsc::Receiver<Caller> {
-        let (sender, receiver) = mpsc::channel(8);
-        let mut doors = self.doors.lock().unwrap();
-        doors.retain(|_, sender| !sender.is_closed());
-        doors.insert(hash, sender);
+    pub fn answer(&self, hash: InfoHash, is_loading: bool) -> mpsc::Receiver<Caller> {
+        let (callers, receiver) = mpsc::channel(8);
+        let mut torrents = self.torrents.lock().unwrap();
+        torrents.retain(|_, entry| !entry.callers.is_closed());
+        torrents.insert(hash, Entry { callers, is_loading });
         receiver
+    }
+
+    pub fn set_loading(&self, hash: InfoHash, is_loading: bool) {
+        if let Some(entry) = self.torrents.lock().unwrap().get_mut(&hash) {
+            entry.is_loading = is_loading;
+        }
+    }
+
+    /// How many connections each torrent may have at the moment.
+    pub fn places(&self, is_loading: bool) -> usize {
+        let torrents = self.torrents.lock().unwrap();
+        let running = torrents.values().filter(|entry| !entry.callers.is_closed());
+        let (loading, sending): (Vec<_>, Vec<_>) = running.partition(|entry| entry.is_loading);
+        let (for_loading, for_sending) = shares(loading.len(), sending.len());
+        if is_loading { for_loading } else { for_sending }
     }
 
     /// Waits a moment for the port to be known, because others are told about it.
@@ -156,7 +184,7 @@ impl Drop for Network {
 #[derive(Clone)]
 struct Door {
     network: Weak<Network>,
-    doors: Arc<Mutex<HashMap<InfoHash, mpsc::Sender<Caller>>>>,
+    torrents: Torrents,
     connections: Arc<Semaphore>,
 }
 
@@ -230,10 +258,18 @@ impl Door {
         if self.network.upgrade()?.peer_id == handshake.peer_id {
             return None;
         }
-        let torrent = self.doors.lock().unwrap().get(&handshake.info_hash).cloned()?;
+        let torrent = self.torrents.lock().unwrap().get(&handshake.info_hash)?.callers.clone();
         let permit = self.connections.clone().try_acquire_owned().ok()?;
         torrent.send(Caller { stream, address, handshake, permit }).await.ok()
     }
+}
+
+/// Of the connections for all torrents, for each that is loading and each that only sends.
+fn shares(loading: usize, sending: usize) -> (usize, usize) {
+    let few = FEW_PEERS.min(MAX_CONNECTIONS / (loading + sending).max(1));
+    let for_loading = MAX_PEERS.min((MAX_CONNECTIONS - few * sending) / loading.max(1));
+    let for_sending = MAX_PEERS.min((MAX_CONNECTIONS - for_loading * loading) / sending.max(1));
+    (for_loading, for_sending)
 }
 
 /// The same port for both kinds of addresses.
@@ -333,6 +369,15 @@ async fn remember_nodes(instances: Vec<Weak<Dht>>, path: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn whoever_loads_gets_the_most_places() {
+        assert_eq!([1, 4, 200].map(|sending| shares(0, sending).1), [80, 62, 1]);
+        assert_eq!([1, 3, 5, 300].map(|loading| shares(loading, 0).0), [80, 80, 50, 0]);
+        assert_eq!([shares(1, 4), shares(1, 20), shares(1, 200)], [(80, 42), (50, 10), (50, 1)]);
+        assert_eq!([shares(4, 1), shares(10, 10)], [(60, 10), (15, 10)]);
+    }
 
     #[tokio::test]
     async fn both_kinds_of_addresses_share_a_port() {

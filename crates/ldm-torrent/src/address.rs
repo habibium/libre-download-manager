@@ -1,6 +1,6 @@
 //! Which addresses to believe. Others may want us to knock on doors in the user's own network.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use ldm_engine::is_public;
 
@@ -45,9 +45,25 @@ pub fn canonical(address: SocketAddr) -> SocketAddr {
     SocketAddr::new(address.ip().to_canonical(), address.port())
 }
 
+/// Whoever has an address of IPv6 has billions of them, all with the same beginning.
+pub fn household(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() >> 64 << 64).into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_household_of_ipv6_has_many_addresses() {
+        let home = |ip: &str| household(ip.parse().unwrap());
+        assert_eq!(home("2a01:4f8:1:2::1"), home("2a01:4f8:1:2:ffff:1:2:3"));
+        assert_ne!(home("2a01:4f8:1:2::1"), home("2a01:4f8:1:3::1"));
+        assert_ne!(home("8.8.8.8"), home("8.8.8.9"));
+    }
 
     #[test]
     fn strangers_cannot_send_us_into_the_own_network() {

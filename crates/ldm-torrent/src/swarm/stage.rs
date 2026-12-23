@@ -94,14 +94,17 @@ impl Stage {
 
     /// Somebody calls us from an address of their own, or answers if they have a `door`.
     pub fn join(&mut self, is_fast: bool, door: Option<SocketAddr>) -> Option<PeerId> {
+        let [_, a, b, c] = (self.count + 1).to_be_bytes();
+        self.meet(is_fast, door.unwrap_or(([8, a, b, c], 6881).into()), door.is_none())
+    }
+
+    pub fn meet(&mut self, is_fast: bool, address: SocketAddr, is_incoming: bool) -> Option<PeerId> {
         self.count += 1;
-        let [_, a, b, c] = self.count.to_be_bytes();
-        let address = door.unwrap_or(([8, a, b, c], 6881).into());
         let mut peer_id = *b"-XX0000-________________".first_chunk::<20>().expect("long enough");
         peer_id[16..].copy_from_slice(&self.count.to_be_bytes());
         let info_hash = self.swarm.meta.info_hash;
         let handshake = Handshake { info_hash, peer_id, has_extensions: true, is_fast, has_dht: false };
-        let (link, output) = self.swarm.admit(address, &handshake, door.is_none())?;
+        let (link, output) = self.swarm.admit(address, &handshake, is_incoming)?;
         self.outputs.insert(link.id, output);
         Some(link.id)
     }
@@ -442,6 +445,101 @@ mod tests {
         }
         assert!(lies <= 6 && play.stage.is_there(honest));
         assert_eq!(play.stage.is_there(liar), lies == 0, "nobody is let go for nothing");
+    }
+
+    fn of(host: u8, port: u16) -> SocketAddr {
+        ([9, 9, 9, host], port).into()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn strangers_cannot_take_all_places() {
+        let mut play = play(1);
+        let mut call = |host, port| {
+            let id = play.stage.meet(true, of(host, port), true);
+            play.stage.follow_up();
+            id.is_some()
+        };
+        let from_one = (1..200).filter(|port| call(1, *port)).count();
+        assert_eq!(from_one, MAX_PEERS / 5);
+        let from_all = from_one + (2..200).filter(|host| call(*host, 1)).count();
+        assert_eq!(from_all, MAX_PEERS - MAX_PEERS / 4);
+        // The rest is for those whom we call, also at an address with many strangers.
+        let answers = (1..200).filter(|host| play.stage.meet(true, of(*host, 7), false).is_some()).count();
+        assert_eq!(from_all + answers, MAX_PEERS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whoever_is_of_no_use_gives_way() {
+        let mut play = play(1);
+        let useful = play.helper(true);
+        let strangers: Vec<PeerId> =
+            (0..MAX_PEERS - MAX_PEERS / 4 - 1).map(|_| play.stage.join(true, None).unwrap()).collect();
+        assert_eq!(play.stage.join(true, None), None, "they may still say what they want");
+        for id in &strangers[1..] {
+            play.stage.says(*id, Message::Interested);
+        }
+        play.seconds(11).await;
+        // Wants nothing and has nothing.
+        assert!(play.stage.join(true, None).is_some());
+        assert_eq!(play.stage.join(true, None), None);
+        play.stage.follow_up();
+        assert!(!play.stage.is_there(strangers[0]) && play.stage.is_there(strangers[1]));
+        // The others have to wait for longer, but not for ever.
+        let block = play.stage.asked(useful)[0];
+        play.seconds(70).await;
+        play.sends(useful, block, true);
+        play.seconds(15).await;
+        for _ in 0..2 * MAX_PEERS {
+            play.stage.join(true, None);
+            play.stage.follow_up();
+        }
+        let left = strangers.iter().filter(|id| play.stage.is_there(**id)).count();
+        assert!(
+            play.stage.is_there(useful) && left <= UPLOAD_SLOTS,
+            "{left} who get nothing are still there"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_takes_the_place_of_somebody_at_a_quieter_address() {
+        let mut play = play(1);
+        for host in 1..=(MAX_PEERS - MAX_PEERS / 4) as u8 {
+            assert!(play.stage.meet(true, of(host, 1), true).is_some());
+        }
+        play.seconds(11).await;
+        // One of them for the first of the new address, and then no more.
+        let came = (1..100).filter(|port| play.stage.meet(true, of(200, *port), true).is_some()).count();
+        play.stage.follow_up();
+        assert_eq!(came, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn torrents_that_only_send_make_room_for_others() {
+        let mut play = play(1);
+        let helper = play.helper(true);
+        play.works(helper);
+        play.stage.swarm.storage.save(&Host).unwrap();
+        play.stage.swarm.look_for_completion();
+        play.stage.follow_up();
+        let door = |index: usize| of(index as u8, 1);
+        let users: Vec<PeerId> =
+            (0..MAX_PEERS).map(|index| play.stage.meet(true, door(index), false).unwrap()).collect();
+        for id in &users[10..] {
+            play.stage.says(*id, Message::Interested);
+        }
+        play.stage.swarm.choose_whom_to_serve(true);
+        let served = |play: &Play| play.stage.swarm.peers.values().filter(|peer| peer.is_served()).count();
+        assert_eq!(served(&play), UPLOAD_SLOTS);
+        let network = play.stage.swarm.network.clone();
+        let others: Vec<_> =
+            (0..3).map(|n| network.answer(crate::metainfo::InfoHash([n; 20]), false)).collect();
+        let new = network.answer(crate::metainfo::InfoHash([9; 20]), true);
+        play.seconds(1).await;
+        let left = play.stage.swarm.peers.len();
+        assert!(left == network.places(false) && left < MAX_PEERS / 4 * 3);
+        assert!(served(&play) == UPLOAD_SLOTS && !users[..10].iter().any(|id| play.stage.is_there(*id)));
+        drop((others, new));
+        assert_eq!(network.places(false), MAX_PEERS);
     }
 
     /// Whoever completes what a liar has begun must not be blamed for it.
