@@ -95,13 +95,18 @@
                     Message="{x:Bind ViewModel.Error, Mode=OneWay}"
                     Severity="Error" />
 
-                <StackPanel Orientation="Horizontal" Spacing="12" Visibility="{x:Bind ViewModel.IsInspecting, Mode=OneWay}">
+                <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.IsInspecting, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
                     <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsInspecting, Mode=OneWay}" />
                     <TextBlock
+                        Grid.Column="1"
                         VerticalAlignment="Center"
                         Text="Looking for the files. You can add the torrent without waiting."
                         TextWrapping="Wrap" />
-                </StackPanel>
+                </Grid>
                 <TextBlock
                     AutomationProperties.AutomationId="InspectionProblem"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
