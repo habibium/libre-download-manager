@@ -100,8 +100,8 @@
             </Style>
 
             <!-- Colour means that something is running. -->
-            <Style x:Key="RunningProgressStyle" BasedOn="{StaticResource DefaultProgressBarStyle}" TargetType="ProgressBar" />
-            <Style x:Key="IdleProgressStyle" BasedOn="{StaticResource DefaultProgressBarStyle}" TargetType="ProgressBar">
+            <Style x:Key="RunningProgressStyle" TargetType="ProgressBar" />
+            <Style x:Key="IdleProgressStyle" TargetType="ProgressBar">
                 <Setter Property="Foreground" Value="{ThemeResource IdleBrush}" />
             </Style>
         </ResourceDictionary>

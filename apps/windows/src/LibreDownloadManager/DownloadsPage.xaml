@@ -224,19 +224,26 @@
                             Style="{StaticResource BodyStrongTextBlockStyle}"
                             Text="{x:Bind ViewModel.ChosenLabel, Mode=OneWay}" />
                     </CommandBar.Content>
+                    <!-- Without room, the first to leave for the menu is 1, and those without a number are the last. -->
                     <AppBarButton
                         AccessKey="P"
                         AutomationProperties.AutomationId="PauseChosen"
                         Click="PauseChosen_Click"
+                        DynamicOverflowOrder="2"
                         Icon="Pause"
                         Label="Pause" />
                     <AppBarButton
                         AccessKey="R"
                         AutomationProperties.AutomationId="ResumeChosen"
                         Click="ResumeChosen_Click"
+                        DynamicOverflowOrder="1"
                         Icon="Play"
                         Label="Resume" />
-                    <AppBarButton AccessKey="I" AutomationProperties.AutomationId="PriorityOfChosen" Label="Priority">
+                    <AppBarButton
+                        AccessKey="I"
+                        AutomationProperties.AutomationId="PriorityOfChosen"
+                        DynamicOverflowOrder="3"
+                        Label="Priority">
                         <AppBarButton.Icon>
                             <FontIcon Glyph="&#xE8D0;" />
                         </AppBarButton.Icon>
