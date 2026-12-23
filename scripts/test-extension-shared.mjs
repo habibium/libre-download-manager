@@ -58,6 +58,8 @@ export const env = {
   LDM_STATE_DIR: path.join(temp, "state"),
   LDM_SOCKET: path.join(temp, "socket"),
   LDM_DAEMON: path.join(dirs.bin, "ldmd"),
+  // Nobody outside is asked for the torrents in here.
+  LDM_TORRENT_NODES: "",
 };
 
 // Web server
@@ -93,6 +95,16 @@ export function sendFile(request, response, name, headers = {}) {
     })
     .end(file.subarray(start, end + 1));
 }
+
+/** A single file of five bytes that nobody has. */
+const torrent = Buffer.concat([
+  Buffer.from("d4:infod6:lengthi5e4:name8:real.txt12:piece lengthi16384e6:pieces20:"),
+  randomBytes(20),
+  Buffer.from("ee"),
+]);
+export const magnet = `magnet:?xt=urn:btih:${randomBytes(20).toString("hex")}&dn=A%20torrent%20%26%20more`;
+
+export const torrents = () => engineList().filter(({ kind }) => kind === "torrent");
 
 export function sendPage(response, body, headers = {}) {
   response.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headers }).end(body);
@@ -144,6 +156,10 @@ export const routes = {
       () => sendFile(request, response, "stalled.bin"),
       () => {},
     ),
+  "/example.torrent": (_, response) =>
+    response
+      .writeHead(200, { "content-type": "application/x-bittorrent", "content-length": torrent.length })
+      .end(torrent),
   "/unsized.zip": (_, response) => sendUnsized(response, attachment("unsized.zip"), file),
   "/compressed.csv": (request, response) => {
     const accepts = (request.headers["accept-encoding"] ?? "").includes("gzip");

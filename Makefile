@@ -40,7 +40,7 @@ if [ -f "$(DATADIR)/applications/mimeinfo.cache" ]; then \
 	update-desktop-database -q "$(DATADIR)/applications" || true; fi
 endef
 
-.PHONY: all build xpi install uninstall test test-rust test-extension test-extension-firefox test-install
+.PHONY: all build xpi install uninstall test test-rust test-extension test-extension-firefox test-install test-torrents
 
 all: build
 
@@ -116,6 +116,14 @@ test-extension:
 test-extension-firefox: xpi
 	$(CARGO) build -p ldm-cli -p ldmd -p ldm-native-host
 	FIREFOX="$(FIREFOX)" node scripts/test-extension-firefox.mjs --extension "$(XPI)"
+
+# Exchanges torrents with other clients on this computer. Needs Python with the libtorrent package:
+# make test-torrents PYTHON=/path/to/venv/bin/python
+PYTHON ?= python3
+test-torrents:
+	$(CARGO) build -p ldm-torrent --example peer
+	cd crates/ldm-torrent/interop && $(CARGO) build
+	$(PYTHON) -W ignore scripts/test-torrent-interop.py
 
 test-install:
 	scripts/test-install.sh

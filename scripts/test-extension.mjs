@@ -19,6 +19,7 @@ import {
   hostManifest,
   ldm,
   log,
+  magnet,
   options,
   popupChecks,
   port,
@@ -30,6 +31,7 @@ import {
   site,
   startBrowser,
   temp,
+  torrents,
   until,
 } from "./test-extension-shared.mjs";
 
@@ -428,6 +430,74 @@ const checks = {
     } finally {
       await setSettings({ skipSmall: false });
     }
+  },
+
+  async "hands over a torrent file, however small, and gets what it stands for"() {
+    await setSettings({ skipSmall: true });
+    try {
+      await click("/example.torrent");
+      const [download] = await until("the torrent", () => torrents().length > 0 && torrents());
+      assert.equal(download.filename, "real.txt");
+      await until("the browser's entry to go", async () => (await browserItems()).length === 0);
+      assert.deepEqual(fs.readdirSync(dirs.browser), []);
+    } finally {
+      await setSettings({ skipSmall: false });
+    }
+  },
+
+  async "leaves magnet links alone until the user wants something else"() {
+    const scripts = () => worker.evaluate("chrome.scripting.getRegisteredContentScripts()");
+    assert.deepEqual(await scripts(), []);
+    const popup = await openPage(`chrome-extension://${ID}/popup.html`);
+    const flip = () => popup.evaluate(`document.querySelector("#magnets").click()`);
+    await until("the switch", () => popup.evaluate(`!document.querySelector("#magnets").disabled`));
+    assert.equal(await popup.evaluate(`document.querySelector("#magnets-row").hidden`), false);
+    // What the page does about it at the end shows whether anybody else took the click.
+    const tab = await openPage(site);
+    await tab.evaluate(`{
+      document.body.innerHTML = '<a href="${magnet.replaceAll("&", "&amp;")}" style="position:fixed;inset:0">x</a>';
+      globalThis.wasTaken = undefined;
+      addEventListener("click", (event) => setTimeout(() => (wasTaken = event.defaultPrevented)));
+    }`);
+    const press = async () => {
+      await tab.evaluate("wasTaken = undefined");
+      await devtools.send("Target.activateTarget", { targetId: tab.targetId });
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await tab.send("Input.dispatchMouseEvent", { type, x: 50, y: 50, button: "left", clickCount: 1 });
+      }
+      return until("the click", async () => {
+        const taken = await tab.evaluate("wasTaken ?? null");
+        return taken !== null && { taken };
+      });
+    };
+    assert.deepEqual(await press(), { taken: false });
+    assert.deepEqual(torrents(), []);
+
+    await flip();
+    await until("the script", async () => (await scripts()).length === 1);
+    await until("the click to be taken", async () => (await press()).taken);
+    const [download] = await until("the torrent", () => torrents().length > 0 && torrents());
+    assert.equal(download.filename, "A torrent & more");
+    ldm("cancel", "all");
+    ldm("clear");
+    // A page can make up clicks, but gets nothing with them.
+    await tab.evaluate(`document.querySelector("a").click()`);
+    await until("the made-up click", () => tab.evaluate("wasTaken !== undefined"));
+    assert.deepEqual(torrents(), []);
+
+    await flip();
+    await until("the script to go", async () => (await scripts()).length === 0);
+    for (const { targetId } of [tab, popup]) await devtools.send("Target.closeTarget", { targetId });
+  },
+
+  async "adds a magnet link from the context menu"() {
+    // A pattern that the browser does not know would only leave the entry out.
+    const problem = await worker.evaluate(`new Promise((resolve) => chrome.contextMenus.update(
+      "link", { targetUrlPatterns: ["http://*/*", "https://*/*", "magnet:*"] },
+      () => resolve(chrome.runtime.lastError?.message ?? "")))`);
+    assert.equal(problem, "");
+    await clickMenu("link", { linkUrl: magnet });
+    await until("the torrent", () => torrents().length === 1);
   },
 
   // Headless Chromium has no context menu to click, so this fires the menu's event.

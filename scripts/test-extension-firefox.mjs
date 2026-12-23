@@ -22,6 +22,7 @@ import {
   hostManifest,
   ldm,
   log,
+  magnet,
   options,
   popupChecks,
   port,
@@ -38,6 +39,7 @@ import {
   site,
   startBrowser,
   temp,
+  torrents,
   until,
 } from "./test-extension-shared.mjs";
 
@@ -220,6 +222,15 @@ fs.writeFileSync(
   path.join(profile, "user.js"),
   Object.entries(preferences).map(([name, value]) => `user_pref("${name}", ${JSON.stringify(value)});\n`).join(""),
 );
+// Another program that the system opens for magnet links.
+for (const [name, text] of Object.entries({
+  ".local/share/applications/other.desktop":
+    "[Desktop Entry]\nType=Application\nName=Other\nExec=/bin/true %u\nMimeType=x-scheme-handler/magnet;\n",
+  "config/mimeapps.list": "[Default Applications]\nx-scheme-handler/magnet=other.desktop\n",
+})) {
+  fs.mkdirSync(path.dirname(path.join(temp, name)), { recursive: true });
+  fs.writeFileSync(path.join(temp, name), text);
+}
 const browser = startBrowser(
   firefox,
   ["--headless", "--no-remote", "--profile", profile, "--remote-debugging-port=0", "--remote-allow-system-access"],
@@ -667,6 +678,41 @@ const checks = {
     } finally {
       await setSettings({ skipSmall: false });
     }
+  },
+
+  async "hands over a torrent file and gets what it stands for"() {
+    await page.click("/example.torrent");
+    const [download] = await until("the torrent", () => torrents().length > 0 && torrents());
+    assert.equal(download.filename, "real.txt");
+    assert.deepEqual(fs.readdirSync(dirs.browser), []);
+  },
+
+  async "offers itself for magnet links, takes none from another program, and asks before it adds one"() {
+    const offer = await chromeWindow.evaluate(`(() => {
+      const service = Cc["@mozilla.org/uriloader/external-protocol-service;1"].getService(Ci.nsIExternalProtocolService);
+      const { possibleApplicationHandlers, preferredAction, defaultDescription } = service.getProtocolHandlerInfo("magnet");
+      const handlers = [...possibleApplicationHandlers.enumerate(Ci.nsIHandlerApp)];
+      return {
+        names: handlers.map(({ name }) => name),
+        opens: preferredAction === Ci.nsIHandlerInfo.useSystemDefault ? defaultDescription : preferredAction,
+      };
+    })()`);
+    assert.deepEqual(offer, { names: ["Libre Download Manager"], opens: "Other" });
+
+    const address = await extensionPage(id, `magnet.html?link=${encodeURIComponent(magnet)}`);
+    const tab = await openPage(site);
+    await tab.navigate(address);
+    const text = (selector) => tab.evaluate(`document.querySelector("${selector}").textContent`);
+    await until("the name", async () => (await text("#name")) === "A torrent & more");
+    await takeScreenshots(tab, "magnet");
+    assert.deepEqual(torrents(), []);
+    await tab.evaluate(`document.querySelector("#download").click()`);
+    await until("the torrent", () => torrents().length === 1);
+    await until("the way back", async () => (await tab.evaluate("location.href")).startsWith(site));
+    await tab.navigate(await extensionPage(id, "magnet.html?link=javascript%3Aalert(1)"));
+    await until("the refusal", async () => /not a magnet link/.test(await text("#status")));
+    assert.equal(await tab.evaluate(`document.querySelector("#download").disabled`), true);
+    await tab.close();
   },
 
   async "downloads from the context menu while switched off"() {
