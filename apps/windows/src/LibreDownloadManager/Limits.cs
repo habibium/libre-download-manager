@@ -7,5 +7,6 @@ public static class Limits
 {
     public static double Connections => Settings.MaxConnections;
     public static double Concurrent => Settings.MaxConcurrentDownloads;
+    public static double SeedRatio => Settings.MaxSeedRatio;
     public static double Retries => Settings.MaxRetryAttempts;
 }
