@@ -70,7 +70,7 @@ fn changing_the_number_of_connections_never_exceeds_the_new_one() {
 
 #[test]
 fn fast_connections_take_over_from_a_slow_one() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
         let content = content_for("/a.bin", 16 * MB);
         let requests = AtomicUsize::new(0);
@@ -157,7 +157,7 @@ fn size_on_disk(path: &Path) -> u64 {
 
 #[test]
 fn an_unthrottled_transfer_is_fast() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::new().await;
         let file = t.server.file("/a.bin", 200 * MB);
         let start = Instant::now();

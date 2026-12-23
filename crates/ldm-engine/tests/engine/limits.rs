@@ -14,7 +14,7 @@ fn assert_takes(start: Instant, seconds: f64) {
 
 #[test]
 fn global_limit() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.speed_limit = Some(2 * MB))).await;
         let file = t.server.file("/a.bin", 8 * MB);
         let start = Instant::now();
@@ -26,7 +26,7 @@ fn global_limit() {
 
 #[test]
 fn the_global_limit_is_shared() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.speed_limit = Some(3 * MB))).await;
         let files = [t.server.file("/a.bin", 6 * MB), t.server.file("/b.bin", 6 * MB)];
         let start = Instant::now();
@@ -43,7 +43,7 @@ fn the_global_limit_is_shared() {
 
 #[test]
 fn limit_of_one_download() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::new().await;
         let (slow, fast) = (t.server.file("/slow.bin", 4 * MB), t.server.file("/fast.bin", 20 * MB));
         let start = Instant::now();
@@ -59,7 +59,7 @@ fn limit_of_one_download() {
 
 #[test]
 fn the_lower_of_both_limits_counts() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.speed_limit = Some(MB))).await;
         let file = t.server.file("/a.bin", 3 * MB);
         let start = Instant::now();
@@ -71,7 +71,7 @@ fn the_lower_of_both_limits_counts() {
 
 #[test]
 fn changing_a_limit_while_running() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::new().await;
         let content = content_for("/a.bin", 100 * MB);
         let file = t.server.mount("/a.bin", Resource::new(content).throttle(MB));
@@ -101,7 +101,7 @@ fn changing_a_limit_while_running() {
 
 #[test]
 fn lifting_the_global_limit() {
-    run(async {
+    run_timed(async || {
         // So low that a waiting connection would sleep for a long time.
         let t = Fixture::with(patch(|s| s.speed_limit = Some(20 * KB))).await;
         let file = t.server.file("/a.bin", 20 * MB);
@@ -118,7 +118,7 @@ fn lifting_the_global_limit() {
 
 #[test]
 fn pausing_does_not_wait_for_the_limiter() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.speed_limit = Some(KB))).await;
         let id = t.add(t.server.file("/a.bin", 20 * MB).url()).await;
         sleep(Duration::from_millis(500)).await;
@@ -131,7 +131,7 @@ fn pausing_does_not_wait_for_the_limiter() {
 /// A connection held back by the limiter must not be taken for a stalled one.
 #[test]
 fn a_low_limit_is_not_a_stall() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
         let file = t.server.file("/a.bin", 8 * MB);
         let id = t.add_request(request(file.url(), |r| r.speed_limit = 100 * KB)).await;

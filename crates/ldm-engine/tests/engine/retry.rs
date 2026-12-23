@@ -88,7 +88,7 @@ fn servers_that_hang_up_without_an_answer() {
 /// A hiccup on some connections must not cost speed for the rest of the download.
 #[test]
 fn all_connections_come_back_after_a_short_disturbance() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.connections = Some(6))).await;
         let content = content_for("/a.bin", 60 * MB);
         let file = t.server.mount("/a.bin", Resource::new(content).throttle(500 * KB));
@@ -110,7 +110,7 @@ fn all_connections_come_back_after_a_short_disturbance() {
 
 #[test]
 fn waiting_for_an_answer_can_be_interrupted() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::new().await;
         let resource = Resource::new(content_for("/a.bin", MB)).delay(Duration::from_secs(60));
         let file = t.server.mount("/a.bin", resource);

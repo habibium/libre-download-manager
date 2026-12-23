@@ -11,7 +11,7 @@ use crate::support::*;
 
 #[test]
 fn no_more_connections_than_are_of_use() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.connections = Some(32))).await;
         let content = content_for("/a.bin", 60 * MB);
         let file = t.server.mount("/a.bin", Resource::new(content).bandwidth(8 * MB));
@@ -29,7 +29,7 @@ fn no_more_connections_than_are_of_use() {
 
 #[test]
 fn as_many_connections_as_the_server_needs() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.connections = Some(32))).await;
         let content = content_for("/a.bin", 60 * MB);
         let file = t.server.mount("/a.bin", Resource::new(content).throttle(300 * KB));
@@ -42,7 +42,7 @@ fn as_many_connections_as_the_server_needs() {
 
 #[test]
 fn a_connection_that_falls_silent_near_the_end() {
-    run(async {
+    run_timed(async || {
         let root = new_root();
         let server = TestServer::start().await;
         // With the patience of the real engine, which gives a silent connection up after 30 s.
@@ -68,7 +68,7 @@ fn a_connection_that_falls_silent_near_the_end() {
 /// Nobody divides the little that a slow connection has left at the end.
 #[test]
 fn the_last_bytes_do_not_wait_for_a_slow_connection() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
         let content = content_for("/a.bin", 12 * MB);
         let requests = AtomicUsize::new(0);

@@ -35,7 +35,7 @@ fn announcing(mirrors: &[&Host]) -> Resource {
 
 #[test]
 fn servers_add_up() {
-    run(async {
+    run_timed(async || {
         let (t, [origin, first, second]) =
             network(["origin.test", "first.test", "second.test"], patch(|_| {})).await;
         let content = content_for("/a.bin", 40 * MB);

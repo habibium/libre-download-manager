@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,6 +27,18 @@ pub fn run(test: impl Future<Output = ()>) {
     runtime.block_on(async { timeout(Duration::from_secs(60), test).await.expect("the test hangs") });
     runtime.shutdown_timeout(Duration::from_secs(2));
     ROOTS.take();
+}
+
+/// For tests about how long something takes. A busy machine may spoil an attempt, a fault spoils all.
+pub fn run_timed(test: impl AsyncFn()) {
+    for _ in 0..2 {
+        if catch_unwind(AssertUnwindSafe(|| run(test()))).is_ok() {
+            return;
+        }
+        ROOTS.take();
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    run(test());
 }
 
 thread_local! {

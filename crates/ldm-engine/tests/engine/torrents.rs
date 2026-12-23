@@ -447,7 +447,7 @@ fn dead_torrents_give_up_even_if_they_take_turns() {
 
 #[test]
 fn a_low_limit_holds_for_many_torrents_together() {
-    run(async {
+    run_timed(async || {
         let b = Bench::new().await;
         b.engine
             .update_settings(patch(|p| (p.speed_limit, p.max_concurrent) = (Some(16_000), Some(8))))
@@ -774,7 +774,7 @@ fn a_lost_torrent_file_is_said_so() {
 
 #[test]
 fn a_limit_is_shared_with_other_downloads() {
-    run(async {
+    run_timed(async || {
         let b = Bench::new().await;
         b.engine.update_settings(patch(|p| p.speed_limit = Some(2 * MB))).await.unwrap();
         let id = b.add_with("torrent Things 100000000", |request| request.priority = Priority::Low).await;

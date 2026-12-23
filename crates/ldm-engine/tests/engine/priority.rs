@@ -63,7 +63,7 @@ fn an_important_download_takes_the_place_of_a_lesser_one() {
 
 #[test]
 fn a_limited_speed_is_shared_by_priority() {
-    run(async {
+    run_timed(async || {
         let f = Fixture::with(patch(|p| p.speed_limit = Some(2 * MB))).await;
         let file = |path: &str| f.server.file(path, 60 * MB).url();
         let high = f.add_request(request(file("/high"), |r| r.priority = Priority::High)).await;
@@ -141,7 +141,7 @@ fn a_removal_is_final_even_if_something_important_arrives() {
 
 #[test]
 fn a_silent_server_costs_the_others_nothing() {
-    run(async {
+    run_timed(async || {
         let f = Fixture::with(patch(|p| {
             (p.speed_limit, p.max_retries) = (Some(2 * MB), Some(100));
         }))

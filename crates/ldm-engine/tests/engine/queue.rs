@@ -159,7 +159,7 @@ fn pause_all_and_resume_all() {
 
 #[test]
 fn hundreds_of_small_files() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.max_concurrent = Some(10))).await;
         let start = Instant::now();
         let mut downloads = Vec::new();

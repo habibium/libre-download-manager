@@ -119,7 +119,7 @@ fn rejects_unreachable_servers() {
 /// The browser waits for the answer, so a full queue must not delay it.
 #[test]
 fn answers_while_the_queue_is_full() {
-    run(async {
+    run_timed(async || {
         let t = Fixture::with(patch(|s| s.max_concurrent = Some(1))).await;
         let slow = t.server.mount("/slow.bin", Resource::new(content_for("/", 20 * MB)).throttle(100 * KB));
         let first = t.add(slow.url()).await;

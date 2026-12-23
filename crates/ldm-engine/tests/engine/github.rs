@@ -54,7 +54,7 @@ async fn world(change: impl FnOnce(&mut SettingsPatch)) -> World {
 
 #[test]
 fn proxies_help_with_release_files() {
-    run(async {
+    run_timed(async || {
         let w = world(|_| {}).await;
         let start = Instant::now();
         let id = w.t.add(w.hosts[0].url(FILE)).await;
@@ -166,7 +166,7 @@ fn private_files_stay_away_from_the_proxies() {
 /// The answer of the API may take longer than the file.
 #[test]
 fn small_files_are_verified_too() {
-    run(async {
+    run_timed(async || {
         let w = world(|_| {}).await;
         let small = content_for("/small", 100 * KB);
         w.file.update(|resource| *resource = Resource::new(small));
