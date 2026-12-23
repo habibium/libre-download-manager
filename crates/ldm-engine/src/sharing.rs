@@ -7,7 +7,7 @@ const HEADROOM: f64 = 1.25;
 const LEAST_DEMAND: f64 = 64_000.0;
 /// Below this part of its share, a download is held back by its server and not by us.
 const SATURATED: f64 = 0.9;
-/// So that no connection breaks for lack of any data.
+/// So that no connection breaks for lack of any data, as far as the limit allows it.
 const LEAST_SHARE: u64 = 8_000;
 
 pub(crate) struct Claim {
@@ -29,8 +29,7 @@ fn weight(priority: Priority) -> f64 {
 /// The new shares, in the same order. What one cannot use goes to the others.
 pub(crate) fn divide(limit: u64, claims: &[Claim]) -> Vec<u64> {
     let demand = |claim: &Claim| {
-        let is_held_back_elsewhere =
-            claim.share > 0 && (claim.speed as f64) < claim.share as f64 * SATURATED && claim.speed > 0;
+        let is_held_back_elsewhere = claim.share > 0 && (claim.speed as f64) < claim.share as f64 * SATURATED;
         if is_held_back_elsewhere { (claim.speed as f64 * HEADROOM).max(LEAST_DEMAND) } else { f64::INFINITY }
     };
     let mut shares = vec![None; claims.len()];
@@ -57,7 +56,18 @@ pub(crate) fn divide(limit: u64, claims: &[Claim]) -> Vec<u64> {
             break;
         }
     }
-    shares.into_iter().map(|share| (share.unwrap_or_default() as u64).max(LEAST_SHARE)).collect()
+    raise_to_least(limit, shares.into_iter().map(Option::unwrap_or_default).collect())
+}
+
+/// What the poorest get comes from the others, so that the sum stays below the limit.
+fn raise_to_least(limit: u64, shares: Vec<f64>) -> Vec<u64> {
+    let least = LEAST_SHARE.min(limit / shares.len().max(1) as u64) as f64;
+    let missing: f64 = shares.iter().map(|share| (least - share).max(0.0)).sum();
+    let spare: f64 = shares.iter().map(|share| (share - least).max(0.0)).sum();
+    let adjusted =
+        |share: f64| if share > least { share - (share - least) * (missing / spare).min(1.0) } else { least };
+    // A share of zero would be unlimited.
+    shares.into_iter().map(|share| (adjusted(share) as u64).max(1)).collect()
 }
 
 #[cfg(test)]
@@ -98,6 +108,25 @@ mod tests {
     #[test]
     fn nobody_starves() {
         let shares = divide(50_000, &[claim(Priority::High, 0, 0), claim(Priority::Low, 0, 0)]);
-        assert_eq!(shares[1], LEAST_SHARE);
+        assert_eq!(shares, [42_000, LEAST_SHARE]);
+    }
+
+    #[test]
+    fn the_sum_stays_below_a_low_limit() {
+        let many: Vec<Claim> = (0..8).map(|_| claim(Priority::Normal, 0, 0)).collect();
+        assert_eq!(divide(16_000, &many), [2000; 8]);
+        let mut mixed = many;
+        mixed.push(claim(Priority::High, 0, 0));
+        let shares = divide(16_000, &mixed);
+        assert!(shares.iter().sum::<u64>() <= 16_000 && shares[8] > shares[0], "{shares:?}");
+        assert_eq!(divide(3, &mixed), [1; 9]);
+    }
+
+    /// Its server does not answer, for example.
+    #[test]
+    fn who_gets_nothing_leaves_the_share_to_the_others() {
+        let shares =
+            divide(2_000_000, &[claim(Priority::High, 0, 1_880_000), claim(Priority::Low, 120_000, 120_000)]);
+        assert_eq!(shares, [64_000, 1_936_000]);
     }
 }
