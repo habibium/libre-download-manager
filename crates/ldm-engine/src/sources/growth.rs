@@ -1,7 +1,5 @@
-//! Finds out how many connections to a server are of use.
-//!
-//! The number doubles as long as the server gets faster by that. Some servers limit each connection,
-//! others the client as a whole, and only a measurement can tell.
+//! Finds out how many connections to a server are of use: the number doubles as long as that helps.
+//! Some servers limit each connection, others the client, and only a measurement can tell.
 
 use std::time::Duration;
 

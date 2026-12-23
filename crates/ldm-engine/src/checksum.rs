@@ -114,10 +114,8 @@ impl From<Checksum> for String {
     }
 }
 
-/// The strongest hash of the whole file in the headers of an answer.
-///
-/// In a redirect, `Repr-Digest` describes the text of the redirect (RFC 9530), but `Digest` the
-/// file (RFC 6249).
+/// The strongest hash of the file in the headers of an answer. In a redirect, only `Digest` is about
+/// the file (RFC 6249), and `Repr-Digest` about the text of the redirect (RFC 9530).
 pub(crate) fn announced(headers: &[(String, String)], is_redirect: bool) -> Option<Checksum> {
     let all = |wanted: &'static str| {
         let lines = headers.iter().filter(move |(name, _)| name == wanted);

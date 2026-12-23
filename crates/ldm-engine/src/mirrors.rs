@@ -1,8 +1,5 @@
-//! Finds other servers for the parts of a file, next to a running download.
-//!
-//! A mirror that the user gave has to agree with the origin. All others are strangers: they are only
-//! asked if a strong checksum, which the origin has published over HTTPS, reveals whatever they
-//! change.
+//! Finds other servers for the parts of a file, next to a running download. Whom it trusts is
+//! described in docs/architecture.md.
 
 mod fetch;
 mod github;
