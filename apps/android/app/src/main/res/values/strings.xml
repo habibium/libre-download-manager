@@ -309,13 +309,13 @@
     <string name="upload_limit">Upload limit</string>
     <string name="upload_limit_text">for what torrents send to others</string>
     <string name="seeding_title">Seeding</string>
-    <string name="seeding_text">A complete torrent is sent to others that long. Torrents live from that</string>
+    <string name="seeding_text">How long a complete torrent is sent to others. Torrents live from this</string>
     <string name="seed_never">Stop as soon as it is complete</string>
-    <string name="seed_once">Until as much was sent as the torrent has</string>
+    <string name="seed_once">Until as much was sent as was downloaded</string>
     <string name="seed_times">Until %1$d times as much was sent</string>
     <string name="seed_percent">Until %1$d %% of its size was sent</string>
     <string name="torrent_port">Port</string>
-    <string name="torrent_port_text">Only needed if your router sends one to this device</string>
+    <string name="torrent_port_text">Only matters if your router forwards a port to this device</string>
     <string name="automatic">Automatic</string>
     <string name="port_explanation">Other users connect to this port. Leave it empty to let the app choose one.</string>
     <string name="port">Port</string>
