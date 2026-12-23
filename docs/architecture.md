@@ -74,8 +74,15 @@ The code for `apps/apple` is divided by what it needs:
 | `LdmPhone` | The embedded engine and the hand-over to the system |
 | `Shared`, `macOS`, `iOS`, `ShareExtension` | Views and system services |
 
-The packages use neither SwiftUI, AppKit nor UIKit and are tested on Linux, too. Progress changes only the
-entry it belongs to, never the list, so SwiftUI redraws a single row.
+The packages use neither SwiftUI, AppKit nor UIKit and are tested on Linux, too: also axes, maps and texts of
+charts, the tree of files, and which step helps against which error. Progress changes only the entry it belongs
+to, never the list, so SwiftUI redraws a single row. Progress, statistics and details change on the same beat,
+twice a second at most.
+
+The Mac shows details or statistics in an inspector beside the list, the iPad in the second column of a split
+view, which the iPhone turns into pages. Both draw them with the same views in `Shared`, where a `DownloadHost`
+does what differs between the systems. The apps register for `magnet:` and `.torrent` with the lowest rank, so
+that they never replace another program without being asked.
 
 ## Phones
 

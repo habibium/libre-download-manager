@@ -90,5 +90,7 @@ The first app after this guide, so others can copy what worked:
 - **Draw together.** Progress, total speed and charts each caused a frame of their own at first. One frame for all
   of them, twice a second, made the new list cheaper than the old one without any chart.
 - **Units stay with their numbers.** Use spaces that do not break, or "220.0" and "MB" end up on two lines.
+- **A menu that is open must not depend on downloads.** On iPhone and iPad it is made anew when one of them changes
+  its state, and swallows the tap. Leave such commands enabled instead, or give important ones a button.
 - **Try it with** 360 units, text at 150 %, 5 TB, 0 B, names of 240 letters, 500 downloads and 3000 files, and ask
   a screen reader for the names of everything that has the focus. That found more than reading the code.
