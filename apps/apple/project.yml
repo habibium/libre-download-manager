@@ -74,6 +74,24 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        # As one of several: the user decides which app opens torrents.
+        CFBundleURLTypes:
+          - CFBundleURLName: Magnet link
+            CFBundleURLSchemes: [magnet]
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Torrent
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.bittorrent.torrent]
+        UTImportedTypeDeclarations: &torrent
+          - UTTypeIdentifier: org.bittorrent.torrent
+            UTTypeDescription: Torrent
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [torrent]
+              public.mime-type: [application/x-bittorrent]
         NSHumanReadableCopyright: Free software under the GNU General Public License, version 3 or later
         NSDownloadsFolderUsageDescription: Downloads are saved to this folder.
         NSDesktopFolderUsageDescription: You have chosen this folder for downloads.
@@ -108,6 +126,17 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
+        CFBundleURLTypes:
+          - CFBundleURLName: Magnet link
+            CFBundleURLSchemes: [magnet]
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Torrent
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.bittorrent.torrent]
+        UTImportedTypeDeclarations: *torrent
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -138,7 +167,7 @@ targets:
     platform: iOS
     sources:
       - ShareExtension
-      - Shared/LinkText.swift
+      - Shared/OfferedItem.swift
     dependencies:
       - package: LdmKit
         product: LdmKit
@@ -154,14 +183,19 @@ targets:
         CFBundleDisplayName: Libre Downloads
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UTImportedTypeDeclarations: *torrent
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
           NSExtensionAttributes:
-            NSExtensionActivationRule:
-              NSExtensionActivationSupportsText: true
-              NSExtensionActivationSupportsWebURLWithMaxCount: 20
-              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+            # The simpler form with maximum counts knows neither magnet links nor kinds of files.
+            NSExtensionActivationRule: >-
+              SUBQUERY(extensionItems, $extensionItem, SUBQUERY($extensionItem.attachments, $attachment,
+              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "org.bittorrent.torrent"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+              || (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+              && NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"))
+              ).@count > 0).@count > 0
     entitlements:
       path: ShareExtension/ShareExtension.entitlements
       properties:
