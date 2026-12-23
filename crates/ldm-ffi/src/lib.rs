@@ -10,7 +10,7 @@ mod types;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ldm_engine::types::{DownloadDetails, Priority, SettingsPatch, Stats};
+use ldm_engine::types::{DownloadDetails, Priority, SettingsPatch, Stats, TorrentPreview};
 use ldm_engine::{Engine as Inner, EngineConfig};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::broadcast::error::RecvError;
@@ -52,6 +52,10 @@ impl Engine {
         let mut engine_config = EngineConfig::new(config.state_dir, config.default_download_dir);
         engine_config.home = config.home.map(PathBuf::from);
         engine_config.held = config.held;
+        #[cfg(feature = "torrents")]
+        {
+            engine_config.torrents = Some(Arc::new(ldm_torrent::Client::default()));
+        }
         let inner = runtime.block_on(Inner::open(engine_config))?;
         runtime.spawn(forward_events(inner.clone(), listener));
         Ok(Arc::new(Self { inner, runtime: Some(runtime) }))
@@ -68,6 +72,22 @@ impl Engine {
 
     pub fn get(&self, id: u64) -> Result<Download> {
         Ok(self.inner.get(id)?.into())
+    }
+
+    /// Lists the files of a torrent before it is added: `url` is a magnet link or the address of a
+    /// `.torrent` file, or `torrent` its content in Base64. For a magnet link this asks other users
+    /// and takes up to two minutes; cancelling the call ends that.
+    pub async fn inspect_torrent(
+        &self,
+        url: Option<String>,
+        torrent: Option<String>,
+    ) -> Result<TorrentPreview> {
+        Ok(self.inner.inspect_torrent(url, torrent).await?)
+    }
+
+    /// Changes which files of a torrent are fetched, by index.
+    pub async fn select_files(&self, id: u64, files: Vec<u32>) -> Result<Download> {
+        Ok(self.inner.select_files(id, files).await?.into())
     }
 
     pub async fn pause(&self, id: u64) -> Result<Download> {

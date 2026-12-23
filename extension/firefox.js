@@ -85,6 +85,7 @@ function toDownload({ url, method, statusCode, type, originUrl, responseHeaders 
 
   return {
     ...requestTo({ url, requestHeaders }),
+    name,
     filename: expectedSize ? undefined : name,
     expectedSize,
   };
@@ -108,9 +109,9 @@ function isSaved(url, disposition, contentType) {
 }
 
 /** Never rejects. Whatever goes wrong, Firefox goes on with the response. */
-async function takeOver({ requestId, type, tabId, originUrl, cookieStoreId }, download) {
+async function takeOver({ requestId, type, tabId, originUrl, cookieStoreId }, { name, ...download }) {
   try {
-    if (!(await wantsCapture(download.expectedSize))) return {};
+    if (!(await wantsCapture(download.expectedSize, name))) return {};
     await addDownload(download);
   } catch (error) {
     console.info("Left to the browser:", error.message);

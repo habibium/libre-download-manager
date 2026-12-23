@@ -14,6 +14,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 |---|---|
 | `crates/ldm-types` | Data model and text formatting shared by everything below |
 | `crates/ldm-engine` | The engine as a library. No processes, sockets or IPC in here |
+| `crates/ldm-torrent` | BitTorrent client that the engine uses for torrents, see [torrents.md](torrents.md) |
 | `crates/ldm-ipc` | Protocol, blocking client, starting the engine on demand |
 | `crates/ldmd` | Background process: engine plus API server |
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
@@ -210,6 +211,19 @@ openSUSE uses, only says `Vary: Accept` in its redirect, so the engine asks agai
 The state remembers which stretches of the file are from which mirror. That is what allows to repair a damaged
 file without fetching all of it, and to compare mirrors with bytes that are certainly from the origin.
 
+## Torrents
+
+The engine treats a torrent as a download with another way to get its data. `engine/torrents.rs` does for it what
+`transfer.rs` does for a file: names, queue, patience, seeding. A `TorrentClient` does the rest and gets what it
+needs: a place on disk that is reserved, the limits, the transport, and somebody who saves its state. The engine
+crate does not know which client that is. [torrents.md](torrents.md) has the details.
+
+- **Limits.** `TorrentTraffic` counts every block and holds it to the limit of the download, to its share by
+  priority, or to the common one. A torrent that nobody sends anything to claims no share.
+- **Priorities.** While something more important is loading, a torrent asks at most two users for data.
+- **Nothing runs without a torrent.** Port, DHT and all connections belong to an object that the running torrents
+  share. The last one takes it along.
+
 ## How a browser download is taken over
 
 The browser gives up its own copy only after the engine has accepted the job, see
@@ -222,6 +236,16 @@ The browser gives up its own copy only after the engine has accepted the job, se
   response back with a blocking `webRequest` listener, but only where the headers leave no doubt that
   Firefox would save it. If the page is left meanwhile, Firefox drops the held response; when the engine
   refuses it as well, the extension starts the download again in Firefox.
+
+A `.torrent` file goes the same way, and the engine then loads what it stands for. **Magnet links** never become
+a download in the browser, which asks the system for a program instead:
+
+- In **Chromium**, a script watches for clicks on them, but only while **Take over magnet links** is on. It is
+  off at first, so nothing is taken from another program, and until then no script runs in any page. Only real
+  clicks count. If the engine refuses, the link goes on to the system.
+- In **Firefox**, the extension offers itself with `protocol_handlers`. Firefox keeps the program of the system if
+  there is one, and the user can choose the extension in its settings. Any page may open such a link without a
+  click, so a page of the extension asks before it adds anything.
 
 In Firefox the engine gets the request headers that the browser has sent. In Chromium the cookies come
 from the cookies API, as they do in both browsers for the context menu.

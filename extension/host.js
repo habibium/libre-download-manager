@@ -8,21 +8,24 @@ export function callHost(request) {
   return withTimeout(send(request));
 }
 
-/** Resolves with the engine's id once the engine has accepted the download. */
+/** Resolves once the engine has accepted the download, with what `discardDownload` needs. */
 export async function addDownload(download) {
   const answer = send({ type: "add", ...download });
   try {
-    return (await withTimeout(answer)).id;
+    return await withTimeout(answer);
   } catch (error) {
     // By now the browser has gone on, so an acceptance that comes later is a duplicate.
-    answer.then(({ id }) => discardDownload(id)).catch(() => {});
+    answer.then(discardDownload).catch(() => {});
     throw error;
   }
 }
 
-/** Drops a download, including its file, that the browser has finished by itself. */
-export function discardDownload(id) {
-  return callHost({ type: "discard", id });
+/**
+ * Drops a download, including its file, that the browser has finished by itself. `known` ones are
+ * torrents that the user had before.
+ */
+export async function discardDownload({ id, known }) {
+  if (!known) await callHost({ type: "discard", id });
 }
 
 async function send(request) {

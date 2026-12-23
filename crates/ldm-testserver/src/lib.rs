@@ -18,6 +18,7 @@ mod content;
 mod http;
 mod resource;
 mod server;
+pub mod torrent;
 
 pub use content::{Content, sha256_file};
 pub use http::Request;

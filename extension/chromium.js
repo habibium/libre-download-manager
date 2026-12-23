@@ -60,15 +60,15 @@ function repeatableResponse(item) {
 async function takeOver(item, response) {
   try {
     const size = item.totalBytes > 0 ? item.totalBytes : undefined;
-    if (!(await wantsCapture(size))) return;
+    const filename = item.filename.split(/[\\/]/).pop();
+    if (!(await wantsCapture(size, filename))) return;
 
     const url = isReleaseFile(item.url) ? item.url : finalUrl(item);
-    const filename = item.filename.split(/[\\/]/).pop();
     // The engine rejects a wrong length, or a web page in place of a file whose name says
     // otherwise. With neither to go by it could end up with, say, the login page.
     if (size === undefined && !/\.\w+$/.test(filename)) return;
 
-    const id = await addDownload({
+    const added = await addDownload({
       url,
       filename,
       cookies: await cookiesFor(url, {
@@ -80,13 +80,13 @@ async function takeOver(item, response) {
       userAgent: navigator.userAgent,
       expectedSize: size,
     });
-    await giveUpBrowserCopy(item.id, id);
+    await giveUpBrowserCopy(item.id, added);
   } catch (error) {
     console.info("Left to the browser:", error.message);
   }
 }
 
-async function giveUpBrowserCopy(browserId, engineId) {
+async function giveUpBrowserCopy(browserId, added) {
   const [current] = await chrome.downloads.search({ id: browserId });
   let keepBrowserCopy = current?.state === "complete" || current?.error === "USER_CANCELED";
   if (current && !keepBrowserCopy) {
@@ -94,7 +94,7 @@ async function giveUpBrowserCopy(browserId, engineId) {
     await chrome.downloads.cancel(browserId).catch(() => (keepBrowserCopy = true));
   }
   if (keepBrowserCopy) {
-    await discardDownload(engineId);
+    await discardDownload(added);
     return;
   }
   await chrome.downloads.erase({ id: browserId });
