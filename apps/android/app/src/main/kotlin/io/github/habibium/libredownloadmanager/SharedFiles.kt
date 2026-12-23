@@ -20,6 +20,8 @@ object SharedFiles {
     fun open(context: Context, path: String): String? {
         val file = File(path)
         if (!file.exists()) return context.getString(R.string.file_gone, file.name)
+        // A torrent of several files is a folder.
+        if (file.isDirectory) return showFolder(context, path)
         val uri = uriOf(context, file)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, context.contentResolver.getType(uri))

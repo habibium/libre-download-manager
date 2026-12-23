@@ -10,11 +10,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -31,8 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.Folders
+import io.github.habibium.libredownloadmanager.Links
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.SpeedLimit
 
@@ -70,39 +72,17 @@ fun ConfirmDialog(
 }
 
 @Composable
-fun RemoveDialog(text: String, offerFile: Boolean, onConfirm: (deleteFile: Boolean) -> Unit, onDismiss: () -> Unit) {
-    var deleteFile by rememberSaveable { mutableStateOf(false) }
-    QuestionDialog(
-        title = stringResource(R.string.remove_title),
-        confirm = stringResource(R.string.remove_confirm),
-        dismiss = stringResource(R.string.keep),
-        onConfirm = { onConfirm(deleteFile) },
-        onDismiss = onDismiss,
-    ) {
-        Text(text)
-        if (offerFile) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .toggleable(deleteFile, role = Role.Checkbox, onValueChange = { deleteFile = it }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(deleteFile, onCheckedChange = null)
-                Text(
-                    stringResource(R.string.remove_file),
-                    Modifier.padding(start = 12.dp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun SpeedLimitDialog(name: String?, limit: ULong, onConfirm: (ULong) -> Unit, onDismiss: () -> Unit) {
+fun SpeedLimitDialog(
+    name: String?,
+    limit: ULong,
+    onConfirm: (ULong) -> Unit,
+    onDismiss: () -> Unit,
+    title: String = stringResource(R.string.speed_limit),
+) {
     var limited by rememberSaveable { mutableStateOf(limit > 0uL) }
     val value = rememberTextFieldState(SpeedLimit.format(if (limit > 0uL) limit else SpeedLimit.DEFAULT))
     QuestionDialog(
-        title = stringResource(R.string.speed_limit),
+        title = title,
         confirm = stringResource(R.string.apply),
         dismiss = stringResource(R.string.dismiss),
         onConfirm = {
@@ -125,6 +105,90 @@ fun SpeedLimitDialog(name: String?, limit: ULong, onConfirm: (ULong) -> Unit, on
     }
 }
 
+/** One of several choices, which takes effect with the tap. */
+@Composable
+fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, current: T, onConfirm: (T) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                for ((option, label) in options) RadioRow(label, option == current) { onConfirm(option) }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.dismiss)) } },
+    )
+}
+
+@Composable
+private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected, onClick = null)
+        Text(label, Modifier.padding(start = 12.dp), MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+fun PortDialog(port: Int, onConfirm: (Int) -> Unit, onDismiss: () -> Unit) {
+    val text = rememberTextFieldState(if (port == 0) "" else port.toString())
+    val entered = text.text.trim().toString()
+    // Lower ones are reserved for the system.
+    val value = if (entered.isEmpty()) 0 else entered.toIntOrNull()?.takeIf { it in 1024..65535 }
+    QuestionDialog(
+        title = stringResource(R.string.torrent_port),
+        confirm = stringResource(R.string.apply),
+        dismiss = stringResource(R.string.dismiss),
+        onConfirm = { if (value != null) onConfirm(value) },
+        onDismiss = onDismiss,
+    ) {
+        Text(stringResource(R.string.port_explanation))
+        OutlinedTextField(
+            state = text,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.port)) },
+            placeholder = { Text(stringResource(R.string.automatic)) },
+            isError = value == null,
+            supportingText = if (value == null) {
+                { Text(stringResource(R.string.port_invalid)) }
+            } else {
+                null
+            },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+    }
+}
+
+/** Addresses of services, one per line. */
+@Composable
+fun AddressesDialog(addresses: List<String>, onConfirm: (List<String>) -> Unit, onDismiss: () -> Unit) {
+    val text = rememberTextFieldState(addresses.joinToString("\n"))
+    val entered = Links.lines(text.text.toString())
+    val valid = entered.size <= MAX_PROXIES && entered.all { Links.isWebLink(it) && it.startsWith("https://", ignoreCase = true) }
+    QuestionDialog(
+        title = stringResource(R.string.github_proxies),
+        confirm = stringResource(R.string.apply),
+        dismiss = stringResource(R.string.dismiss),
+        onConfirm = { if (valid) onConfirm(entered) },
+        onDismiss = onDismiss,
+    ) {
+        Text(stringResource(R.string.proxies_explanation))
+        OutlinedTextField(
+            state = text,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.addresses)) },
+            isError = !valid,
+            supportingText = { Text(stringResource(if (valid) R.string.one_per_line else R.string.addresses_invalid, MAX_PROXIES)) },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+        )
+    }
+}
+
+private const val MAX_PROXIES = 16
+
 @Composable
 fun FolderDialog(directory: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
     val current = remember(directory) { Folders.split(directory) ?: (Folders.Place.Downloads to "") }
@@ -140,16 +204,7 @@ fun FolderDialog(directory: String, onConfirm: (String) -> Unit, onDismiss: () -
     ) {
         Text(stringResource(R.string.folder_text))
         Column(Modifier.selectableGroup()) {
-            for (option in Folders.Place.entries) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .selectable(option == place, role = Role.RadioButton, onClick = { place = option }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(option == place, onClick = null)
-                    Text(placeName(option), Modifier.padding(start = 12.dp), MaterialTheme.colorScheme.onSurface)
-                }
-            }
+            for (option in Folders.Place.entries) RadioRow(placeName(option), option == place) { place = option }
         }
         OutlinedTextField(
             state = subfolder,

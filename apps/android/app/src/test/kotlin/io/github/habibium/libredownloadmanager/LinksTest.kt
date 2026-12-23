@@ -14,6 +14,8 @@ class LinksTest {
             "http://example.com/a.iso?x=1#f",
             "HTTPS://EXAMPLE.COM/a",
             "http://[::1]:80/",
+            "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=a",
+            "MAGNET:?dn=x&xt=urn:btmh:1220abcd",
         )) {
             assertTrue(link, Links.isLink(link))
         }
@@ -30,6 +32,9 @@ class LinksTest {
             "content://media/1",
             "intent://a.test/#Intent;scheme=https;end",
             "https://a.test/\u0000",
+            "magnet:",
+            "magnet:?dn=only-a-name",
+            "magnet:?xt=urn:btih:abc def",
         )) {
             assertFalse(other, Links.isLink(other))
         }
@@ -40,6 +45,17 @@ class LinksTest {
         val shared = "A title with words\nhttps://a.test/1 and\r\nhttps://a.test/2 https://a.test/1"
         assertEquals(listOf("https://a.test/1", "https://a.test/2"), Links.find(shared))
         assertTrue(Links.find("nothing here").isEmpty())
+    }
+
+    @Test
+    fun knowsWhatLeadsToATorrent() {
+        assertTrue(Links.isTorrent("magnet:?xt=urn:btih:abc"))
+        assertTrue(Links.isTorrent("https://a.test/x.TORRENT?key=1#a"))
+        assertFalse(Links.isTorrent("https://a.test/x.iso?file=y.torrent"))
+        assertEquals("Alpine Images 3.23", Links.torrentName("magnet:?xt=urn:btih:abc&dn=Alpine+Images%203.23&tr=x"))
+        assertEquals("a+b c", Links.torrentName("https://a.test/a+b%20c.torrent"))
+        assertNull(Links.torrentName("magnet:?xt=urn:btih:abc"))
+        assertEquals("100%", Links.torrentName("magnet:?dn=100%&xt=urn:btih:abc"))
     }
 
     @Test

@@ -25,6 +25,8 @@ class App : Application() {
     lateinit var waiting: StateFlow<Waiting?>
         private set
 
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Language.wrap(base))
+
     override fun onCreate() {
         super.onCreate()
         preferences = Preferences(this)

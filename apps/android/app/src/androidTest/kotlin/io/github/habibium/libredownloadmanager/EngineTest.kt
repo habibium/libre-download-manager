@@ -5,6 +5,8 @@ import io.github.habibium.libredownloadmanager.engine.AddRequest
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadState
 import io.github.habibium.libredownloadmanager.engine.EngineException
+import io.github.habibium.libredownloadmanager.engine.Priority
+import io.github.habibium.libredownloadmanager.engine.SettingsChange
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -117,8 +119,7 @@ class EngineTest {
         val id = app.downloads.add(AddRequest(url = "$SERVER/small.bin", directory = folder))
         assertEquals("$folder/small.bin", awaitState(id, DownloadState.COMPLETED).path)
         clearDownloads()
-        shell("rm -r '/sdcard/Documents/LDM test'")
-        Unit
+        assertTrue(File(Folders.root(Folders.Place.Documents), "LDM test").deleteRecursively())
     }
 
     @Test
@@ -132,6 +133,41 @@ class EngineTest {
     fun explainsWhatTheServerSays() = runBlocking {
         assertTrue(failure("$SERVER/error-404.bin").contains("404"))
         assertTrue(failure("$SERVER/redirect-loop").contains("redirect"))
+    }
+
+    @Test
+    fun mirrorsAndChecksumsWork() = runBlocking {
+        val mirrors = listOf("mirror-a", "mirror-b", "mirror-damaged").map { "$SERVER/$it.bin" }
+        val request = AddRequest("$SERVER/mirrored.bin", mirrors = mirrors, checksum = "sha256:$MIRRORED")
+        val id = app.downloads.add(request)
+        awaitDownload(id, "several sources") { it.sources > 1u }
+        val done = awaitState(id, DownloadState.COMPLETED)
+        assertTrue(done.verified)
+        assertEquals(MIRRORED, sha256(File(done.path)))
+        assertEquals(4, app.downloads.details(id)?.sources?.size)
+
+        val wrong = app.downloads.add(AddRequest("$SERVER/small.bin", checksum = "sha256:$MIRRORED"))
+        val error = awaitState(wrong, DownloadState.FAILED).error.orEmpty()
+        assertEquals(error, Step.StartOver, Help.of(error).steps.first())
+    }
+
+    @Test
+    fun aHigherPriorityTakesThePlaceOfALowerOne() = runBlocking {
+        val engine = app.downloads.engine()
+        val places = engine.settings().maxConcurrent
+        engine.updateSettings(SettingsChange(maxConcurrent = 1u))
+        try {
+            val low = app.downloads.add(AddRequest("$SERVER/slow.bin", priority = Priority.LOW))
+            awaitDownload(low, "progress") { it.downloaded > 0uL }
+            val high = app.downloads.add(AddRequest("$SERVER/background.bin", priority = Priority.HIGH))
+            awaitDownload(high, "progress") { it.downloaded > 0uL }
+            awaitState(low, DownloadState.QUEUED)
+            engine.pause(high)
+            awaitDownload(low, "going on") { it.state == DownloadState.DOWNLOADING }
+        } finally {
+            engine.updateSettings(SettingsChange(maxConcurrent = places))
+        }
+        Unit
     }
 
     @Test
@@ -208,5 +244,6 @@ class EngineTest {
     private companion object {
         /** From `ldm-testserver --sha256 /plain.bin`. */
         const val PLAIN = "246171527e16581ae3c3cff49412cf9ffb990e65d097bdd8c94d61bcef276954"
+        const val MIRRORED = "5f61632fe7fbebebd225f4d3a535b5550e3fecc79e8d8e24f4e7d5d25210b3cf"
     }
 }

@@ -8,12 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
-import android.text.format.Formatter
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadState
-import kotlin.math.roundToInt
 
 /** Why queued downloads do not start. */
 enum class Waiting(@param:StringRes val text: Int) {
@@ -34,36 +32,41 @@ data class Progress(
     val speed: ULong,
     val queued: Int,
     val waiting: Waiting?,
+    /** Everything is there, and torrents are only sent to others. Then [speed] is that of sending. */
+    val seeding: Boolean,
 ) {
     companion object {
         private const val MAX_LINES = 5
 
         fun of(unfinished: List<Download>, waiting: Waiting?): Progress {
-            val (queued, running) = unfinished.partition { it.state == DownloadState.QUEUED }
-            val single = unfinished.singleOrNull()
-            val measured = unfinished.filter { it.total != null }
-            val total = measured.sumOf { it.total ?: 0uL }
-            val downloaded = measured.sumOf { it.downloaded }
+            val seeding = unfinished.all { it.state == DownloadState.SEEDING }
+            val shown = if (seeding) unfinished else unfinished.filter { it.state != DownloadState.SEEDING }
+            val (queued, running) = shown.partition { it.state == DownloadState.QUEUED }
+            val single = shown.singleOrNull()
+            val measured = shown.filter { it.total != null }
+            val total = measured.sumOf { it.total.orZero() }
+            val downloaded = measured.sumOf { it.downloaded.asLong() }
             return Progress(
-                downloads = unfinished.size,
+                downloads = shown.size,
                 single = single?.id,
                 title = single?.filename,
                 text = single?.summary.orEmpty(),
                 lines = if (single != null) emptyList() else running.sortedByDescending { it.id }.take(MAX_LINES).map(::line),
-                percent = if (total > 0uL) percent(downloaded, total) else null,
-                speed = running.sumOf { it.speed },
+                percent = if (total > 0 && !seeding) Format.percent(downloaded, total) else null,
+                speed = running.sumOf { if (seeding) it.uploadSpeed else it.speed },
                 queued = queued.size,
                 waiting = waiting.takeIf { running.isEmpty() },
+                seeding = seeding,
             )
         }
 
         private fun line(download: Download): String {
-            val percent = download.total?.takeIf { it > 0uL }?.let { percent(download.downloaded, it) }
-            return if (percent == null) download.filename else "$percent % · ${download.filename}"
+            val total = download.total.orZero()
+            if (total == 0L || download.hasFile) return download.filename
+            return "${Format.percent(download.downloaded.asLong(), total)} % · ${download.filename}"
         }
 
-        private fun percent(part: ULong, whole: ULong) =
-            (part.toDouble() / whole.toDouble() * 100).roundToInt().coerceIn(0, 100)
+        private fun ULong?.orZero() = this?.asLong() ?: 0
     }
 }
 
@@ -96,29 +99,33 @@ class Notifications(private val context: Context) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         if (single != null) {
+            val pause = if (progress.seeding) R.string.stop_seeding else R.string.pause
             builder.setContentTitle(progress.title)
                 .setContentText(waiting ?: progress.text)
-                .addAction(action(R.drawable.ic_pause, R.string.pause, NotificationActions.PAUSE, single))
-                .addAction(action(R.drawable.ic_close, R.string.cancel_download, NotificationActions.CANCEL, single))
+                .setContentIntent(openApp(single))
+                .addAction(action(R.drawable.ic_pause, pause, NotificationActions.PAUSE, single))
+            if (!progress.seeding) {
+                builder.addAction(action(R.drawable.ic_close, R.string.cancel_download, NotificationActions.CANCEL, single))
+            }
         } else if (progress.downloads == 0) {
             // The engine is still opening.
             builder.setContentTitle(context.getString(R.string.starting))
         } else {
-            val speed = context.getString(R.string.speed, Formatter.formatShortFileSize(context, progress.speed.toLong()))
+            val speed = Format.speed(progress.speed)
             val more = context.resources.getQuantityString(R.plurals.queued, progress.queued, progress.queued)
             val text = waiting ?: listOfNotNull(speed, more.takeIf { progress.queued > 0 }).joinToString(" · ")
-            builder.setContentTitle(
-                context.resources.getQuantityString(R.plurals.downloads, progress.downloads, progress.downloads),
-            )
+            val title = if (progress.seeding) R.plurals.seeding_torrents else R.plurals.downloads
+            val pause = if (progress.seeding) R.string.stop_seeding else R.string.pause_all
+            builder.setContentTitle(context.resources.getQuantityString(title, progress.downloads, progress.downloads))
                 .setContentText(text)
-                .addAction(action(R.drawable.ic_pause, R.string.pause_all, NotificationActions.PAUSE_ALL))
+                .addAction(action(R.drawable.ic_pause, pause, NotificationActions.PAUSE_ALL))
             if (progress.lines.isNotEmpty()) {
                 val style = Notification.InboxStyle().setSummaryText(text)
                 progress.lines.forEach(style::addLine)
                 builder.setStyle(style)
             }
         }
-        if (progress.waiting == null) builder.setProgress(100, progress.percent ?: 0, progress.percent == null)
+        if (progress.waiting == null && !progress.seeding) builder.setProgress(100, progress.percent ?: 0, progress.percent == null)
         return builder.build()
     }
 
@@ -128,6 +135,7 @@ class Notifications(private val context: Context) {
         if (download != null) {
             builder.setContentTitle(download.filename)
                 .setContentText(download.summary)
+                .setContentIntent(openApp(download.id))
                 .addAction(action(R.drawable.ic_play_arrow, R.string.resume, NotificationActions.RESUME, download.id))
                 .addAction(
                     action(R.drawable.ic_close, R.string.cancel_download, NotificationActions.CANCEL, download.id),
@@ -150,16 +158,16 @@ class Notifications(private val context: Context) {
             .setAutoCancel(true)
             .setShowWhen(true)
         when (download.state) {
-            DownloadState.COMPLETED ->
+            DownloadState.COMPLETED, DownloadState.SEEDING ->
                 builder.setContentTitle(context.getString(R.string.download_finished))
                     .setContentText(download.filename)
                     .setContentIntent(openFile(download))
             DownloadState.FAILED -> {
-                val text = "${download.filename}: ${download.error.orEmpty()}"
+                val text = "${download.filename}: ${Help.plain(download.error.orEmpty())}"
                 builder.setContentTitle(context.getString(R.string.download_failed))
                     .setContentText(text)
                     .setStyle(Notification.BigTextStyle().bigText(text))
-                    .setContentIntent(openApp())
+                    .setContentIntent(openApp(download.id))
                     .addAction(action(R.drawable.ic_refresh, R.string.retry, NotificationActions.RESUME, download.id))
             }
             else -> return
@@ -176,9 +184,12 @@ class Notifications(private val context: Context) {
         .setOnlyAlertOnce(true)
         .setShowWhen(false)
 
-    private fun openApp(): PendingIntent {
+    /** With the details of one download, if [id] is given. */
+    private fun openApp(id: ULong? = null): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        if (id != null) intent.setAction(MainActivity.SHOW).putExtra(MainActivity.ID, id.toLong())
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return PendingIntent.getActivity(context, id?.toInt() ?: 0, intent, flags)
     }
 
     private fun openFile(download: Download): PendingIntent {

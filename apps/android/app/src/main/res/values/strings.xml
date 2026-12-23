@@ -13,20 +13,56 @@
     <string name="filter_all">All</string>
     <string name="filter_active">Active</string>
     <string name="filter_finished">Finished</string>
+    <string name="filter_count">%1$s %2$d</string>
     <string name="empty_title">No downloads</string>
-    <string name="empty_text">Paste a link here or share one from another app</string>
+    <string name="empty_text">Paste a link here to start one</string>
+    <string name="empty_share">Share a link from your browser with this app</string>
+    <string name="empty_torrent">Tap a magnet link or open a torrent file</string>
+    <string name="empty_firefox">In Firefox, switch on “Manage downloads with another app”</string>
     <string name="no_results">No results found</string>
     <string name="no_results_text">Try a different search</string>
     <string name="no_active">No active downloads</string>
+    <string name="no_active_text">Everything in the list has finished</string>
     <string name="no_finished">No finished downloads</string>
+    <string name="no_finished_text">They appear here once they are complete</string>
     <string name="engine_failed">Cannot start the download engine</string>
     <string name="try_again">Try again</string>
     <string name="pause_all">Pause all</string>
     <string name="resume_all">Resume all</string>
     <string name="clear_finished">Clear finished</string>
     <string name="settings">Settings</string>
+    <string name="statistics">Statistics</string>
+    <string name="show_statistics">Show statistics</string>
+    <string name="download_speed">Downloading at</string>
+    <string name="upload_speed">Sending at</string>
+    <plurals name="running">
+        <item quantity="one">%1$d running</item>
+        <item quantity="other">%1$d running</item>
+    </plurals>
+    <plurals name="queued">
+        <item quantity="one">%1$d waiting</item>
+        <item quantity="other">%1$d waiting</item>
+    </plurals>
+    <plurals name="seeding">
+        <item quantity="one">%1$d seeding</item>
+        <item quantity="other">%1$d seeding</item>
+    </plurals>
+    <string name="space_lacking">Not enough space: the list needs %1$s, that is %2$s too much.</string>
+    <string name="free_space_action">Free up space</string>
+
+    <!-- Selection -->
+    <string name="select">Select</string>
+    <string name="select_menu">Select…</string>
+    <string name="select_downloads">Select downloads</string>
+    <string name="select_all">Select all</string>
+    <string name="end_selection">End selection</string>
+    <plurals name="selected">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
 
     <!-- One download -->
+    <string name="show_details">Show details</string>
     <string name="more_actions">More actions for %1$s</string>
     <string name="open">Open</string>
     <string name="share">Share</string>
@@ -34,38 +70,179 @@
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>
     <string name="retry">Retry</string>
+    <string name="start_over">Start over</string>
+    <string name="choose_folder">Choose another folder</string>
+    <string name="open_in_browser">Open in browser</string>
+    <string name="open_website">Open website</string>
+    <string name="allow_access">Allow access</string>
     <string name="download_again">Download again</string>
+    <string name="stop_seeding">Stop seeding</string>
     <string name="limit_speed_menu">Limit speed…</string>
     <string name="copy_link">Copy link</string>
     <string name="cancel_download">Cancel</string>
-    <string name="remove_menu">Remove…</string>
+    <string name="remove">Remove</string>
+    <string name="remove_menu">Remove from list</string>
+    <string name="delete_menu">Delete file…</string>
     <string name="link">Link</string>
-    <string name="link_copied">Link copied</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="priority">Priority</string>
+    <string name="high">High</string>
+    <string name="normal">Normal</string>
+    <string name="low">Low</string>
+    <string name="high_priority">High priority</string>
+    <string name="normal_priority">Normal priority</string>
+    <string name="low_priority">Low priority</string>
+    <string name="verified">Verified</string>
     <string name="waiting_for_network">Waiting for network</string>
     <string name="waiting_for_wifi">Waiting for Wi‑Fi</string>
     <string name="waiting_with_size">%1$s · %2$s</string>
     <string name="file_gone">“%1$s” has been moved or deleted</string>
     <string name="no_app_opens">No app can open “%1$s”</string>
     <string name="no_files_app">There is no app that shows files</string>
+    <string name="no_app_for_this">There is no app for this</string>
+    <string name="removed">“%1$s” removed</string>
+    <plurals name="removed_many">
+        <item quantity="one">%1$d download removed</item>
+        <item quantity="other">%1$d downloads removed</item>
+    </plurals>
+    <string name="undo">Undo</string>
+
+    <!-- What helps after a failure -->
+    <string name="help_disk_full">Delete something you no longer need. The download then goes on where it stopped.</string>
+    <string name="help_folder">The folder may be gone or may belong to another app. In another one, the download starts from the beginning.</string>
+    <string name="help_checksum">The file is damaged or is not the one the checksum belongs to. Starting over gets a new copy.</string>
+    <string name="help_changed">There is a newer version on the server, so the part you have is of no use. Starting over gets the new one.</string>
+    <string name="help_login">The website may want you to log in, or only hands out files to its own visitors. Open the link in the browser and start the download there.</string>
+    <string name="help_gone">Nothing is at this address any more. The website may have a newer link.</string>
+    <string name="help_busy">The server has too much to do, or allows only a few connections. Wait a little and try again.</string>
+    <string name="help_server">Something is wrong on the server, not on your device. Try again later.</string>
+    <string name="help_certificate">The connection would not be safe, so nothing was downloaded. Check the date of your device, or look for another link.</string>
+    <string name="help_broken_link">The link seems to be broken. The website may have a better one.</string>
+    <string name="help_local_network">The server is in your own network, and Android does not let this app connect to it yet.</string>
+    <string name="help_unreachable">The server may be down, or this network may block it. Try again later or in another network.</string>
+    <string name="help_nobody">The people who have this torrent may be offline. Many come back within a day, so keep it and try again later.</string>
+    <string name="help_torrent_gone">Remove this entry and add the magnet link or torrent file once more.</string>
+    <string name="help_files_moved">Something has moved or deleted them. Trying again downloads what is missing.</string>
+    <string name="help_unknown">Trying again continues where it stopped.</string>
 
     <!-- Questions -->
     <string name="keep">Keep</string>
     <string name="cancel_title">Cancel download?</string>
     <string name="cancel_text">The part of “%1$s” downloaded so far will be deleted.</string>
     <string name="cancel_confirm">Cancel download</string>
-    <string name="remove_title">Remove download?</string>
-    <string name="remove_text">“%1$s” will be removed from the list.</string>
-    <string name="remove_partial_text">“%1$s” is not finished. The part downloaded so far will be deleted.</string>
-    <string name="remove_file">Also delete the file</string>
-    <string name="remove_confirm">Remove</string>
-    <string name="clear_title">Clear failed downloads too?</string>
-    <string name="clear_text_partial">Some failed downloads could still be continued. The parts downloaded so far will be deleted.</string>
-    <string name="clear_confirm">Clear</string>
+    <string name="start_over_title">Start over?</string>
+    <string name="delete_title">Delete file?</string>
+    <string name="delete_text">“%1$s” will be permanently deleted from “%2$s”.</string>
+    <string name="delete">Delete</string>
+
+    <!-- Details -->
+    <string name="close_details">Close details</string>
+    <string name="back">Back</string>
+    <string name="percent">%1$d %%</string>
+    <string name="failed">Failed</string>
+    <string name="speed_title">Speed</string>
+    <string name="now">Now</string>
+    <string name="now_axis">now</string>
+    <string name="ago">%1$s ago</string>
+    <string name="average">Average</string>
+    <string name="highest">Highest</string>
+    <string name="limit_label">Limit %1$s</string>
+    <string name="speed_description">%1$s, %2$s on average, at most %3$s</string>
+    <string name="sent_title">Sent</string>
+    <string name="sent_description">Sending at %1$s, %2$s in total</string>
+    <string name="in_total">In total</string>
+    <string name="share_ratio">Of its size</string>
+    <string name="parts_title">Parts</string>
+    <string name="parts_description">Parts of the file: %1$s</string>
+    <string name="parts_there">There</string>
+    <string name="parts_partly">In part</string>
+    <string name="parts_missing">Missing</string>
+    <string name="parts_connection">Connection</string>
+    <string name="stretch">%1$s to %2$s · %3$d %% there</string>
+    <plurals name="connections_count">
+        <item quantity="one">%1$d connection</item>
+        <item quantity="other">%1$d connections</item>
+    </plurals>
+    <string name="sources_title">Sources</string>
+    <string name="mirror">Mirror</string>
+    <string name="proxy">Proxy</string>
+    <string name="source_idle">not in use</string>
+    <string name="source_slow">too slow</string>
+    <string name="source_failed">failed</string>
+    <string name="files_title">Files</string>
+    <plurals name="files_chosen">
+        <item quantity="one">%1$d of %2$d file · %3$s</item>
+        <item quantity="other">%1$d of %2$d files · %3$s</item>
+    </plurals>
+    <string name="files_waiting">Other users have to send the list of files first. That can take a minute.</string>
+    <string name="open_folder">Open folder</string>
+    <string name="close_folder">Close folder</string>
+    <string name="folder_open">Open</string>
+    <string name="folder_closed">Closed</string>
+    <string name="peers_title">Peers</string>
+    <string name="peers_figures" tools:ignore="PluralsCandidate">%1$d connected, %2$d known</string>
+    <string name="show_all_peers">Show all %1$d</string>
+    <string name="unknown_client">Unknown program</string>
+    <string name="down">↓\u00a0%1$s</string>
+    <string name="up">↑\u00a0%1$s</string>
+    <string name="about_title">About</string>
+    <string name="added_at">Added</string>
+    <string name="finished_at">Finished</string>
+    <string name="took">Took</string>
+    <string name="active_time">Running time</string>
+    <string name="resumable">Can resume</string>
+    <string name="resumable_yes">Yes</string>
+    <string name="resumable_no">No, it starts over after a pause</string>
+    <string name="resumable_unknown">Not known yet</string>
+    <string name="checksum">Checksum</string>
+    <string name="verified_yes">Yes, the file matches its checksum</string>
+    <string name="verified_torrent">Yes, every piece matches the torrent</string>
+    <string name="verified_later">Checked at the end</string>
+    <string name="pieces">Pieces</string>
+    <string name="pieces_value">%1$d of %2$s</string>
+    <string name="info_hash">Info hash</string>
+    <string name="private_torrent">Private</string>
+    <string name="private_value">Yes, only its trackers name peers</string>
+    <string name="trackers">Trackers</string>
+
+    <!-- Statistics -->
+    <string name="no_statistics">Nothing to show yet</string>
+    <string name="no_statistics_text">Speed and amounts appear here with your first download</string>
+    <string name="nothing_running">Nothing has been running in the last minutes.</string>
+    <string name="last_days" tools:ignore="PluralsCandidate">Last %1$d days</string>
+    <string name="most_on">%1$s on %2$s, the most</string>
+    <string name="nothing_downloaded">nothing downloaded</string>
+    <string name="days_description" tools:ignore="PluralsCandidate">Downloads of the last %1$d days: %2$s</string>
+    <string name="today">Today</string>
+    <string name="days" tools:ignore="PluralsCandidate">%1$d days</string>
+    <string name="downloaded_title">Downloaded</string>
+    <plurals name="files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="sent_size">%1$s sent</string>
+    <string name="free_space">Free space</string>
+    <string name="space_needed">The list still needs %1$s.</string>
+    <string name="space_enough">The list needs nothing more.</string>
 
     <!-- Adding -->
     <string name="links">Links</string>
-    <string name="links_hint">Put each link on its own line</string>
-    <string name="file_name">File name (optional)</string>
+    <string name="links_hint">Links and magnet links, one per line</string>
+    <string name="pick_torrent">Choose torrent file</string>
+    <string name="torrent">Torrent</string>
+    <string name="no_torrent">This is not a torrent file</string>
+    <string name="choose_files">Choose files</string>
+    <string name="files_fetching">Fetching the list of files. For a magnet link, other users have to send it, which can take a minute. You can also go back and add it without choosing.</string>
+    <string name="done">Done</string>
+    <string name="too_large">This needs %1$s, but only %2$s are free.</string>
+    <string name="file_name">File name</string>
+    <string name="file_name_text">Leave it empty to use the name from the server</string>
+    <string name="checksum_text">From the website, to make sure that the file is the right one</string>
+    <string name="checksum_invalid">This is not a SHA-256, SHA-512, SHA-1 or MD5 checksum</string>
+    <string name="mirrors">Mirrors</string>
+    <string name="mirrors_text">Other links to the same file, one per line. Makes it faster if one server is slow</string>
+    <string name="mirrors_invalid">Put a complete link on each line</string>
     <string name="folder">Folder</string>
     <string name="more_settings">More options</string>
     <string name="fewer_settings">Fewer options</string>
@@ -75,15 +252,14 @@
     <string name="add">Add</string>
     <string name="dismiss">Cancel</string>
     <string name="paste">Paste</string>
-    <string name="nothing_to_paste">There is no web link in the clipboard</string>
-    <string name="no_link_shared">There is no web link in what was shared</string>
+    <string name="nothing_to_paste">There is no link in the clipboard</string>
+    <string name="no_link_shared">There is no link in what was shared</string>
     <string name="and_more" tools:ignore="PluralsCandidate">… and %1$d more</string>
     <plurals name="added">
         <item quantity="one">Download added</item>
         <item quantity="other">%1$d downloads added</item>
     </plurals>
-    <string name="not_added" tools:ignore="PluralsCandidate">%1$d of %2$d links could not be added:</string>
-
+    <string name="not_added" tools:ignore="PluralsCandidate">%1$d of %2$d downloads could not be added:</string>
     <string name="local_title">Connect to your own network?</string>
     <string name="local_text">“%1$s” is a device in your own network, not on the internet. Android will now ask whether this app may find and connect to nearby devices.</string>
     <string name="go_on">Continue</string>
@@ -96,7 +272,6 @@
     <string name="subfolder_invalid">This name cannot be used for a folder</string>
     <string name="folder_title">Choose a folder</string>
     <string name="folder_text">Android lets apps save files only in these two folders.</string>
-    <string name="select">Select</string>
 
     <!-- Speed limit -->
     <string name="limit_speed">Limit speed</string>
@@ -105,12 +280,12 @@
     <string name="megabytes_per_second">MB/s</string>
     <string name="speed_invalid">Enter a number such as 2.5</string>
     <string name="apply">Apply</string>
-    <string name="speed">%1$s/s</string>
 
     <!-- Settings -->
-    <string name="back">Back</string>
     <string name="section_downloads">Downloads</string>
     <string name="section_network">Network</string>
+    <string name="section_mirrors">Mirrors</string>
+    <string name="section_torrents">Torrents</string>
     <string name="section_about">About</string>
     <string name="download_folder">Download folder</string>
     <string name="simultaneous">Simultaneous downloads</string>
@@ -120,9 +295,34 @@
     <string name="retries">Retries</string>
     <string name="retries_text">Attempts without progress before a download fails</string>
     <string name="wifi_only">Only over Wi‑Fi</string>
-    <string name="wifi_only_text">On mobile data and other metered networks, downloads wait</string>
+    <string name="wifi_only_text">On mobile data and other metered networks, downloads wait and torrents send nothing</string>
     <string name="unlimited">Unlimited</string>
     <string name="limit_speed_text">for all downloads together</string>
+    <string name="use_mirrors">Use mirrors</string>
+    <string name="use_mirrors_text">Faster when a server is slow. Only for files with a known checksum, so nobody can slip you a wrong one</string>
+    <string name="github_proxies">Proxies for GitHub</string>
+    <string name="github_proxies_text">Help where GitHub is slow. They see which public files you download</string>
+    <string name="none">None</string>
+    <string name="proxies_explanation">These services pass on public release files of GitHub. Leave it empty to do without.</string>
+    <string name="addresses">Addresses</string>
+    <string name="one_per_line">One per line</string>
+    <string name="addresses_invalid">Only addresses that start with https://, at most %1$d</string>
+    <string name="upload_limit">Upload limit</string>
+    <string name="upload_limit_text">for what torrents send to others</string>
+    <string name="seeding_title">Seeding</string>
+    <string name="seeding_text">How long a complete torrent is sent to others. Torrents live from this</string>
+    <string name="seed_never">Stop as soon as it is complete</string>
+    <string name="seed_once">Until as much was sent as was downloaded</string>
+    <string name="seed_times" tools:ignore="PluralsCandidate">Until %1$d times as much was sent</string>
+    <string name="seed_percent">Until %1$d %% of its size was sent</string>
+    <string name="torrent_port">Port</string>
+    <string name="torrent_port_text">Only matters if your router forwards a port to this device</string>
+    <string name="automatic">Automatic</string>
+    <string name="port_explanation">Other users connect to this port. Leave it empty to let the app choose one.</string>
+    <string name="port">Port</string>
+    <string name="port_invalid">Enter a number from 1024 to 65535</string>
+    <string name="torrent_upnp">Ask the router to open the port</string>
+    <string name="torrent_upnp_text">More users can connect to you, which makes torrents faster. Only works at home</string>
     <string name="notifications">Notifications</string>
     <string name="notifications_on">Progress and finished downloads</string>
     <string name="notifications_off">Switched off</string>
@@ -141,8 +341,8 @@
         <item quantity="one">%1$d download</item>
         <item quantity="other">%1$d downloads</item>
     </plurals>
-    <plurals name="queued">
-        <item quantity="one">%1$d waiting</item>
-        <item quantity="other">%1$d waiting</item>
+    <plurals name="seeding_torrents">
+        <item quantity="one">Seeding %1$d torrent</item>
+        <item quantity="other">Seeding %1$d torrents</item>
     </plurals>
 </resources>

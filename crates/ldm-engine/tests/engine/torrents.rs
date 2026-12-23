@@ -553,6 +553,47 @@ fn looking_before_adding_fetches_nothing_twice() {
     });
 }
 
+/// Phones poll the engine from a thread of their own, without a Tokio runtime around it.
+#[test]
+fn torrents_do_not_need_the_runtime_of_the_caller() {
+    run(async {
+        let b = Bench::new().await;
+        *b.fake.behind.lock().unwrap() = Some("torrent Things 10 20".into());
+        let file = b.server.mount("/get", torrent_file("torrent Other 5"));
+        let (engine, link) = (b.engine.clone(), file.url());
+        let (done, finished) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let look = |link: &str| wait(engine.inspect_torrent(Some(link.into()), None)).unwrap().name;
+            let names = [look("magnet:?Things"), look(&link)];
+            let added =
+                ["magnet:?Things", &link].map(|link| wait(engine.add(AddRequest::new(link))).unwrap());
+            wait(engine.select_files(added[0].id, vec![1])).unwrap();
+            let _ = done.send((names, added.map(|info| info.kind)));
+        });
+        let (names, kinds) = finished.await.expect("the thread has panicked");
+        assert_eq!((names, kinds), (["Things".into(), "Other".into()], [Kind::Torrent; 2]));
+    });
+}
+
+/// Polls on this thread and nothing else.
+fn wait<T>(future: impl Future<Output = T>) -> T {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Arc::new(Unpark(std::thread::current())).into();
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(value) => return value,
+            std::task::Poll::Pending => std::thread::park(),
+        }
+    }
+}
+
 fn torrent_file(content: &str) -> Resource {
     let mut resource = Resource::new(Content::new(1, 1));
     resource.body = Body::Bytes(content.as_bytes().into());

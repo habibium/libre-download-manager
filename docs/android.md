@@ -85,6 +85,21 @@ adb reverse tcp:8800 tcp:8800
 ./gradlew connectedDebugAndroidTest
 ```
 
+The tests of torrents are skipped unless something offers one. `offer` prints the command that forwards its
+ports:
+
+```sh
+cargo run -p ldm-torrent --example offer & # port 8802 and three others
+```
+
+Debug builds hold a made-up engine to look at the screens with varied or extreme data (`mixed`, `extreme`,
+`empty`). Stop the app first, because a process keeps its engine:
+
+```sh
+adb shell am force-stop io.github.habibium.libredownloadmanager
+adb shell am start -n io.github.habibium.libredownloadmanager/.DemoActivity -e scene extreme
+```
+
 ## How it works
 
 **Background.** While something is running or queued, a job started by the user (Android 14 and newer) or a
@@ -95,8 +110,12 @@ hold: it saves its progress and waits. Should the system end the process all the
 from its saved state as soon as the system starts the job again or the user opens the app. After **Stop** in
 Android's list of active apps, only the latter helps.
 
+A complete torrent counts as running while it is sent to others. That ends by itself, at the latest 30 minutes
+after the last one wanted something.
+
 **Network.** The app watches the default network. Without one, or on a metered one if only Wi-Fi is allowed,
-the engine is on hold as well. Its downloads go back to the queue and do not use up their retries.
+the engine is on hold as well. Its downloads go back to the queue and do not use up their retries, and torrents
+send nothing.
 
 **Storage.** The engine needs plain paths, because it writes to several places of a file at once and renames
 it at the end. Android gives apps such access to `Download` and `Documents` only, so the choice of folders
@@ -110,7 +129,13 @@ has installed count, as they do in browsers.
 **Links** arrive through the share sheet, the clipboard, or from apps that open a link together with the type
 of its file. Firefox does that for downloads if *Manage downloads with another app* is on in its download
 settings; it passes no cookies, so files behind a login do not work this way. Ordinary links carry no type
-and stay with the browser. Whatever arrives only fills in the form.
+and stay with the browser. Magnet links and `.torrent` files open the app too, or let the user choose if there
+are other apps for them. Whatever arrives only fills in the form.
+
+**Removing** hides an entry and pauses it. The engine removes it once the offer to undo that is gone, or the app
+is left. Should the process end before, the entry is back.
+
+**Language.** The app speaks English. It takes the direction of the layout from the system, but not the digits.
 
 **Servers at home** need a permission of their own on Android 17 and newer. The app asks for it when a link
 leads to one.

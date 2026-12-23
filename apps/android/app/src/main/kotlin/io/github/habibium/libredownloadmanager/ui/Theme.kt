@@ -2,7 +2,9 @@ package io.github.habibium.libredownloadmanager.ui
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -10,6 +12,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
@@ -22,8 +29,51 @@ fun AppTheme(content: @Composable () -> Unit) {
         dark -> darkColors
         else -> lightColors
     }
-    MaterialTheme(colorScheme = colors, content = content)
+    val typography = typographyFor(LocalLayoutDirection.current)
+    MaterialExpressiveTheme(colors, MotionScheme.expressive(), typography = typography, content = content)
 }
+
+/**
+ * All words are English, and names of files are in any language. So the letters decide the direction of a text,
+ * and the system only on which side it starts.
+ */
+private fun typographyFor(direction: LayoutDirection): Typography {
+    val start = if (direction == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+    return Typography().map { it.copy(textDirection = TextDirection.ContentOrLtr, textAlign = start) }
+}
+
+private fun Typography.map(change: (TextStyle) -> TextStyle) = Typography(
+    displayLarge = change(displayLarge),
+    displayMedium = change(displayMedium),
+    displaySmall = change(displaySmall),
+    headlineLarge = change(headlineLarge),
+    headlineMedium = change(headlineMedium),
+    headlineSmall = change(headlineSmall),
+    titleLarge = change(titleLarge),
+    titleMedium = change(titleMedium),
+    titleSmall = change(titleSmall),
+    bodyLarge = change(bodyLarge),
+    bodyMedium = change(bodyMedium),
+    bodySmall = change(bodySmall),
+    labelLarge = change(labelLarge),
+    labelMedium = change(labelMedium),
+    labelSmall = change(labelSmall),
+    displayLargeEmphasized = change(displayLargeEmphasized),
+    displayMediumEmphasized = change(displayMediumEmphasized),
+    displaySmallEmphasized = change(displaySmallEmphasized),
+    headlineLargeEmphasized = change(headlineLargeEmphasized),
+    headlineMediumEmphasized = change(headlineMediumEmphasized),
+    headlineSmallEmphasized = change(headlineSmallEmphasized),
+    titleLargeEmphasized = change(titleLargeEmphasized),
+    titleMediumEmphasized = change(titleMediumEmphasized),
+    titleSmallEmphasized = change(titleSmallEmphasized),
+    bodyLargeEmphasized = change(bodyLargeEmphasized),
+    bodyMediumEmphasized = change(bodyMediumEmphasized),
+    bodySmallEmphasized = change(bodySmallEmphasized),
+    labelLargeEmphasized = change(labelLargeEmphasized),
+    labelMediumEmphasized = change(labelMediumEmphasized),
+    labelSmallEmphasized = change(labelSmallEmphasized),
+)
 
 // Generated with Material's tonal spot scheme from the green of the icon, #2B7038.
 private val lightColors = lightColorScheme(

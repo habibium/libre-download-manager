@@ -91,6 +91,8 @@ android {
         disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
         // The logo is detailed, but never drawn repeatedly.
         disable += "VectorPath"
+        // Only for app bundles. The app is handed out as APKs.
+        disable += "AppBundleLocaleChanges"
         // Does not see through the variable that holds the ABIs.
         disable += "ChromeOsAbiSupport"
     }
