@@ -74,6 +74,7 @@ impl Transfer {
         *self.shared.segments.lock().unwrap() = Segments::default();
         let part = self.handle.record(|record| {
             record.spans.clear();
+            record.foreign.clear();
             record.verified = false;
             let path = record.part_path();
             record.part = None;

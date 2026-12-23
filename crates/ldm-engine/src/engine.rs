@@ -268,6 +268,7 @@ impl Engine {
                 expected_size: initial.as_ref().and_then(|(_, length)| *length),
                 remote,
                 spans: Vec::new(),
+                foreign: Vec::new(),
                 connections: request.connections.map(|count| count.clamp(1, Settings::MAX_CONNECTIONS)),
                 speed_limit: request.speed_limit,
                 state: if request.start_paused { DownloadState::Paused } else { DownloadState::Queued },
@@ -611,8 +612,9 @@ impl Inner {
 
     fn start(self: &Arc<Self>, entry: &mut Entry) {
         let id = entry.record.id;
-        let shared = Arc::new(Shared::new(&entry.record.spans, entry.record.speed_limit));
-        let source = self.source(entry.record.url.clone(), entry.record.headers.clone());
+        let record = &entry.record;
+        let origin = self.source(record.url.clone(), record.headers.clone());
+        let shared = Arc::new(Shared::new(&record.spans, &record.foreign, origin, record.speed_limit));
         let initial = entry.initial.take();
         let (stop, stopped) = watch::channel(false);
         let (running, ended) = watch::channel(());
@@ -635,7 +637,7 @@ impl Inner {
         let inner = self.clone();
         self.runtime.spawn(async move {
             let handle = Handle { inner: inner.clone(), id };
-            let transfer = Transfer::new(handle, shared, source, inner.limiter.clone(), stopped);
+            let transfer = Transfer::new(handle, shared, inner.limiter.clone(), stopped);
             let outcome = transfer.run(initial).await;
             inner.ended(id, outcome).await;
             drop(running);

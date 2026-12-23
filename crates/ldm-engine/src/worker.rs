@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
-use tokio::task::JoinSet;
+use tokio::task::{Id, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use crate::checksum::Algorithm;
 use crate::disk;
 use crate::limiter::Limiter;
-use crate::segments::{Next, Progress, Segments, Span, UNKNOWN_END};
+use crate::segments::{Next, Progress, Segments, Span, Stretch, Taker, UNKNOWN_END};
 use crate::source::{Source, content_length, content_range, status_fault, transient};
-use crate::store::Remote;
+use crate::sources::{Activity, Lane, Sources};
 use crate::transport::{Body, Response, TransportError};
 
 const WRITE_BUFFER: usize = 256 * 1024;
@@ -28,6 +28,9 @@ const IDLE_WORKER_INTERVAL: Duration = Duration::from_millis(500);
 /// Live numbers of a running download.
 pub(crate) struct Shared {
     pub segments: Mutex<Segments>,
+    pub sources: Mutex<Sources>,
+    /// A mirror can be used now.
+    pub sources_changed: Notify,
     /// Bytes received during this run. Never decreases.
     pub received: AtomicU64,
     pub connections: AtomicU32,
@@ -41,9 +44,11 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub fn new(spans: &[Span], speed_limit: u64) -> Self {
+    pub fn new(spans: &[Span], foreign: &[Stretch], origin: Source, speed_limit: u64) -> Self {
         Self {
-            segments: Mutex::new(Segments::from_spans(spans)),
+            segments: Mutex::new(Segments::from_spans(spans, foreign)),
+            sources: Mutex::new(Sources::new(Arc::new(origin))),
+            sources_changed: Notify::new(),
             received: AtomicU64::new(0),
             connections: AtomicU32::new(0),
             speed: AtomicU64::new(0),
@@ -112,17 +117,10 @@ fn refused() -> Fault {
 
 /// What the workers of one session share.
 pub(crate) struct Session {
-    pub source: Arc<Source>,
     pub shared: Arc<Shared>,
     pub global_limiter: Arc<Limiter>,
     pub file: Arc<File>,
-    pub remote: Remote,
-    pub workers: AtomicU32,
-    /// Workers beyond this number end by themselves.
-    pub max_workers: AtomicU32,
-    /// A worker beyond the assumed limit of the server got an answer.
-    pub probe_accepted: AtomicBool,
-    /// The server has honoured a range request, not just announced it.
+    /// The origin has honoured a range request, not just announced it.
     pub ranges_proven: AtomicBool,
     pub stop: watch::Receiver<bool>,
 }
@@ -149,45 +147,32 @@ impl Drop for Counted<'_> {
     }
 }
 
-/// Why a worker stopped without a fault.
-#[derive(PartialEq, Eq)]
-enum Done {
-    Finished,
-    /// Left because of `max_workers` and has already signed off.
-    Surplus,
-}
-
 impl Session {
     pub fn spawn_worker(
         self: &Arc<Self>,
         workers: &mut JoinSet<Result<(), Fault>>,
+        lane: Arc<Lane>,
         first: Option<(usize, Response)>,
-        probe: bool,
-    ) {
-        self.workers.fetch_add(1, Ordering::Relaxed);
+    ) -> Id {
         let session = self.clone();
-        workers.spawn(async move {
-            let result = session.work(first, probe).await;
-            if !matches!(result, Ok(Done::Surplus)) {
-                session.workers.fetch_sub(1, Ordering::Relaxed);
-            }
-            result.map(|_| ())
-        });
+        workers.spawn(async move { session.work(&lane, first).await }).id()
     }
 
-    async fn work(&self, mut first: Option<(usize, Response)>, mut probe: bool) -> Result<Done, Fault> {
+    async fn work(&self, lane: &Lane, mut first: Option<(usize, Response)>) -> Result<(), Fault> {
         let mut stop = self.stop.clone();
         loop {
             let (index, response) = match first.take() {
                 Some(first) => first,
-                None if self.sign_off() => return Ok(Done::Surplus),
+                None if lane.is_leaving() => return Ok(()),
                 None => {
                     let changed = self.shared.segments_changed.notified();
-                    let next = self.shared.segments.lock().unwrap().next();
+                    let taker = Taker { source: lane.member, speed: lane.speed() };
+                    let next = self.shared.segments.lock().unwrap().next(taker);
                     let index = match next {
                         Next::Segment(index) => index,
-                        Next::Finished => return Ok(Done::Finished),
+                        Next::Finished => return Ok(()),
                         Next::Wait => {
+                            lane.set(Activity::Idle);
                             tokio::select! {
                                 () = stopped(&mut stop) => return Err(Fault::Stopped),
                                 () = changed => {}
@@ -196,17 +181,15 @@ impl Session {
                             continue;
                         }
                     };
+                    lane.set(Activity::Asking);
                     let response = tokio::select! {
                         () = stopped(&mut stop) => Err(Fault::Stopped),
-                        response = self.request(index) => response,
+                        response = self.request(lane, index) => response,
                     };
                     match response {
                         Ok(response) => {
                             self.shared.segments.lock().unwrap().confirm(index);
                             self.shared.segments_changed.notify_waiters();
-                            if std::mem::take(&mut probe) {
-                                self.probe_accepted.store(true, Ordering::Relaxed);
-                            }
                             (index, response)
                         }
                         Err(fault) => {
@@ -217,25 +200,18 @@ impl Session {
                 }
             };
             let counted = Counted::new(&self.shared.connections);
+            lane.answered(response.address);
+            lane.set(Activity::Receiving);
             let start = self.shared.segments.lock().unwrap().range(index).0;
-            let mut result = self.receive(index, response).await;
+            let mut result = self.receive(lane, index, response).await;
+            lane.set(Activity::Asking);
             drop(counted);
             if let Err(Fault::Net { progressed, .. }) = &mut result {
                 *progressed = self.shared.segments.lock().unwrap().range(index).0 > start;
             }
             self.release(index);
-            if result? == Done::Surplus {
-                return Ok(Done::Surplus);
-            }
+            result?;
         }
-    }
-
-    /// Returns true to exactly as many workers as there are too many.
-    fn sign_off(&self) -> bool {
-        let max = self.max_workers.load(Ordering::Relaxed);
-        self.workers
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| (count > max).then(|| count - 1))
-            .is_ok()
     }
 
     fn release(&self, index: usize) {
@@ -243,29 +219,42 @@ impl Session {
         self.shared.segments_changed.notify_waiters();
     }
 
-    async fn request(&self, index: usize) -> Result<Response, Fault> {
+    async fn request(&self, lane: &Lane, index: usize) -> Result<Response, Fault> {
         let (start, end) = self.shared.segments.lock().unwrap().request(index);
-        let response = self
+        let remote = &lane.remote;
+        let response = lane
             .source
-            .get_part((start, end), self.remote.if_range())
+            .get_part((start, end), remote.if_range())
             .await
             .map_err(|error| Fault::Net { crowded: error.transient, error, progressed: false })?;
-        let proven = self.ranges_proven.load(Ordering::Relaxed);
+        // Only the origin may still turn out to be unable to send parts.
+        let proven = lane.member > 0 || self.ranges_proven.load(Ordering::Relaxed);
+        let changed = || {
+            if lane.source.addresses().is_stray(response.address) {
+                transient("the servers at this address have different files").into()
+            } else {
+                Fault::Changed
+            }
+        };
         match response.status {
             206 => match content_range(&response) {
                 Some((from, _, total)) if from == start => {
-                    if self.remote.is_same_file(&response, total) {
-                        self.ranges_proven.store(true, Ordering::Relaxed);
-                        Ok(response)
-                    } else {
-                        Err(Fault::Changed)
+                    if !remote.is_same_file(&response, total) {
+                        return Err(changed());
                     }
+                    if let Some(address) = response.address {
+                        lane.source.addresses().agrees(address);
+                    }
+                    if lane.member == 0 {
+                        self.ranges_proven.store(true, Ordering::Relaxed);
+                    }
+                    Ok(response)
                 }
                 _ if proven => Err(refused()),
                 _ => Err(Fault::NoRanges),
             },
-            200 | 203 if self.remote.is_new_version(&response) => Err(Fault::Changed),
-            200 | 203 if !proven && self.remote.is_same_file(&response, content_length(&response)) => {
+            200 | 203 if remote.is_new_version(&response) => Err(changed()),
+            200 | 203 if !proven && remote.is_same_file(&response, content_length(&response)) => {
                 Err(Fault::NoRanges)
             }
             // Could be anything, such as a page about too many connections. If
@@ -275,25 +264,26 @@ impl Session {
         }
     }
 
-    async fn receive(&self, index: usize, response: Response) -> Result<Done, Fault> {
+    async fn receive(&self, lane: &Lane, index: usize, response: Response) -> Result<(), Fault> {
         let mut buffer = Buffer { bytes: Vec::new(), offset: 0, flushed: Instant::now() };
         let response_end = content_range(&response).map(|(_, end, _)| end);
         let mut body = response.body;
-        let result = self.pump(index, response_end, body.as_mut(), &mut buffer).await;
+        let result = self.pump(lane, index, response_end, body.as_mut(), &mut buffer).await;
         self.flush(index, &mut buffer).await?;
         result
     }
 
     async fn pump(
         &self,
+        lane: &Lane,
         index: usize,
         response_end: Option<u64>,
         body: &mut dyn Body,
         buffer: &mut Buffer,
-    ) -> Result<Done, Fault> {
+    ) -> Result<(), Fault> {
         let mut stop = self.stop.clone();
         loop {
-            let give_up = Instant::now() + self.source.timing.stall;
+            let give_up = Instant::now() + lane.source.timing.stall;
             let mut next = body.chunk();
             let chunk = loop {
                 tokio::select! {
@@ -305,10 +295,10 @@ impl Session {
                     () = sleep(FLUSH_INTERVAL) => {
                         self.flush(index, buffer).await?;
                         if self.is_cut_off(index).await? {
-                            return Ok(Done::Finished);
+                            return Ok(());
                         }
-                        if self.sign_off() {
-                            return Ok(Done::Surplus);
+                        if lane.is_leaving() {
+                            return Ok(());
                         }
                     }
                 }
@@ -321,9 +311,9 @@ impl Session {
                 return match end {
                     UNKNOWN_END => {
                         segments.end_reached();
-                        Ok(Done::Finished)
+                        Ok(())
                     }
-                    _ if position == end || response_end == Some(position) => Ok(Done::Finished),
+                    _ if position == end || response_end == Some(position) => Ok(()),
                     _ => Err(transient("the connection was closed early").into()),
                 };
             };
@@ -332,6 +322,7 @@ impl Session {
             loop {
                 let (offset, accepted) = self.shared.segments.lock().unwrap().claim(index, chunk.len());
                 self.shared.received.fetch_add(accepted as u64, Ordering::Relaxed);
+                lane.count(accepted);
                 self.store(index, buffer, offset, &chunk.split_to(accepted)).await?;
                 if !self.is_cut_off(index).await? {
                     if chunk.is_empty() {
@@ -343,10 +334,10 @@ impl Session {
                     // Reading the regular end lets the transport reuse the connection.
                     let _ = timeout(FLUSH_INTERVAL, body.chunk()).await;
                 }
-                return Ok(Done::Finished);
+                return Ok(());
             }
-            if self.sign_off() {
-                return Ok(Done::Surplus);
+            if lane.is_leaving() {
+                return Ok(());
             }
             tokio::select! {
                 () = stopped(&mut stop) => return Err(Fault::Stopped),

@@ -1,0 +1,579 @@
+//! The servers that a download gets its parts from, and how many connections each of them has.
+
+mod growth;
+mod quota;
+
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ldm_types::{SourceRole, SourceState};
+use tokio::time::Instant;
+
+use crate::Timing;
+use crate::source::Source;
+use crate::store::Remote;
+use crate::transport::TransportError;
+use growth::Growth;
+use quota::Quota;
+
+/// Connections before the first measurement.
+const ORIGIN_LANES: usize = 4;
+const MIRROR_LANES: usize = 2;
+/// A mirror as slow as this, compared with the best source, only gets in the way.
+const TOO_SLOW: f64 = 0.1;
+/// A connection moves to another source only if it gains this factor there.
+const WORTH_MOVING: f64 = 1.4;
+/// So much slower than its siblings, a connection is replaced.
+const LAGGING: f64 = 0.25;
+/// How long a connection has to receive data before anybody judges it.
+const LAGGING_AFTER: Duration = Duration::from_millis(2500);
+const RATED_AFTER: Duration = Duration::from_millis(1500);
+/// Doubles with every replacement at the same source.
+const REPLACE_PAUSE: Duration = Duration::from_secs(3);
+/// Until a mirror that was slow or failed gets another chance. Doubles every time.
+const SECOND_CHANCE: Duration = Duration::from_secs(60);
+/// Faults within `FAULT_MEMORY` that a mirror may have.
+const MIRROR_FAULTS: usize = 3;
+const FAULT_MEMORY: Duration = Duration::from_secs(60);
+
+/// A connection's place at a source. The connection itself belongs to a worker.
+pub(crate) struct Lane {
+    pub member: usize,
+    pub source: Arc<Source>,
+    /// What the source says about the file.
+    pub remote: Arc<Remote>,
+    /// Goes beyond the assumed limit of the server.
+    is_probe: bool,
+    is_accepted: AtomicBool,
+    /// The worker is to end soon.
+    leave: AtomicBool,
+    activity: AtomicU8,
+    received: AtomicU64,
+    /// Bytes per second.
+    speed: AtomicU64,
+    address: Mutex<Option<IpAddr>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Activity {
+    /// Waits for an answer.
+    Asking,
+    Receiving,
+    /// Nothing is left to do for it.
+    Idle,
+}
+
+impl Lane {
+    fn new(member: usize, source: Arc<Source>, remote: Arc<Remote>, is_probe: bool) -> Self {
+        Self {
+            member,
+            source,
+            remote,
+            is_probe,
+            is_accepted: AtomicBool::new(false),
+            leave: AtomicBool::new(false),
+            activity: AtomicU8::new(Activity::Asking as u8),
+            received: AtomicU64::new(0),
+            speed: AtomicU64::new(0),
+            address: Mutex::new(None),
+        }
+    }
+
+    pub fn is_leaving(&self) -> bool {
+        self.leave.load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, activity: Activity) {
+        self.activity.store(activity as u8, Ordering::Relaxed);
+    }
+
+    fn is(&self, activity: Activity) -> bool {
+        self.activity.load(Ordering::Relaxed) == activity as u8
+    }
+
+    /// The server has agreed to send a part.
+    pub fn answered(&self, address: Option<IpAddr>) {
+        *self.address.lock().unwrap() = address;
+        if self.is_probe {
+            self.is_accepted.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn count(&self, bytes: usize) {
+        self.received.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    pub fn speed(&self) -> Option<f64> {
+        Some(self.speed.load(Ordering::Relaxed) as f64).filter(|speed| *speed > 0.0)
+    }
+}
+
+/// How a lane has done so far, as the supervisor sees it.
+struct Tracked {
+    lane: Arc<Lane>,
+    bytes: u64,
+    measured: Instant,
+    was_receiving: bool,
+    receiving_for: Duration,
+    speed: f64,
+}
+
+/// Whether a source may be used.
+#[derive(Debug, Clone, PartialEq)]
+enum Standing {
+    Ready,
+    /// Not used for a reason that is not its fault.
+    Unused(String),
+    Slow(Instant),
+    Failed {
+        until: Option<Instant>,
+        note: String,
+    },
+}
+
+pub(crate) struct Member {
+    pub source: Arc<Source>,
+    pub role: SourceRole,
+    /// By somebody else than the user, so [`ldm_types::Settings::use_mirrors`] decides.
+    pub is_announced: bool,
+    remote: Arc<Remote>,
+    standing: Standing,
+    quota: Quota,
+    growth: Growth,
+    lanes: Vec<Tracked>,
+    /// Of lanes that have ended.
+    received_before: u64,
+    replace_after: Option<Instant>,
+    replacements: u32,
+    chances: u32,
+    faults: Vec<Instant>,
+}
+
+impl Member {
+    fn new(source: Arc<Source>, role: SourceRole, is_announced: bool, standing: Standing) -> Self {
+        Self {
+            source,
+            role,
+            is_announced,
+            remote: Arc::default(),
+            standing,
+            quota: Quota::default(),
+            growth: Growth::new(if role == SourceRole::Origin { ORIGIN_LANES } else { MIRROR_LANES }),
+            lanes: Vec::new(),
+            received_before: 0,
+            replace_after: None,
+            replacements: 0,
+            chances: 0,
+            faults: Vec::new(),
+        }
+    }
+
+    fn staying(&self) -> impl Iterator<Item = &Tracked> {
+        self.lanes.iter().filter(|tracked| !tracked.lane.is_leaving())
+    }
+
+    fn received(&self) -> u64 {
+        let lanes = self.lanes.iter().map(|tracked| tracked.lane.received.load(Ordering::Relaxed));
+        self.received_before + lanes.sum::<u64>()
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.lanes.iter().filter(|tracked| tracked.was_receiving).map(|tracked| tracked.speed).sum()
+    }
+
+    pub fn connections(&self) -> usize {
+        self.lanes.iter().filter(|tracked| tracked.lane.is(Activity::Receiving)).count()
+    }
+
+    pub fn state(&self) -> SourceState {
+        match self.standing {
+            Standing::Ready if self.connections() > 0 => SourceState::Active,
+            Standing::Ready | Standing::Unused(_) => SourceState::Idle,
+            Standing::Slow(_) => SourceState::Slow,
+            Standing::Failed { .. } => SourceState::Failed,
+        }
+    }
+
+    /// Fit for the user.
+    pub fn note(&self) -> Option<String> {
+        match &self.standing {
+            Standing::Ready => self.quota.trouble().map(|error| error.message.clone()),
+            Standing::Unused(note) | Standing::Failed { note, .. } => Some(note.clone()),
+            Standing::Slow(_) => Some("Much slower than the others".to_owned()),
+        }
+    }
+}
+
+/// What the supervisor knows about the download when it plans.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Situation {
+    pub now: Instant,
+    /// The most connections at the same time.
+    pub allowed: usize,
+    /// More connections would not help, because of a limit or because the end is near.
+    pub is_steady: bool,
+    /// Parts can be fetched in any order, and from others than the origin.
+    pub is_divisible: bool,
+    /// [`ldm_types::Settings::use_mirrors`].
+    pub uses_announced: bool,
+}
+
+/// The origin and its mirrors. The origin comes first and is never given up.
+pub(crate) struct Sources {
+    members: Vec<Member>,
+    /// Nobody else is trusted any more, because the file came out damaged.
+    is_origin_alone: bool,
+    timing: Timing,
+}
+
+impl Sources {
+    pub fn new(origin: Arc<Source>) -> Self {
+        let timing = origin.timing.clone();
+        let origin = Member::new(origin, SourceRole::Origin, false, Standing::Ready);
+        Self { members: vec![origin], is_origin_alone: false, timing }
+    }
+
+    pub fn members(&self) -> &[Member] {
+        &self.members
+    }
+
+    /// How many sources are sending.
+    pub fn active(&self) -> usize {
+        self.members.iter().filter(|member| member.connections() > 0).count()
+    }
+
+    /// Returns its index. It is not used before [`Self::admit`].
+    pub fn add(&mut self, source: Arc<Source>, role: SourceRole, is_announced: bool) -> usize {
+        let standing = Standing::Unused("Being tested".to_owned());
+        self.members.push(Member::new(source, role, is_announced, standing));
+        self.members.len() - 1
+    }
+
+    /// The mirror has the file that `remote` describes in the words of that mirror.
+    pub fn admit(&mut self, member: usize, remote: Remote) {
+        self.members[member].remote = Arc::new(remote);
+        self.members[member].standing = Standing::Ready;
+    }
+
+    pub fn leave_out(&mut self, member: usize, note: impl Into<String>) {
+        self.members[member].standing = Standing::Unused(note.into());
+    }
+
+    /// For good.
+    pub fn refuse(&mut self, member: usize, note: impl Into<String>) {
+        self.members[member].retire(Standing::Failed { until: None, note: note.into() });
+    }
+
+    /// The mirrors belong to a file that the origin does not have any more.
+    pub fn forget_mirrors(&mut self) {
+        self.members.truncate(1);
+    }
+
+    pub fn rely_on_origin(&mut self) {
+        self.is_origin_alone = true;
+    }
+
+    pub fn is_origin_alone(&self) -> bool {
+        self.is_origin_alone
+    }
+
+    /// Mirrors that could send right away.
+    pub fn ready_mirrors(&self) -> usize {
+        let is_ready = |member: &&Member| member.standing == Standing::Ready;
+        if self.is_origin_alone { 0 } else { self.members.iter().skip(1).filter(is_ready).count() }
+    }
+
+    /// The origin has just answered with `remote`, or has `failed`. `is_single` if it must not get
+    /// more than one request at a time.
+    pub fn begin(&mut self, remote: &Remote, is_single: bool) {
+        let origin = &mut self.members[0];
+        origin.remote = Arc::new(remote.clone());
+        origin.quota = if is_single { Quota::new(1, false) } else { Quota::default() };
+    }
+
+    pub fn open_lane(&mut self, member: usize) -> Arc<Lane> {
+        let owner = &mut self.members[member];
+        let is_probe = owner.quota.is_probing();
+        let lane = Arc::new(Lane::new(member, owner.source.clone(), owner.remote.clone(), is_probe));
+        owner.lanes.push(Tracked {
+            lane: lane.clone(),
+            bytes: 0,
+            measured: Instant::now(),
+            was_receiving: false,
+            receiving_for: Duration::ZERO,
+            speed: 0.0,
+        });
+        owner.growth.disturbed();
+        lane
+    }
+
+    pub fn close_lane(&mut self, lane: &Arc<Lane>) {
+        let owner = &mut self.members[lane.member];
+        owner.lanes.retain(|tracked| !Arc::ptr_eq(&tracked.lane, lane));
+        owner.received_before += lane.received.load(Ordering::Relaxed);
+        owner.growth.disturbed();
+    }
+
+    /// Decides which connections to open, and tells others to end.
+    pub fn plan(&mut self, situation: Situation) -> Vec<Arc<Lane>> {
+        let Situation { now, allowed, .. } = situation;
+        for member in &mut self.members {
+            member.refresh(now, allowed, self.timing.backoff(1));
+        }
+        let shares = self.shares(situation);
+        if situation.is_divisible {
+            for (member, &share) in self.members.iter_mut().zip(&shares) {
+                member.shrink_to(share);
+            }
+        }
+        let mut lanes = self.members.iter().flat_map(|member| &member.lanes);
+        // Whoever has nothing to do takes over what becomes free.
+        if lanes.any(|tracked| tracked.lane.is(Activity::Idle) && !tracked.lane.is_leaving()) {
+            return Vec::new();
+        }
+        let mut open: usize = self.members.iter().map(|member| member.lanes.len()).sum();
+        let mut new = Vec::new();
+        for (index, share) in shares.into_iter().enumerate() {
+            let missing = share.saturating_sub(self.members[index].staying().count());
+            if self.members[index].quota.is_open() {
+                let count = missing.min(allowed.saturating_sub(open));
+                open += count;
+                new.extend((0..count).map(|_| self.open_lane(index)));
+            }
+        }
+        new
+    }
+
+    /// When a plan could look different although nothing has happened.
+    pub fn wakes_at(&self) -> Option<Instant> {
+        let of = |member: &Member| match &member.standing {
+            Standing::Ready => member.quota.wakes_at(),
+            Standing::Unused(_) => None,
+            Standing::Slow(until) => Some(*until),
+            Standing::Failed { until, .. } => *until,
+        };
+        self.members.iter().filter_map(of).min()
+    }
+
+    /// A mirror will be tried again in a moment, so nothing is lost yet.
+    pub fn is_hopeful(&self) -> bool {
+        let is_pausing =
+            |member: &Member| member.standing == Standing::Ready && member.quota.wakes_at().is_some();
+        !self.is_origin_alone && self.members.iter().skip(1).any(is_pausing)
+    }
+
+    /// Why the origin sends nothing.
+    pub fn trouble(&self) -> Option<TransportError> {
+        self.members[0].quota.last_trouble().cloned()
+    }
+
+    fn is_usable(&self, index: usize, situation: Situation) -> bool {
+        let member = &self.members[index];
+        let is_permitted = !member.is_announced || situation.uses_announced;
+        index == 0
+            || situation.is_divisible
+                && !self.is_origin_alone
+                && is_permitted
+                && member.standing == Standing::Ready
+    }
+
+    /// How many connections each source should have. Everybody gets a chance to show what it can do;
+    /// after that they go where they bring most.
+    fn shares(&self, situation: Situation) -> Vec<usize> {
+        let count = self.members.len();
+        let staying: Vec<usize> = self.members.iter().map(|member| member.staying().count()).collect();
+        let is_running = staying.iter().any(|&lanes| lanes > 0);
+        let capacity = |index: usize| {
+            let member = &self.members[index];
+            if !self.is_usable(index, situation) || situation.is_steady && is_running && staying[index] == 0 {
+                return 0;
+            }
+            let most = member.quota.limit().min(member.growth.level());
+            if member.quota.is_open() { most } else { most.min(staying[index]) }
+        };
+        let capacities: Vec<usize> = (0..count).map(capacity).collect();
+        let speeds: Vec<Option<f64>> =
+            self.members.iter().map(|member| member.growth.speed_per_lane()).collect();
+        let best = speeds.iter().flatten().copied().fold(0.0, f64::max);
+
+        let mut order: Vec<usize> = (0..count).filter(|&index| capacities[index] > 0).collect();
+        order.sort_by(|&a, &b| {
+            let rank = |index: usize| match speeds[index] {
+                _ if index == 0 && speeds[0].is_none_or(|speed| speed >= best * TOO_SLOW) => f64::INFINITY,
+                Some(speed) => speed,
+                None => f64::MAX,
+            };
+            rank(b).total_cmp(&rank(a))
+        });
+        let mut shares = vec![0; count];
+        let mut left = situation.allowed;
+        for index in order.iter().copied().take(left) {
+            shares[index] = 1;
+            left -= 1;
+        }
+        while left > 0 {
+            let value = |index: usize| {
+                let speed = speeds[index].unwrap_or(best.max(1.0));
+                if shares[index] < staying[index] { speed * WORTH_MOVING } else { speed }
+            };
+            let open = order.iter().copied().filter(|&index| shares[index] < capacities[index]);
+            // The first of equals.
+            let Some(next) = open.reduce(|a, b| if value(b) > value(a) { b } else { a }) else { break };
+            shares[next] += 1;
+            left -= 1;
+        }
+        shares
+    }
+
+    /// Call regularly. Replaces slow connections and gives up slow mirrors.
+    pub fn measure(&mut self, situation: Situation) {
+        let Situation { now, allowed, is_steady, .. } = situation;
+        for member in &mut self.members {
+            member.measure();
+            if is_steady {
+                member.growth.disturbed();
+                continue;
+            }
+            member.rate_addresses();
+            member.replace_laggard(now);
+            let lanes = member.staying().count();
+            let is_complete = member.lanes.iter().all(|tracked| tracked.receiving_for > Duration::ZERO);
+            member.growth.observe(now, lanes, is_complete, member.received(), allowed);
+        }
+        let speed =
+            |member: &Member| member.growth.speed_per_lane().filter(|_| member.standing == Standing::Ready);
+        let best = self.members.iter().filter_map(speed).fold(0.0, f64::max);
+        for member in self.members.iter_mut().skip(1) {
+            if speed(member).is_some_and(|speed| speed < best * TOO_SLOW) {
+                let until = now + member.next_chance();
+                member.retire(Standing::Slow(until));
+            }
+        }
+    }
+
+    /// A connection to the origin, or to a mirror that is not to blame for more than that, is gone.
+    pub fn failed(&mut self, index: usize, error: TransportError, crowded: bool, progressed: bool) {
+        let now = Instant::now();
+        let timing = self.timing.clone();
+        let member = &mut self.members[index];
+        let others = member.staying().count();
+        if index > 0 {
+            member.faults.retain(|&fault| now - fault < FAULT_MEMORY);
+            // A server that only refuses more connections is still of use.
+            if !crowded || others == 0 {
+                member.faults.push(now);
+            }
+            if member.faults.len() >= MIRROR_FAULTS || !error.transient && others == 0 {
+                let until = error.transient.then(|| now + member.next_chance());
+                member.retire(Standing::Failed { until, note: error.message });
+                return;
+            }
+        }
+        member.quota.failed(now, others, error, crowded, progressed, |count| timing.backoff(count));
+    }
+
+    /// The origin only sends the file as a whole, so one connection has to do.
+    pub fn collapse(&mut self) {
+        self.members[0].quota = Quota::new(1, false);
+    }
+}
+
+impl Member {
+    fn refresh(&mut self, now: Instant, allowed: usize, backoff: Duration) {
+        let is_over = match &self.standing {
+            Standing::Slow(until) => *until <= now,
+            Standing::Failed { until, .. } => until.is_some_and(|until| until <= now),
+            _ => false,
+        };
+        if is_over {
+            self.standing = Standing::Ready;
+            self.quota = Quota::default();
+            self.growth = Growth::new(MIRROR_LANES);
+        }
+        self.quota.refresh(now, allowed);
+        if self.lanes.iter().any(|tracked| tracked.lane.is_accepted.swap(false, Ordering::Relaxed)) {
+            self.quota.accepted(now, allowed, backoff);
+        }
+    }
+
+    fn next_chance(&mut self) -> Duration {
+        self.chances += 1;
+        SECOND_CHANCE.saturating_mul(1 << (self.chances - 1).min(6))
+    }
+
+    fn retire(&mut self, standing: Standing) {
+        self.standing = standing;
+        self.faults.clear();
+        self.shrink_to(0);
+    }
+
+    fn shrink_to(&mut self, share: usize) {
+        while self.staying().count() > share {
+            let slowest = self.staying().min_by(|a, b| a.speed.total_cmp(&b.speed));
+            let Some(slowest) = slowest else { return };
+            slowest.lane.leave.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn measure(&mut self) {
+        let now = Instant::now();
+        for tracked in &mut self.lanes {
+            let bytes = tracked.lane.received.load(Ordering::Relaxed);
+            let new = bytes - std::mem::replace(&mut tracked.bytes, bytes);
+            let time = now - std::mem::replace(&mut tracked.measured, now);
+            let is_receiving = tracked.lane.is(Activity::Receiving);
+            if is_receiving && tracked.was_receiving && !time.is_zero() {
+                let speed = new as f64 / time.as_secs_f64();
+                let is_first = tracked.receiving_for.is_zero();
+                tracked.speed = if is_first { speed } else { tracked.speed * 0.7 + speed * 0.3 };
+                tracked.receiving_for += time;
+            } else if !is_receiving {
+                tracked.receiving_for = Duration::ZERO;
+            }
+            tracked.was_receiving = is_receiving;
+            tracked.lane.speed.store(tracked.speed as u64, Ordering::Relaxed);
+        }
+    }
+
+    fn rate_addresses(&self) {
+        let mut addresses = self.source.addresses();
+        for tracked in self.staying().filter(|tracked| tracked.receiving_for >= RATED_AFTER) {
+            if let Some(address) = *tracked.lane.address.lock().unwrap() {
+                addresses.measured(address, tracked.speed);
+            }
+        }
+    }
+
+    /// Ends the slowest connection if others show that the server can do much better. The next one
+    /// goes to a better address, if there is one.
+    fn replace_laggard(&mut self, now: Instant) {
+        if self.replace_after.is_some_and(|until| now < until) {
+            return;
+        }
+        let rated = || self.staying().filter(|tracked| tracked.receiving_for >= RATED_AFTER);
+        let Some(slowest) = rated()
+            .filter(|tracked| tracked.receiving_for >= LAGGING_AFTER)
+            .min_by(|a, b| a.speed.total_cmp(&b.speed))
+        else {
+            return;
+        };
+        let mut others: Vec<f64> = rated()
+            .filter(|tracked| !Arc::ptr_eq(&tracked.lane, &slowest.lane))
+            .map(|tracked| tracked.speed)
+            .collect();
+        others.sort_by(|a, b| b.total_cmp(a));
+        // One of the best, but not a single lucky one among many.
+        if others.get(others.len() / 4).is_none_or(|&usual| slowest.speed >= usual * LAGGING) {
+            return;
+        }
+        if let Some(address) = *slowest.lane.address.lock().unwrap() {
+            self.source.addresses().is_slow(address);
+        }
+        slowest.lane.leave.store(true, Ordering::Relaxed);
+        self.replace_after = Some(now + REPLACE_PAUSE.saturating_mul(1 << self.replacements.min(5)));
+        self.replacements += 1;
+    }
+}

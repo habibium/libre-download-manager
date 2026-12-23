@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::checksum::{Checksum, announced};
 use crate::disk;
-use crate::segments::Span;
+use crate::segments::{Span, Stretch};
 use crate::source::content_range;
 use crate::statistics::Statistics;
 use crate::transport::Response;
@@ -145,6 +145,9 @@ pub(crate) struct Record {
     /// Length of the file that a client has verified. Nothing else will do.
     pub expected_size: Option<u64>,
     pub spans: Vec<Span>,
+    /// What of them is not from the origin.
+    #[serde(default)]
+    pub foreign: Vec<Stretch>,
     pub connections: Option<u32>,
     pub speed_limit: u64,
     pub state: DownloadState,
@@ -212,6 +215,7 @@ impl Record {
         self.published = None;
         self.expected_size = None;
         self.spans.clear();
+        self.foreign.clear();
         self.finalizing = false;
         self.verified = false;
     }

@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use ldm_types::{Connection, DownloadDetails, DownloadId, MAP_CELLS, Source, SourceRole, SourceState, Stats};
+use ldm_types::{DownloadDetails, DownloadId, MAP_CELLS, Source, SourceRole, SourceState, Stats};
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use url::Url;
 
@@ -46,10 +46,7 @@ impl Engine {
             id,
             map: total.map(|total| map(&spans, total, MAP_CELLS)).unwrap_or_default(),
             speed_history: entry.history.samples(),
-            connections: parts
-                .into_iter()
-                .map(|(start, position, end, speed)| Connection { source: 0, start, position, end, speed })
-                .collect(),
+            connections: parts,
             sources: vec![origin],
             average_speed: info.downloaded.checked_div(record.active_seconds).unwrap_or(info.speed),
             peak_speed: record.peak_speed,

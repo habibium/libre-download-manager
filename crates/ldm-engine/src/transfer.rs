@@ -2,26 +2,27 @@
 
 mod check;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ldm_types::DownloadState;
 use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::task::{Id, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until};
 
 use crate::engine::Handle;
 use crate::limiter::Limiter;
-use crate::segments::{Next, Segments, UNKNOWN_END};
+use crate::segments::{Next, Segments, Taker, UNKNOWN_END};
 use crate::source::{
     Source, accepts_ranges, content_length, content_range, permanent, status_fault, total_length, transient,
     unsatisfied_total,
 };
+use crate::sources::{Lane, Situation};
 use crate::store::{Published, Remote};
 use crate::transport::Response;
 use crate::worker::{Fault, Session, Shared, blocking, stopped};
@@ -30,6 +31,10 @@ use crate::{disk, filename};
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(300);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
 const SPEED_WINDOW: Duration = Duration::from_secs(4);
+/// More connections do not pay off when the rest takes only so many seconds.
+const NEAR_THE_END: u64 = 2;
+/// A speed limit, and not the servers, sets the pace from this part of it on.
+const LIMITED: f64 = 0.85;
 /// How often one run may start over because the server does not stick to one file.
 const MAX_RESTARTS: u32 = 3;
 
@@ -42,6 +47,7 @@ pub(crate) enum Outcome {
 pub(crate) struct Transfer {
     handle: Handle,
     shared: Arc<Shared>,
+    /// The origin. Mirrors are in `shared`.
     source: Arc<Source>,
     global_limiter: Arc<Limiter>,
     stop: watch::Receiver<bool>,
@@ -61,15 +67,15 @@ impl Transfer {
     pub fn new(
         handle: Handle,
         shared: Arc<Shared>,
-        source: Source,
         global_limiter: Arc<Limiter>,
         stop: watch::Receiver<bool>,
     ) -> Self {
         let remote = handle.record(|record| record.remote.clone());
+        let source = shared.sources.lock().unwrap().members()[0].source.clone();
         Self {
             handle,
             shared,
-            source: Arc::new(source),
+            source,
             global_limiter,
             stop,
             file: None,
@@ -145,32 +151,32 @@ impl Transfer {
         self.handle.set_state(DownloadState::Downloading, None);
 
         let (stop_workers, workers_stop) = watch::channel(false);
+        let remote = self.remote.clone().expect("open() leaves a remote behind");
         let session = Arc::new(Session {
-            source: self.source.clone(),
             shared: self.shared.clone(),
             global_limiter: self.global_limiter.clone(),
             file: self.file.clone().expect("open() leaves a file behind"),
-            remote: self.remote.clone().expect("open() leaves a remote behind"),
-            workers: AtomicU32::new(0),
-            max_workers: AtomicU32::new(u32::MAX),
-            probe_accepted: AtomicBool::new(false),
             ranges_proven: AtomicBool::new(ranges_proven),
             stop: workers_stop,
         });
-        let checkpoints = session
-            .remote
-            .ranges
-            .then(|| tokio::spawn(checkpoint_regularly(self.handle.clone(), session.clone())));
+        let checkpoints =
+            remote.ranges.then(|| tokio::spawn(checkpoint_regularly(self.handle.clone(), session.clone())));
 
-        let mut workers = JoinSet::new();
-        session.spawn_worker(&mut workers, Some(first), false);
+        let mut workers = Workers::default();
+        let lane = {
+            let mut sources = self.shared.sources.lock().unwrap();
+            sources.begin(&remote, !remote.ranges || self.single);
+            sources.open_lane(0)
+        };
+        workers.spawn(&session, lane, Some(first));
         let mut result = self.supervise(&session, &mut workers).await;
 
         // Workers write to the file until they have ended, so nothing may
         // touch it before all of them are gone.
         let _ = stop_workers.send(true);
-        while let Some(ended) = workers.join_next().await {
-            if let Ok(Err(fault @ Fault::Local(_))) = ended {
+        while let Some((lane, ended)) = workers.next().await {
+            self.shared.sources.lock().unwrap().close_lane(&lane);
+            if let Err(fault @ Fault::Local(_)) = ended {
                 result = Err(fault);
             }
         }
@@ -178,71 +184,37 @@ impl Transfer {
             let _ = checkpoints.await;
         }
         self.shared.connections.store(0, Ordering::Relaxed);
-        if session.remote.ranges {
+        if remote.ranges {
             checkpoint(&self.handle, &session).await?;
         }
         result
     }
 
-    /// Keeps the wanted number of workers busy.
-    async fn supervise(
-        &mut self,
-        session: &Arc<Session>,
-        workers: &mut JoinSet<Result<(), Fault>>,
-    ) -> Result<(), Fault> {
+    /// Keeps the connections busy that are of use.
+    async fn supervise(&mut self, session: &Arc<Session>, workers: &mut Workers) -> Result<(), Fault> {
         let mut progress = interval(PROGRESS_INTERVAL);
         progress.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut speed = SpeedMeter::new(self.shared.received.load(Ordering::Relaxed));
-        // Lowered when the server turns extra connections away. One more is
-        // tried from time to time, unless the refusal was final.
-        let mut may_grow = session.remote.ranges && !self.single;
-        let mut server_limit = if may_grow { usize::MAX } else { 1 };
-        let (mut refusals, mut breaks) = (0, 0);
-        let mut pause: Option<Instant> = None;
-
         loop {
-            let allowed = self.handle.connections() as usize;
-            let mut probe = false;
-            if pause.is_some_and(|until| until <= Instant::now()) {
-                pause = None;
-                if may_grow && server_limit < allowed {
-                    server_limit += 1;
-                    probe = true;
-                }
+            let (lanes, wake) = {
+                let mut sources = self.shared.sources.lock().unwrap();
+                (sources.plan(self.situation()), sources.wakes_at())
+            };
+            for lane in lanes {
+                workers.spawn(session, lane, None);
             }
-            if session.probe_accepted.swap(false, Ordering::Relaxed) {
-                refusals = 0;
-                if server_limit < allowed {
-                    pause.get_or_insert(Instant::now() + self.source.timing.backoff(1));
-                }
-            }
-            let wanted = allowed.min(server_limit);
-            if pause.is_none() {
-                while workers.len() < wanted {
-                    session.spawn_worker(workers, None, probe);
-                }
-            }
-            // The only stream of a file without range support must not end early.
-            if self.is_resumable() {
-                session.max_workers.store(wanted as u32, Ordering::Relaxed);
-            }
-
             tokio::select! {
                 biased;
                 () = stopped(&mut self.stop) => return Err(Fault::Stopped),
-                Some(ended) = workers.join_next() => {
-                    let fault = match ended {
-                        Ok(Ok(())) => {
+                Some((lane, ended)) = workers.next() => {
+                    self.shared.sources.lock().unwrap().close_lane(&lane);
+                    match ended {
+                        Ok(()) => {
                             if self.shared.segments.lock().unwrap().is_complete() {
                                 return Ok(());
                             }
-                            continue;
                         }
-                        Ok(Err(fault)) => fault,
-                        Err(_) => Fault::Local("internal error in a connection".to_owned()),
-                    };
-                    match fault {
-                        Fault::NoRanges => {
+                        Err(Fault::NoRanges) => {
                             if !self.shared.segments.lock().unwrap().collapse() {
                                 return Err(Fault::NoRanges);
                             }
@@ -250,37 +222,42 @@ impl Transfer {
                             self.handle.record(|record| {
                                 record.remote.get_or_insert_default().ranges = false;
                             });
-                            may_grow = false;
-                            server_limit = 1;
-                            session.max_workers.store(u32::MAX, Ordering::Relaxed);
+                            self.shared.sources.lock().unwrap().collapse();
                         }
-                        Fault::Net { .. } if workers.is_empty() => return Err(fault),
-                        Fault::Net { error, crowded, progressed } => {
-                            if crowded || !error.transient {
-                                server_limit = workers.len();
-                                may_grow &= error.transient;
-                            }
-                            // Connections that break together count once.
-                            let count = if crowded { &mut refusals } else { &mut breaks };
-                            if progressed {
-                                *count = 0;
-                            }
-                            if pause.is_none() || *count == 0 {
-                                *count += 1;
-                            }
-                            let until = Instant::now() + self.source.timing.backoff(*count);
-                            pause = Some(pause.map_or(until, |other| other.max(until)));
+                        Err(fault @ Fault::Net { .. }) if workers.is_empty() => return Err(fault),
+                        Err(Fault::Net { error, crowded, progressed }) => {
+                            let mut sources = self.shared.sources.lock().unwrap();
+                            sources.failed(lane.member, error, crowded, progressed);
                         }
-                        fault => return Err(fault),
+                        Err(fault) => return Err(fault),
                     }
                 }
                 _ = progress.tick() => {
                     let received = self.shared.received.load(Ordering::Relaxed);
                     self.shared.speed.store(speed.update(received), Ordering::Relaxed);
+                    let situation = self.situation();
+                    self.shared.sources.lock().unwrap().measure(situation);
                     self.handle.emit();
                 }
-                () = sleep_until(pause.unwrap_or_else(Instant::now)), if pause.is_some() => {}
+                () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => {}
             }
+        }
+    }
+
+    fn situation(&self) -> Situation {
+        let speed = self.shared.speed.load(Ordering::Relaxed);
+        let missing = self.shared.segments.lock().unwrap().missing();
+        let limits = [&self.shared.limiter, &self.shared.share, &*self.global_limiter];
+        let limit = limits.into_iter().map(Limiter::rate).filter(|&rate| rate > 0).min();
+        Situation {
+            now: Instant::now(),
+            allowed: self.handle.connections() as usize,
+            is_steady: speed > 0
+                && (missing < speed.saturating_mul(NEAR_THE_END)
+                    || limit.is_some_and(|limit| speed as f64 >= limit as f64 * LIMITED)),
+            // The only stream of a file without range support must not end early.
+            is_divisible: self.is_resumable(),
+            uses_announced: self.handle.settings().use_mirrors,
         }
     }
 
@@ -331,7 +308,7 @@ impl Transfer {
         let mut whole_file = self.ranges_broken;
         let mut use_if_range = true;
         for _ in 0..6 {
-            let resumed = match self.shared.segments.lock().unwrap().next() {
+            let resumed = match self.shared.segments.lock().unwrap().next(Taker::default()) {
                 Next::Segment(index) => Some(index),
                 _ => None,
             };
@@ -473,6 +450,7 @@ impl Transfer {
         *self.shared.segments.lock().unwrap() = Segments::default();
         self.handle.record(|record| {
             record.spans.clear();
+            record.foreign.clear();
             record.verified = false;
         });
         Ok(())
@@ -618,10 +596,13 @@ pub(crate) fn suggested_name(response: &Response) -> String {
 /// Records on disk what is on disk. The order matters: the state must never
 /// claim bytes that a power failure could still take away.
 async fn checkpoint(handle: &Handle, session: &Session) -> Result<(), Fault> {
-    let spans = session.shared.segments.lock().unwrap().spans();
+    let (spans, foreign) = {
+        let segments = session.shared.segments.lock().unwrap();
+        (segments.spans(), segments.foreign().to_vec())
+    };
     let file = session.file.clone();
     blocking(move || disk::sync_data(&file)).await?;
-    handle.record(|record| record.spans = spans);
+    handle.record(|record| (record.spans, record.foreign) = (spans, foreign));
     // If this fails, the older state still holds.
     let _ = handle.save().await;
     Ok(())
@@ -642,6 +623,33 @@ async fn checkpoint_regularly(handle: Handle, session: Arc<Session>) {
         }
         // Do not keep a slow disk busy with syncing.
         pause = CHECKPOINT_INTERVAL.max(start.elapsed() * 5);
+    }
+}
+
+/// The connections of a session.
+#[derive(Default)]
+struct Workers {
+    tasks: JoinSet<Result<(), Fault>>,
+    lanes: HashMap<Id, Arc<Lane>>,
+}
+
+impl Workers {
+    fn spawn(&mut self, session: &Arc<Session>, lane: Arc<Lane>, first: Option<(usize, Response)>) {
+        let id = session.spawn_worker(&mut self.tasks, lane.clone(), first);
+        self.lanes.insert(id, lane);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    /// Waits for one of them to end.
+    async fn next(&mut self) -> Option<(Arc<Lane>, Result<(), Fault>)> {
+        let (id, result) = match self.tasks.join_next_with_id().await? {
+            Ok((id, result)) => (id, result),
+            Err(error) => (error.id(), Err(Fault::Local("internal error in a connection".to_owned()))),
+        };
+        Some((self.lanes.remove(&id).expect("every task has a lane"), result))
     }
 }
 
