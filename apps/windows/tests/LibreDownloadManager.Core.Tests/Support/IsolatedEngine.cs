@@ -35,7 +35,7 @@ internal sealed class IsolatedEngine : IDisposable
     public static string Program(string name)
     {
         var path = Path.Combine(Programs, OperatingSystem.IsWindows() ? $"{name}.exe" : name);
-        Assert.True(File.Exists(path), $"{path} is missing. Run 'cargo build -p ldmd -p ldm-testserver' first or set LDM_BIN");
+        Assert.True(File.Exists(path), $"{path} is missing. Run 'cargo build -p ldmd -p ldm-testserver -p ldm-demo' first or set LDM_BIN");
         return path;
     }
 
