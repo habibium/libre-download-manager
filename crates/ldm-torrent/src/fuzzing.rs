@@ -187,7 +187,7 @@ fn small_torrent() -> (Arc<Metainfo>, Vec<u8>) {
 pub fn storage(data: &[u8]) {
     let (meta, content) = small_torrent();
     let mut trial = Trial::new(meta, content);
-    data.chunks_exact(2).take(60).for_each(|step| trial.step(step[0], step[1]));
+    data.as_chunks::<2>().0.iter().take(60).for_each(|step| trial.step(step[0], step[1]));
     trial.finish();
 }
 
@@ -208,8 +208,7 @@ pub fn swarm(data: &[u8]) {
             let start = meta.piece_start(block.piece) as usize + block.offset() as usize;
             content[start..][..meta.block_size(block.piece, block.index) as usize].to_vec()
         };
-        for step in data.chunks_exact(3).take(400) {
-            let (action, who, what) = (step[0], step[1], step[2]);
+        for &[action, who, what] in data.as_chunks::<3>().0.iter().take(400) {
             if action < 40 && users.len() < 40 {
                 let door = (what % 4 == 0).then(|| ([9, 9, 9, who % 4], u16::from(what) + 1).into());
                 users.extend(stage.join(who % 2 == 0, door));

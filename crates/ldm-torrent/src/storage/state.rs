@@ -161,7 +161,7 @@ impl State {
         if let Some(unsure) = set("unsure") {
             unsure.ones().for_each(|index| self.files[index as usize].is_unsure = true);
         }
-        for entry in saved.bytes("modified").unwrap_or_default().chunks_exact(12) {
+        for entry in saved.bytes("modified").unwrap_or_default().as_chunks::<12>().0 {
             let (index, modified) = entry.split_at(4);
             let index = u32::from_le_bytes(index.try_into().ok()?);
             self.files.get_mut(index as usize)?.modified =

@@ -91,12 +91,17 @@ impl Trial {
                 result
             }
             10 => self.storage.close_all(&self.host, true).map(|()| self.start_again()),
-            // Killed.
-            11 => Ok(self.start_again()),
-            12 => Ok(self.storage.handles.lock().unwrap().clear()),
-            13 => Ok(self.take_away(choice)),
-            14 => Ok(self.edit(choice)),
-            _ => Ok(self.replace(choice)),
+            _ => {
+                match action % 16 {
+                    // Killed.
+                    11 => self.start_again(),
+                    12 => self.storage.handles.lock().unwrap().clear(),
+                    13 => self.take_away(choice),
+                    14 => self.edit(choice),
+                    _ => self.replace(choice),
+                }
+                Ok(())
+            }
         };
         if result.is_err() {
             // As after every error: the torrent has failed, and somebody tries again.
