@@ -44,6 +44,8 @@ impl Transport for Memory {
                 url: request.url,
                 headers,
                 body: Box::new(Piece { content: self.content, position: start, end }),
+                redirects: Vec::new(),
+                address: None,
             })
         })
     }

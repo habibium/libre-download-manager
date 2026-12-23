@@ -17,14 +17,14 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-ipc` | Protocol, blocking client, starting the engine on demand |
 | `crates/ldmd` | Background process: engine plus API server |
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
-| `apps/linux` | GTK 4 and libadwaita app |
+| `apps/linux` | GTK 4 and libadwaita app, see its [README](../apps/linux/README.md) |
 | `apps/android` | Jetpack Compose app with the engine inside, see [android.md](android.md) |
 | `apps/apple` | SwiftUI apps for the Mac, iPhone and iPad |
 | `apps/windows` | WinUI 3 app, see its [README](../apps/windows/README.md) |
 | `extension` | Browser extension, Manifest V3 |
 | `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-windows` | What the Windows programs need from the system; empty elsewhere |
-| `crates/ldm-testserver` | HTTP server that misbehaves on request |
+| `crates/ldm-testserver` | HTTP server that misbehaves on request, also as a set of mirrors |
 
 ## Terminal
 
@@ -131,12 +131,83 @@ The same processes, with a named pipe in place of the socket. `ldm_ipc::transpor
    (`ETag`, `Last-Modified`) and the file name.
 2. With range support, more workers join. Each opens its own HTTP/1.1 connection; HTTP/2 is not
    offered because it would put all segments on one connection.
-3. An idle worker takes over the second half of the largest remaining segment, unless its connection
-   is about to finish anyway. A segment whose connection went silent is taken over completely.
+3. An idle worker takes over a part of the segment that would take longest, so that both end at the same
+   time. It gets all of it if the other connection went silent, or is much slower with little left.
 4. A server that rejects extra connections gets fewer. Broken connections come back after a backoff;
    the download fails only after `max_retries` attempts in a row without progress.
-5. Data goes to `<name>.part`. When everything is there, the file is synced and renamed. A name that
-   is already taken gets a number.
+5. Data goes to `<name>.part`. When everything is there, it is compared with the checksum if there is one.
+   Then the file is synced and renamed. A name that is already taken gets a number.
+
+## Connections
+
+Some servers limit every connection, others the client as a whole, and only a measurement can tell. A
+download starts with four connections and doubles them as long as that makes it faster, up to
+`Settings::connections`. If it does not, the new ones are closed, and the next attempt follows 30 seconds
+later, then after twice that time. (`sources/growth.rs`)
+
+- **Slow connections.** One with less than a quarter of the speed of its siblings is replaced. If the host
+  has several addresses, connections start out spread over them, and new ones go to those that have been fast.
+- **Silent connections** lose their part after two seconds if others went on receiving data, and after five
+  if all of them fell silent together.
+- **Redirects.** The parts go straight to where the first answer came from. That saves a detour for each of
+  them, and keeps them on one server where the original address leads to another mirror every time. When the
+  target refuses, as signed links do after a while, the original address is asked again.
+- **Names** are looked up once a minute, not once per connection. An older answer serves while the name
+  server is silent.
+- **Several versions.** If one address of a host has another version of the file, it is avoided. Only when an
+  address that had the right one changes its mind, the file has really changed.
+
+## Checksums
+
+A checksum comes from the user, from the server (`Repr-Digest`, `Digest`, Metalink) or, for release files of
+GitHub, from its REST API. The strongest one counts; a strong one from the user settles it. The state is
+`Checking` meanwhile, and `downloaded` tells how far a large file is. The hash is computed on a blocking thread
+with a buffer of 256 kB. After a pause or a crash it starts again from the partial file.
+
+If the file does not match, its data is deleted and the download fails; a retry starts from zero. If mirrors
+have sent parts of it, only those are fetched again first, from the origin alone, and only once. The mirrors
+in question are not asked again for this download.
+
+## Several sources for one file
+
+The origin starts at once. A `Scout` looks for mirrors next to it and tests them (`mirrors.rs`); nothing waits
+for that, and a mirror that fails never counts as a failure of the download. `Sources` decides which source gets
+the next connection (`sources.rs`): each has a chance to show its speed, then connections go where they bring
+most. A mirror is given up for a minute, then for longer, if it has less than a tenth of the speed of the best
+one, or three faults within a minute. The origin always remains. If it stops answering, the mirrors finish the
+download, also after a restart.
+
+| Mirrors | Come from | Are used if |
+|---|---|---|
+| Of the user | `AddRequest::mirrors` | five random parts are the same as those from the origin, or a strong checksum is known |
+| Announced | `Link: rel=duplicate`, Metalink | the origin has published a strong checksum over HTTPS |
+| Proxies | `Settings::github_proxies` | the file belongs to a public release, and the API tells its SHA-256 |
+
+**Trust.** Whoever sends a part could change it. So strangers, which is everybody the user has not named, only
+take part if a SHA-256 or SHA-512 reveals that, and if this checksum came over HTTPS in every step from the
+address of the user to the server that sent it. MD5 and SHA-1 are compared as well, but never open that door.
+A checksum from the user does not open it either: it proves the file, not that the origin wants it to come
+from elsewhere.
+
+- Mirrors get no cookies, credentials, `Referer` or other headers of the download, and see the user agent of
+  the engine instead of that of the browser.
+- A download with cookies, credentials or unusual headers only uses mirrors of the user, because the file may
+  not be for everybody. Release files of GitHub are the exception: the API is asked without a login, so a
+  checksum from there means that the file is public. Private repositories have none for strangers.
+- The browser extension hands over the permanent address of a release file instead of the signed one, to which
+  GitHub redirects and which works for an hour only.
+- Strangers must use HTTPS and cannot lead the engine to this computer or its network, neither by address nor
+  by name or redirect, unless the origin is there itself. The check sits where the connection is made
+  (`Route::public_only`).
+- GitHub hears one question per release and hour, without anything about the user. If it refuses, because it
+  allows 60 an hour, the download goes on without a checksum and without proxies.
+- `use_mirrors = false` leaves only the mirrors of the user, and no questions to GitHub.
+
+**Metalink** documents are found through `Link: rel=describedby`, as MirrorBrain sends it. MirrorCache, which
+openSUSE uses, only says `Vary: Accept` in its redirect, so the engine asks again for that type.
+
+The state remembers which stretches of the file are from which mirror. That is what allows to repair a damaged
+file without fetching all of it, and to compare mirrors with bytes that are certainly from the origin.
 
 ## How a browser download is taken over
 
@@ -168,7 +239,8 @@ data and can be resumed.
 
 Cookies and other headers are stored with the download, because a resume needs them, and are deleted
 once it has completed. State files are `0600` in a `0700` directory. Headers never appear in logs or
-error messages, and after a redirect to another origin only harmless ones are sent along.
+error messages, and after a redirect to another origin only harmless ones are sent along. What mirrors, proxies
+and GitHub learn is described under [several sources](#several-sources-for-one-file).
 
 ## Resource use
 

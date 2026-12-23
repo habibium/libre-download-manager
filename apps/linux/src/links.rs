@@ -1,6 +1,92 @@
-//! Finds web links in text from the clipboard, a drop, the command line or the add dialog.
+//! Finds web and magnet links in text from the clipboard, a drop, the command line or the add dialog.
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+
+/// What the user wants to add.
+#[derive(Debug, Clone, Default)]
+pub struct Offer {
+    pub links: Vec<String>,
+    pub torrents: Vec<gio::File>,
+}
+
+impl Offer {
+    pub fn is_empty(&self) -> bool {
+        self.links.is_empty() && self.torrents.is_empty()
+    }
+
+    /// From files and links that the system passes on.
+    pub fn from_files(files: impl IntoIterator<Item = gio::File>) -> Self {
+        let mut offer = Self::default();
+        for file in files {
+            let uri = file.uri();
+            if is_link(&uri) {
+                offer.links.push(uri.into());
+            } else if is_torrent(&file) {
+                offer.torrents.push(file);
+            }
+        }
+        offer
+    }
+}
+
+impl From<Vec<String>> for Offer {
+    fn from(links: Vec<String>) -> Self {
+        Self { links, torrents: Vec::new() }
+    }
+}
+
+fn is_torrent(file: &gio::File) -> bool {
+    let name = file.basename().unwrap_or_default();
+    file.is_native() && name.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("torrent"))
+}
+
+pub fn dropped(value: &glib::Value) -> Offer {
+    if let Ok(list) = value.get::<gdk::FileList>() {
+        return Offer::from_files(list.files());
+    }
+    let text = value.get::<String>().unwrap_or_default();
+    let files = text.split_whitespace().filter(|word| word.starts_with("file://"));
+    let files = Offer::from_files(files.map(gio::File::for_uri));
+    Offer { links: find(&text), torrents: files.torrents }
+}
+
+/// `None` if the user closed the dialog.
+pub async fn pick_torrents(parent: &impl IsA<gtk::Widget>) -> Option<Offer> {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Torrent files"));
+    filter.add_suffix("torrent");
+    filter.add_mime_type("application/x-bittorrent");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog =
+        gtk::FileDialog::builder().title("Add Torrent Files").accept_label("Add").filters(&filters).build();
+    let window = parent.root().and_downcast::<gtk::Window>();
+    let files = dialog.open_multiple_future(window.as_ref()).await.ok()?;
+    let files = files.iter::<gio::File>().filter_map(Result::ok).collect::<Vec<_>>();
+    Some(Offer { links: Vec::new(), torrents: files })
+}
 
 pub fn is_link(text: &str) -> bool {
+    is_magnet(text) || is_web_link(text)
+}
+
+pub fn is_magnet(text: &str) -> bool {
+    let Some((scheme, query)) = text.split_once(":?") else { return false };
+    let query = query.to_ascii_lowercase();
+    scheme.eq_ignore_ascii_case("magnet")
+        && query.split('&').any(|part| part.starts_with("xt=urn:bt") && part.len() > "xt=urn:btih:".len())
+        && !text.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+/// The name that a magnet link gives its download.
+pub fn magnet_name(link: &str) -> Option<String> {
+    let (_, query) = link.split_once('?')?;
+    let name = query.split('&').find_map(|part| part.strip_prefix("dn="))?.replace('+', " ");
+    glib::Uri::unescape_string(&name, None).map(String::from).filter(|name| !name.trim().is_empty())
+}
+
+pub fn is_web_link(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once("://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
@@ -41,7 +127,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_only_web_links() {
+    fn accepts_web_links() {
         for link in [
             "https://example.com",
             "http://example.com/a.iso?x=1#f",
@@ -65,6 +151,27 @@ mod tests {
     }
 
     #[test]
+    fn accepts_magnet_links_that_name_a_torrent() {
+        let hash = "9f9165d9a281a9b8e782cd5176bbcc8256fd1871";
+        assert!(is_link(&format!("magnet:?xt=urn:btih:{hash}")));
+        assert!(is_link(&format!("MAGNET:?dn=a+b&xt=urn:btih:{hash}&tr=udp%3A%2F%2Ft.test")));
+        for other in ["magnet:", "magnet:?dn=a", "magnet:?xt=urn:btih:", "magnet:?xt=urn:sha1:abc", "magnet"]
+        {
+            assert!(!is_link(other), "{other}");
+        }
+        let text = format!("magnet:?xt=urn:btih:{hash}\nhttps://a.test/1");
+        assert_eq!(only_links(&text).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn magnet_links_may_have_a_name() {
+        let named = |name: &str| magnet_name(&format!("magnet:?xt=urn:btih:abc&dn={name}&tr=x"));
+        assert_eq!(named("na%C3%AFve+file%20%26%20more.iso").as_deref(), Some("naïve file & more.iso"));
+        assert_eq!(named(""), None);
+        assert_eq!(magnet_name("magnet:?xt=urn:btih:abc"), None);
+    }
+
+    #[test]
     fn finds_links_in_prose_and_uri_lists() {
         assert_eq!(
             find("see https://a.test/1 and\nhttps://a.test/2 https://a.test/1"),
@@ -72,6 +179,22 @@ mod tests {
         );
         assert_eq!(find("# comment\r\nhttps://a.test/1\r\n"), ["https://a.test/1"]);
         assert!(find("nothing here").is_empty());
+    }
+
+    #[test]
+    fn files_are_torrents_or_links() {
+        let offer = Offer::from_files(
+            ["file:///tmp/a.torrent", "file:///tmp/B.TORRENT", "file:///tmp/c.iso", "https://a.test/1"]
+                .map(gio::File::for_uri),
+        );
+        assert_eq!(offer.links, ["https://a.test/1"]);
+        assert_eq!(offer.torrents.len(), 2);
+
+        let text = "file:///tmp/a%20b.torrent\r\nhttps://a.test/1\r\n";
+        let offer = dropped(&text.to_value());
+        assert_eq!(offer.links, ["https://a.test/1"]);
+        assert_eq!(offer.torrents[0].path().unwrap().to_str(), Some("/tmp/a b.torrent"));
+        assert!(dropped(&"nothing".to_value()).is_empty());
     }
 
     #[test]

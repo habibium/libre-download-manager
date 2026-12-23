@@ -64,3 +64,31 @@ the rest (name, connections, speed limit, checksum, mirrors, start paused) is be
 
 Sentence case, or title case where the system does it that way. No exclamation marks, no small labels in
 capitals above headings, and no text that only repeats what is visible.
+
+## Learned from the Linux app
+
+The first app after this guide, so others can copy what worked:
+
+- **One layout.** The list is always there. Details and statistics open next to it from about 860 units, and
+  replace it as a page with a way back below that. Without either, the list has all the room. The filter stays
+  at the same place in every layout.
+- **One chart.** Pointer, keys, colours, texts for screen readers and mirroring live in one component; each kind
+  of chart is plain data that draws itself. The latter is easy to test: axes, hits, labels, descriptions.
+- **Exact values** appear at the pointer at once, not after the delay of a tooltip, and with the arrow keys. In
+  right-to-left languages everything is mirrored, the time as well.
+- **The map** has 32 or 64 squares in a row, whichever leaves them at least 9 units wide. A frame marks a
+  connection.
+- **Colours.** Take the accent colour of progress bars, not that of text. "Sent" is orange for cool accents and
+  blue for warm ones, darker on light and lighter on dark ground; that holds for all nine accents of GNOME, also
+  with colour blindness. Bars of downloads that do not run are grey.
+- **Axes** end at 2 or 3 steps of 1, 2, 2.5 or 5. A limit belongs to the axis unless it is more than twice as high
+  as the line. A graph starts with one minute and grows to two and five.
+- **Undo** hides a removed download, pauses it, and tells the engine only after 7 seconds or when the app closes.
+  With that, no question is left but for starting over, cancelling, and drives without a trash.
+- **Errors** are matched by the words of the engine, and each leads to one to three buttons. The first one is also
+  the button in the list. An engine message that nothing matches still offers to try again.
+- **Draw together.** Progress, total speed and charts each caused a frame of their own at first. One frame for all
+  of them, twice a second, made the new list cheaper than the old one without any chart.
+- **Units stay with their numbers.** Use spaces that do not break, or "220.0" and "MB" end up on two lines.
+- **Try it with** 360 units, text at 150 %, 5 TB, 0 B, names of 240 letters, 500 downloads and 3000 files, and ask
+  a screen reader for the names of everything that has the focus. That found more than reading the code.

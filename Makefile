@@ -40,7 +40,7 @@ if [ -f "$(DATADIR)/applications/mimeinfo.cache" ]; then \
 	update-desktop-database -q "$(DATADIR)/applications" || true; fi
 endef
 
-.PHONY: all build xpi install uninstall test test-rust test-extension test-extension-firefox test-install
+.PHONY: all build xpi install uninstall test test-rust test-extension test-extension-firefox test-install test-linux-ui
 
 all: build
 
@@ -119,3 +119,9 @@ test-extension-firefox: xpi
 
 test-install:
 	scripts/test-install.sh
+
+# Needs sway, grim, xkbcli, at-spi2-core and python-gobject; opens no window on your screen.
+test-linux-ui:
+	$(CARGO) build -p ldm-gtk -p ldmd -p ldm-testserver
+	$(CARGO) build -p ldm-gtk --example demo_engine
+	/usr/bin/python3 apps/linux/tests/ui/run.py

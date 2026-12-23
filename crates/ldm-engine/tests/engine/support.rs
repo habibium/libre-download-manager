@@ -2,10 +2,11 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ldm_engine::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, SettingsPatch};
-use ldm_engine::{Engine, EngineConfig, Timing};
+use ldm_engine::{Engine, EngineConfig, HttpTransport, Timing, Transport};
 use ldm_testserver::{Content, Handle, TestServer};
 use tempfile::TempDir;
 use tokio::runtime::{Builder, Runtime};
@@ -59,6 +60,7 @@ pub struct Fixture {
     pub server: TestServer,
     pub engine: Engine,
     root: PathBuf,
+    transport: Arc<dyn Transport>,
     /// Takes the place of `engine` between two runs.
     idle: Engine,
 }
@@ -69,12 +71,16 @@ impl Fixture {
     }
 
     pub async fn with(settings: SettingsPatch) -> Self {
+        Self::on(TestServer::start().await, Arc::new(HttpTransport::new()), settings).await
+    }
+
+    pub async fn on(server: TestServer, transport: Arc<dyn Transport>, settings: SettingsPatch) -> Self {
         let root = new_root();
         fs::create_dir(root.join("downloads")).unwrap();
-        let engine = Engine::open(config(&root)).await.unwrap();
+        let engine = Engine::open_with_transport(config(&root), transport.clone()).await.unwrap();
         engine.update_settings(settings).await.unwrap();
         let idle = Engine::open(config(&new_root())).await.unwrap();
-        Self { server: TestServer::start().await, engine, root, idle }
+        Self { server, engine, root, transport, idle }
     }
 
     pub fn root(&self) -> &Path {
@@ -101,7 +107,8 @@ impl Fixture {
     }
 
     pub async fn reopen(&mut self) {
-        self.engine = Engine::open(config(self.root())).await.unwrap();
+        let transport = self.transport.clone();
+        self.engine = Engine::open_with_transport(config(self.root()), transport).await.unwrap();
     }
 
     pub async fn add(&self, url: impl Into<String>) -> DownloadId {

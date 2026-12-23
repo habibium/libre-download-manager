@@ -14,6 +14,7 @@ fn details_show_what_is_going_on() {
         let file = f.server.mount("/file.bin", Resource::new(content).throttle(FAST / 8));
         let id = f.add(file.url()).await;
         f.wait(id, "all connections", |info| info.connections == 8 && info.downloaded > 20 * MB).await;
+        eventually("two samples", || f.engine.details(id).unwrap().speed_history.len() >= 2).await;
 
         let details = f.engine.details(id).unwrap();
         assert_eq!(details.map.len(), MAP_CELLS);
@@ -30,7 +31,6 @@ fn details_show_what_is_going_on() {
             (details.sources[0].host.as_str(), details.sources[0].state),
             ("127.0.0.1", SourceState::Active)
         );
-        assert!(details.speed_history.len() >= 2);
         assert!(details.speed_history.iter().any(|&speed| speed > MB));
 
         f.delivers(id, content).await;

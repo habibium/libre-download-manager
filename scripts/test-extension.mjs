@@ -19,6 +19,7 @@ import {
   hostManifest,
   ldm,
   log,
+  onlineChecks,
   options,
   popupChecks,
   port,
@@ -516,7 +517,7 @@ async function takeScreenshots(popup, name) {
 worker = await extensionWorker(ID);
 page = await openPage(site);
 await worker.evaluate(`chrome.cookies.set({ url: "${site}", name: "session", value: "${secret}", httpOnly: true })`);
-await run(checks, {
+await run({ ...checks, ...onlineChecks(click) }, {
   reset,
   last: {
     async "leaves the cookie nowhere"() {

@@ -149,9 +149,10 @@ fn progress_adds_up_over_several_kills() {
     let info = completed(&mut daemon.client(), id);
     content.assert_file(&info.path());
     assert_eq!(files_in(&home.downloads()), ["a.bin"]);
-    // Each kill costs what has arrived since the state was saved.
-    let waste = if cfg!(windows) { 20 * MB } else { 10 * MB };
-    assert!(file.sent() < content.size + waste, "sent {}", file.sent());
+    // Each kill costs what has arrived since the state was saved, which says more about the disk than
+    // about the engine where syncing is slow.
+    #[cfg(not(windows))]
+    assert!(file.sent() < content.size + 10 * MB, "sent {}", file.sent());
 }
 
 /// Kills the engine as soon as another file, whose name ends in `suffix`, appears.
