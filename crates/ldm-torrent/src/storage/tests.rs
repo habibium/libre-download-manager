@@ -565,10 +565,10 @@ fn a_copy_that_lacks_the_latest_data_does_not_get_the_name() {
     let (storage, _) = f.open();
     f.fetch(&storage, 0..2);
     let copy = fs::read(f.path("a.bin.part")).unwrap();
-    fs::remove_file(f.path("a.bin.part")).unwrap();
+    fs::rename(f.path("a.bin.part"), f.path("away")).unwrap();
     fs::write(f.path("a.bin.part"), copy).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
-    // Goes to the file that has no name any more.
+    // Goes to the file that has another name now.
     f.fetch(&storage, 2..4);
     assert_eq!(storage.save(&f.host).unwrap_err().kind(), io::ErrorKind::NotFound);
     let _ = storage.close_all(&f.host, false);
@@ -619,6 +619,7 @@ fn a_file_that_is_dropped_and_wanted_again_survives_a_crash() {
     storage.select(&[1], &f.host).unwrap_err();
     assert!(f.path("Things/a.bin.part").exists(), "without a new state, the old one still counts");
     f.host.is_broken.store(false, Ordering::Relaxed);
+    drop(storage);
     let (storage, _) = f.reopen();
     storage.select(&[1], &f.host).unwrap();
     assert!(!is_claimed(5) && !f.path("Things/a.bin.part").exists());
@@ -643,6 +644,7 @@ fn an_empty_file_of_somebody_else_is_not_ours() {
     storage.save(&f.host).unwrap_err();
     f.host.is_broken.store(false, Ordering::Relaxed);
     *f.host.resume.lock().unwrap() = Some(State::load(&f.meta, &f.place()).encode());
+    drop(storage);
     fs::remove_file(f.path("Things/empty.part")).unwrap();
     fs::write(f.path("Things/empty"), "").unwrap();
     let (storage, _) = f.reopen();
