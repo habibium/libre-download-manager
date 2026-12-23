@@ -82,7 +82,7 @@ public sealed class EngineSessionTests : IClassFixture<TestServer>, IDisposable
         await session.CallAsync(Methods.PauseAll, new Empty());
         await UntilAsync(id, DownloadState.Paused);
         Assert.Equal(DownloadState.Cancelled, (await session.CallAsync(Methods.Cancel, new IdParams(id))).State);
-        await session.CallAsync(Methods.ClearFinished, new Empty());
+        await session.CallAsync(Methods.Remove, new RemoveParams(id, DeleteFile: false));
         await ReceiveAsync<EngineMessage.Removed>(message => message.Id == id);
     }
 
@@ -111,7 +111,72 @@ public sealed class EngineSessionTests : IClassFixture<TestServer>, IDisposable
         Assert.Equal(EngineFailure.Refused, unknown.Failure);
         Assert.True(char.IsUpper(unknown.Message[0]), unknown.Message);
         await Assert.ThrowsAsync<EngineException>(() => session.AddAsync(new AddRequest { Url = "ftp://a.test/1" }));
-        Assert.Equal(1U, (await session.CallAsync(Methods.Info, new Empty())).Protocol);
+        Assert.Equal(Methods.ProtocolVersion, (await session.CallAsync(Methods.Info, new Empty())).Protocol);
+    }
+
+    [Fact]
+    public async Task Tells_the_details_of_a_running_download()
+    {
+        await ReceiveAsync<EngineMessage.Snapshot>();
+        var id = (await session.AddAsync(new AddRequest
+        {
+            Url = server.Url("/mirrored.bin"),
+            Directory = engine.Downloads,
+            Priority = Priority.High,
+        })).Id;
+        DownloadDetails details;
+        do
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            details = await session.QueryAsync(Methods.Details, new IdParams(id));
+        }
+        while (details.Connections.Count == 0 || details.SpeedHistory.Count < 2);
+        Assert.Equal(256, details.Map.Count);
+        Assert.Contains(details.Sources, source => source is { Role: SourceRole.Origin, State: SourceState.Active });
+        Assert.All(details.Connections, connection => Assert.InRange(connection.Position, 0UL, 60_000_000UL));
+
+        var stats = await session.QueryAsync(Methods.Stats, new Empty());
+        Assert.NotEmpty(stats.SpeedHistory);
+        Assert.True(stats.FreeSpace > 0);
+        var lowered = await session.CallAsync(Methods.SetPriority, new PriorityParams(id, Priority.Low));
+        Assert.Equal(Priority.Low, lowered.Priority);
+    }
+
+    [Fact]
+    public async Task A_checksum_proves_the_file()
+    {
+        await ReceiveAsync<EngineMessage.Snapshot>();
+        var info = await session.AddAsync(new AddRequest
+        {
+            Url = server.Url("/small.bin"), Directory = engine.Downloads, Checksum = $"sha256:{new string('0', 64)}",
+        });
+        var failed = await UntilAsync(info.Id, DownloadState.Failed);
+        Assert.Contains(DownloadCommand.StartOver, Advice.On(failed.Error!).Remedies);
+        var verified = await UntilAsync((await AddAsync("/digest.bin")).Id, DownloadState.Completed);
+        Assert.True(verified.Verified);
+    }
+
+    [Fact]
+    public async Task Settings_for_mirrors_and_torrents_survive_the_way_there_and_back()
+    {
+        await ReceiveAsync<EngineMessage.Snapshot>();
+        var patch = new SettingsPatch
+        {
+            UseMirrors = false, GithubProxies = ["https://a.test"], UploadLimit = 100_000, SeedRatio = 0, TorrentPort = 6881, TorrentUpnp = true,
+        };
+        var updated = await session.CallAsync(Methods.UpdateSettings, patch);
+        Assert.Equal(["https://a.test"], updated.GithubProxies);
+        Assert.Equal((false, 100_000UL, 0U, (ushort)6881, true), (updated.UseMirrors, updated.UploadLimit, updated.SeedRatio, updated.TorrentPort, updated.TorrentUpnp));
+    }
+
+    [Fact]
+    public async Task Looking_for_the_files_of_a_torrent_can_be_given_up()
+    {
+        await ReceiveAsync<EngineMessage.Snapshot>();
+        using var patience = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var magnet = new InspectParams(Url: $"magnet:?xt=urn:btih:{new string('a', 40)}");
+        await Assert.ThrowsAnyAsync<Exception>(() => session.InspectAsync(magnet, patience.Token));
+        Assert.Equal(Methods.ProtocolVersion, (await session.CallAsync(Methods.Info, new Empty())).Protocol);
     }
 
     [Fact]

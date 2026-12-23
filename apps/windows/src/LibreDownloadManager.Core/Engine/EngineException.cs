@@ -15,7 +15,7 @@ public enum EngineFailure
 
 /// <summary>The message can be shown to the user.</summary>
 public sealed class EngineException(EngineFailure failure, string message, Exception? inner = null)
-    : Exception(AsSentence(message), inner)
+    : Exception(Format.Sentence(message), inner)
 {
     public EngineFailure Failure { get; } = failure;
 
@@ -31,6 +31,4 @@ public sealed class EngineException(EngineFailure failure, string message, Excep
     internal static EngineException Protocol(string detail, Exception? inner = null) =>
         new(EngineFailure.Protocol, $"unexpected answer from the download engine: {detail}", inner);
 
-    private static string AsSentence(string text) =>
-        text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 }
