@@ -146,6 +146,12 @@ impl Picker {
         active.into_iter().flatten().filter_map(|(_, active)| active.turn.as_mut())
     }
 
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn turns_of(&self, id: PeerId) -> u32 {
+        let turns = self.suspicious.iter().filter_map(|piece| self.active.get(piece)?.turn.as_ref());
+        turns.map(|turn| turn.turns(id) + u32::from(turn.is_of(id))).max().unwrap_or(0)
+    }
+
     /// Pieces that were wrong and are not right yet.
     pub fn suspicious(&self) -> &BTreeSet<u32> {
         &self.suspicious

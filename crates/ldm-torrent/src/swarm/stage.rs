@@ -24,6 +24,25 @@ impl TorrentHost for Host {
     }
 }
 
+impl Swarm {
+    pub fn pieces(&self) -> u32 {
+        self.meta.pieces()
+    }
+
+    pub fn block_size(&self, block: Block) -> u32 {
+        self.meta.block_size(block.piece, block.index)
+    }
+
+    pub fn wrong_pieces(&self) -> BTreeSet<u32> {
+        self.picker.suspicious().clone()
+    }
+
+    /// How often somebody has begun to send the same wrong piece.
+    pub fn turns_of(&self, id: PeerId) -> u32 {
+        self.picker.turns_of(id)
+    }
+}
+
 pub struct Stage {
     pub swarm: Swarm,
     jobs: mpsc::UnboundedReceiver<Job>,

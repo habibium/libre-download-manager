@@ -17,6 +17,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::time::advance;
 
 use crate::bencode::{self, Dictionary, Value};
+use crate::bitfield::Bitfield;
 use crate::metainfo::{BLOCK, InfoHash, Magnet, Metainfo, wrap};
 use crate::peer::{Conversation, Link};
 use crate::picker::{Block, PeerId};
@@ -27,7 +28,7 @@ use crate::{dht, lsd, resolve, tracker, upnp};
 
 pub type Target = fn(&[u8]);
 
-pub const TARGETS: [(&str, Target); 11] = [
+pub const TARGETS: [(&str, Target); 12] = [
     ("bencode", bencode),
     ("metainfo", metainfo),
     ("magnet", magnet),
@@ -39,6 +40,7 @@ pub const TARGETS: [(&str, Target); 11] = [
     ("resume", resume),
     ("storage", storage),
     ("swarm", swarm),
+    ("turns", turns),
 ];
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
@@ -277,6 +279,167 @@ pub fn swarm(data: &[u8]) {
     });
 }
 
+/// What somebody does who has everything and seems to be willing to send it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Manner {
+    Honest,
+    /// Honest as well, but sends nothing for half a minute after every minute.
+    Moody,
+    Silent,
+    /// Sends everything but the last block of a piece.
+    Unfinished,
+    /// One block of every piece is wrong.
+    Liar,
+    /// As well, and never sends the last one. Refuses it, so that others may take over.
+    CleverLiar,
+    /// Sends what is right, but is gone every now and then.
+    Restless,
+}
+
+const MANNERS: [Manner; 7] = [
+    Manner::Honest,
+    Manner::Moody,
+    Manner::Silent,
+    Manner::Unfinished,
+    Manner::Liar,
+    Manner::CleverLiar,
+    Manner::Restless,
+];
+
+struct User {
+    id: PeerId,
+    is_fast: bool,
+    manner: Manner,
+    /// Seconds that the line needs for a block.
+    pace: u64,
+    /// Is sent to its end, whatever happens in the meantime.
+    under_way: Option<(Block, u64)>,
+}
+
+impl User {
+    fn come(stage: &mut Stage, is_fast: bool, manner: Manner, pace: u64) -> Self {
+        let id = stage.join(is_fast, None).expect("room for a few");
+        let pieces = stage.swarm.pieces();
+        stage.says(id, Message::Bitfield(Bitfield::full(pieces).as_bytes().to_vec()));
+        stage.says(id, Message::Unchoke);
+        stage.follow_up();
+        Self { id, is_fast, manner, pace, under_way: None }
+    }
+
+    /// What happens in one second.
+    fn act(&mut self, stage: &mut Stage, second: u64, (meta, content): (&Metainfo, &[u8])) {
+        if self.manner == Manner::Restless && second % (self.pace * 5) == self.id % 20 {
+            stage.leaves(self.id);
+            stage.follow_up();
+        }
+        if !stage.is_there(self.id) {
+            // Comes back as somebody else, also after having been found out.
+            assert!(!matches!(self.manner, Manner::Honest | Manner::Moody), "somebody honest was let go");
+            *self = Self::come(stage, self.is_fast, self.manner, self.pace);
+        }
+        let is_last = |block: Block| block.index + 1 == meta.blocks(block.piece) && block.index > 0;
+        if let Some((block, _)) = self.under_way.filter(|(_, end)| second >= *end) {
+            self.under_way = None;
+            let start = meta.piece_start(block.piece) as usize + block.offset() as usize;
+            let mut data = content[start..][..meta.block_size(block.piece, block.index) as usize].to_vec();
+            let is_liar = matches!(self.manner, Manner::Liar | Manner::CleverLiar);
+            data[0] ^= u8::from(is_liar && block.index == 0);
+            stage.delivers(self.id, block, data);
+            stage.work_of_the_disk();
+            stage.follow_up();
+        }
+        let is_in_the_mood = self.manner != Manner::Moody || second % 90 < 60;
+        if self.manner == Manner::Moody && second % 90 == 60 {
+            self.refuse(stage, |_| true);
+        } else if self.manner == Manner::Moody && second.is_multiple_of(90) {
+            stage.says(self.id, Message::Unchoke);
+            stage.follow_up();
+        }
+        let asked = stage.asked(self.id);
+        if self.manner == Manner::CleverLiar && !asked.is_empty() && asked.iter().all(|block| is_last(*block))
+        {
+            self.refuse(stage, |_| true);
+            stage.says(self.id, Message::Unchoke);
+            stage.follow_up();
+        }
+        let would_send = |block: &Block| match self.manner {
+            Manner::Silent => false,
+            Manner::Unfinished | Manner::CleverLiar => !is_last(*block),
+            _ => is_in_the_mood,
+        };
+        if self.under_way.is_none()
+            && let Some(block) = asked.into_iter().find(would_send)
+        {
+            self.under_way = Some((block, second + self.pace));
+        }
+    }
+
+    fn refuse(&self, stage: &mut Stage, is_meant: impl Fn(&Block) -> bool) {
+        let asked = stage.asked(self.id);
+        stage.says(self.id, Message::Choke);
+        for block in asked.into_iter().filter(|block| self.is_fast && is_meant(block)) {
+            let length = stage.swarm.block_size(block);
+            stage.says(
+                self.id,
+                Message::Reject(Request { piece: block.piece, offset: block.offset(), length }),
+            );
+        }
+        stage.follow_up();
+    }
+}
+
+/// One byte for somebody honest with a slow line, and two for everybody else. All pieces were wrong
+/// once. They have to be right after a while, and after a few turns of the honest user.
+pub fn turns(data: &[u8]) {
+    let Some((&first, others)) = data.split_first() else { return };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build();
+    runtime.expect("a runtime").block_on(async {
+        let (meta, content) = small_torrent();
+        let folder = Folder::new();
+        let mut stage = Stage::new(meta.clone(), &folder.0);
+        // From 16 KB down to half of one per second.
+        let pace = |byte: u8| u64::from(byte / 7) + 1;
+        while (stage.swarm.wrong_pieces().len() as u32) < meta.pieces() {
+            let spoiler = User::come(&mut stage, false, Manner::Liar, 0);
+            while stage.is_there(spoiler.id) {
+                let known = stage.swarm.wrong_pieces();
+                let asked = stage.asked(spoiler.id);
+                let block = asked.into_iter().find(|block| !known.contains(&block.piece));
+                let block = block.expect("one that nobody has sent yet");
+                stage.delivers(
+                    spoiler.id,
+                    block,
+                    vec![0; meta.block_size(block.piece, block.index) as usize],
+                );
+                stage.work_of_the_disk();
+                stage.follow_up();
+            }
+        }
+        let mut users: Vec<User> = Vec::new();
+        for &[manner, speed] in others.as_chunks::<2>().0.iter().take(7) {
+            let manner_of = MANNERS[usize::from(manner / 2) % MANNERS.len()];
+            users.push(User::come(&mut stage, manner % 2 == 0, manner_of, pace(speed)));
+        }
+        let manner = if first % 7 == 0 { Manner::Moody } else { Manner::Honest };
+        let honest = User::come(&mut stage, first % 2 == 0, manner, pace(first));
+        let id = honest.id;
+        users.push(honest);
+        for second in 1..200_000 {
+            for user in &mut users {
+                user.act(&mut stage, second, (&meta, &content));
+            }
+            let turns = stage.swarm.turns_of(id);
+            assert!(turns <= 8, "{turns} turns were not enough for the same user");
+            if stage.is_complete() {
+                return;
+            }
+            advance(Duration::from_secs(1)).await;
+            stage.tick();
+        }
+        panic!("somebody honest was there all the time");
+    });
+}
+
 struct Host;
 
 impl TorrentHost for Host {
@@ -428,6 +591,13 @@ mod tests {
                     .concat(),
                 [[2, 1, 1], [47, 0, 0], [41, 0, 0], [53, 0, 0], [52, 0, 0], [232, 0, 5], [230, 0, 31]]
                     .concat(),
+            ],
+            "turns" => vec![
+                vec![255, 4, 0],
+                vec![100, 6, 50, 8, 10, 10, 0, 12, 30],
+                vec![133, 2, 255, 0, 200, 11, 1, 4, 0, 5, 0],
+                vec![203, 67, 127],
+                vec![168, 33, 252, 32, 132, 138, 56, 5, 217],
             ],
             "dht" => vec![answer.to_vec(), query.to_vec(), [&answer[..], &[0xff], query].concat()],
             _ => vec![State::load(&example(), &place(None, None)).encode()],
