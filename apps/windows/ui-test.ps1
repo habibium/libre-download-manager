@@ -8,7 +8,8 @@
 .PARAMETER App
     Folder with LibreDownloadManager.exe, as published by build.ps1.
 .PARAMETER Programs
-    Folder with ldm-testserver.exe and ldm-demo.exe, and ldmd.exe unless that is next to the app.
+    Folder with ldm-testserver.exe, ldm-demo.exe and examples\offer.exe, and ldmd.exe unless that is next
+    to the app.
 .PARAMETER Screenshots
     Where the pictures go, and after a failure also the tree of controls.
 .PARAMETER HighContrast
@@ -306,6 +307,7 @@ $ThemeKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $OldTheme = try { Get-ItemPropertyValue $ThemeKey AppsUseLightTheme } catch { $null }
 $ServerLog = Join-Path $Work 'server.log'
 $Server = $null
+$Offer = $null
 $Demo = $null
 $Succeeded = $false
 
@@ -316,6 +318,8 @@ if ($env:CI -and (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinu
 }
 
 try {
+    # Nobody outside of this computer hears of the torrents. PowerShell may drop an empty variable.
+    $env:LDM_TORRENT_NODES = '127.0.0.1:9'
     $env:LDM_STATE_DIR = Join-Path $Work 'state'
     $env:LDM_SOCKET = "\\.\pipe\$PipeName"
     if (-not (Test-Path (Join-Path $App 'ldmd.exe'))) {
@@ -457,6 +461,28 @@ try {
     [void](Invoke-Engine 'download.set_speed_limit' @{ id = $mirrored; speed_limit = 0 })
     Wait-ForState 'mirrored.bin' 'completed'
     Write-Step 'refuses a wrong checksum, and loads one file from several servers'
+
+    $offerLog = Join-Path $Work 'offer.log'
+    $Offer = Start-Process (Join-Path $Programs 'examples\offer.exe') '0' -PassThru -WindowStyle Hidden -RedirectStandardOutput $offerLog
+    $torrent = Wait-Until 'somebody who offers a torrent' {
+        Get-Content $offerLog -ErrorAction SilentlyContinue | Where-Object { $_ -match '^http.+/folder\.torrent$' }
+    }
+    Invoke-Element (Wait-Element -Id 'AddDownload')
+    Set-Text (Wait-Element -Id 'Links') $torrent
+    $talks = Wait-Until 'the files of the torrent' { Find-Like 'Talks,*' $Types::CheckBox }
+    $talks.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Save-Screenshot 'light-add-torrent'
+    Invoke-Element (Wait-Element -Id 'PrimaryButton')
+    Wait-NoElement -Id 'Links'
+    $folder = 'Conference 2026'
+    Wait-ForState $folder 'seeding'
+    Assert-That ((Get-Item (Join-Path $Downloads "$folder\readme.txt")).Length -eq 2000) 'readme.txt has the wrong size'
+    Assert-That (-not (Test-Path (Join-Path $Downloads "$folder\Talks"))) 'Files that were not chosen are there'
+    Wait-Details $folder
+    Save-Screenshot 'light-torrent'
+    Invoke-Element (Get-RowButton $folder 'Stop seeding')
+    Wait-ForState $folder 'completed'
+    Write-Step 'fetches the chosen files of a torrent, and stops sending them'
 
     Send-Keys '^2'
     [void](Wait-Element -Id 'DaysChart')
@@ -637,7 +663,9 @@ finally {
     if ($Process -and -not $Process.HasExited) { Stop-Process $Process -Force }
     try { [void](Invoke-Engine 'engine.shutdown') } catch { Write-Host '      the engine was not running any more' }
     if ($Server) { Stop-Process $Server -Force }
-    if ($Demo -and -not $Demo.HasExited) { Stop-Process $Demo -Force }
+    foreach ($helper in $Offer, $Demo) {
+        if ($helper -and -not $helper.HasExited) { Stop-Process $helper -Force }
+    }
     if (-not $Succeeded) {
         Get-Content (Join-Path $Work 'state\engine.log') -ErrorAction SilentlyContinue | Select-Object -Last 20 | ForEach-Object { Write-Host "      engine: $_" }
     }
