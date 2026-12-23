@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -146,6 +147,10 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
         }
     }
 }
+
+/** Like a phone on its side, where a keyboard leaves little more than the height of one field. */
+val isWindowLow: Boolean
+    @Composable get() = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
 
 /** Keeps "5.0 GB/s" on one line. */
 fun String.keepUnits() = replace(numberBeforeUnit, "\u00a0").replace("B/s", "B/\u2060s")

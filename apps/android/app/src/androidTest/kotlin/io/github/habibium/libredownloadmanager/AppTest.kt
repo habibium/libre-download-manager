@@ -3,6 +3,7 @@ package io.github.habibium.libredownloadmanager
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -61,7 +62,8 @@ class AppTest {
     fun tidyUp() = runBlocking { clearDownloads() }
 
     private fun await(text: String) = compose.waitUntil(20_000) {
-        compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+        // A window that takes a new intent is paused for a moment, and does not count as one then.
+        compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
     }
 
     private fun intent(action: String, link: String? = null, type: String? = null) =
@@ -74,10 +76,11 @@ class AppTest {
 
     private fun openForm() {
         await("No downloads")
-        compose.onNodeWithText("Add download").performClick()
+        compose.onNodeWithText("Add download").performScrollTo().performClick()
     }
 
-    private suspend fun addSlow(name: String) = app.downloads.add(AddRequest("$SERVER/slow.bin", filename = name))
+    /** Takes minutes, so that it cannot be complete before a slow emulator gets to the end of a test. */
+    private suspend fun addSlow(name: String) = app.downloads.add(AddRequest("$SERVER/slow.bin", filename = name, speedLimit = 200_000u))
         .also { id -> awaitDownload(id, "progress") { it.downloaded > 0uL } }
 
     @Test
@@ -86,8 +89,8 @@ class AppTest {
             openForm()
             compose.onNode(hasText("Add") and !hasText("Add download")).assertIsNotEnabled()
             compose.onNode(hasSetTextAction() and hasText("Links")).performTextInput("$SERVER/small.bin")
-            compose.onNodeWithText("High").performClick()
-            compose.onNodeWithText("More options").performClick()
+            compose.onNodeWithText("High").performScrollTo().performClick()
+            compose.onNodeWithText("More options").performScrollTo().performClick()
             compose.onNodeWithText("File name").performScrollTo().performTextInput("from the test.txt")
             compose.onNodeWithText("Checksum").performScrollTo().performTextInput("nonsense")
             compose.onNodeWithText("Add").assertIsNotEnabled()
@@ -96,7 +99,7 @@ class AppTest {
             await("from the test.txt")
             await("20.0\u00a0kB")
 
-            val download = app.downloads.items.value.single().info
+            val download = runBlocking { awaitState(app.downloads.items.value.single().id, DownloadState.COMPLETED) }
             assertTrue(File(download.path).exists())
             assertEquals(Priority.HIGH, download.priority)
             assertTrue("compared with the checksum", download.verified)
@@ -104,6 +107,20 @@ class AppTest {
             compose.onNodeWithText("Delete").performClick()
             await("No downloads")
             assertFalse(File(download.path).exists())
+        }
+    }
+
+    @Test
+    fun aKeyboardLeavesRoomForTheFormInALowWindow() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            openForm()
+            val links = compose.onNode(hasSetTextAction() and hasText("Links"))
+            links.performTextInput("$SERVER/small.bin")
+            compose.waitUntil("the keyboard is there", 20_000) { "mInputShown=true" in shell("dumpsys input_method") }
+            links.assertIsDisplayed()
+            compose.onNodeWithText("Add").performScrollTo().assertIsDisplayed().performClick()
+            await("20.0\u00a0kB")
         }
     }
 
@@ -133,6 +150,8 @@ class AppTest {
             assertEquals("still there for an undo", 1, engine.list().size)
             it.moveToState(Lifecycle.State.CREATED)
             withTimeout(20.seconds) { while (engine.list().isNotEmpty() || part.exists()) delay(50.milliseconds) }
+            // Closing a stopped activity takes 45 seconds.
+            it.moveToState(Lifecycle.State.RESUMED)
         }
     }
 
@@ -175,9 +194,7 @@ class AppTest {
             await(name)
             compose.onNodeWithText(name).performClick()
             await("Average")
-            compose.waitUntil(20_000) {
-                compose.onAllNodes(hasContentDescription("Parts of the file:", substring = true)).fetchSemanticsNodes().isNotEmpty()
-            }
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Parts of the file:", substring = true))
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Mirror", substring = true))
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Can resume"))
         }
@@ -271,7 +288,7 @@ class AppTest {
     @Test
     fun filtersFollowTheState() = runBlocking<Unit> {
         ActivityScenario.launch(MainActivity::class.java).use {
-            val id = app.downloads.add(AddRequest("$SERVER/slow.bin"))
+            val id = addSlow("slow.bin")
             await("slow.bin")
             compose.onNodeWithText("Active 1").performClick()
             compose.onNodeWithText("slow.bin").assertIsDisplayed()
@@ -302,9 +319,7 @@ class AppTest {
         ActivityScenario.launch<AddActivity>(offer("$SERVER/first.zip")).use {
             await("first.zip")
             app.startActivity(offer("$SERVER/second.zip"))
-            compose.waitUntil(20_000) {
-                compose.onAllNodes(hasText("$SERVER/first.zip\n$SERVER/second.zip")).fetchSemanticsNodes().isNotEmpty()
-            }
+            await("$SERVER/first.zip\n$SERVER/second.zip")
         }
     }
 
