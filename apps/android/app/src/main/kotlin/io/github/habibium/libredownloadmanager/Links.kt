@@ -1,11 +1,37 @@
 package io.github.habibium.libredownloadmanager
 
-/** Finds web links in what was shared, pasted or typed. */
+import java.net.URLDecoder
+
+/** Finds web and magnet links in what was shared, pasted or typed. */
 object Links {
     /** Far more than anybody shares on purpose. */
     private const val MAX_TEXT = 200_000
 
-    fun isLink(text: String): Boolean {
+    fun isLink(text: String): Boolean = isWebLink(text) || isMagnet(text)
+
+    fun isMagnet(text: String): Boolean = text.startsWith("magnet:?", ignoreCase = true) &&
+        text.contains("xt=urn:bt", ignoreCase = true) &&
+        text.none { it.isWhitespace() || it.isISOControl() }
+
+    /** Whether it leads to a torrent, as far as one can tell from the outside. */
+    fun isTorrent(text: String): Boolean =
+        isMagnet(text) || isWebLink(text) && text.substringBefore('?').substringBefore('#').endsWith(".torrent", ignoreCase = true)
+
+    /** What a link to a torrent calls it, or null. */
+    fun torrentName(text: String): String? {
+        val name = if (isMagnet(text)) {
+            Regex("[?&]dn=([^&]*)").find(text)?.groupValues?.get(1)?.replace('+', ' ')
+        } else {
+            text.substringBefore('?').substringBefore('#').substringAfterLast('/').dropLast(".torrent".length)
+        }
+        return try {
+            name?.let { URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }?.takeIf(String::isNotBlank)
+        } catch (_: IllegalArgumentException) {
+            name
+        }
+    }
+
+    fun isWebLink(text: String): Boolean {
         val scheme = text.substringBefore("://", "")
         val host = text.substringAfter("://", "").takeWhile { it !in "/?#" }
         return (scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)) &&

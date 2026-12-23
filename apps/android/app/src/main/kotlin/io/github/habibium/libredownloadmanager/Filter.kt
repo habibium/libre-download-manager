@@ -27,3 +27,6 @@ fun List<DownloadItem>.matching(filter: Filter, search: String): List<DownloadIt
 fun List<DownloadItem>.any(condition: (Download) -> Boolean): Boolean = Snapshot.withoutReadObservation {
     any { item: DownloadItem -> condition(item.info) }
 }
+
+/** The state of this moment, without following it. */
+fun List<DownloadItem>.infos(): List<Download> = Snapshot.withoutReadObservation { map { it.info } }

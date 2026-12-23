@@ -17,7 +17,9 @@ class DownloadListTest {
     private val list = DownloadList(ended::add, obsolete::add)
 
     private fun snapshot(vararg downloads: Download) =
-        list.receive(EngineEvent.Snapshot(downloads.toList(), Settings("/", 8u, 3u, 0u, 8u)))
+        list.receive(EngineEvent.Snapshot(downloads.toList(), settings))
+
+    private val settings = Settings("/", 8u, 3u, 0u, 8u, true, emptyList(), 0u, 100u, 0u, false)
 
     private fun names() = list.items.value.map { it.info.filename }
 
@@ -83,6 +85,29 @@ class DownloadListTest {
         list.receive(EngineEvent.Updated(download(1, state = DownloadState.DOWNLOADING)))
         list.receive(EngineEvent.Removed(2u))
         assertEquals(listOf(1uL, 2uL), obsolete)
+    }
+
+    @Test
+    fun aTorrentHasEndedOnceItIsComplete() {
+        snapshot(download(1))
+        list.receive(EngineEvent.Updated(download(1, state = DownloadState.SEEDING, downloaded = 100)))
+        assertEquals(listOf(DownloadState.SEEDING), ended.map { it.state })
+        assertTrue("others still get it", list.busy.value)
+        list.receive(EngineEvent.Updated(download(1, state = DownloadState.COMPLETED, downloaded = 100)))
+        assertEquals("said once", 1, ended.size)
+        assertFalse(list.busy.value)
+    }
+
+    @Test
+    fun hiddenEntriesComeBackUnlessTheyAreRemoved() {
+        snapshot(download(1, state = DownloadState.COMPLETED), download(2, state = DownloadState.COMPLETED), download(3))
+        list.hide(setOf(1u, 2u))
+        assertEquals(listOf("file-3.bin"), names())
+        list.receive(EngineEvent.Updated(download(3, state = DownloadState.PAUSED)))
+        assertEquals(listOf("file-3.bin"), names())
+        list.receive(EngineEvent.Removed(2u))
+        list.show(setOf(1u, 2u))
+        assertEquals(listOf("file-3.bin", "file-1.bin"), names())
     }
 
     @Test
