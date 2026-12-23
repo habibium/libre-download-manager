@@ -83,7 +83,7 @@ impl Fixture {
     }
 
     fn delete(&self, finished: bool) {
-        Storage::delete(&self.meta, &self.place(), finished).unwrap();
+        Storage::delete(self.meta.clone(), &self.place(), finished).unwrap();
     }
 
     /// Everything that is wanted.
@@ -683,6 +683,58 @@ fn a_finished_file_may_change_its_length() {
     f.fetch_all(&storage);
     storage.close_all(&f.host, true).unwrap();
     f.torrent.assert_files(f.folder.path());
+}
+
+#[test]
+fn an_innocent_neighbour_stays_ours() {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    let mine = f.edit("Things/a.bin", |bytes| bytes[99 * KB as usize] ^= 0xff);
+    let (storage, wrong) = f.reopen();
+    assert_eq!(wrong, [1]);
+    let statuses: Vec<Status> = storage.lock().files.iter().map(|file| file.status).collect();
+    assert_eq!(statuses, [Status::Foreign, Status::Done, Status::Done]);
+    storage.close_all(&f.host, true).unwrap();
+    f.delete(true);
+    assert_eq!(f.files(), ["Things/a.bin"]);
+    assert_eq!(fs::read(f.path("Things/a.bin")).unwrap(), mine);
+}
+
+#[test]
+fn removal_takes_no_partial_file_of_others() {
+    let f = Fixture::new(TestTorrent::file("movie.mkv", Content::new(1, 100 * KB)));
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    fs::write(f.path("movie.mkv.part"), "of another program").unwrap();
+    f.delete(false);
+    assert_eq!(f.files(), ["movie.mkv", "movie.mkv.part"]);
+    f.delete(true);
+    assert_eq!(f.files(), ["movie.mkv.part"]);
+
+    let mut f = Fixture::new(three_files());
+    f.selected = Some(vec![0]);
+    let (storage, _) = f.open();
+    f.fetch(&storage, 0..1);
+    storage.close_all(&f.host, true).unwrap();
+    fs::write(f.path("Things/c.bin.part"), "of another program").unwrap();
+    f.delete(true);
+    assert_eq!(f.files(), ["Things/c.bin.part"]);
+}
+
+#[test]
+fn removal_leaves_files_that_the_user_has_edited() {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    // Nothing has looked at it since then. Another time alone is no edit.
+    f.edit("Things/a.bin", |bytes| bytes[0] ^= 0xff);
+    f.edit("Things/c.bin", |_| {});
+    f.delete(true);
+    assert_eq!(f.files(), ["Things/a.bin"]);
 }
 
 #[test]

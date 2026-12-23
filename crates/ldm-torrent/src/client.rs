@@ -88,7 +88,7 @@ impl TorrentClient for Client {
 
     fn delete(&self, place: &TorrentPlace, finished: bool) -> io::Result<()> {
         match Metainfo::parse(&place.content) {
-            Ok(meta) => Storage::delete(&meta, place, finished),
+            Ok(meta) => Storage::delete(Arc::new(meta), place, finished),
             Err(_) => Ok(()),
         }
     }

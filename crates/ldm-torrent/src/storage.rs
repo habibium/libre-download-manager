@@ -11,7 +11,7 @@
 pub mod layout;
 pub mod state;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::net::SocketAddr;
@@ -98,33 +98,58 @@ impl Storage {
         (TorrentInsight { map, downloaded, ..TorrentInsight::default() }, state.progress(meta))
     }
 
-    pub fn delete(meta: &Metainfo, place: &TorrentPlace, finished: bool) -> io::Result<()> {
-        let state = State::load(meta, place);
-        let root = root(meta, place);
-        let mut folders = BTreeSet::new();
-        for (index, file) in state.files.iter().enumerate() {
-            if meta.files[index].is_padding {
-                continue;
+    /// Only what is still as we have left it: whoever has edited a file wants to keep it.
+    pub fn delete(meta: Arc<Metainfo>, place: &TorrentPlace, finished: bool) -> io::Result<()> {
+        let chosen: Option<HashSet<u32>> =
+            place.selected.as_ref().map(|files| files.iter().copied().collect());
+        let is_chosen = |index: usize| chosen.as_ref().is_none_or(|files| files.contains(&(index as u32)));
+        let storage = Self::new(meta.clone(), place, State::load(&meta, place));
+        let files = storage.lock().files.clone();
+        let (mut ours, mut folders) = (Vec::new(), BTreeSet::new());
+        for (index, file) in files.iter().enumerate().filter(|(index, _)| !meta.files[*index].is_padding) {
+            let (part, target) = (storage.root.join(&file.part), storage.root.join(&file.name));
+            let is_partial = file.status == Status::Open;
+            if is_partial && !exists(&part) && storage.lock().has_all(&meta, index) {
+                // The engine ended right after giving it its name.
+                storage.lock().files[index].status = Status::Done;
             }
-            let (part, target) = (root.join(&file.part), root.join(&file.name));
-            let was_renamed = file.status == Status::Open && !exists(&part) && state.has_all(meta, index);
-            remove_file(&part)?;
-            if finished && (file.status != Status::Open || was_renamed) {
-                remove_file(&target)?;
+            let is_done = storage.lock().files[index].status == Status::Done;
+            if finished && is_done && storage.is_untouched(index) {
+                ours.push(target);
+            }
+            // The last choice may not have been noted before a crash.
+            if is_partial && (file.has_part || file.selected || is_chosen(index)) {
+                ours.push(part);
             }
             if !meta.is_file {
                 let inside = Path::new(&file.name).ancestors().skip(1);
-                folders.extend(inside.map(|folder| root.join(folder)));
+                folders.extend(inside.map(|folder| storage.root.join(folder)));
             }
         }
         if !meta.is_file {
-            remove_file(&root.join(SPILL))?;
+            ours.push(storage.root.join(SPILL));
         }
+        ours.iter().try_for_each(|path| remove_file(path))?;
         // The deepest first; those that still hold something refuse to go.
         for folder in folders.iter().rev() {
             let _ = fs::remove_dir(folder);
         }
         Ok(())
+    }
+
+    /// Whether a finished file still has the content of the torrent.
+    fn is_untouched(&self, index: usize) -> bool {
+        let file = &self.meta.files[index];
+        let (path, modified) = {
+            let state = self.lock();
+            (self.root.join(&state.files[index].name), state.files[index].modified)
+        };
+        let Some(found) = modified_at(&path, file.length) else { return false };
+        // Another time alone says little, for instance after a copy from another drive.
+        let mut pieces = self.meta.pieces_of(file).filter(|&piece| self.has(piece)).peekable();
+        Some(found) == modified
+            || file.length == 0
+            || (pieces.peek().is_some() && pieces.all(|piece| self.matches(piece).unwrap_or(false)))
     }
 
     /// From the last run, if there was one.
