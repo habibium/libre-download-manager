@@ -58,14 +58,16 @@ struct DayChart: View {
     private var dayAxis: some AxisContent {
         // At noon, which is the middle of a bar.
         AxisMarks(values: graph.labelledDates.map { $0 + 43_200 }) { value in
-            AxisValueLabel(anchor: .top) {
-                if let day = value.as(Date.self).flatMap(graph.day) { Text(graph.shortName(of: day.date)) }
+            let day = value.as(Date.self).flatMap(graph.day)
+            // Centred, the last one would leave the plot and lose its end.
+            AxisValueLabel(anchor: day?.id == graph.days.last?.id ? .topTrailing : .top) {
+                if let day { Text(graph.shortName(of: day.date)).fixedSize() }
             }
         }
     }
 
     private var sizeAxis: some AxisContent {
-        AxisMarks(position: .trailing, values: [0] + graph.scale.lines.map(Double.init)) { value in
+        AxisMarks(position: .trailing, values: [0] + graph.scale.lines.map { Double($0) }) { value in
             AxisGridLine()
             AxisValueLabel {
                 if let size = value.as(Double.self), size > 0 { Text(AxisScale.label(UInt64(size))) }
@@ -81,7 +83,7 @@ private struct DayDescriptor: AXChartDescriptorRepresentable {
         let names = graph.days.map { graph.name(of: $0.date) }
         let size = AXNumericDataAxisDescriptor(
             title: "Downloaded", range: 0...Double(graph.scale.top),
-            gridlinePositions: graph.scale.lines.map(Double.init)
+            gridlinePositions: graph.scale.lines.map { Double($0) }
         ) { size in
             Format.size(UInt64(max(size, 0)))
         }

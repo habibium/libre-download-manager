@@ -27,6 +27,8 @@ struct SpeedChart: View {
         .chartLegend(.hidden)
         .pointing($pointed)
         .stepping { step in pointed = Double(min(max((second ?? 0) + step, 1 - graph.seconds), 0)) }
+        // The label of the limit is above the line, which can be the upper edge.
+        .padding(.top, graph.limit == nil ? 0 : 12)
         .frame(height: height)
         .transaction { $0.animation = nil }
         .accessibilityElement(children: .ignore)
@@ -101,7 +103,7 @@ struct SpeedChart: View {
     }
 
     private var speedAxis: some AxisContent {
-        AxisMarks(position: .trailing, values: [0] + graph.scale.lines.map(Double.init)) { value in
+        AxisMarks(position: .trailing, values: [0] + graph.scale.lines.map { Double($0) }) { value in
             AxisGridLine()
             AxisValueLabel {
                 if let speed = value.as(Double.self), speed > 0 {
@@ -184,7 +186,7 @@ private struct SpeedDescriptor: AXChartDescriptorRepresentable {
             graph.readout(at: Int(second)).title
         }
         let speed = AXNumericDataAxisDescriptor(
-            title: "Speed", range: 0...Double(graph.scale.top), gridlinePositions: graph.scale.lines.map(Double.init)
+            title: "Speed", range: 0...Double(graph.scale.top), gridlinePositions: graph.scale.lines.map { Double($0) }
         ) { speed in
             Format.speed(UInt64(max(speed, 0)))
         }

@@ -61,29 +61,30 @@ private struct Days: View {
     let downloads: DownloadsModel
 
     var body: some View {
-        DaysSection(hours: downloads.statistics.hours)
-            // Makes days of the hours only if these have changed.
-            .equatable()
+        // Around the section, `equatable` would hide it from the form.
+        Section("Downloaded Each Day") {
+            DaysOfHours(hours: downloads.statistics.hours)
+                // Makes days of the hours only if these have changed.
+                .equatable()
+                .padding(.vertical, 4)
+        }
     }
 }
 
-private struct DaysSection: View, Equatable {
+private struct DaysOfHours: View, Equatable {
     let hours: [Traffic]
 
     var body: some View {
         let graph = DayGraph(hours: hours)
         let sent = graph.uploaded > 0 ? [Figure(title: "Sent in 31 days", value: Format.size(graph.uploaded))] : []
-        Section("Downloaded Each Day") {
-            VStack(alignment: .leading, spacing: 14) {
-                Figures(
-                    figures: [
-                        Figure(title: "Today", value: Format.size(graph.downloaded(inLast: 1))),
-                        Figure(title: "7 days", value: Format.size(graph.downloaded(inLast: 7))),
-                        Figure(title: "31 days", value: Format.size(graph.downloaded(inLast: 31))),
-                    ] + sent)
-                DayChart(graph: graph)
-            }
-            .padding(.vertical, 4)
+        VStack(alignment: .leading, spacing: 14) {
+            Figures(
+                figures: [
+                    Figure(title: "Today", value: Format.size(graph.downloaded(inLast: 1))),
+                    Figure(title: "7 days", value: Format.size(graph.downloaded(inLast: 7))),
+                    Figure(title: "31 days", value: Format.size(graph.downloaded(inLast: 31))),
+                ] + sent)
+            DayChart(graph: graph)
         }
     }
 }
