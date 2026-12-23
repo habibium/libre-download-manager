@@ -225,16 +225,18 @@
                             Text="{x:Bind ViewModel.ChosenLabel, Mode=OneWay}" />
                     </CommandBar.Content>
                     <AppBarButton
+                        AccessKey="P"
                         AutomationProperties.AutomationId="PauseChosen"
                         Click="PauseChosen_Click"
                         Icon="Pause"
                         Label="Pause" />
                     <AppBarButton
+                        AccessKey="R"
                         AutomationProperties.AutomationId="ResumeChosen"
                         Click="ResumeChosen_Click"
                         Icon="Play"
                         Label="Resume" />
-                    <AppBarButton AutomationProperties.AutomationId="PriorityOfChosen" Label="Priority">
+                    <AppBarButton AccessKey="I" AutomationProperties.AutomationId="PriorityOfChosen" Label="Priority">
                         <AppBarButton.Icon>
                             <FontIcon Glyph="&#xE8D0;" />
                         </AppBarButton.Icon>
@@ -243,6 +245,7 @@
                         </AppBarButton.Flyout>
                     </AppBarButton>
                     <AppBarButton
+                        AccessKey="X"
                         AutomationProperties.AutomationId="RemoveChosen"
                         Click="RemoveChosen_Click"
                         KeyboardAcceleratorTextOverride="Del"
@@ -288,6 +291,7 @@
             <Button
                 x:Name="TotalButton"
                 Grid.Row="2"
+                MinHeight="64"
                 MaxWidth="976"
                 Margin="16,8,16,0"
                 Padding="16,10"
@@ -328,9 +332,11 @@
                 Padding="12,8,16,8"
                 ColumnSpacing="12"
                 Visibility="{x:Bind ViewModel.HasDownloads, Mode=OneWay}">
+                <!-- The search takes all room up to its limit, and stays at the end if there is more. -->
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="1000*" MaxWidth="280" />
                 </Grid.ColumnDefinitions>
                 <SelectorBar x:Name="FilterBar" AutomationProperties.Name="Show" SelectionChanged="FilterBar_SelectionChanged">
                     <SelectorBarItem
@@ -349,8 +355,7 @@
                 </SelectorBar>
                 <AutoSuggestBox
                     x:Name="SearchBox"
-                    Grid.Column="1"
-                    MaxWidth="280"
+                    Grid.Column="2"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
                     AccessKey="F"

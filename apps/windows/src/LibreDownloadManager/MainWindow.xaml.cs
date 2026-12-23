@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         this.memory = memory;
         viewModel = new MainViewModel(engine, this, memory);
         InitializeComponent();
+        viewModel.Reveal += _ => ClosePage();
         Downloads.Connect(viewModel, this, memory);
 
         ExtendsContentIntoTitleBar = true;
@@ -75,7 +76,6 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         noticeTimer.IsRepeating = false;
         noticeTimer.Tick += (_, _) => Notice.IsOpen = false;
 
-        viewModel.Reveal += _ => ClosePage();
         viewModel.PropertyChanged += FollowSettings;
         VisibilityChanged += (_, change) => viewModel.IsVisible = change.Visible;
         Closed += (_, _) => Finish();
@@ -110,7 +110,7 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
     private void Finish()
     {
         RememberSize();
-        _ = (page as SettingsPage)?.ViewModel.FlushAsync();
+        _ = (page as SettingsPage)?.FlushAsync();
         viewModel.CommitRemovalAsync().Wait(RemovalPatience);
         engine.Finish();
         engine.Dispose();
@@ -207,7 +207,7 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
             new(VirtualKey.F1, none, ShowShortcuts),
             new(VirtualKey.W, control, Close),
             new(VirtualKey.Left, VirtualKeyModifiers.Menu, GoBack, () => HasWayBack),
-            new(VirtualKey.Escape, none, EndSomething, () => HasWayBack || viewModel.HasSeveralChosen),
+            new(VirtualKey.Escape, none, EndSomething, () => HasWayBack || Downloads.IsSelecting),
         ];
         foreach (var shortcut in shortcuts)
         {
@@ -341,12 +341,12 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         Downloads.Visibility = Visibility.Collapsed;
         viewModel.IsListVisible = false;
         AppTitleBar.IsBackButtonVisible = true;
-        opened.Loaded += (_, _) => opened.Focus(FocusState.Programmatic);
+        opened.Loaded += (_, _) => App.FocusInside(opened);
     }
 
     private void LeavePage()
     {
-        _ = (page as SettingsPage)?.ViewModel.FlushAsync();
+        _ = (page as SettingsPage)?.FlushAsync();
         viewModel.Statistics.IsOpen = false;
         page = null;
     }
@@ -379,7 +379,11 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
 
     private void EndSomething()
     {
-        if (page is not null || !Downloads.EndSelection())
+        if (page is null && Downloads.IsSelecting)
+        {
+            Downloads.EndSelection();
+        }
+        else
         {
             GoBack();
         }

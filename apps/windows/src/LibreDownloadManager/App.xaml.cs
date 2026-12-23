@@ -3,6 +3,7 @@ using LibreDownloadManager.Core.Charts;
 using LibreDownloadManager.Core.Engine;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using Windows.UI.ViewManagement;
@@ -30,6 +31,11 @@ public sealed partial class App : Application
 
     [DynamicWindowsRuntimeCast(typeof(Style))]
     public static Style StyleOf(string key) => (Style)Current.Resources[key];
+
+    /// <summary>A page takes no focus itself, and without any, a screen reader stays silent.</summary>
+    [DynamicWindowsRuntimeCast(typeof(UIElement))]
+    public static void FocusInside(DependencyObject page) =>
+        (FocusManager.FindFirstFocusableElement(page) as UIElement)?.Focus(FocusState.Programmatic);
 
     /// <summary>Opening the app again shows the window it has. Called on any thread.</summary>
     public void ActivateAgain(string commandLine) =>

@@ -69,13 +69,19 @@ public sealed partial class DownloadsPage : UserControl
 
     public void FocusSearch() => SearchBox.Focus(FocusState.Keyboard);
 
-    public void FocusContent() => (IsInDetails ? (Control)Details : List).Focus(FocusState.Programmatic);
+    public void FocusContent()
+    {
+        if (IsInDetails || !List.Focus(FocusState.Programmatic))
+        {
+            App.FocusInside(this);
+        }
+    }
 
     public void LeaveDetails()
     {
         IsInDetails = false;
         Arrange();
-        List.Focus(FocusState.Programmatic);
+        FocusContent();
     }
 
     /// <summary>Shows or hides the details next to the list, or opens them where there is no room.</summary>
@@ -90,6 +96,10 @@ public sealed partial class DownloadsPage : UserControl
             IsInDetails = !IsInDetails && Chosen.Count > 0;
         }
         Arrange();
+        if (IsInDetails)
+        {
+            FocusContent();
+        }
     }
 
     private IReadOnlyList<DownloadViewModel> Chosen => ViewModel?.Chosen ?? [];
@@ -248,18 +258,15 @@ public sealed partial class DownloadsPage : UserControl
 
     private void EndSelection_Click(object sender, RoutedEventArgs e) => EndSelection();
 
-    /// <summary>Returns whether there was more than one.</summary>
-    public bool EndSelection()
+    public bool IsSelecting => SelectSeveral.IsChecked == true || Chosen.Count > 1;
+
+    /// <summary>Keeps the one whose details are shown.</summary>
+    public void EndSelection()
     {
-        if (Chosen.Count < 2)
-        {
-            return false;
-        }
-        var kept = Chosen[0];
+        var kept = Chosen.Count > 0 ? Chosen[0] : null;
         SelectSeveral.IsChecked = false;
         List.SelectionMode = ListViewSelectionMode.Extended;
         List.SelectedItem = kept;
-        return true;
     }
 
     private void PauseChosen_Click(object sender, RoutedEventArgs e) => Run(Chosen, DownloadCommand.Pause);
