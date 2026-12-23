@@ -134,6 +134,7 @@ magnet link. Both probably used all that the line had.
 ```sh
 cargo test -p ldm-torrent                      # everything on this computer
 make test-torrents PYTHON=venv/bin/python      # against libtorrent and librqbit, needs the libtorrent package
+cargo run -p ldm-torrent --example offer       # two torrents on this computer, to try the apps with
 cargo run -p ldm-torrent --example peer -- file.torrent folder --public    # in public, without the engine
 ```
 
