@@ -14,7 +14,7 @@ fn finished_files_are_marked_as_downloads() {
 
         let shown =
             Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(info.path()).output();
-        let mark = String::from_utf8(shown.unwrap().stdout).unwrap();
+        let mark = String::from_utf8(shown.unwrap().stdout).unwrap().replace(r"\x20", " ");
         assert!(mark.contains(";Libre Download Manager;"), "{mark:?}");
         assert!(!mark.contains("secret"), "{mark:?}");
     });

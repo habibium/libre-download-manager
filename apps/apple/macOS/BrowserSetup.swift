@@ -8,7 +8,12 @@ import Observation
 final class BrowserSetup {
     private static let preference = "BrowserIntegration"
 
-    private(set) var isOn = UserDefaults.standard.object(forKey: preference) as? Bool ?? true
+    var isOn = UserDefaults.standard.object(forKey: preference) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(isOn, forKey: Self.preference)
+            update()
+        }
+    }
     private(set) var browsers: [Browser] = []
     private(set) var problem: String?
     /// A place that will still be there tomorrow, unlike a disk image.
@@ -19,12 +24,6 @@ final class BrowserSetup {
 
     static var extensionFolder: URL? {
         Bundle.main.resourceURL?.appending(path: "extension", directoryHint: .isDirectory)
-    }
-
-    func setOn(_ isOn: Bool) {
-        self.isOn = isOn
-        UserDefaults.standard.set(isOn, forKey: Self.preference)
-        update()
     }
 
     /// Finds new browsers and corrects entries from before the app was moved.

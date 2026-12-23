@@ -4,13 +4,16 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use ldm_types::{Connection, DownloadDetails, DownloadId, MAP_CELLS, Source, SourceRole, SourceState, Stats};
+use ldm_types::{DownloadDetails, DownloadId, MAP_CELLS, Source, SourceState, Stats};
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use url::Url;
 
 use super::{Engine, Entry, Inner, State, now, run_blocking};
+use crate::checksum::Checksum;
+use crate::mirrors::{Mirror, SWITCHED_OFF};
 use crate::segments::map;
 use crate::sharing::{Claim, divide};
+use crate::sources::Member;
 use crate::{Result, disk};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
@@ -20,6 +23,7 @@ impl Engine {
     /// For a view of one download, called about once a second.
     pub fn details(&self, id: DownloadId) -> Result<DownloadDetails> {
         let mut state = self.inner.lock();
+        let uses_mirrors = state.settings.use_mirrors;
         let entry = state.entry(id)?;
         let record = &entry.record;
         let total = record.remote.as_ref().and_then(|remote| remote.total);
@@ -31,29 +35,20 @@ impl Engine {
             None => (record.spans.clone(), Vec::new()),
         };
         let info = entry.info();
-        let is_running = info.connections > 0;
-        let origin = Source {
-            host: host_of(&record.url),
-            role: SourceRole::Origin,
-            state: if is_running { SourceState::Active } else { SourceState::Idle },
-            connections: info.connections,
-            speed: info.speed,
-            downloaded: info.downloaded,
-            note: None,
-        };
+        let average_speed = record.downloaded().max(info.downloaded).checked_div(record.active_seconds);
+        let sources = entry.sources(uses_mirrors);
+        let record = &entry.record;
         Ok(DownloadDetails {
             id,
             map: total.map(|total| map(&spans, total, MAP_CELLS)).unwrap_or_default(),
             speed_history: entry.history.samples(),
-            connections: parts
-                .into_iter()
-                .map(|(start, position, end, speed)| Connection { source: 0, start, position, end, speed })
-                .collect(),
-            sources: vec![origin],
-            average_speed: info.downloaded.checked_div(record.active_seconds).unwrap_or(info.speed),
+            connections: parts,
+            sources,
+            // Whole seconds make it look faster than it was.
+            average_speed: average_speed.map_or(info.speed, |speed| speed.min(record.peak_speed)),
             peak_speed: record.peak_speed,
             active_seconds: record.active_seconds,
-            checksum: record.checksum.clone(),
+            checksum: record.checksums().first().map(Checksum::to_string),
             ..DownloadDetails::default()
         })
     }
@@ -90,7 +85,8 @@ impl Inner {
     pub(super) async fn save_statistics(self: &Arc<Self>) {
         let inner = self.clone();
         let saved = run_blocking(&self.runtime, move || {
-            let store = inner.store.lock().unwrap();
+            let _lane = inner.save_lanes[0].lock().unwrap();
+            let store = inner.store.read().unwrap();
             let statistics = inner.lock().statistics.clone();
             store.save_statistics(&statistics)
         });
@@ -160,6 +156,60 @@ impl State {
 }
 
 impl Entry {
+    fn sources(&self, uses_mirrors: bool) -> Vec<Source> {
+        let record = &self.record;
+        let (received, foreign) = match &self.live {
+            Some(live) => {
+                let segments = live.shared.segments.lock().unwrap();
+                (segments.received(), segments.foreign().to_vec())
+            }
+            None => (record.downloaded(), record.foreign.clone()),
+        };
+        let from_mirror = |index: usize| -> u64 {
+            let stretches = foreign.iter().filter(|stretch| stretch.source == index);
+            let before = record.mirrors.get(index - 1).map_or(0, |mirror| mirror.downloaded);
+            before + stretches.map(|s| s.end - s.start).sum::<u64>()
+        };
+        let mut sources = match &self.live {
+            Some(live) => {
+                let sources = live.shared.sources.lock().unwrap();
+                let describe = |member: &Member| Source {
+                    host: host_of(&member.source.url),
+                    role: member.role,
+                    state: member.state(),
+                    connections: member.connections() as u32,
+                    speed: member.speed() as u64,
+                    downloaded: 0,
+                    note: member.note(),
+                };
+                sources.members().iter().map(describe).collect()
+            }
+            None => {
+                let origin = Source { host: host_of(&record.url), ..Source::default() };
+                let describe = |mirror: &Mirror| Source {
+                    host: host_of(&mirror.url),
+                    role: mirror.role,
+                    state: if mirror.is_refused { SourceState::Failed } else { SourceState::Idle },
+                    note: mirror.note.clone(),
+                    ..Source::default()
+                };
+                std::iter::once(origin).chain(record.mirrors.iter().map(describe)).collect::<Vec<_>>()
+            }
+        };
+        let mut others = 0;
+        for (index, source) in sources.iter_mut().enumerate().skip(1) {
+            source.downloaded = from_mirror(index);
+            others += source.downloaded;
+            let is_announced = record.mirrors.get(index - 1).is_some_and(|mirror| mirror.is_announced);
+            if is_announced && !uses_mirrors && record.finished_at.is_none() {
+                source.note.get_or_insert_with(|| SWITCHED_OFF.to_owned());
+            }
+        }
+        // A mirror may have written something in the meantime.
+        sources[0].downloaded = received.saturating_sub(others);
+        sources
+    }
+
     /// Returns what has arrived since the last time.
     pub(super) fn measure(&mut self, now: Instant) -> u64 {
         let Some(live) = &mut self.live else { return 0 };

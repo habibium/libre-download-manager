@@ -1,4 +1,5 @@
 import { showAccepted } from "./badge.js";
+import { isReleaseFile } from "./github.js";
 import { addDownload } from "./host.js";
 import { wantsCapture } from "./settings.js";
 
@@ -13,6 +14,9 @@ const SHOWN_BY_FIREFOX =
  */
 const sent = new Map();
 
+/** The permanent address of a release file and what Firefox sent there, by request. */
+const releaseFiles = new Map();
+
 /** Downloads left to Firefox that it has not begun yet, by request. */
 const released = new Map();
 
@@ -24,7 +28,10 @@ const released = new Map();
 export function captureInFirefox() {
   const { onSendHeaders, onHeadersReceived, onResponseStarted, onErrorOccurred } = chrome.webRequest;
   onSendHeaders.addListener(
-    ({ requestId, requestHeaders }) => sent.set(requestId, requestHeaders),
+    ({ requestId, requestHeaders, url }) => {
+      sent.set(requestId, requestHeaders);
+      if (isReleaseFile(url)) releaseFiles.set(requestId, { url, requestHeaders });
+    },
     NAVIGATIONS,
     ["requestHeaders"],
   );
@@ -32,8 +39,12 @@ export function captureInFirefox() {
     (response) => {
       const headers = sent.get(response.requestId);
       sent.delete(response.requestId);
+      // Comes again for the target of a redirect.
+      if (response.statusCode >= 300 && response.statusCode < 400) return undefined;
+      const release = releaseFiles.get(response.requestId);
+      releaseFiles.delete(response.requestId);
       const download = headers && toDownload(response, headers);
-      return download && takeOver(response, download);
+      return download && takeOver(response, release ? { ...download, ...requestTo(release) } : download);
     },
     NAVIGATIONS,
     ["blocking", "responseHeaders"],
@@ -41,6 +52,7 @@ export function captureInFirefox() {
   onResponseStarted.addListener(({ requestId }) => released.delete(requestId), NAVIGATIONS);
   onErrorOccurred.addListener(({ requestId }) => {
     sent.delete(requestId);
+    releaseFiles.delete(requestId);
     restart(requestId);
   }, NAVIGATIONS);
 }
@@ -72,9 +84,15 @@ function toDownload({ url, method, statusCode, type, originUrl, responseHeaders 
   if (!expectedSize && !hasEnding) return undefined;
 
   return {
-    url,
+    ...requestTo({ url, requestHeaders }),
     filename: expectedSize ? undefined : name,
     expectedSize,
+  };
+}
+
+function requestTo({ url, requestHeaders }) {
+  return {
+    url,
     cookies: header(requestHeaders, "cookie"),
     referrer: header(requestHeaders, "referer"),
     userAgent: header(requestHeaders, "user-agent"),

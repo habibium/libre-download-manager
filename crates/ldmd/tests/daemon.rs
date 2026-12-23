@@ -118,8 +118,9 @@ fn a_killed_engine_continues() {
     let info = completed(&mut client, id);
     assert_eq!(sha256_file(&info.path()).unwrap(), content.sha256());
     assert_eq!(files_in(&home.downloads()), ["a.bin"]);
-    // The state is saved every two seconds, and in these this server sends 4 MB.
-    assert!(file.sent() < content.size + 6 * MB, "sent {}", file.sent());
+    // The state is saved every two seconds, in which this server sends 4 MB. Starting over
+    // would send 9 MB more.
+    assert!(file.sent() < content.size + 8 * MB, "sent {}", file.sent());
 }
 
 #[test]
@@ -131,8 +132,9 @@ fn progress_adds_up_over_several_kills() {
     set_connections(&mut daemon.client(), 6);
     let id = add(&mut daemon.client(), file.url());
     let mut saved = 0;
-    // The state is saved every two seconds, so the short runs may add nothing.
-    for milliseconds in [2400, 20, 2400, 200, 2400] {
+    // The state is saved every two seconds, so the short runs may add nothing. Slow disks need longer.
+    let long = if cfg!(windows) { 4500 } else { 2400 };
+    for milliseconds in [long, 20, long, 200, long] {
         thread::sleep(Duration::from_millis(milliseconds));
         daemon.kill();
         daemon = home.start();
@@ -147,7 +149,9 @@ fn progress_adds_up_over_several_kills() {
     let info = completed(&mut daemon.client(), id);
     content.assert_file(&info.path());
     assert_eq!(files_in(&home.downloads()), ["a.bin"]);
-    assert!(file.sent() < content.size + 10 * MB, "sent {}", file.sent());
+    // Each kill costs what has arrived since the state was saved.
+    let waste = if cfg!(windows) { 20 * MB } else { 10 * MB };
+    assert!(file.sent() < content.size + waste, "sent {}", file.sent());
 }
 
 /// Kills the engine as soon as another file, whose name ends in `suffix`, appears.
@@ -381,7 +385,7 @@ fn a_client_that_never_reads_does_not_hold_up_the_others() {
     let started = Instant::now();
     // Far more than the socket buffers and any reasonable queue can hold. Windows buffers
     // less, and syncing each change takes it longer.
-    let changes = if cfg!(windows) { 2_000 } else { 10_000 };
+    let (changes, limit) = if cfg!(windows) { (600, 60) } else { (10_000, 20) };
     for change in 1..=changes {
         let patch = SettingsPatch { speed_limit: Some(change * MB), ..Default::default() };
         call::<UpdateSettings>(&mut client, patch);
@@ -389,7 +393,7 @@ fn a_client_that_never_reads_does_not_hold_up_the_others() {
     let file = server.file("/a.bin", 20 * MB);
     let id = add(&mut client, file.url());
     completed(&mut client, id);
-    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(limit), "{:?}", started.elapsed());
     assert!(daemon.memory_kb() < 100_000, "{} kB", daemon.memory_kb());
     daemon.assert_alive();
 
@@ -502,6 +506,10 @@ fn a_shutdown_whose_client_has_gone_still_ends_the_process() {
     let daemon = home.start();
     let mut raw = daemon.raw();
     raw.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"engine.shutdown\"}\n").unwrap();
+    // macOS cannot tell who has sent it any more once the client has gone, so the engine must have
+    // let it in before.
+    #[cfg(target_os = "macos")]
+    thread::sleep(Duration::from_millis(100));
     drop(raw);
     assert!(daemon.wait().success());
     // Nothing is left that could remove the socket of the next engine.

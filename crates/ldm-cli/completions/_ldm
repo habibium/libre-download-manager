@@ -1,0 +1,115 @@
+#compdef ldm
+
+# Completion of ldm for zsh.
+
+_ldm_ids() {
+    local -a ids
+    local id name
+    while IFS=$'\t' read -r id name; do
+        ids+=("$id:${name//:/\\:}")
+    done < <(ldm complete ids 2> /dev/null)
+    _describe -V 'download' ids
+}
+
+_ldm_ids_or_all() {
+    _alternative 'ids:download:_ldm_ids' 'all:every download:(all)'
+}
+
+_ldm_ids_or_level() {
+    _alternative 'ids:download:_ldm_ids' 'levels:priority:(high normal low)'
+}
+
+_ldm_ids_or_torrent() {
+    _alternative 'ids:download:_ldm_ids' 'files:torrent file:_files -g "*.torrent"'
+}
+
+_ldm_value() {
+    case $words[2] in
+        download-dir) _files -/ ;;
+        mirrors | torrent-upnp) _values 'switch' on off ;;
+        speed-limit | upload-limit) _message 'speed such as 500k or 1.5M' ;;
+        github-proxies) _message 'addresses with a comma between them, or none' ;;
+        torrent-port) _message 'number, or any' ;;
+        *) _message 'number' ;;
+    esac
+}
+
+_ldm() {
+    local context state line
+    typeset -A opt_args
+    _arguments -C \
+        '(- *)'{-h,--help}'[show the help]' \
+        '(- *)'{-V,--version}'[show the version]' \
+        '1:command:->command' \
+        '*::argument:->argument'
+
+    if [[ $state == command ]]; then
+        local -a commands
+        commands=(
+            'add:start downloading'
+            'list:show all downloads'
+            'tui:open the full screen'
+            'follow:show live progress'
+            'info:show speed, parts, sources and dates of a download'
+            'pause:pause'
+            'resume:continue, or retry a failed one'
+            'cancel:stop and delete the partial data'
+            'remove:drop from the list'
+            'priority:start and finish earlier or later than others'
+            'limit:limit the speed of a download'
+            'files:list or choose the files of a torrent'
+            'clear:drop finished downloads from the list'
+            'stats:show how much was downloaded, day by day'
+            'settings:show or change the settings'
+            'stop:stop the background engine'
+        )
+        _describe 'command' commands
+        return
+    fi
+
+    local -a json
+    json=('--json[print as JSON]')
+    case $words[1] in
+        add)
+            _arguments \
+                {-d,--dir}'[where to save]:folder:_files -/' \
+                {-o,--output}'[file name]:file:_files' \
+                {-i,--from-file}'[add the links in this file]:file:_files' \
+                {-p,--priority}'[priority]:priority:(high normal low)' \
+                {-c,--connections}'[connections for this download]:number' \
+                '--limit[speed limit]:speed such as 500k or 1.5M' \
+                '--checksum[check the finished file]:checksum such as sha256\:9f86d0...' \
+                '*--mirror[another address of the same file]:link' \
+                '--files[what to download from a torrent]:numbers such as 1,3-5' \
+                '--paused[add without starting]' \
+                {-f,--follow}'[show progress until the downloads finish]' \
+                $json \
+                '*'{-H,--header}'[extra request header]:header' \
+                '--cookie[cookies]:cookies or @file' \
+                '--referer[address of the page that links to the file]:link' \
+                '--user-agent[browser identification to send]:text' \
+                {-h,--help}'[show the options]' \
+                '*:link or torrent file:_files -g "*.torrent"'
+            ;;
+        tui) _files -g '*.torrent' ;;
+        list) _arguments $json ;;
+        info) _arguments $json '1:download:_ldm_ids' ;;
+        follow) _arguments '*:download:_ldm_ids' ;;
+        pause | resume | cancel) _arguments '*:download:_ldm_ids_or_all' ;;
+        remove) _arguments '--delete-file[also delete the finished file]' '*:download:_ldm_ids' ;;
+        priority) _arguments '*:download or priority:_ldm_ids_or_level' ;;
+        limit) _arguments '1:download:_ldm_ids' '2:speed:(unlimited)' ;;
+        files)
+            _arguments $json '--select[choose what to download]:numbers such as 1,3-5 or all' \
+                '1:download or torrent:_ldm_ids_or_torrent'
+            ;;
+        stats) _arguments $json '--days[how many days]:days:(7 14 31)' ;;
+        settings)
+            _arguments $json \
+                '1:setting:(download-dir connections max-concurrent speed-limit max-retries mirrors github-proxies upload-limit seed-ratio torrent-port torrent-upnp)' \
+                '2:value:_ldm_value'
+            ;;
+    esac
+}
+
+_ldm "$@"

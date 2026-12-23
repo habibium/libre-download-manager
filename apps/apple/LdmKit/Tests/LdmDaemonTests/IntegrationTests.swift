@@ -3,7 +3,7 @@ import Testing
 
 @testable import LdmDaemon
 
-private let files = FileManager.default
+private var files: FileManager { .default }
 
 struct BrowserIntegrationTests {
     let folder: TemporaryFolder

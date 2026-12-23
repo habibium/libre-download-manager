@@ -17,10 +17,18 @@ extension XCTestCase {
 
 @MainActor
 extension XCUIElement {
-    /// Whatever kind of element holds this text, as its label or its value.
+    /// Whatever kind of element holds this text as its label, or a text as its value: the values of others
+    /// can be numbers, in which nobody can look for a text.
     func element(with text: String) -> XCUIElement {
-        descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+        let predicate = NSPredicate(
+            format: "label CONTAINS %@ OR (elementType == %lu AND value CONTAINS %@)", text,
+            XCUIElement.ElementType.staticText.rawValue, text)
+        #if os(macOS)
+            // Without the menu bar, whose many entries make the search slow.
+            return windows.descendants(matching: .any).matching(predicate).firstMatch
+        #else
+            return descendants(matching: .any).matching(predicate).firstMatch
+        #endif
     }
 
     @discardableResult

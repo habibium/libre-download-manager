@@ -1,0 +1,24 @@
+  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  All 8   Active 6   Finished 2
+    Name                              Progress              Speed    Time left
+  ╭─ Add download ───────────────────────────────────────────────────────────╮
+▌ │ Links         https://example.com/new.iso                                │
+  │                                                                          │
+  │ Folder        /home/ada/Downloads                                        │
+  │ File name     As the server names it                                     │
+  │ Priority      ‹ Normal ›                                                 │
+  │                                                                          │
+  │ ▾ More options                                                           │
+  │ Connections   9                                                          │
+  │ Speed limit   1.5M                                                       │
+  │ Checksum      babababababababababababababababababababababababababababab  │
+  │ Mirrors       https://a.example/x https://b.example/x                    │
+  │               [x] Start paused                                           │
+  │                                                                          │
+  │                                                                          │
+  │ [ Add ]  [ Cancel ]                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+ Enter Add  Space Switch  Tab Next field  Esc Cancel

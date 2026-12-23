@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use ldm_testserver::{Content, Etag, Framing, Overload, Ranges, Resource, TestServer, content_for};
+use ldm_testserver::{Body, Content, Etag, Framing, Overload, Ranges, Resource, TestServer, content_for};
 use lexopt::prelude::*;
 
 const KB: u64 = 1000;
@@ -83,7 +83,8 @@ fn run() -> Result<(), Box<dyn Error>> {
 fn print_checksum(path: &str) -> Result<(), Box<dyn Error>> {
     let entry = sections(0).into_iter().flat_map(|section| section.entries).find(|entry| entry.path == path);
     let entry = entry.ok_or("no such file")?;
-    println!("{}  {path}", content_for(path, entry.resource.body.len()).sha256());
+    let Body::Generated(content) = entry.resource.body else { return Err("this is a page".into()) };
+    println!("{}  {path}", content.sha256());
     Ok(())
 }
 
@@ -146,6 +147,10 @@ fn sections(port: u16) -> Vec<Section> {
         entry(path, 3 * MB, note, &|resource| resource.disposition(disposition))
     };
     let page = |path, note, resource| Entry { path, note, resource };
+    let mirror = |path, note, change: &dyn Fn(Resource) -> Resource| {
+        let content = content_for("/mirrored.bin", 60 * MB);
+        Entry { path, note, resource: change(Resource::new(content)) }
+    };
 
     vec![
         Section {
@@ -156,6 +161,9 @@ fn sections(port: u16) -> Vec<Section> {
                 file("/large.bin", 5 * GB, "5 GB"),
                 file("/empty.bin", 0, "zero bytes, range requests yield 416"),
                 entry("/slow.bin", 30 * MB, "30 MB, 300 KB/s per connection", &|r| r.throttle(300 * KB)),
+                entry("/background.bin", 80 * MB, "80 MB, 500 KB/s per connection", &|r| {
+                    r.throttle(500 * KB)
+                }),
                 entry("/no-range.bin", 30 * MB, "30 MB, 3 MB/s, no range support", &|r| {
                     r.ranges(Ranges::No).throttle(3 * MB)
                 }),
@@ -177,6 +185,24 @@ fn sections(port: u16) -> Vec<Section> {
                     "100 MB, 2 MB/s per connection, can be replaced below",
                     &|r| r,
                 ),
+            ],
+        },
+        Section {
+            title: "Mirrors",
+            entries: vec![
+                mirror("/mirrored.bin", "60 MB, 3.5 MB/s in total. The next four are mirrors of it", &|r| {
+                    r.bandwidth(3500 * KB)
+                }),
+                mirror("/mirror-a.bin", "1.8 MB/s in total", &|r| r.bandwidth(1800 * KB)),
+                mirror("/mirror-b.bin", "1.8 MB/s in total", &|r| r.bandwidth(1800 * KB)),
+                mirror("/mirror-slow.bin", "20 KB/s in total", &|r| r.bandwidth(20 * KB)),
+                mirror("/mirror-damaged.bin", "the second half is damaged, 1.8 MB/s in total", &|r| {
+                    r.bandwidth(1800 * KB).damage(30 * MB..60 * MB)
+                }),
+                entry("/digest.bin", 10 * MB, "announces its checksum", &Resource::digest),
+                entry("/damaged.bin", 10 * MB, "announces a checksum that it does not match", &|r| {
+                    r.damage(MB..2 * MB).digest()
+                }),
             ],
         },
         Section {

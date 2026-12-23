@@ -61,6 +61,8 @@ test_mac() {
     # Nothing goes to the real download folder, for which the system would ask the user.
     LDM_DAEMON=$PWD/build/programs/ldmd "$programs/ldm" settings download-dir "$work/Downloads"
     "$programs/ldm" stop
+    # Shows what the app is busy with, should a test wait for it in vain.
+    (sleep 60 && sample "Libre Download Manager" 3 -file "$PWD/build/results/sample.txt" >/dev/null 2>&1) &
     TEST_RUNNER_LDM_TEST_STATE=$LDM_STATE_DIR ui_test macos macOS "platform=macOS"
 }
 

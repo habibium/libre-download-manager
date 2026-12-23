@@ -36,6 +36,8 @@ concurrency:
 # RUSTFLAGS must stay unset here, see .cargo/config.toml.
 env:
   CARGO_TERM_COLOR: always
+  # On the drive of the project: the resource compiler cannot refer to files on another one.
+  NUGET_PACKAGES: ${{ github.workspace }}\..\nuget
 
 jobs:
   test:
