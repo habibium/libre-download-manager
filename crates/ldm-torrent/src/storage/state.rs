@@ -284,6 +284,12 @@ impl State {
             .any(|(index, _)| self.files[index].is_kept())
     }
 
+    /// By an unfinished file that is selected.
+    pub fn is_wanted(&self, meta: &Metainfo, piece: u32) -> bool {
+        overlaps(meta, meta.piece_start(piece), u64::from(meta.piece_size(piece)))
+            .any(|(index, _)| self.files[index].selected && self.files[index].status == Status::Open)
+    }
+
     pub fn wanted(&self, meta: &Metainfo) -> Bitfield {
         let mut wanted = Bitfield::new(meta.pieces());
         let open =

@@ -12,6 +12,8 @@ const CANDIDATES: usize = 4096;
 const MAX_DUPLICATES: u8 = 3;
 
 pub type PeerId = u64;
+/// Sent something before the last start.
+pub const UNKNOWN: PeerId = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Block {
@@ -63,19 +65,22 @@ impl Picker {
         }
     }
 
-    /// Replaces what is missing. Pieces in progress continue if they are still wanted.
+    /// Starts over with what is missing. Forgets who was asked for what.
     pub fn want(&mut self, meta: &Metainfo, wanted: &Bitfield, partial: &[(u32, Bitfield)]) {
-        self.active.retain(|&piece, _| wanted.get(piece));
+        self.active.clear();
         for (piece, blocks) in partial.iter().filter(|(piece, _)| wanted.get(*piece)) {
-            let active = self.active.entry(*piece).or_insert_with(|| Active::new(meta.blocks(*piece), false));
+            let mut active = Active::new(meta.blocks(*piece), false);
+            active.senders.push(UNKNOWN);
             blocks.ones().for_each(|block| active.arrived(block));
+            self.active.insert(*piece, active);
         }
         self.wanted = wanted.ones().filter(|piece| !self.active.contains_key(piece)).collect();
         self.position = self.wanted.iter().enumerate().map(|(index, &piece)| (piece, index)).collect();
     }
 
-    pub fn is_done(&self) -> bool {
-        self.wanted.is_empty() && self.active.is_empty()
+    /// Everything was asked for, so some blocks may be on their way twice.
+    pub fn is_ending(&self) -> bool {
+        self.wanted.is_empty()
     }
 
     pub fn is_wanted(&self, piece: u32) -> bool {
@@ -316,7 +321,7 @@ mod tests {
         assert_eq!(picker.pick(&meta, 2, &all, |_| false, 9), blocks[1..]);
         blocks[1..].iter().for_each(|&block| assert!(picker.arrived(block, 2)));
         assert_eq!(picker.finished(0), [1, 2]);
-        assert!(picker.is_done());
+        assert!(picker.is_ending() && !picker.is_wanted(0));
     }
 
     #[test]

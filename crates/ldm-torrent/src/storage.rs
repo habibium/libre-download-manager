@@ -83,11 +83,12 @@ impl Storage {
         Ok((storage, doubts))
     }
 
-    /// Without looking at the disk.
-    pub fn describe(meta: &Metainfo, place: &TorrentPlace) -> TorrentInsight {
+    /// Without looking at the disk. Also returns the progress.
+    pub fn describe(meta: &Metainfo, place: &TorrentPlace) -> (TorrentInsight, (u64, u64)) {
         let mut state = State::load(meta, place);
         state.choose(meta, place.selected.as_deref());
-        TorrentInsight { map: state.map(meta), downloaded: state.stored(meta), ..TorrentInsight::default() }
+        let (map, downloaded) = (state.map(meta), state.stored(meta));
+        (TorrentInsight { map, downloaded, ..TorrentInsight::default() }, state.progress(meta))
     }
 
     pub fn delete(meta: &Metainfo, place: &TorrentPlace, finished: bool) -> io::Result<()> {
@@ -147,6 +148,11 @@ impl Storage {
         self.lock().is_complete(&self.meta)
     }
 
+    /// Whether some wait for their final name.
+    pub fn has_finished_files(&self) -> bool {
+        !self.lock().finished(&self.meta).is_empty()
+    }
+
     /// For [`TorrentInsight`].
     pub fn map_and_files(&self) -> (Vec<u8>, Vec<u64>) {
         let state = self.lock();
@@ -154,8 +160,11 @@ impl Storage {
     }
 
     pub fn write_block(&self, piece: u32, block: u32, data: &[u8]) -> io::Result<Written> {
-        if self.lock().has_block(piece, block) {
-            return Ok(Written::More);
+        {
+            let state = self.lock();
+            if state.has_block(piece, block) || !state.is_wanted(&self.meta, piece) {
+                return Ok(Written::More);
+            }
         }
         let start = self.meta.piece_start(piece) + u64::from(block * BLOCK);
         let homes = self.write(piece, start, data)?;

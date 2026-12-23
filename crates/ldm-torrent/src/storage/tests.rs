@@ -252,7 +252,8 @@ fn progress_survives_a_regular_end() {
     storage.write_block(3, 1, &f.torrent.piece(3)[BLOCK as usize..][..BLOCK as usize]).unwrap();
     let progress = storage.progress();
     storage.close_all(&f.host).unwrap();
-    let described = Storage::describe(&f.meta, &f.place());
+    let (described, told) = Storage::describe(&f.meta, &f.place());
+    assert_eq!(told, progress);
     assert_eq!(described.downloaded.iter().sum::<u64>(), progress.0);
     assert_eq!(described.downloaded[0], 100 * KB);
     assert_eq!((described.map[0], described.map[255]), (100, 0));

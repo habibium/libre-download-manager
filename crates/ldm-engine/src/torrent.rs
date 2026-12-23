@@ -179,6 +179,20 @@ pub struct TorrentTraffic {
 }
 
 impl TorrentTraffic {
+    pub fn unlimited() -> Self {
+        let limiter = || Arc::new(Limiter::new(0));
+        Self::new(Arc::new(Shared::new(&[], 0)), limiter(), limiter())
+    }
+
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        download_limiter: Arc<Limiter>,
+        upload_limiter: Arc<Limiter>,
+    ) -> Self {
+        let (sent, upload_speed) = (AtomicU64::new(0), AtomicU64::new(0));
+        Self { shared, download_limiter, upload_limiter, sent, upload_speed }
+    }
+
     /// Call after receiving data; the pause that follows slows the sender down.
     pub async fn receive(&self, bytes: usize) {
         self.shared.received.fetch_add(bytes as u64, Ordering::Relaxed);

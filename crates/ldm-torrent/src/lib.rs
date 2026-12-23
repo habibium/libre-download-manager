@@ -4,19 +4,26 @@
 mod address;
 mod bencode;
 mod bitfield;
+mod client;
 mod dht;
 mod discovery;
+mod disk;
 mod lsd;
 mod metainfo;
 mod network;
+mod peer;
 mod picker;
 mod random;
+mod resolve;
 mod storage;
+mod swarm;
 mod tracker;
 mod upnp;
 mod wire;
 
 use std::sync::Arc;
+
+pub use client::Client;
 
 const CLIENT: &str = concat!("Libre Download Manager ", env!("CARGO_PKG_VERSION"));
 const USER_AGENT: &str = concat!("LibreDownloadManager/", env!("CARGO_PKG_VERSION"));

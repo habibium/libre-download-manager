@@ -127,6 +127,15 @@ impl Network {
             .await
     }
 
+    pub fn dht_port(&self) -> Option<u16> {
+        self.dht.get()?.first().map(|dht| dht.port)
+    }
+
+    /// A node that another user runs.
+    pub fn meet_node(&self, address: SocketAddr) {
+        self.dht.get().into_iter().flatten().for_each(|dht| dht.meet(address));
+    }
+
     pub async fn local_peers(&self) -> Option<&Arc<LocalPeers>> {
         let start = || async {
             let is_useful = self.options.local_discovery && lsd::has_neighbours();
