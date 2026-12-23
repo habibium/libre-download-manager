@@ -79,12 +79,15 @@ including the analyzers for Native AOT. The XAML compiler relies on a part of th
 lacks, so the script changes a copy of it to use the one in .NET. The result lacks its resource index and
 does not start; Wine also misses a function that WinUI needs (`NtCreateWaitCompletionPacket`).
 
+`apps/windows/linux/build.sh publish -p:DisableUnsupportedError=true` also runs the Native AOT compiler over
+everything, which reports what trimming would break. It then fails at `link`, which only Windows has.
+
 ## Packaging
 
 | | Unpacked | Compressed (xz) |
 |---|---|---|
-| `LibreDownloadManager.exe`, Native AOT | 7 MB | 2.5 MB |
-| Published folder, with the WinUI runtime | 63 MB | 17 MB |
+| `LibreDownloadManager.exe`, Native AOT | 9 MB | 3 MB |
+| Published folder, with the WinUI runtime | 65 MB | 18 MB |
 | The same without Native AOT, but with .NET | 219 MB | |
 | Installer of the shared Windows App Runtime 2.7.2 | | 125 MB |
 
