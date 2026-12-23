@@ -4,8 +4,8 @@ namespace LibreDownloadManager.Core.ViewModels;
 public sealed class SpeedLimitViewModel : Observable
 {
     private bool isLimited;
-    private ulong maximum = Speed.DefaultLimit;
-    private string text = Speed.Format(Speed.DefaultLimit);
+    private ulong maximum = SpeedInput.Default;
+    private string text = Format.Speed(SpeedInput.Default);
 
     /// <summary>The user has settled on another limit.</summary>
     public event Action? Changed;
@@ -35,10 +35,10 @@ public sealed class SpeedLimitViewModel : Observable
     /// <summary>Accepts what was typed, or puts the last limit back if it is not a speed.</summary>
     public void Commit()
     {
-        var typed = Text == Speed.Format(maximum) ? maximum : Speed.Parse(Text, maximum) ?? maximum;
+        var typed = Text == Format.Speed(maximum) ? maximum : SpeedInput.Parse(Text, maximum) ?? maximum;
         var changed = typed != maximum;
         maximum = typed;
-        Text = Speed.Format(maximum);
+        Text = Format.Speed(maximum);
         if (changed && IsLimited)
         {
             Changed?.Invoke();
@@ -51,7 +51,7 @@ public sealed class SpeedLimitViewModel : Observable
         if (limit > 0)
         {
             maximum = limit;
-            Text = Speed.Format(limit);
+            Text = Format.Speed(limit);
         }
         Set(ref isLimited, limit > 0, nameof(IsLimited));
     }

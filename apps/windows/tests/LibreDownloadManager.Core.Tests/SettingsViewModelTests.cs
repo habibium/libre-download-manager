@@ -50,7 +50,8 @@ public class SettingsViewModelTests
     public async Task A_refused_change_is_taken_back()
     {
         engine.Answer = (_, _) => throw FakeEngine.Refusal("cannot save to this folder");
-        view.PickFolder("/nowhere");
+        shell.Folder = "/nowhere";
+        await view.PickFolderAsync();
         await view.FlushAsync();
         Assert.Equal("/downloads", view.DownloadFolder);
         Assert.Equal(["Cannot save to this folder"], shell.Messages);
@@ -92,5 +93,31 @@ public class SettingsViewModelTests
         Assert.Equal(8, view.MaxRetries);
         view.MaxRetries = 1000;
         Assert.Equal(Settings.MaxRetryAttempts, view.MaxRetries);
+    }
+
+    [Fact]
+    public async Task Proxies_are_edited_as_lines()
+    {
+        view.Load(Initial with { GithubProxies = ["https://a.test", "https://b.test"] });
+        Assert.Equal("https://a.test\nhttps://b.test", view.GithubProxies);
+        view.GithubProxies = "https://a.test\r https://b.test \r";
+        view.GithubProxies = "https://a.test";
+        await view.FlushAsync();
+        var patch = Assert.IsType<SettingsPatch>(Assert.Single(engine.Calls).Params);
+        Assert.Equal(["https://a.test"], patch.GithubProxies!);
+    }
+
+    [Fact]
+    public async Task Switches_and_ports_are_sent_as_well()
+    {
+        view.UseMirrors = false;
+        view.TorrentUpnp = true;
+        view.TorrentPort = 99_999;
+        view.SeedRatio = 150;
+        view.UploadLimit.IsLimited = true;
+        await view.FlushAsync();
+        Assert.Equal(
+            new SettingsPatch { UseMirrors = false, TorrentUpnp = true, TorrentPort = 65_535, SeedRatio = 150, UploadLimit = 1_000_000 },
+            engine.Calls[0].Params);
     }
 }

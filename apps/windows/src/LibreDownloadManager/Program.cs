@@ -39,7 +39,7 @@ internal static class Program
         {
             SynchronizationContext.SetSynchronizationContext(
                 new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            var app = new App(paths, arguments.Where(Links.IsLink).ToList());
+            var app = new App(paths, Offer.FromArguments(arguments));
             instance.Activated += (_, activation) =>
                 app.ActivateAgain((activation.Data as ILaunchActivatedEventArgs)?.Arguments ?? "");
         });

@@ -1,0 +1,322 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.DetailsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager"
+    xmlns:vm="using:LibreDownloadManager.Core.ViewModels">
+    <UserControl.Resources>
+        <DataTemplate x:Key="SourceTemplate" x:DataType="vm:SourceRow">
+            <Grid Padding="16,10" ColumnSpacing="12" RowSpacing="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <FontIcon
+                    Grid.RowSpan="2"
+                    AutomationProperties.AccessibilityView="Raw"
+                    FontSize="16"
+                    Glyph="{x:Bind local:Glyphs.OfSource(HasTrouble), Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{x:Bind Host, Mode=OneWay}"
+                    TextTrimming="CharacterEllipsis"
+                    ToolTipService.ToolTip="{x:Bind Host, Mode=OneWay}" />
+                <TextBlock Grid.Column="2" HorizontalAlignment="Right" Text="{x:Bind Speed, Mode=OneWay}" />
+                <TextBlock
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Style="{StaticResource SecondaryTextStyle}"
+                    Text="{x:Bind Description, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Grid.Row="1"
+                    Grid.Column="2"
+                    HorizontalAlignment="Right"
+                    Style="{StaticResource SecondaryTextStyle}"
+                    Text="{x:Bind ShareText, Mode=OneWay}" />
+                <ProgressBar
+                    Grid.Row="2"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    Margin="0,4,0,0"
+                    AutomationProperties.Name="Share of the file"
+                    Value="{x:Bind Share, Mode=OneWay}" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="PeerTemplate" x:DataType="vm:PeerRow">
+            <Grid Padding="16,8" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{x:Bind Address, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        Style="{StaticResource SecondaryTextStyle}"
+                        Text="{x:Bind Description, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock
+                        HorizontalAlignment="Right"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Visibility="{x:Bind IsReceiving, Mode=OneWay}">
+                        <Run Text="{x:Bind Received, Mode=OneWay}" /> <Run Text="received" />
+                    </TextBlock>
+                    <TextBlock
+                        HorizontalAlignment="Right"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Visibility="{x:Bind IsSending, Mode=OneWay}">
+                        <Run Text="{x:Bind Sent, Mode=OneWay}" /> <Run Text="sent" />
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="FactTemplate" x:DataType="vm:FactRow">
+            <Grid MinHeight="52" Padding="16,8,8,8" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Label, Mode=OneWay}" />
+                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind Value, Mode=OneWay}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button
+                    Grid.Column="1"
+                    AutomationProperties.Name="{x:Bind CopyLabel, Mode=OneWay}"
+                    Click="Copy_Click"
+                    Style="{StaticResource IconButtonStyle}"
+                    Tag="{x:Bind}"
+                    ToolTipService.ToolTip="{x:Bind CopyLabel, Mode=OneWay}"
+                    Visibility="{x:Bind CanCopy, Mode=OneWay}">
+                    <FontIcon FontSize="16" Glyph="&#xE8C8;" />
+                </Button>
+                <Button
+                    Grid.Column="1"
+                    AutomationProperties.Name="Open folder"
+                    Click="Folder_Click"
+                    Style="{StaticResource IconButtonStyle}"
+                    ToolTipService.ToolTip="Open folder"
+                    Visibility="{x:Bind IsFolder, Mode=OneWay}">
+                    <FontIcon FontSize="16" Glyph="&#xE838;" />
+                </Button>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <StackPanel
+            MaxWidth="280"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="8"
+            Visibility="{x:Bind local:DetailsView.WhenNot(ViewModel.HasDownload), Mode=OneWay}">
+            <FontIcon
+                AutomationProperties.AccessibilityView="Raw"
+                FontSize="32"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Glyph="&#xE946;" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="Choose a download to see its speed, parts and sources"
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+        </StackPanel>
+
+        <ScrollViewer
+            x:Name="Scroller"
+            AutomationProperties.AutomationId="Details"
+            AutomationProperties.Name="Details"
+            Visibility="{x:Bind ViewModel.HasDownload, Mode=OneWay}">
+            <StackPanel MaxWidth="{StaticResource ContentMaxWidth}" Padding="20,16,20,24">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Image
+                        Width="40"
+                        Height="40"
+                        VerticalAlignment="Top"
+                        AutomationProperties.AccessibilityView="Raw"
+                        Source="{x:Bind local:FileIcons.Of(ViewModel.Download.Filename, ViewModel.Download.IsFolder), Mode=OneWay}" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock
+                            AutomationProperties.AutomationId="DetailsTitle"
+                            AutomationProperties.HeadingLevel="Level1"
+                            IsTextSelectionEnabled="True"
+                            MaxLines="4"
+                            Style="{StaticResource BodyLargeStrongStyle}"
+                            Text="{x:Bind ViewModel.Download.Filename, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryTextStyle}"
+                            Text="{x:Bind ViewModel.Headline, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+
+                <Border
+                    Margin="0,12,0,0"
+                    Padding="16,12"
+                    AutomationProperties.AutomationId="Problem"
+                    Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}"
+                    Visibility="{x:Bind ViewModel.HasFailed, Mode=OneWay}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            VerticalAlignment="Top"
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontSize="16"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Glyph="&#xE783;" />
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind ViewModel.Problem, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.Hint, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind local:DetailsView.WhenText(ViewModel.Hint), Mode=OneWay}" />
+                            <local:WrapRow x:Name="Remedies" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <ProgressBar
+                    Margin="0,16,0,0"
+                    AutomationProperties.Name="Progress"
+                    Style="{x:Bind local:DownloadsPage.ProgressStyle(ViewModel.Download.IsActive), Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.Download.ShowsProgress, Mode=OneWay}"
+                    Value="{x:Bind ViewModel.Download.Progress, Mode=OneWay}" />
+                <Grid Margin="0,8,0,0" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{x:Bind ViewModel.Progress, Mode=OneWay}" TextWrapping="Wrap" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ViewModel.TimeLeft, Mode=OneWay}" />
+                </Grid>
+                <local:WrapRow Margin="0,12,0,0">
+                    <Button
+                        x:Name="OpenButton"
+                        AutomationProperties.AutomationId="DetailsOpen"
+                        Click="Open_Click"
+                        Content="Open"
+                        Style="{StaticResource AccentButtonStyle}" />
+                    <Button x:Name="MainButton" AutomationProperties.AutomationId="DetailsMain" Click="Main_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon
+                                FontSize="14"
+                                Glyph="{x:Bind local:Glyphs.Of(ViewModel.Download.MainCommand, ViewModel.Download.IsPaused), Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ViewModel.Download.MainLabel, Mode=OneWay}" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        AutomationProperties.AutomationId="DetailsMore"
+                        AutomationProperties.Name="More actions"
+                        Click="More_Click"
+                        ToolTipService.ToolTip="More actions">
+                        <FontIcon FontSize="14" Glyph="&#xE712;" />
+                    </Button>
+                </local:WrapRow>
+
+                <StackPanel Visibility="{x:Bind ViewModel.ShowsSpeed, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Speed" />
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="12">
+                            <local:NumbersView Numbers="{x:Bind ViewModel.SpeedNumbers, Mode=OneWay}" />
+                            <local:Chart AutomationProperties.AutomationId="SpeedChart" Figure="{x:Bind ViewModel.Speed, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Visibility="{x:Bind ViewModel.ShowsParts, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Parts" />
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="12">
+                            <local:Chart AutomationProperties.AutomationId="PartsChart" Figure="{x:Bind ViewModel.Parts, Mode=OneWay}" />
+                            <local:WrapRow AutomationProperties.AccessibilityView="Raw" Spacing="16">
+                                <local:KeyItem Fill="{ThemeResource ReceivedBrush}" Text="There" />
+                                <local:KeyItem Fill="{ThemeResource ReceivedBrush}" FillOpacity="0.5" Text="In part" />
+                                <local:KeyItem Fill="{ThemeResource TrackBrush}" Text="Missing" />
+                                <local:KeyItem
+                                    Outline="{ThemeResource TextFillColorPrimaryBrush}"
+                                    Text="Connection"
+                                    Visibility="{x:Bind ViewModel.ShowsConnections, Mode=OneWay}" />
+                            </local:WrapRow>
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.PartsText, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.ShowsConnections, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Visibility="{x:Bind ViewModel.ShowsSources, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Sources" />
+                    <Border Padding="0,4" Style="{StaticResource CardStyle}">
+                        <ItemsRepeater x:Name="Sources" ItemTemplate="{StaticResource SourceTemplate}" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="12" Visibility="{x:Bind ViewModel.IsLookingForFiles, Mode=OneWay}">
+                    <ProgressRing Width="20" Height="20" Margin="0,24,0,0" IsActive="{x:Bind ViewModel.IsLookingForFiles, Mode=OneWay}" />
+                    <TextBlock Margin="0,24,0,0" Text="Asking others for the list of files…" />
+                </StackPanel>
+
+                <StackPanel Visibility="{x:Bind ViewModel.Files.HasFiles, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Files" />
+                    <Border Padding="8" Style="{StaticResource CardStyle}">
+                        <local:FilesView AutomationProperties.AutomationId="Files" Files="{x:Bind ViewModel.Files, Mode=OneWay}" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Visibility="{x:Bind ViewModel.ShowsPeers, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Peers" />
+                    <Border Padding="0,8" Style="{StaticResource CardStyle}">
+                        <StackPanel>
+                            <TextBlock
+                                Margin="16,4"
+                                Style="{StaticResource SecondaryTextStyle}"
+                                Text="{x:Bind ViewModel.PeersText, Mode=OneWay}" />
+                            <ItemsRepeater x:Name="Peers" ItemTemplate="{StaticResource PeerTemplate}" />
+                            <HyperlinkButton
+                                Margin="8,0"
+                                Click="Peers_Click"
+                                Content="{x:Bind ViewModel.PeersAction, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.HasMorePeers, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="About" />
+                <Border Padding="0,4" Style="{StaticResource CardStyle}">
+                    <ItemsRepeater x:Name="Facts" ItemTemplate="{StaticResource FactTemplate}" />
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>
