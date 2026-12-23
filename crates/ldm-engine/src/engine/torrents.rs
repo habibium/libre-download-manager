@@ -167,9 +167,11 @@ impl Engine {
         {
             return Ok(content.into());
         }
-        // Spawned because it needs a Tokio context, and ends together with this future.
+        // Spawned because it needs a Tokio context, and ends together with this future. So does
+        // `timeout` itself, which must not be called before.
         let search = client.resolve(link, self.inner.torrent_network());
-        let mut search = Ending(self.inner.runtime.spawn(timeout(INSPECT_TIMEOUT, search)));
+        let search = async { timeout(INSPECT_TIMEOUT, search).await };
+        let mut search = Ending(self.inner.runtime.spawn(search));
         let found = (&mut search.0).await.map_err(|_| Error::Rejected("internal error".into()))?;
         let found = found.map_err(|_| Error::Rejected(NOBODY.into()))?;
         self.inner.lock().remember(facts.info_hash, None, found.content.clone(), found.peers);
@@ -571,8 +573,10 @@ impl Inner {
     }
 
     async fn read_torrent(&self, response: Response) -> Result<Vec<u8>> {
-        let reading = self.runtime.spawn(timeout(FETCH_TIMEOUT, response.read_all(MAX_CONTENT)));
-        let content = reading.await.map_err(|_| Error::Rejected("internal error".into()))?;
+        // The caller may be outside of Tokio, which `timeout` does not survive.
+        let reading = async { timeout(FETCH_TIMEOUT, response.read_all(MAX_CONTENT)).await };
+        let content =
+            self.runtime.spawn(reading).await.map_err(|_| Error::Rejected("internal error".into()))?;
         let content = content.map_err(|_| Error::Rejected("the server does not respond".into()))?;
         content.map_err(|error| Error::Rejected(error.message))
     }
