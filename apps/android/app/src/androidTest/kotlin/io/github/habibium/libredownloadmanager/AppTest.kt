@@ -167,10 +167,11 @@ class AppTest {
     fun detailsShowWhereTheFileComesFrom() = runBlocking<Unit> {
         ActivityScenario.launch(MainActivity::class.java).use {
             val mirrors = listOf("$SERVER/mirror-a.bin", "$SERVER/mirror-b.bin")
-            val id = app.downloads.add(AddRequest("$SERVER/mirrored.bin", mirrors = mirrors))
-            awaitDownload(id, "several sources") { it.sources > 1u }
-            await("mirrored.bin")
-            compose.onNodeWithText("mirrored.bin").performClick()
+            val id = app.downloads.add(AddRequest("$SERVER/mirrored.bin", mirrors = mirrors, speedLimit = 2_000_000u))
+            // The folder may hold a file of this name.
+            val name = awaitDownload(id, "several sources") { it.sources > 1u }.filename
+            await(name)
+            compose.onNodeWithText(name).performClick()
             await("Average")
             compose.waitUntil(20_000) {
                 compose.onAllNodes(hasContentDescription("Parts of the file:", substring = true)).fetchSemanticsNodes().isNotEmpty()
