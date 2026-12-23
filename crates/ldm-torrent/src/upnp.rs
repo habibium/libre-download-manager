@@ -101,7 +101,8 @@ pub fn location(answer: &[u8], from: IpAddr) -> Option<Url> {
 async fn describe(transport: &Arc<dyn Transport>, location: Url) -> Option<Router> {
     let host = location.host_str()?.to_owned();
     let headers = vec![("User-Agent".into(), CLIENT.into())];
-    let request = Request { url: location.to_string(), headers, route: Route::default() };
+    let route = Route { public_redirects: true, ..Route::default() };
+    let request = Request { url: location.to_string(), headers, route };
     let description =
         timeout(TIMEOUT, async { transport.get(request).await.ok()?.read_all(MAX_ANSWER).await.ok() });
     let description = String::from_utf8_lossy(&description.await.ok()??).into_owned();

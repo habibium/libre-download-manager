@@ -1,7 +1,7 @@
 //! What all torrents share: our name, the port for incoming connections, the DHT. Exists only while
 //! at least one of them needs it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
@@ -27,7 +27,7 @@ use crate::{Options, tracker, upnp};
 const MAX_CONNECTIONS: usize = if cfg!(any(target_os = "android", target_os = "ios")) { 80 } else { 250 };
 /// Blocks of 16 KiB that wait to be written.
 const MAX_BUFFERED: usize = 512;
-/// Callers that have not said yet what they want.
+/// Callers that have not said yet what they want, for each kind of address. The oldest gives way.
 const MAX_STRANGERS: usize = 32;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const PORT_ATTEMPTS: usize = 10;
@@ -74,7 +74,6 @@ impl Network {
             network: Arc::downgrade(&network),
             doors: network.doors.clone(),
             connections: network.connections.clone(),
-            strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
         };
         network.keep(tokio::spawn(door.keep_open(environment, port_sender)).abort_handle());
         network
@@ -159,7 +158,6 @@ struct Door {
     network: Weak<Network>,
     doors: Arc<Mutex<HashMap<InfoHash, mpsc::Sender<Caller>>>>,
     connections: Arc<Semaphore>,
-    strangers: Arc<Semaphore>,
 }
 
 impl Door {
@@ -205,15 +203,19 @@ impl Door {
     }
 
     async fn accept(self, listener: TcpListener) {
+        let mut strangers: VecDeque<AbortHandle> = VecDeque::new();
         loop {
-            let Ok(stranger) = self.strangers.clone().acquire_owned().await else { return };
             match listener.accept().await {
                 Ok((stream, address)) => {
+                    strangers.retain(|stranger| !stranger.is_finished());
+                    if strangers.len() >= MAX_STRANGERS
+                        && let Some(oldest) = strangers.pop_front()
+                    {
+                        oldest.abort();
+                    }
                     let door = self.clone();
-                    tokio::spawn(async move {
-                        let _ = door.receive(stream, canonical(address)).await;
-                        drop(stranger);
-                    });
+                    let stranger = async move { door.receive(stream, canonical(address)).await };
+                    strangers.push_back(tokio::spawn(stranger).abort_handle());
                 }
                 // Out of files, most likely.
                 Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,

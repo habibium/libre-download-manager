@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ldm_engine::TorrentClient;
 use ldm_testserver::Content;
-use ldm_testserver::torrent::TestTorrent;
+use ldm_testserver::torrent::{TestTorrent, Tracker};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -163,17 +163,8 @@ fn a_liar_in_a_good_company_does_not_stop_the_others() {
         let mut user = User::new(&torrent);
         user.peers = vec![liar.address, good.address, other.address];
         user.start();
-        // All of them have the same address, so the honest ones have to come back as well.
-        user.wait("all of it or nobody left", |user| {
-            user.is_complete() || user.running().numbers().peers == 0
-        })
-        .await;
-        if !user.is_complete() {
-            user.stop().await;
-            user.peers = vec![good.address];
-            user.start();
-            user.complete().await;
-        }
+        // All of them have the same address, but only one of them lies.
+        user.complete().await;
         torrent.assert_files(user.folder.path());
     });
 }
@@ -279,11 +270,32 @@ fn false_metadata_is_not_believed() {
             }
         });
         let user = User::new(&torrent);
-        let search = user.client.resolve(&torrent.magnet(&[liar]), user.network());
+        let tracker = Tracker::start().await;
+        let search = user.client.resolve(&tracker.magnet(&torrent, &[liar]), user.network());
         assert!(timeout(Duration::from_secs(1), search).await.is_err());
         assert!(was_asked.load(Ordering::Relaxed));
-        let found = user.client.resolve(&torrent.magnet(&[liar, seed.address()]), user.network()).await;
+        let link = tracker.magnet(&torrent, &[seed.address()]);
+        let found = user.client.resolve(&link, user.network()).await;
         assert_eq!(user.client.read(&found.content).unwrap().info_hash, torrent.hash_text());
+    });
+}
+
+#[test]
+fn silent_callers_do_not_keep_out_the_others() {
+    run(async {
+        let torrent = file(MB);
+        let user = User::new(&torrent).started();
+        user.wait("the start", |user| !user.phases().is_empty()).await;
+        let mut silent = Vec::new();
+        for _ in 0..100 {
+            silent.push(TcpStream::connect(user.address()).await.unwrap());
+        }
+        let mut stream = TcpStream::connect(user.address()).await.unwrap();
+        stream.write_all(&handshake(&torrent, [0; 8])).await.unwrap();
+        let mut greeting = [0; 68];
+        let answer = timeout(Duration::from_secs(5), stream.read_exact(&mut greeting)).await;
+        assert!(answer.is_ok_and(|answer| answer.is_ok()));
+        drop(silent);
     });
 }
 

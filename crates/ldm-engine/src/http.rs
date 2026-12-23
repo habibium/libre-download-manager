@@ -29,7 +29,7 @@ use url::{Host, Position, Url};
 
 use crate::transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transport, TransportError};
 
-pub(crate) use address::is_public;
+pub use address::is_public;
 use resolver::Resolver;
 
 const MAX_REDIRECTS: usize = 20;
@@ -81,9 +81,10 @@ impl HttpTransport {
         if !url.username().is_empty() && !headers.contains_key("authorization") {
             headers.insert("authorization", basic_authorization(&url)?);
         }
+        let mut route = request.route;
         let mut redirects = Vec::new();
         for _ in 0..=MAX_REDIRECTS {
-            let (response, connection) = self.send(&url, &headers, &request.route).await?;
+            let (response, connection) = self.send(&url, &headers, &route).await?;
             let location = response.headers().get(LOCATION).map(header_text);
             if let (301 | 302 | 303 | 307 | 308, Some(location)) = (response.status().as_u16(), location) {
                 let next =
@@ -101,6 +102,7 @@ impl HttpTransport {
                     headers: header_list(response.headers()),
                     address: Some(connection.address),
                 });
+                route.public_only |= route.public_redirects;
                 continue;
             }
             let (parts, incoming) = response.into_parts();

@@ -207,7 +207,8 @@ from elsewhere.
   GitHub redirects and which works for an hour only.
 - Strangers must use HTTPS and cannot lead the engine to this computer or its network, neither by address nor
   by name or redirect, unless the origin is there itself. The check sits where the connection is made
-  (`Route::public_only`).
+  (`Route::public_only`, and `public_redirects` for whoever may be inside but must not
+  choose where else to go).
 - GitHub hears one question per release and hour, without anything about the user. If it refuses, because it
   allows 60 an hour, the download goes on without a checksum and without proxies.
 - `use_mirrors = false` leaves only the mirrors of the user, and no questions to GitHub.

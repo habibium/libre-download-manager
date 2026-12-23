@@ -1,7 +1,8 @@
 //! Writes what arrives, and saves the state every few seconds.
 
+use std::collections::HashSet;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ldm_engine::TorrentHost;
@@ -31,8 +32,11 @@ pub enum Done {
     Piece {
         piece: u32,
         is_good: bool,
+        /// Of its blocks, unless the piece was good from the beginning.
+        digests: Vec<u64>,
     },
-    Selected,
+    /// Pieces may have come or gone.
+    Changed,
     /// Finished files have their names now.
     Saved,
     Failed(io::Error),
@@ -51,8 +55,15 @@ impl Disk {
     ) -> (Self, mpsc::UnboundedReceiver<Done>) {
         let (jobs, receiver) = mpsc::unbounded_channel();
         let (done, results) = mpsc::unbounded_channel();
-        let writer = Writer { meta, storage, host, done };
+        let writer = Writer { meta, storage, host, done, wrong: Arc::default() };
         (Self { jobs, task: tokio::spawn(writer.run(receiver)) }, results)
+    }
+
+    /// One whose work somebody else does.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn idle() -> (Self, mpsc::UnboundedReceiver<Job>) {
+        let (jobs, receiver) = mpsc::unbounded_channel();
+        (Self { jobs, task: tokio::spawn(async { Ok(()) }) }, receiver)
     }
 
     pub fn send(&self, job: Job) {
@@ -71,6 +82,8 @@ struct Writer {
     storage: Arc<Storage>,
     host: Arc<dyn TorrentHost>,
     done: mpsc::UnboundedSender<Done>,
+    /// Pieces that were wrong before.
+    wrong: Arc<Mutex<HashSet<u32>>>,
 }
 
 impl Writer {
@@ -113,9 +126,11 @@ impl Writer {
                 }
             }
         };
-        if let Some((_, task)) = saving {
-            let _ = task.await;
-        }
+        let result = match saving {
+            Some((_, task)) => result
+                .and(task.await.unwrap_or_else(|_| Err(io::Error::other("internal error while saving")))),
+            None => result,
+        };
         let result = match result {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -127,12 +142,14 @@ impl Writer {
             }
         };
         let (storage, host) = (self.storage.clone(), self.host.clone());
-        let closed = blocking(move || storage.close_all(&*host)).await;
+        let is_sound = result.is_ok();
+        let closed = blocking(move || storage.close_all(&*host, is_sound)).await;
         result.and(closed)
     }
 
     async fn process(&self, batch: Vec<Job>) -> io::Result<()> {
         let (meta, storage, done) = (self.meta.clone(), self.storage.clone(), self.done.clone());
+        let (host, wrong) = (self.host.clone(), self.wrong.clone());
         blocking(move || {
             for job in batch {
                 match job {
@@ -140,14 +157,20 @@ impl Writer {
                         debug_assert_eq!(data.len(), meta.block_size(block.piece, block.index) as usize);
                         let written = storage.write_block(block.piece, block.index, &data)?;
                         drop(permit);
-                        if written != Written::More {
-                            let is_good = written == Written::Good;
-                            let _ = done.send(Done::Piece { piece: block.piece, is_good });
+                        if written == Written::Spoiled {
+                            let _ = done.send(Done::Changed);
+                        } else if written != Written::More {
+                            let (piece, is_good) = (block.piece, written == Written::Good);
+                            let mut wrong = wrong.lock().unwrap();
+                            let was_wrong = if is_good { wrong.remove(&piece) } else { !wrong.insert(piece) };
+                            let digests =
+                                if was_wrong || !is_good { storage.digests(piece)? } else { Vec::new() };
+                            let _ = done.send(Done::Piece { piece, is_good, digests });
                         }
                     }
                     Job::Select(files) => {
-                        storage.select(&files)?;
-                        let _ = done.send(Done::Selected);
+                        storage.select(&files, &*host)?;
+                        let _ = done.send(Done::Changed);
                     }
                 }
             }

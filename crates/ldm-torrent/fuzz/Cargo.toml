@@ -77,3 +77,17 @@ path = "fuzz_targets/resume.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "storage"
+path = "fuzz_targets/storage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "swarm"
+path = "fuzz_targets/swarm.rs"
+test = false
+doc = false
+bench = false

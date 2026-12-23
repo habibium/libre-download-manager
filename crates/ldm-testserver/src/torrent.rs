@@ -133,13 +133,11 @@ impl TestTorrent {
         })
     }
 
-    pub fn magnet(&self, peers: &[SocketAddr]) -> String {
+    /// Only its trackers lead to other users.
+    pub fn magnet(&self) -> String {
         let mut link = format!("magnet:?xt=urn:btih:{}", self.hash_text());
         for tracker in &self.trackers {
             let _ = write!(link, "&tr={}", tracker.replace(':', "%3A").replace('/', "%2F"));
-        }
-        for peer in peers {
-            let _ = write!(link, "&x.pe={peer}");
         }
         link
     }
@@ -257,7 +255,13 @@ impl Tracker {
     }
 
     pub fn udp(&self) -> String {
-        format!("udp://127.0.0.1:{}", self.port)
+        format!("udp://127.0.0.1:{}/announce", self.port)
+    }
+
+    /// A magnet link that leads to these users.
+    pub fn magnet(&self, torrent: &TestTorrent, peers: &[SocketAddr]) -> String {
+        peers.iter().for_each(|peer| self.add_peer(torrent, *peer));
+        torrent.clone().tracker(self.http()).magnet()
     }
 
     pub fn add_peer(&self, torrent: &TestTorrent, peer: SocketAddr) {

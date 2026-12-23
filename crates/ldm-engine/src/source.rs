@@ -230,7 +230,7 @@ impl Addresses {
         if avoid.is_empty() {
             good.clear();
         }
-        Route { public_only: false, prefer: good.iter().map(|address| address.ip).collect(), avoid }
+        Route { prefer: good.iter().map(|address| address.ip).collect(), avoid, ..Route::default() }
     }
 }
 

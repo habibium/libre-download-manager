@@ -37,6 +37,8 @@ pub struct Route {
     /// Refuse to connect to this computer or its own network, also after a redirect. Set for
     /// addresses that come from strangers.
     pub public_only: bool,
+    /// The same, but only for redirects: whoever sends one must not choose a service in there.
+    pub public_redirects: bool,
     /// The best one first.
     pub prefer: Vec<IpAddr>,
     /// Only if there is no other.
