@@ -123,6 +123,31 @@ pub struct Text {
     pub height: f32,
 }
 
+/// Where the pixels of the screen are. A chart that is moved, as by scrolling, may be between them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Raster {
+    scale: f64,
+    origin: (f64, f64),
+}
+
+impl Raster {
+    pub fn of(chart: &gtk::Widget) -> Self {
+        let Some(native) = chart.native() else { return Self { scale: 1.0, origin: (0.0, 0.0) } };
+        let scale = native.surface().map_or(1.0, |surface| surface.scale());
+        let (x, y) = native.surface_transform();
+        let point = chart.compute_point(&native, &graphene::Point::zero()).unwrap_or(graphene::Point::zero());
+        Self { scale, origin: (x + f64::from(point.x()), y + f64::from(point.y())) }
+    }
+
+    /// Whether lines that are sharp on one are blurred on the other.
+    pub fn is_off(self, other: Self) -> bool {
+        let shift = |a: f64, b: f64| ((a - b) * self.scale - ((a - b) * self.scale).round()).abs() > 0.1;
+        self.scale != other.scale
+            || shift(self.origin.0, other.origin.0)
+            || shift(self.origin.1, other.origin.1)
+    }
+}
+
 pub struct Canvas<'a> {
     snapshot: &'a gtk::Snapshot,
     chart: &'a gtk::Widget,
@@ -137,14 +162,7 @@ pub struct Canvas<'a> {
 
 impl<'a> Canvas<'a> {
     pub fn new(chart: &'a gtk::Widget, snapshot: &'a gtk::Snapshot) -> Self {
-        let (mut scale, mut origin) = (1.0, (0.0, 0.0));
-        if let Some(native) = chart.native() {
-            scale = native.surface().map_or(1.0, |surface| surface.scale());
-            let (x, y) = native.surface_transform();
-            if let Some(point) = chart.compute_point(&native, &graphene::Point::zero()) {
-                origin = (x + f64::from(point.x()), y + f64::from(point.y()));
-            }
-        }
+        let Raster { scale, origin } = Raster::of(chart);
         Self {
             snapshot,
             chart,
@@ -168,7 +186,7 @@ impl<'a> Canvas<'a> {
 
     /// A line of one unit, but of whole device pixels.
     fn hairline(&self) -> f32 {
-        (self.scale.round().max(1.0) / self.scale) as f32
+        (self.scale.floor().max(1.0) / self.scale) as f32
     }
 
     /// In widget coordinates.
@@ -370,6 +388,15 @@ mod tests {
         for color in warm.as_flattened() {
             assert_eq!(partner(rgb(*color), true), rgb(0x99c1f1), "{color:06x}");
         }
+    }
+
+    #[test]
+    fn only_a_move_by_part_of_a_pixel_blurs() {
+        let at = |scale, x| Raster { scale, origin: (x, 0.0) };
+        assert!(!at(1.0, 5.0).is_off(at(1.0, 900.0)));
+        assert!(at(1.5, 5.0).is_off(at(1.5, 6.0)));
+        assert!(!at(1.5, 5.0).is_off(at(1.5, 7.0)));
+        assert!(at(2.0, 5.0).is_off(at(1.0, 5.0)));
     }
 
     #[test]

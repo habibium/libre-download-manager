@@ -15,6 +15,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 
+use canvas::Raster;
 pub use canvas::{Area, Canvas};
 pub use days::{Day, DaysFigure};
 pub use key::KeyFigure;
@@ -83,6 +84,8 @@ mod imp {
         pub(super) chosen: Cell<Option<usize>>,
         pub(super) description: RefCell<String>,
         pub(super) height: Cell<f32>,
+        /// At the time of the last drawing.
+        pub(super) raster: Cell<Raster>,
     }
 
     #[glib::object_subclass]
@@ -127,6 +130,7 @@ mod imp {
             let chart = self.obj();
             let Some(figure) = &*self.figure.borrow() else { return };
             let canvas = Canvas::new(chart.upcast_ref(), snapshot);
+            self.raster.set(Raster::of(chart.upcast_ref()));
             let marked = chart.marked(figure.as_ref());
             self.plot.set(figure.draw(&canvas, marked));
         }
@@ -228,6 +232,9 @@ impl Chart {
     pub fn show<F: Figure>(&self, figure: F) {
         let imp = self.imp();
         if imp.figure.borrow().as_ref().is_some_and(|shown| figure.is_same(shown.as_any())) {
+            if self.is_mapped() && Raster::of(self.upcast_ref()).is_off(imp.raster.get()) {
+                self.queue_draw();
+            }
             return;
         }
         let description = figure.description();
