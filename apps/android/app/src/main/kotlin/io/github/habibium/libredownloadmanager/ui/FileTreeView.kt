@@ -85,7 +85,7 @@ fun FileRow(
             val details = if (showProgress && chosen && node.size > 0) "${Format.size(node.size)} · $percent %" else Format.size(node.size)
             Text(
                 details.keepUnits(),
-                style = MaterialTheme.typography.bodySmall.asWritten(),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (showProgress && chosen && node.size > 0 && percent < 100) {

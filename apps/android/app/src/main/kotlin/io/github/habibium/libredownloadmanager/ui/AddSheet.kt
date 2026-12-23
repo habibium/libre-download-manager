@@ -413,7 +413,7 @@ private fun TorrentCard(entry: TorrentEntry, onChoose: () -> Unit, onRemove: (()
                     if (text != null) {
                         Text(
                             text.keepUnits(),
-                            style = MaterialTheme.typography.bodySmall.asWritten(),
+                            style = MaterialTheme.typography.bodySmall,
                             color = if (entry.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

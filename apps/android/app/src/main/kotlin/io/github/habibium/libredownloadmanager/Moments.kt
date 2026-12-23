@@ -10,7 +10,7 @@ import java.util.Locale
 
 /** Points in time as the user is used to them, but in the language of the app. */
 object Moments {
-    private val locale: Locale get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.UK
+    private val locale: Locale get() = Language.locale
 
     fun of(context: Context, unixSeconds: Long): String {
         val time = Instant.ofEpochSecond(unixSeconds).atZone(ZoneId.systemDefault())

@@ -1,6 +1,7 @@
 package io.github.habibium.libredownloadmanager
 
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -16,6 +17,11 @@ import io.github.habibium.libredownloadmanager.ui.HomeScreen
 class MainActivity : ComponentActivity() {
     private var requested by mutableStateOf<ULong?>(null)
     private var notificationsOn by mutableStateOf(true)
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        Language.apply(this, newBase)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

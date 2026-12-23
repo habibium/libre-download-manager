@@ -134,7 +134,7 @@ fun DownloadRow(
                     summary(info, waiting).keepUnits(),
                     maxLines = if (largeText) 8 else 4,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall.asWritten(),
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (info.state == DownloadState.FAILED) {
                         MaterialTheme.colorScheme.error
                     } else {

@@ -1,6 +1,7 @@
 package io.github.habibium.libredownloadmanager
 
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -31,6 +32,11 @@ class AddActivity : ComponentActivity() {
 
     /** Whether the user went elsewhere without an answer to the last offer. */
     private var abandoned = false
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        Language.apply(this, newBase)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

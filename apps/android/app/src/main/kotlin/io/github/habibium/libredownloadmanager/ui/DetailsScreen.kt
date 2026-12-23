@@ -171,7 +171,7 @@ private fun LazyListScope.heading(key: String, @StringRes title: Int, figures: @
 @Composable
 private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(16.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RoundIcon(iconFor(info), 56.dp)
             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                 SelectionContainer {
@@ -276,7 +276,7 @@ private fun HelpCard(info: Download, actions: Actions) {
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
         Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
-            Text(Help.plain(info.error.orEmpty()).replaceFirstChar(Char::titlecase), style = MaterialTheme.typography.titleMedium.asWritten())
+            Text(Help.plain(info.error.orEmpty()).replaceFirstChar(Char::titlecase), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(help.text), style = MaterialTheme.typography.bodyMedium)
             FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
                 help.steps.forEachIndexed { index, step ->
@@ -428,7 +428,7 @@ private fun SourceRow(source: Source, received: Long, index: Int, count: Int) = 
                 },
                 Modifier.size(18.dp),
             )
-            Text(source.host, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge.asWritten())
+            Text(source.host, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             if (source.downloaded > 0uL) Text(stringResource(R.string.percent, share), style = MaterialTheme.typography.titleSmall)
         }
         val connections = source.connections.toInt()
@@ -460,7 +460,7 @@ private fun SourceRow(source: Source, received: Long, index: Int, count: Int) = 
         source.note?.let {
             Text(
                 it.replaceFirstChar(Char::titlecase),
-                style = MaterialTheme.typography.bodySmall.asWritten(),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -549,14 +549,14 @@ private fun LazyListScope.peers(torrent: TorrentDetails, state: TorrentState) {
 @Composable
 private fun PeerRow(peer: Peer, index: Int, count: Int) = Item(index, count) {
     Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(4.dp)) {
-        Text(peer.client.ifEmpty { stringResource(R.string.unknown_client) }, style = MaterialTheme.typography.bodyLarge.asWritten())
+        Text(peer.client.ifEmpty { stringResource(R.string.unknown_client) }, style = MaterialTheme.typography.bodyLarge)
         val speeds = listOfNotNull(
             stringResource(R.string.down, Format.speed(peer.speed)).takeIf { peer.speed > 0uL },
             stringResource(R.string.up, Format.speed(peer.uploadSpeed)).takeIf { peer.uploadSpeed > 0uL },
         )
         Text(
             (listOf(peer.address) + speeds).joinToString(" · ").keepUnits(),
-            style = MaterialTheme.typography.bodyMedium.asWritten(),
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val percent = (peer.progress.coerceIn(0.0, 1.0) * 100).toInt()
@@ -590,7 +590,7 @@ private fun LazyListScope.about(info: Download, details: DownloadDetails, action
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(fact.value.let { if (fact.copies) it else it.keepUnits() }, style = MaterialTheme.typography.bodyLarge.asWritten())
+                        Text(fact.value.let { if (fact.copies) it else it.keepUnits() }, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

@@ -168,18 +168,7 @@ fun RoundIcon(
 }
 
 /** For names of files. They break after a hyphen, but words are never divided, because no language is given. */
-@Composable
-fun TextStyle.asName() = asWritten().copy(hyphens = Hyphens.Auto, localeList = LocaleList("und"))
-
-/**
- * For text that does not follow the language of the system, such as file names and the engine's English. Its
- * own letters decide its direction, but not on which side it starts.
- */
-@Composable
-fun TextStyle.asWritten() = copy(
-    textDirection = TextDirection.Content,
-    textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
-)
+fun TextStyle.asName() = copy(hyphens = Hyphens.Auto, localeList = LocaleList("und"))
 
 /** A title with an explanation, as wide as the content next to [trailing]. */
 @Composable
@@ -198,7 +187,7 @@ fun TextRow(
             if (!text.isNullOrEmpty()) {
                 Text(
                     text,
-                    style = MaterialTheme.typography.bodyMedium.asWritten(),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
