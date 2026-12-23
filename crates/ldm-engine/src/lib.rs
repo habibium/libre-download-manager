@@ -39,7 +39,8 @@ pub use transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transpo
 /// Lets a [`TorrentClient`] treat files as the engine does.
 pub mod files {
     pub use crate::disk::{
-        complete, open_or_create, part_name, read_at, rename_new, sync, sync_data, sync_parent, write_at,
+        Identity, complete, identity, identity_at, open_or_create, part_name, read_at, rename_new, sync,
+        sync_data, sync_parent, write_at,
     };
     pub use crate::filename::{numbered, sanitize};
     pub use crate::store::write_private;

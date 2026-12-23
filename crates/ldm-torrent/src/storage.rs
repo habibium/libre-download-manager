@@ -39,7 +39,7 @@ pub struct Storage {
     state: Mutex<State>,
     handles: Mutex<Vec<(Home, Arc<File>)>>,
     /// The files that were opened, to notice when another one takes their place.
-    identities: Mutex<HashMap<Home, Identity>>,
+    identities: Mutex<HashMap<Home, files::Identity>>,
     /// Held while the state is saved and while files change their names or are deleted.
     structure: Mutex<()>,
 }
@@ -701,9 +701,8 @@ impl Storage {
             _ => fs::OpenOptions::new().read(true).write(true).open(&path)?,
         };
         if !is_done {
-            let found = file.metadata()?;
-            let identity = identity(&found);
-            if home != Home::Spill && found.len() != length {
+            let identity = files::identity(&file)?;
+            if home != Home::Spill && file.metadata()?.len() != length {
                 return Err(replaced());
             }
             let mut identities = self.identities.lock().unwrap();
@@ -731,7 +730,7 @@ impl Storage {
     /// Whether the file that was opened is still the one with this name.
     fn is_at_its_place(&self, home: Home, path: &Path) -> bool {
         let opened = self.identities.lock().unwrap().get(&home).copied();
-        fs::metadata(path).is_ok_and(|found| opened == Some(identity(&found)))
+        files::identity_at(path).is_ok_and(|found| opened == Some(found))
     }
 
     fn close(&self, home: Home) {
@@ -860,20 +859,6 @@ fn modified_at(path: &Path, length: u64) -> Option<i64> {
 fn modified(file: &fs::Metadata) -> i64 {
     let time = file.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
     time.map_or(0, |time| time.as_nanos() as i64)
-}
-
-type Identity = (u64, u64);
-
-#[cfg(unix)]
-fn identity(file: &fs::Metadata) -> Identity {
-    use std::os::unix::fs::MetadataExt;
-    (file.dev(), file.ino())
-}
-
-/// The number of the file is not available here.
-#[cfg(windows)]
-fn identity(file: &fs::Metadata) -> Identity {
-    (std::os::windows::fs::MetadataExt::creation_time(file), 0)
 }
 
 fn replaced() -> io::Error {

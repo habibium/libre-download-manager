@@ -52,6 +52,30 @@ pub fn open_or_create(path: &Path, length: u64) -> io::Result<File> {
     Ok(file)
 }
 
+/// The drive and the number of the file on it. Stays the same under another name, while a new file
+/// with the old name gets another one.
+pub type Identity = (u64, u128);
+
+#[cfg(unix)]
+pub fn identity(file: &File) -> io::Result<Identity> {
+    file.metadata().map(|found| identity_of(&found))
+}
+
+/// Of whatever has this name now.
+#[cfg(unix)]
+pub fn identity_at(path: &Path) -> io::Result<Identity> {
+    fs::metadata(path).map(|found| identity_of(&found))
+}
+
+#[cfg(unix)]
+fn identity_of(file: &fs::Metadata) -> Identity {
+    use std::os::unix::fs::MetadataExt;
+    (file.dev(), file.ino().into())
+}
+
+#[cfg(windows)]
+pub use windows::{identity, identity_at};
+
 #[cfg(unix)]
 pub fn read_at(file: &File, bytes: &mut [u8], offset: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(file, bytes, offset)

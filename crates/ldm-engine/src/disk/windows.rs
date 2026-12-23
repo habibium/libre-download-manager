@@ -1,6 +1,7 @@
 use std::ffi::c_void;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -11,14 +12,17 @@ use ldm_windows::text::wide_path;
 use url::Url;
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetVolumeInformationByHandleW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    MoveFileExW,
+    BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetDiskFreeSpaceExW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetVolumeInformationByHandleW, MOVEFILE_REPLACE_EXISTING,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     FILE_ALLOCATED_RANGE_BUFFER, FILE_SET_SPARSE_BUFFER, FSCTL_QUERY_ALLOCATED_RANGES, FSCTL_SET_SPARSE,
 };
 use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
+
+use super::Identity;
 
 /// Virus scanners and the search index open new files for a moment.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -47,6 +51,30 @@ fn move_file(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The time of creation would not do: Windows gives a new file that of a deleted one with the same name.
+pub fn identity(file: &File) -> io::Result<Identity> {
+    let mut found = FILE_ID_INFO::default();
+    let size = size_of::<FILE_ID_INFO>() as u32;
+    // SAFETY: the handle is open, and the buffer has the size that is given.
+    let result = check(unsafe {
+        GetFileInformationByHandleEx(file.as_raw_handle(), FileIdInfo, (&raw mut found).cast(), size)
+    });
+    if result.is_ok() {
+        return Ok((found.VolumeSerialNumber, u128::from_le_bytes(found.FileId.Identifier)));
+    }
+    // Memory cards and some network drives only know the older question.
+    let mut found = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open.
+    check(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut found) })?;
+    let number = u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow);
+    Ok((found.dwVolumeSerialNumber.into(), number.into()))
+}
+
+pub fn identity_at(path: &Path) -> io::Result<Identity> {
+    // Without asking for any access, so that nobody is in the way.
+    identity(&OpenOptions::new().access_mode(0).open(path)?)
 }
 
 pub fn free_space(directory: &Path) -> io::Result<u64> {

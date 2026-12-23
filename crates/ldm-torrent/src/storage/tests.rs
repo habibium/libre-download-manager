@@ -525,6 +525,9 @@ fn files_that_are_moved_away_are_never_replaced_by_empty_ones() {
     let (storage, _) = f.open();
     f.fetch(&storage, (0..120).step_by(2));
     storage.save(&f.host).unwrap();
+    // Windows refuses this while any of the files is open.
+    #[cfg(windows)]
+    storage.handles.lock().unwrap().clear();
     fs::rename(f.path("Many"), f.path("Elsewhere")).unwrap();
     // Of the first files, no handle is left.
     let error = storage.write_block(1, 0, &f.torrent.piece(1)[..BLOCK as usize]).unwrap_err();
