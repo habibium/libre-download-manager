@@ -28,6 +28,17 @@ public sealed partial class SettingsPage : UserControl
 
     private async void ChangeFolder_Click(object sender, RoutedEventArgs e) => await ViewModel.PickFolderAsync();
 
+    /// <summary>For the end of the page or the app, when a field does not lose its focus any more.</summary>
+    public Task FlushAsync()
+    {
+        // Before that, the field is empty.
+        if (IsLoaded)
+        {
+            ViewModel.GithubProxies = ProxiesBox.Text;
+        }
+        return ViewModel.FlushAsync();
+    }
+
     private void ProxiesBox_LostFocus(object sender, RoutedEventArgs e) => ViewModel.GithubProxies = ProxiesBox.Text;
 
     private void OpenExtensionFolder_Click(object sender, RoutedEventArgs e) => shell.OpenFile(ExtensionFolder);
