@@ -53,6 +53,9 @@ for manifest in .config/chromium/NativeMessagingHosts .mozilla/native-messaging-
 done
 grep -q "^Exec=$HOME/.local/bin/ldm-gtk" "$HOME"/.local/share/applications/*.desktop || fail "wrong Exec line"
 [ -f "$HOME/.local/share/libre-download-manager/extension/manifest.json" ] || fail "the extension is missing"
+for file in bash-completion/completions/ldm zsh/site-functions/_ldm fish/vendor_completions.d/ldm.fish; do
+    [ -f "$HOME/.local/share/$file" ] || fail "$file is missing"
+done
 [ -z "$(engine_pid)" ] || fail "installing started an engine"
 echo "ok    installs"
 

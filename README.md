@@ -5,7 +5,7 @@ connections at once, pauses and resumes them, survives restarts, and takes over 
 browser. On a computer it consists of:
 
 - the app, `ldm-gtk` on Linux
-- `ldm`, the same for the terminal
+- `ldm`, the same for the terminal, with a full screen and with commands for scripts
 - a browser extension that hands downloads over
 - `ldmd`, a small background engine that does the work. The others start it when they need it, and it
   exits after two minutes with nothing to do. Closing the app does not stop your downloads.
@@ -42,7 +42,8 @@ If the extension says that the app is not installed for this browser, run
 `ldm-native-host --register` in a new terminal. With your own signature for Firefox, change the ID in
 `crates/ldm-native-host/src/windows/register.rs` too.
 
-**Command line.** `ldm` works in every terminal that you open after installing. PowerShell needs quotes around
+**Command line.** `ldm` works in every terminal that you open after installing, also as a
+[full screen](#command-line). PowerShell needs quotes around
 a file with secrets: `ldm add URL --cookie '@cookies.txt'`.
 
 | | |
@@ -237,24 +238,108 @@ Cookies go to the engine on your computer and from there only to the site they b
 
 ## Command line
 
+`ldm` alone opens a full screen, if it runs in a terminal; `ldm tui LINK` opens it with a form for that link.
+
+```
+  Downloads   Statistics                       ↑ 1.1 MB/s  ↓ 28.5 MB/s   ▆▆▇▇████▇▇▆▆▆▇▇█
+  All 8   Active 6   Finished 2
+    Name                                        Progress              Speed    Time left
+  ○ annual-report-2026.pdf                      Queued
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲            ━━━━━─────  51%   16.7 MB/s   2 min 46 s
+  ↓ debian-13.2.0-amd64-DVD-1.iso               ━━╸───────  28%    9.3 MB/s   4 min 57 s
+  ↓ museum-scans-1890-1920.tar ▼                ━━━╸──────  38%    2.5 MB/s   1 h 14 min
+  ↑ Alpine Images 3.23                          Seeding · 1.1 MB/s
+  ‖ lecture-07-compilers.mkv                    ━━━━╸─────  45%  Paused
+  ✗ old-backup.tar.gz                           Failed: the server answered 404 Not Fou…
+  ✓ holiday-2026.zip                            Completed · 812.0 MB · Verified
+──────────────────────────────────────────────────────────────────────────────────────────
+ ubuntu-26.04-desktop-amd64.iso
+ ↓ Downloading · 2.9 GB of 5.7 GB · 16.7 MB/s · 2 min 46 s left
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸───────────────────────────────────────  51%
+
+ Speed  average 13.8 MB/s, highest 18.3 MB/s                                            ┃
+  20 MB/s ▔ ▔ ▔ ▔ ▔ ▁ ▔ ▔ ▔ ▔ ▔▁▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ┃
+                   ▁█▅        ▂█▄ ▁      ▃█▃ ▂      ▄█▃▁▂      ▅▇▂▂▃      ▆▆▂▃▂      ▆▅ ┃
+           ▇▇▆  ▁▄▃█████▆  ▁▃▃█████▅  ▂▂▃█████▄  ▂▁▃█████▃  ▂ ▃█████▂  ▂ ▄█████▁  ▁ ▅██ ┃
+           ███▅▂█████████▄▃█████████▄▄█████████▃▅█████████▃▆█████████▃▇█▇███████▄██▇███ ┃
+  10 MB/s ▔████████████████████████████████████████████████████████████████████████████ ┃
+           ████████████████████████████████████████████████████████████████████████████ ┃
+           ████████████████████████████████████████████████████████████████████████████ ┃
+           ████████████████████████████████████████████████████████████████████████████ ┃
+          5 min 8 s ago                                                             now ┃
+                                                                                        ┃
+ Parts  8 connections, ► marks where they are                                           ┃
+ ██████████▓►░░░░░░░░░▓██████████►░░░░░░░░░░██████████▓►░░░░░░░░░▓██████████►░░░░░░░░░░ ┃
+ ██████████▓►░░░░░░░░░▓██████████►░░░░░░░░░░██████████▓►░░░░░░░░░▓██████████►░░░░░░░░░░ ┃
+                                                                                        │
+ Sources                                                                                │
+ ● releases.example.org                                4 connections     9.9 MB/s   60% │
+ ● ftp.example.net                             mirror  4 connections     6.6 MB/s   38% │
+ ○ mirror.example.edu                          mirror  too slow                      0% │
+   20 times slower than the others                                                      │
+ ○ gh-proxy.example.com                        proxy   not in use                       │
+ Tab Details  Space Pause  a Add  d Remove  + Higher  - Lower priority  ? Help  q Quit
+```
+
+In a small window, from about 60 columns and 15 lines, the details are a page of their own; in a wide one they
+stand next to the list. It uses the colours of your terminal, and does without them if `NO_COLOR` is set. It
+works over SSH and in tmux. Closing it does not stop the downloads.
+
+| Key | |
+|---|---|
+| Arrows or `j` `k`, `Page Up`, `Page Down`, `Home`, `End` | move |
+| `Enter`, `Tab`; `Esc` | go to the details and back. `←` `→` show the files and peers of a torrent |
+| `a`, or paste a link | add downloads: several links, a folder, a priority and more. For a torrent, choose its files |
+| `Space` | pause or resume, or try a failed one again. For a file of a torrent: fetch it or not |
+| `+` `-` | priority |
+| `d`, `x` | remove from the list; cancel. Both ask first |
+| `l`, `o`, `O`, `y` | limit the speed, open the file, open its folder, copy the link |
+| `P` `R` `c` | pause all, resume all, clear the finished ones |
+| `/`, `f` | search; show all, active or finished ones |
+| `s` | statistics: speed, the last days, free space |
+| `?`, `q` | all keys; quit |
+
+The bottom line shows the keys that apply right now. The mouse works, too; to select text, hold Shift.
+
+### Commands
+
 ```sh
 ldm add https://example.com/file.iso                 # start and return
 ldm add https://example.com/file.iso -f              # start and show progress
 ldm add URL1 URL2 --dir ~/Videos --limit 2M          # several files, limited to 2 MB/s each
+ldm add --from-file links.txt --priority low         # one link per line; '-' reads standard input
 ldm add URL -o name.zip --cookie @cookies.txt        # secrets from a file, not visible in 'ps'
+ldm add URL --checksum sha256:9f86d0... --mirror URL2
+
+ldm files debian.torrent                             # what a torrent holds
+ldm add debian.torrent --files 1,3-5                 # also for a magnet link
+ldm files 3 --select 2                               # change the choice later
 
 ldm list
+ldm info 3                                           # speed, parts, sources, dates
 ldm follow                                           # progress of everything that is running
 ldm pause 3
 ldm resume all
+ldm priority 3 4 high
 ldm remove 3 --delete-file
+ldm stats                                            # the last 7 days
 
 ldm settings                                         # show all
 ldm settings connections 16
 ldm settings download-dir ~/Downloads
 ```
 
-`ldm --help` and `ldm add --help` list everything.
+`ldm --help` and `ldm add --help` list everything. `list`, `info`, `files`, `stats`, `settings` and `add` print
+JSON with `--json`. In it, speeds are in bytes per second, times in Unix seconds, and the files of a torrent have
+an `index` that starts at 0, unlike the numbers in the commands. A command exits with 0 on success, 1 if something
+failed and 2 if it was used wrongly.
+
+`make install` also installs completions. Bash with the `bash-completion` package and fish find them by themselves.
+For zsh, add this to `~/.zshrc`, before `compinit` is called:
+
+```sh
+fpath=(~/.local/share/zsh/site-functions $fpath)
+```
 
 ## Files on Linux
 
@@ -264,6 +349,7 @@ ldm settings download-dir ~/Downloads
 | Settings, list, log | `~/.local/state/libre-download-manager` |
 | Programs | `~/.local/bin/ldm`, `ldmd`, `ldm-gtk`, `ldm-native-host` |
 | Extension | `~/.local/share/libre-download-manager/extension` |
+| Completions | `bash-completion/completions/ldm`, `zsh/site-functions/_ldm` and `fish/vendor_completions.d/ldm.fish` in `~/.local/share` |
 | Browser registration | `NativeMessagingHosts/io.github.habibium.libre_download_manager.json` in the browser's profile directory; for Firefox, the same file in `~/.mozilla/native-messaging-hosts` |
 
 ## Uninstall on Linux

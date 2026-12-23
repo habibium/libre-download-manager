@@ -1,0 +1,15 @@
+  Downloads   Statistics           ↓ 22.4 MB/s ████████████
+  All 8   Active 6   Finished 2
+    Name                                Speed    Time left
+  ○ notes.pdf                Queued
+▌ ↓ ubuntu-26.04-d…d64.iso ▲  62%   12.4 MB/s   1 min 53 s
+  ↓ debian-13.2.0-…D-1.iso ▼  28%    9.1 MB/s    5 min 2 s
+  ↑ Alpine Images 3.23       Seeding · 1.1 MB/s
+  ↓ live-stream.ts        35.0 MB  900.0 kB/s
+  ‖ lecture-07.mkv            45%  Paused
+  ✗ missing-file.tar.gz      Failed: server returned 404 …
+  ✓ holiday-2026.zip         Verified · 800.0 MB
+
+
+
+ Enter Details  Space Pause  a Add  d Remove  ? Help  q Quit

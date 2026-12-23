@@ -1,0 +1,8 @@
+  Downloads   Statistics    ↓ 22.4 MB/s
+  All 8   Active 6   Finished 2
+    Name
+  ○ notes.pdf                          ┃
+▌ ↓ ubuntu-26.04-deskt…md64.iso ▲  62% ┃
+  ↓ debian-13.2.0-amd6…VD-1.iso ▼  28% │
+  ↑ Alpine Images 3.23                 │
+ Enter Details  ? Help  q Quit

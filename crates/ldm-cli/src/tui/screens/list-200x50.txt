@@ -1,0 +1,50 @@
+  Downloads   Statistics                                                                                                                         ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇█████████████████████████████
+  All 8   Active 6   Finished 2
+    Name                                               Size  Progress                    Speed    Time left  │ ubuntu-26.04-desktop-amd64.iso
+  ○ notes.pdf                                                Queued                                          │ ↓ Downloading · 2.3 GB of 3.7 GB · 12.4 MB/s · 1 min 53 s left
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲                 3.7 GB  ━━━━━━━━━╸──────  62%   12.4 MB/s   1 min 53 s  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────────────────────  62%
+  ↓ debian-13.2.0-amd64-DVD-1.iso ▼                  3.9 GB  ━━━━╸───────────  28%    9.1 MB/s    5 min 2 s  │
+  ↑ Alpine Images 3.23                               3.0 GB  Seeding · 1.1 MB/s                              │ Speed  average 10.1 MB/s, highest 15.0 MB/s
+  ↓ live-stream.ts                                                         35.0 MB  900.0 kB/s               │  20 MB/s ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔
+  ‖ lecture-07.mkv                                   1.0 GB  ━━━━━━━─────────  45%  Paused                   │
+  ✗ missing-file.tar.gz                                      Failed: server returned 404 Not Found           │
+  ✓ holiday-2026.zip                               800.0 MB  Completed · Verified                            │                             ▁▃▅▇         ▁▃▄▆          ▂▄▆          ▁▃▅▇         ▁▃▄▆▇
+                                                                                                             │                         ▂▄▆█████     ▂▃▅▇████     ▁▃▅▆████▇     ▂▄▆█████     ▂▃▅▇█████
+                                                                                                             │  10 MB/s ▔ ▔ ▔ ▔ ▔ ▁▃▅▇█████████▁▂▄▆██████████▂▄▅▇█████████▁▃▅▇█████████▁▂▄▆██████████
+                                                                                                             │                   ████████████████████████████████████████████████████████████████████
+                                                                                                             │                   ████████████████████████████████████████████████████████████████████
+                                                                                                             │                   ████████████████████████████████████████████████████████████████████
+                                                                                                             │                   ████████████████████████████████████████████████████████████████████
+                                                                                                             │          3 min 51 s ago                                                            now
+                                                                                                             │
+                                                                                                             │ Parts  4 connections, ► marks where they are
+                                                                                                             │ ████████████████████████►░░░░░░░░░░░░░░░░░░████████████████████████►░░░░░░░░░░░░░░░░░░
+                                                                                                             │ ████████████████████████►░░░░░░░░░░░░░░░░░░████████████████████████►░░░░░░░░░░░░░░░░░░
+                                                                                                             │
+                                                                                                             │ Sources
+                                                                                                             │ ● releases.ubuntu.com                                 2 connections     7.0 MB/s   56%
+                                                                                                             │ ● ftp.example.org                             mirror  2 connections     5.4 MB/s   43%
+                                                                                                             │ ○ gh-proxy.com                                proxy   too slow                      0%
+                                                                                                             │   20 times slower than the others
+                                                                                                             │ ✗ mirror.example.net                          mirror  failed
+                                                                                                             │   It has another version of the file
+                                                                                                             │
+                                                                                                             │ About
+                                                                                                             │ Link         https://example.com/files/7
+                                                                                                             │ Folder       /home/ada/Downloads
+                                                                                                             │ Priority     High
+                                                                                                             │ Added        23 Dec 2026, 11:50
+                                                                                                             │ Took         3 min 47 s
+                                                                                                             │ Can resume   Yes
+                                                                                                             │ Checksum     sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                                                                                                             │ Verified     Checked at the end
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+ Tab Details  Space Pause  a Add  d Remove  + Higher  - Lower priority  l Limit  / Search  f Filter  s Statistics  ? Help  q Quit

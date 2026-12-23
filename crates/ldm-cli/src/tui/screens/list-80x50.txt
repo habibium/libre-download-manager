@@ -1,0 +1,50 @@
+  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  All 8   Active 6   Finished 2
+    Name                              Progress              Speed    Time left
+  ○ notes.pdf                         Queued
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%   12.4 MB/s   1 min 53 s
+  ↓ debian-13.2.0-amd64-DVD-1.iso ▼   ━━╸───────  28%    9.1 MB/s    5 min 2 s
+  ↑ Alpine Images 3.23                Seeding · 1.1 MB/s
+  ↓ live-stream.ts                            35.0 MB  900.0 kB/s
+  ‖ lecture-07.mkv                    ━━━━╸─────  45%  Paused
+  ✗ missing-file.tar.gz               Failed: server returned 404 Not Found
+  ✓ holiday-2026.zip                  Completed · 800.0 MB · Verified
+────────────────────────────────────────────────────────────────────────────────
+ ubuntu-26.04-desktop-amd64.iso
+ ↓ Downloading · 2.3 GB of 3.7 GB · 12.4 MB/s · 1 min 53 s left
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────────────────  62%
+
+ Speed  average 10.1 MB/s, highest 15.0 MB/s                                  ┃
+  20 MB/s ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ┃
+                                                                              ┃
+                                                                              ┃
+                   ▁▃▅▇         ▁▃▄▆          ▂▄▆          ▁▃▅▇         ▁▃▄▆▇ ┃
+               ▂▄▆█████     ▂▃▅▇████     ▁▃▅▆████▇     ▂▄▆█████     ▂▃▅▇█████ ┃
+  10 MB/s ▁▃▅▇█████████▁▂▄▆██████████▂▄▅▇█████████▁▃▅▇█████████▁▂▄▆██████████ ┃
+          ███████████████████████████████████████████████████████████████████ ┃
+          ███████████████████████████████████████████████████████████████████ ┃
+          ███████████████████████████████████████████████████████████████████ ┃
+          ███████████████████████████████████████████████████████████████████ ┃
+          3 min 21 s ago                                                  now ┃
+                                                                              ┃
+ Parts  4 connections, ► marks where they are                                 ┃
+ ████████████████████████████████►░░░░░░░░░░░░░░░░░░░░░░░░███████████████████ ┃
+ █████████████►░░░░░░░░░░░░░░░░░░░░░░░░████████████████████████████████►░░░░░ ┃
+ ░░░░░░░░░░░░░░░░░░░████████████████████████████████►░░░░░░░░░░░░░░░░░░░░░░░░ ┃
+                                                                              ┃
+ Sources                                                                      ┃
+ ● releases.ubuntu.com                       2 connections     7.0 MB/s   56% ┃
+ ● ftp.example.org                   mirror  2 connections     5.4 MB/s   43% ┃
+ ○ gh-proxy.com                      proxy   too slow                      0% ┃
+   20 times slower than the others                                            ┃
+ ✗ mirror.example.net                mirror  failed                           ┃
+   It has another version of the file                                         ┃
+                                                                              ┃
+ About                                                                        ┃
+ Link         https://example.com/files/7                                     ┃
+ Folder       /home/ada/Downloads                                             ┃
+ Priority     High                                                            ┃
+ Added        23 Dec 2026, 11:50                                              │
+ Took         3 min 47 s                                                      │
+ Can resume   Yes                                                             │
+ Tab Details  Space Pause  a Add  d Remove  + Higher  ? Help  q Quit

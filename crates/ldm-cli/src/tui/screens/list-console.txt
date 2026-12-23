@@ -1,0 +1,30 @@
+  Downloads   Statistics                                               ↑ 1.1 MB/s  ↓ 22.4 MB/s    █████████████████████
+  All 8   Active 6   Finished 2
+    Name                                     Speed    Time left  │ ubuntu-26.04-desktop-amd64.iso
+  ○ notes.pdf                     Queued                         │ ↓ Downloading · 2.3 GB of 3.7 GB · 12.4 MB/s
+▌ ↓ ubuntu-26.04-deskt~md64.iso ▲  62%   12.4 MB/s   1 min 53 s  │   1 min 53 s left
+  ↓ debian-13.2.0-amd6~VD-1.iso ▼  28%    9.1 MB/s    5 min 2 s  │ ■■■■■■■■■■■■■■■■■■■■■■■■■■■──────────────────  62%
+  ↑ Alpine Images 3.23            Seeding · 1.1 MB/s             │
+  ↓ live-stream.ts             35.0 MB  900.0 kB/s               │ Speed  average 10.1 MB/s, highest 15.0 MB/s        █
+  ║ lecture-07.mkv                 45%  Paused                   │  20 MB/s ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ █
+  ! missing-file.tar.gz           Failed: server returned 404 ~  │                                                    █
+  √ holiday-2026.zip              Verified · 800.0 MB            │                 ▄       ▄       ▄       ▄       ▄▄ █
+                                                                 │              ▄███    ▄███    ▄███    ▄███    ▄████ █
+                                                                 │  10 MB/s ▄▄██████▄▄██████▄▄██████▄▄██████▄▄███████ █
+                                                                 │          █████████████████████████████████████████ █
+                                                                 │          █████████████████████████████████████████ █
+                                                                 │          █████████████████████████████████████████ █
+                                                                 │          3 min 25 s ago                        now █
+                                                                 │                                                    █
+                                                                 │ Parts  4 connections, ► marks where they are       █
+                                                                 │ ████████████████████████████►░░░░░░░░░░░░░░░░░░░░░ │
+                                                                 │ ████████████████████████████►░░░░░░░░░░░░░░░░░░░░░ │
+                                                                 │ ████████████████████████████►░░░░░░░░░░░░░░░░░░░░░ │
+                                                                 │ ████████████████████████████►░░░░░░░░░░░░░░░░░░░░░ │
+                                                                 │                                                    │
+                                                                 │ Sources                                            │
+                                                                 │ • releases.ubuntu.com                              │
+                                                                 │   2 connections, 7.0 MB/s, 56%                     │
+                                                                 │ • ftp.example.org                                  │
+                                                                 │   mirror, 2 connections, 5.4 MB/s, 43%             │
+ Tab Details  Space Pause  a Add  d Remove  + Higher  - Lower priority  l Limit  / Search  f Filter  ? Help  q Quit
