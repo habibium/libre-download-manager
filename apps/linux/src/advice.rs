@@ -91,6 +91,15 @@ const NO_CONNECTION: Advice = Advice {
     hint: "Check your internet connection. What has arrived so far is kept.",
     steps: &[Step::Retry, Step::OpenPage],
 };
+const NOBODY_ONLINE: Advice = Advice {
+    hint: "Torrents come from other people who have the file. Leave it in the list and try again at another \
+           time of day.",
+    steps: &[Step::Retry],
+};
+const TORRENT_GONE: Advice = Advice {
+    hint: "Remove it from the list, then open the torrent file or magnet link again.",
+    steps: &[Step::Retry],
+};
 const UNKNOWN: Advice = Advice { hint: "", steps: &[Step::Retry] };
 
 pub fn on(error: &str) -> Advice {
@@ -102,7 +111,11 @@ pub fn on(error: &str) -> Advice {
         Some(429 | 500..=599) => return BUSY,
         _ => {}
     }
-    if has(&["checksum", "does not match", "damaged"]) {
+    if has(&["nobody who"]) {
+        NOBODY_ONLINE
+    } else if has(&["torrent file is gone"]) {
+        TORRENT_GONE
+    } else if has(&["checksum", "does not match", "damaged"]) {
         DAMAGED
     } else if has(&["no space left", "disk is full", "quota exceeded", "not enough space"]) {
         NO_SPACE
@@ -183,6 +196,8 @@ mod tests {
         ] {
             assert_eq!(first(error), step, "{error}");
         }
+        assert_eq!(on("nobody who has this file is online right now"), NOBODY_ONLINE);
+        assert_eq!(on("the torrent file is gone, add it once more"), TORRENT_GONE);
     }
 
     #[test]
@@ -216,6 +231,8 @@ mod tests {
             DAMAGED,
             UNSAFE,
             NO_CONNECTION,
+            NOBODY_ONLINE,
+            TORRENT_GONE,
         ] {
             assert!(!advice.steps.is_empty() && !advice.hint.is_empty());
         }
