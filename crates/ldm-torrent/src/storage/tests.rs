@@ -860,6 +860,31 @@ fn a_partial_file_that_was_cut_is_noticed() {
     f.torrent.assert_files(f.folder.path());
 }
 
+/// Otherwise it would neither be asked for nor compared again.
+#[test]
+fn a_piece_that_was_never_compared_is_fetched_again() {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch(&storage, 0..1);
+    storage.lock().partial.insert(2, Bitfield::full(4));
+    storage.save(&f.host).unwrap();
+    let (storage, _) = f.reopen();
+    assert!(storage.partial().is_empty() && storage.wanted().get(2));
+
+    // Its other half is gone when the last block arrives.
+    let data = f.torrent.piece(1);
+    storage.write_block(1, 0, &data[..BLOCK as usize]).unwrap();
+    fs::remove_file(f.path("Things/a.bin.part")).unwrap();
+    storage.handles.lock().unwrap().clear();
+    let mut blocks = data.chunks(BLOCK as usize).zip(0..).skip(1);
+    assert!(blocks.any(|(data, block)| storage.write_block(1, block, data).is_err()));
+    storage.close_all(&f.host, false).unwrap();
+    let (storage, _) = f.reopen();
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    f.torrent.assert_files(f.folder.path());
+}
+
 /// The piece at the border went with the leftovers, so nothing can show the edit.
 #[test]
 fn removal_leaves_files_that_cannot_be_compared() {

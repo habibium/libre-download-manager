@@ -141,7 +141,11 @@ impl State {
         for entry in saved.list("partial")? {
             let [piece, blocks] = entry.list()? else { return None };
             let piece = number(piece).filter(|&piece| piece < meta.pieces())?;
-            self.partial.insert(piece, Bitfield::from_bytes(blocks.bytes()?, meta.blocks(piece))?);
+            let blocks = Bitfield::from_bytes(blocks.bytes()?, meta.blocks(piece))?;
+            // Saved right before it was compared. Nobody would ever do that again.
+            if !blocks.is_full() {
+                self.partial.insert(piece, blocks);
+            }
         }
         for entry in saved.list("names")? {
             let [index, name] = entry.list()? else { return None };

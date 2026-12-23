@@ -229,9 +229,8 @@ impl Storage {
         if self.disown_changed(piece) {
             return Ok(Written::Spoiled);
         }
-        matches?;
         self.lock().forget_piece(&self.meta, piece);
-        Ok(Written::Bad)
+        matches.map(|_| Written::Bad)
     }
 
     /// Finished files with a part of this piece that somebody has changed or deleted.
