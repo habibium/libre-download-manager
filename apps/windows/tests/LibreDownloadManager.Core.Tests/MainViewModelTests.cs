@@ -8,17 +8,25 @@ using static LibreDownloadManager.Core.Tests.Support.Downloads;
 
 namespace LibreDownloadManager.Core.Tests;
 
-public class MainViewModelTests
+public sealed class MainViewModelTests : IDisposable
 {
     private readonly FakeEngine engine = new();
     private readonly FakeShell shell = new();
+    private readonly string folder = Directory.CreateTempSubdirectory("ldm-").FullName;
+    private readonly AppMemory memory;
     private readonly MainViewModel main;
 
-    public MainViewModelTests() => main = new MainViewModel(engine, shell);
+    public MainViewModelTests()
+    {
+        memory = AppMemory.Open(folder);
+        main = new MainViewModel(engine, shell, memory, _ => new Drive("C:", 1_000_000_000));
+    }
 
-    private ulong[] Ids => [.. main.Visible.Select(download => download.Id)];
+    public void Dispose() => Directory.Delete(folder, recursive: true);
 
-    private DownloadViewModel Row(ulong id) => main.Visible.Single(download => download.Id == id);
+    private ulong[] Ids => [.. main.List.Visible.Select(download => download.Id)];
+
+    private DownloadViewModel Row(ulong id) => main.List.Visible.Single(download => download.Id == id);
 
     [Fact]
     public void A_snapshot_is_shown_newest_first()
@@ -45,7 +53,7 @@ public class MainViewModelTests
         var row = Row(1);
         var listChanges = 0;
         var rowChanges = new List<string?>();
-        ((INotifyCollectionChanged)main.Visible).CollectionChanged += (_, _) => listChanges++;
+        ((INotifyCollectionChanged)main.List.Visible).CollectionChanged += (_, _) => listChanges++;
         row.PropertyChanged += (_, change) => rowChanges.Add(change.PropertyName);
 
         for (ulong downloaded = 1; downloaded <= 50; downloaded++)
@@ -56,7 +64,8 @@ public class MainViewModelTests
         await Eventually.True(() => row.Progress == 50);
 
         Assert.Equal(0, listChanges);
-        Assert.Equal([nameof(row.Summary), nameof(row.Progress)], rowChanges);
+        Assert.Equal(
+            [nameof(row.Summary), nameof(row.Spoken), nameof(row.Progress), nameof(row.Percent), nameof(row.Info)], rowChanges);
         Assert.Same(row, Row(1));
     }
 
@@ -91,7 +100,7 @@ public class MainViewModelTests
         main.Receive(Snapshot([.. Enumerable.Range(1, 5).Select(id => Info((ulong)id, Downloading))]));
         var survivor = Row(3);
         var removed = 0;
-        ((INotifyCollectionChanged)main.Visible).CollectionChanged +=
+        ((INotifyCollectionChanged)main.List.Visible).CollectionChanged +=
             (_, change) => removed += change.OldItems?.Contains(survivor) == true ? 1 : 0;
 
         main.Receive(Snapshot(Info(1, Paused), Info(3, Completed), Info(6), Info(7)));
@@ -115,12 +124,12 @@ public class MainViewModelTests
     public void Filters_follow_the_state()
     {
         main.Receive(Snapshot(Info(1, Downloading), Info(2, Completed), Info(3, Failed)));
-        main.Filter = Filter.Active;
+        main.List.Filter = Filter.Active;
         Assert.Equal([1UL], Ids);
         main.Receive(new EngineMessage.Updated(Info(1, Completed)));
         Assert.Empty(Ids);
-        Assert.Equal((MainContent.NoMatch, "No active downloads", ""), (main.Content, main.NoMatchTitle, main.NoMatchText));
-        main.Filter = Filter.Finished;
+        Assert.Equal((MainContent.NoMatch, "Nothing is running"), (main.Content, main.NoMatch.Title));
+        main.List.Filter = Filter.Finished;
         Assert.Equal([3UL, 2UL, 1UL], Ids);
     }
 
@@ -129,9 +138,9 @@ public class MainViewModelTests
     {
         var all = Enum.GetValues<DownloadState>().Select((state, index) => Info((ulong)index + 1, state)).ToList();
         main.Receive(Snapshot(all));
-        main.Filter = Filter.Active;
+        main.List.Filter = Filter.Active;
         var active = Ids;
-        main.Filter = Filter.Finished;
+        main.List.Filter = Filter.Finished;
         Assert.Equal(all.Select(info => info.Id).OrderDescending(), active.Concat(Ids).OrderDescending());
     }
 
@@ -139,20 +148,20 @@ public class MainViewModelTests
     public void Search_ignores_case_and_tells_when_nothing_matches()
     {
         main.Receive(Snapshot(Info(1) with { Filename = "Große Datei.ISO" }, Info(2)));
-        main.Search = " datei ";
+        main.List.Search = " datei ";
         Assert.Equal([1UL], Ids);
-        main.Search = "nothing";
-        Assert.Equal((MainContent.NoMatch, "No results found"), (main.Content, main.NoMatchTitle));
+        main.List.Search = "nothing";
+        Assert.Equal((MainContent.NoMatch, "No results found"), (main.Content, main.NoMatch.Title));
     }
 
     [Fact]
     public void An_empty_list_resets_filter_and_search()
     {
         main.Receive(Snapshot(Info(1)));
-        main.Search = "1";
-        main.Filter = Filter.Active;
+        main.List.Search = "1";
+        main.List.Filter = Filter.Active;
         main.Receive(new EngineMessage.Removed(1));
-        Assert.Equal((MainContent.Empty, Filter.All, ""), (main.Content, main.Filter, main.Search));
+        Assert.Equal((MainContent.Empty, Filter.All, ""), (main.Content, main.List.Filter, main.List.Search));
         Assert.False(main.HasDownloads);
     }
 
@@ -210,53 +219,198 @@ public class MainViewModelTests
     public async Task Cancelling_asks_only_if_data_would_be_lost(DownloadState state, ulong downloaded, int questions)
     {
         main.Receive(Snapshot(Info(1, state, downloaded)));
-        await main.RunAsync(Row(1), DownloadCommand.Cancel);
+        await main.RunAsync([Row(1)], DownloadCommand.Cancel);
         Assert.Equal((questions, 1 - questions), (shell.Questions.Count, engine.Calls.Count));
     }
 
-    [Theory]
-    [InlineData(Completed, 100, 0)]
-    [InlineData(Cancelled, 0, 0)]
-    [InlineData(Failed, 0, 0)]
-    [InlineData(Failed, 50, 1)]
-    [InlineData(Paused, 50, 1)]
-    public async Task Removing_asks_only_if_data_would_be_lost(DownloadState state, ulong downloaded, int questions)
+    [Fact]
+    public async Task Removing_can_be_undone()
     {
-        main.Receive(Snapshot(Info(1, state, downloaded)));
-        shell.Confirms = true;
-        await main.RunAsync(Row(1), DownloadCommand.Remove);
-        Assert.Equal(questions, shell.Questions.Count);
-        Assert.Equal([("download.remove", new RemoveParams(1, false))], engine.Calls);
+        main.Receive(Snapshot(Info(1, Downloading, 50), Info(2, Completed), Info(3, Paused)));
+        await main.RunAsync([Row(1), Row(2)], DownloadCommand.Remove);
+        Assert.Equal([3UL], Ids);
+        Assert.Equal(("All 1", "2 downloads removed", "Undo"), (main.List.AllLabel, shell.Notices[^1]!.Text, shell.Notices[^1]!.Action));
+        // It would only pile up what has to be deleted later.
+        Assert.Equal([("download.pause", new IdParams(1))], engine.Calls);
+
+        shell.Notices[^1]!.Run!();
+        Assert.Equal([3UL, 2UL, 1UL], Ids);
+        Assert.Null(shell.Notices[^1]);
+        Assert.Equal(("download.resume", new IdParams(1)), engine.Calls[^1]);
+        await main.CommitRemovalAsync();
+        Assert.DoesNotContain("download.remove", engine.Commands);
     }
 
     [Fact]
-    public async Task Deleting_a_file_always_asks()
+    public async Task A_removal_becomes_final_with_the_next_one_or_the_end_of_the_app()
     {
-        main.Receive(Snapshot(Info(1, Completed)));
-        await main.RunAsync(Row(1), DownloadCommand.DeleteFile);
+        main.Receive(Snapshot(Info(1, Completed), Info(2, Completed)));
+        await main.RunAsync([Row(1)], DownloadCommand.Remove);
+        await main.RunAsync([Row(2)], DownloadCommand.Remove);
+        Assert.Equal([("download.remove", new RemoveParams(1, false))], engine.Calls);
+        await main.CommitRemovalAsync();
+        Assert.Equal(("download.remove", new RemoveParams(2, false)), engine.Calls[^1]);
+        Assert.Equal(MainContent.Empty, main.Content);
+        Assert.False(main.CanUndo);
+        // The engine may still report what it is about to forget.
+        main.Receive(new EngineMessage.Removed(1));
+    }
+
+    [Fact]
+    public async Task Deleted_files_go_to_the_recycle_bin_once_the_engine_has_let_go()
+    {
+        var file = Path.Combine(folder, "1.iso");
+        await File.WriteAllTextAsync(file, "", TestContext.Current.CancellationToken);
+        main.Receive(Snapshot(Info(1, Completed) with { Directory = folder }, Info(2, Completed)));
+        await main.RunAsync([Row(1)], DownloadCommand.DeleteFile);
+        Assert.Equal([2UL], Ids);
+        Assert.Empty(shell.Recycled);
+        await main.CommitRemovalAsync();
+        Assert.Equal([file], shell.Recycled);
+        await main.RunAsync([Row(2)], DownloadCommand.DeleteFile);
+        Assert.Equal("“2.iso” has been moved or deleted already", shell.Notices[^1]!.Text);
+    }
+
+    [Fact]
+    public async Task Without_a_recycle_bin_deleting_asks_first()
+    {
+        await File.WriteAllTextAsync(Path.Combine(folder, "1.iso"), "", TestContext.Current.CancellationToken);
+        shell.HasRecycleBin = false;
+        main.Receive(Snapshot(Info(1, Completed) with { Directory = folder }));
+        await main.RunAsync([Row(1)], DownloadCommand.DeleteFile);
         Assert.Empty(engine.Calls);
         shell.Confirms = true;
-        await main.RunAsync(Row(1), DownloadCommand.DeleteFile);
+        await main.RunAsync([Row(1)], DownloadCommand.DeleteFile);
         Assert.Equal([("download.remove", new RemoveParams(1, true))], engine.Calls);
-        Assert.Contains("1.iso", shell.Questions[0].Text, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Clearing_asks_only_about_downloads_that_can_be_continued()
+    public void Clearing_takes_only_what_is_in_view()
     {
-        main.Receive(Snapshot(Info(1, Completed), Info(2, Failed)));
-        await main.ClearFinishedAsync();
-        Assert.Empty(shell.Questions);
-        main.Receive(new EngineMessage.Added(Info(3, Failed, 50)));
-        await main.ClearFinishedAsync();
-        Assert.Equal((1, 1), (shell.Questions.Count, engine.Calls.Count));
+        main.Receive(Snapshot(Info(1, Completed), Info(2, Failed, 50), Info(3, Downloading), Info(4, Completed)));
+        main.List.Search = "1";
+        main.ClearFinished();
+        main.List.Search = "";
+        Assert.Equal([4UL, 3UL, 2UL], Ids);
+    }
+
+    [Fact]
+    public async Task Priorities_change_for_all_chosen_downloads()
+    {
+        main.Receive(Snapshot(Info(1, Queued), Info(2, Queued) with { Priority = Priority.High }, Info(3, Completed)));
+        await main.SetPriorityAsync([Row(1), Row(2)], Priority.High);
+        Assert.Equal([("download.set_priority", new PriorityParams(1, Priority.High))], engine.Calls);
+        engine.Calls.Clear();
+        await main.ShiftPriorityAsync([Row(1), Row(2), Row(3)], -1);
+        Assert.Equal(
+            [("download.set_priority", new PriorityParams(1, Priority.Low)), ("download.set_priority", new PriorityParams(2, Priority.Normal))],
+            engine.Calls);
+    }
+
+    [Fact]
+    public async Task Starting_over_drops_what_is_there()
+    {
+        main.Receive(Snapshot(Info(1, Failed, 50)));
+        await main.RunAsync([Row(1)], DownloadCommand.StartOver);
+        Assert.Empty(engine.Calls);
+        shell.Confirms = true;
+        await main.RunAsync([Row(1)], DownloadCommand.StartOver);
+        Assert.Equal(["download.cancel", "download.resume"], engine.Commands);
+    }
+
+    [Fact]
+    public async Task Another_folder_means_another_download()
+    {
+        main.Receive(Snapshot(Info(1, Failed) with { Priority = Priority.High }));
+        engine.Answer = (method, _) => Task.FromResult<object>(method == "download.add" ? Info(2) : new Empty());
+        await main.RunAsync([Row(1)], DownloadCommand.ChooseFolder);
+        Assert.Empty(engine.Calls);
+        shell.Folder = folder;
+        await main.RunAsync([Row(1)], DownloadCommand.ChooseFolder);
+        Assert.Equal(["download.add", "download.remove"], engine.Commands);
+        var request = Assert.IsType<AddRequest>(engine.Calls[0].Params);
+        Assert.Equal((folder, "1.iso", Priority.High), (request.Directory, request.Filename, request.Priority));
+    }
+
+    [Fact]
+    public async Task Links_of_several_downloads_are_copied_together()
+    {
+        main.Receive(Snapshot(Info(1), Info(2)));
+        await main.RunAsync([Row(2), Row(1)], DownloadCommand.CopyLink);
+        Assert.Equal(["copy https://example.com/2\nhttps://example.com/1"], shell.Opened);
+        Assert.Equal("2 links copied", shell.Notices[^1]!.Text);
+    }
+
+    [Fact]
+    public async Task Too_little_space_is_told_before_a_download_fails()
+    {
+        main.Receive(Snapshot(Info(1, Queued) with { Total = 900_000_000 }, Info(2, Paused) with { Total = 900_000_000 }));
+        await main.CheckSpaceAsync();
+        Assert.False(main.IsShortOfSpace);
+        main.Receive(new EngineMessage.Updated(Info(2, Queued) with { Total = 900_000_000 }));
+        await main.CheckSpaceAsync();
+        Assert.Equal(
+            "The queue needs 850.0\u00A0MB more than there is on the drive of “/downloads”.", main.SpaceWarning);
+    }
+
+    [Fact]
+    public async Task The_total_speed_is_asked_for_only_while_something_runs_in_view()
+    {
+        engine.Stats = new Stats { Speed = 3_000_000, SpeedHistory = [1, 3_000_000] };
+        main.Receive(Snapshot(Info(1, Paused)));
+        Assert.Equal("", main.Total.Speed);
+        main.Receive(new EngineMessage.Updated(Info(1, Downloading) with { Total = 6_000_000 }));
+        await Eventually.True(() => main.Total.Speed == "3.0 MB/s");
+        Assert.Equal("1 running · 2 s left", main.Total.Summary);
+
+        main.IsListVisible = false;
+        engine.Stats = new Stats { Speed = 1 };
+        await Task.Delay(1300, TestContext.Current.CancellationToken);
+        Assert.Equal("3.0 MB/s", main.Total.Speed);
+        main.IsListVisible = true;
+        await Eventually.True(() => main.Total.Speed == "1 B/s");
+    }
+
+    [Fact]
+    public async Task The_hint_about_the_browser_goes_when_a_download_comes_from_there()
+    {
+        main.Receive(Snapshot(Info(1)));
+        Assert.True(main.ShowsBrowserHintWithDownloads);
+        shell.WhileAdding = async add =>
+        {
+            main.Receive(new EngineMessage.Added(Info(2)));
+            engine.Answer = (_, _) => Task.FromResult<object>(Info(2));
+            await add.SubmitAsync();
+        };
+        await main.OpenAddDialogAsync(Offer.FromText("https://a.test/2"));
+        Assert.True(main.ShowsBrowserHint);
+        main.Receive(new EngineMessage.Added(Info(3)));
+        Assert.False(main.ShowsBrowserHint);
+        Assert.False(new MainViewModel(engine, shell, AppMemory.Open(folder)).ShowsBrowserHint);
+    }
+
+    [Fact]
+    public void The_hint_also_goes_if_something_has_arrived_meanwhile()
+    {
+        memory.Change(memories => memories with { NewestDownload = 1 });
+        main.Receive(Snapshot(Info(1)));
+        Assert.True(main.ShowsBrowserHint);
+        main.Receive(Snapshot(Info(1), Info(2)));
+        Assert.False(main.ShowsBrowserHint);
+    }
+
+    [Fact]
+    public void Counts_follow_the_list()
+    {
+        main.Receive(Snapshot(Info(1, Downloading), Info(2, Completed), Info(3, Failed), Info(4, Seeding)));
+        Assert.Equal(("All 4", "Active 2", "Finished 2"), (main.List.AllLabel, main.List.ActiveLabel, main.List.FinishedLabel));
     }
 
     [Fact]
     public async Task A_command_that_came_too_late_is_dropped()
     {
         main.Receive(Snapshot(Info(1, Completed)));
-        await main.RunAsync(Row(1), DownloadCommand.Pause);
+        await main.RunAsync([Row(1)], DownloadCommand.Pause);
         Assert.Empty(engine.Calls);
     }
 
@@ -265,7 +419,7 @@ public class MainViewModelTests
     {
         main.Receive(Snapshot(Info(1, Downloading)));
         engine.Answer = (_, _) => throw FakeEngine.Refusal("not possible now");
-        await main.RunAsync(Row(1), DownloadCommand.Pause);
+        await main.RunAsync([Row(1)], DownloadCommand.Pause);
         Assert.Equal(["Not possible now"], shell.Messages);
     }
 
@@ -273,10 +427,10 @@ public class MainViewModelTests
     public async Task Missing_files_are_reported_and_their_folder_opened()
     {
         main.Receive(Snapshot(Info(1, Completed)));
-        await main.RunAsync(Row(1), DownloadCommand.Open);
-        await main.RunAsync(Row(1), DownloadCommand.ShowInExplorer);
+        await main.RunAsync([Row(1)], DownloadCommand.Open);
+        await main.RunAsync([Row(1)], DownloadCommand.ShowInExplorer);
         Assert.Equal(["“1.iso” has been moved or deleted"], shell.Messages);
-        Assert.Equal(["folder /downloads"], shell.Opened);
+        Assert.Equal(["open /downloads"], shell.Opened);
     }
 
     [Fact]
@@ -284,7 +438,7 @@ public class MainViewModelTests
     {
         AddViewModel? offered = null;
         shell.WhileAdding = add => { offered = add; return Task.CompletedTask; };
-        await main.OpenAddDialogAsync(["https://a.test/1"]);
+        await main.OpenAddDialogAsync(Offer.FromText("https://a.test/1"));
         Assert.Null(offered);
         main.Receive(Snapshot());
         Assert.Equal("https://a.test/1", offered?.Text);
@@ -297,10 +451,10 @@ public class MainViewModelTests
         var closed = new TaskCompletionSource();
         shell.WhileAdding = add => { offered = add; return closed.Task; };
         main.Receive(Snapshot());
-        main.Offer("https://a.test/1", "");
-        main.Offer("https://a.test/2 https://a.test/1", "");
+        main.Take(Offer.FromText("https://a.test/1"), "");
+        main.Take(Offer.FromText("https://a.test/2 https://a.test/1"), "");
         Assert.Equal("https://a.test/1\nhttps://a.test/2", offered?.Text);
-        main.Offer("no link", "There is no web link in the clipboard");
+        main.Take(Offer.FromText("no link"), "There is no web link in the clipboard");
         Assert.Equal(["There is no web link in the clipboard"], shell.Messages);
         closed.SetResult();
     }
@@ -311,8 +465,8 @@ public class MainViewModelTests
         var shown = 0;
         shell.WhileAdding = _ => shown++ == 0 ? throw new InvalidOperationException() : Task.CompletedTask;
         main.Receive(Snapshot());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => main.OpenAddDialogAsync([]));
-        await main.OpenAddDialogAsync([]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => main.OpenAddDialogAsync(Offer.Nothing));
+        await main.OpenAddDialogAsync(Offer.Nothing);
         Assert.Equal(2, shown);
     }
 
@@ -322,9 +476,9 @@ public class MainViewModelTests
     public async Task An_added_download_is_revealed_whichever_connection_is_faster(bool eventComesFirst)
     {
         var revealed = 0;
-        main.RevealFirst += () => revealed++;
+        main.Reveal += _ => revealed++;
         main.Receive(Snapshot(Info(1, Completed)));
-        main.Filter = Filter.Finished;
+        main.List.Filter = Filter.Finished;
         engine.Answer = (_, _) => Task.FromResult<object>(Info(2));
         shell.WhileAdding = async add =>
         {
@@ -334,13 +488,13 @@ public class MainViewModelTests
                 main.Receive(new EngineMessage.Added(Info(2)));
             }
         };
-        await main.OpenAddDialogAsync(["https://a.test/2"]);
+        await main.OpenAddDialogAsync(Offer.FromText("https://a.test/2"));
         if (!eventComesFirst)
         {
             Assert.Equal(0, revealed);
             main.Receive(new EngineMessage.Added(Info(2)));
         }
-        Assert.Equal((1, Filter.All), (revealed, main.Filter));
+        Assert.Equal((1, Filter.All), (revealed, main.List.Filter));
         Assert.Equal([2UL, 1UL], Ids);
     }
 
