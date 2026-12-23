@@ -283,7 +283,8 @@ mod tests {
         let sender = tokio::spawn(send(other, vec![0; 10 * BLOCK as usize], 9));
         let start = Instant::now();
         let share = Memory::new(100).share();
-        assert!(receive(&mut own, InfoHash([0; 20]), &share).await.is_err());
+        let exchange = receive(&mut own, InfoHash([0; 20]), &share);
+        assert!(timeout(PATIENCE * 5, exchange).await.expect("an end").is_err());
         assert!(start.elapsed() <= PATIENCE + Duration::from_secs(1), "{:?}", start.elapsed());
         sender.abort();
     }
