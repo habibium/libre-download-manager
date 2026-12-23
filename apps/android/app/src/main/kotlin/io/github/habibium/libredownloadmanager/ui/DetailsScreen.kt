@@ -204,17 +204,18 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.displaySmall,
                     )
-                    if (info.etaText.isNotEmpty()) Text(info.etaText.keepUnits(), style = MaterialTheme.typography.titleMedium)
+                    if (info.etaText.isNotEmpty()) Text(info.etaText.keepUnits(), Modifier.spoken(info.etaText), style = MaterialTheme.typography.titleMedium)
                 }
                 LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth().height(8.dp), progressColor(info.state))
                 Text(
                     info.sizeText.keepUnits(),
+                    Modifier.spoken(info.sizeText),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else if (info.sizeText.isNotEmpty()) {
-            Text(info.sizeText.keepUnits(), style = MaterialTheme.typography.titleMedium)
+            Text(info.sizeText.keepUnits(), Modifier.spoken(info.sizeText), style = MaterialTheme.typography.titleMedium)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val main = MainAction.of(info)
@@ -416,6 +417,7 @@ private fun SourceRow(source: Source, received: Long, index: Int, count: Int) = 
         )
         Text(
             facts.joinToString(" · ").keepUnits(),
+            Modifier.spoken(facts.joinToString()),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

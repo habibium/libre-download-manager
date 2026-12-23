@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -97,6 +98,7 @@ fun Heading(title: String, modifier: Modifier = Modifier, figures: String? = nul
         if (!figures.isNullOrEmpty()) {
             Text(
                 figures.keepUnits(),
+                Modifier.spoken(figures),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -109,13 +111,14 @@ fun Heading(title: String, modifier: Modifier = Modifier, figures: String? = nul
 fun Figure(name: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier.semantics(mergeDescendants = true) {}) {
         Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value.keepUnits(), style = MaterialTheme.typography.titleMedium)
+        Text(value.keepUnits(), Modifier.spoken(value), style = MaterialTheme.typography.titleMedium)
     }
 }
 
 @Composable
 fun Note(text: String) = Text(
     text.keepUnits(),
+    Modifier.spoken(text),
     style = MaterialTheme.typography.bodyMedium,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
@@ -146,6 +149,9 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
 
 /** Keeps "5.0 GB/s" on one line. */
 fun String.keepUnits() = replace(numberBeforeUnit, "\u00a0").replace("B/s", "B/\u2060s")
+
+/** For screen readers, which may stumble over the invisible characters of [keepUnits]. */
+fun Modifier.spoken(text: String) = semantics { contentDescription = text }
 
 private val numberBeforeUnit = Regex("(?<=[0-9]) (?=[A-Za-z])")
 

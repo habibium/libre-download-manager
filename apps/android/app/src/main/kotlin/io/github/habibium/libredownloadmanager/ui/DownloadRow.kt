@@ -130,8 +130,10 @@ fun DownloadRow(
                         trackColor = if (selected == true || shown) cardColor else ProgressIndicatorDefaults.linearTrackColor,
                     )
                 }
+                val summary = summary(info, waiting)
                 Text(
-                    summary(info, waiting).keepUnits(),
+                    summary.keepUnits(),
+                    Modifier.spoken(summary),
                     maxLines = if (largeText) 8 else 4,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall,
