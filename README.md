@@ -256,6 +256,24 @@ Browsers offer no setting for an external download manager, and the alternatives
 
 Cookies go to the engine on your computer and from there only to the site they belong to.
 
+## Faster downloads
+
+A file comes over up to 8 connections at once, or as many as you choose. When one part is done, its connection
+helps with the slowest of the others. A paused or interrupted download goes on where it was, also after a crash or
+a restart.
+
+If other servers have the same file, the app loads from the fastest of them at the same time:
+
+- **Mirrors that the site names**, as many Linux distributions do.
+- **Proxies for GitHub.** For files of public releases, `gh-proxy.com`, `gh-proxy.org` and `ghfast.top` help out if
+  they are faster. These services belong to neither GitHub nor this project. They see your IP address and which
+  file you load, but never cookies or logins. Files of private repositories never go there.
+- **Mirrors of your own**: `ldm add URL --mirror URL2`, or the field for them when you add a download.
+
+A server that you have not named yourself only takes part if a SHA-256 or SHA-512 checksum from the original site
+can reveal a manipulated file. `ldm settings mirrors off`, or the switch in the settings of every app, leaves only
+your own mirrors. `ldm settings github-proxies none` keeps the others but no proxies.
+
 ## Torrents
 
 Paste a magnet link where links go, or open a `.torrent` file. The app lists the files first, so that you can
