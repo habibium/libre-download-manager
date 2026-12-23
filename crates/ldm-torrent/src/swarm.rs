@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -59,6 +59,7 @@ const MAX_SUSPICION: u32 = 4;
 /// Bytes checked in one go, between two looks at whether to stop.
 const CHECK_STEP: u64 = 32 * 1024 * 1024;
 const SHOWN_PEERS: usize = 100;
+const NOT_CHECKING: u64 = u64::MAX;
 
 /// The view that the engine has of a running torrent.
 pub struct Running {
@@ -67,6 +68,8 @@ pub struct Running {
     /// Until the storage is open.
     before: (TorrentInsight, (u64, u64)),
     links: Mutex<HashMap<PeerId, Arc<Link>>>,
+    /// Bytes compared so far, or `NOT_CHECKING`.
+    checked: AtomicU64,
     sources: AtomicU32,
     known: AtomicU32,
     problem: Mutex<Option<String>>,
@@ -81,6 +84,7 @@ impl Running {
             meta,
             storage: OnceLock::new(),
             links: Mutex::default(),
+            checked: AtomicU64::new(NOT_CHECKING),
             sources: AtomicU32::new(0),
             known: AtomicU32::new(0),
             problem: Mutex::default(),
@@ -93,6 +97,10 @@ impl Running {
 impl RunningTorrent for Running {
     fn numbers(&self) -> TorrentNumbers {
         let (downloaded, total) = self.storage.get().map_or(self.before.1, |storage| storage.progress());
+        let downloaded = match self.checked.load(Ordering::Relaxed) {
+            NOT_CHECKING => downloaded,
+            checked => checked.min(total),
+        };
         TorrentNumbers {
             downloaded,
             total,
@@ -219,7 +227,9 @@ pub async fn run(
         Err(error) => return TorrentOutcome::Failed(files::disk_error(&error)),
     };
     let _ = running.storage.set(storage.clone());
-    if !check(&meta, &storage, doubts, &job).await {
+    let is_checked = check(&meta, &storage, doubts, &job, &running.checked).await;
+    running.checked.store(NOT_CHECKING, Ordering::Relaxed);
+    if !is_checked {
         // Doubts remain, so the older state has to stay as it is.
         return TorrentOutcome::Stopped;
     }
@@ -249,7 +259,13 @@ pub async fn run(
 }
 
 /// Looks at what cannot be trusted. `false` if it was interrupted.
-async fn check(meta: &Metainfo, storage: &Arc<Storage>, doubts: Doubts, job: &TorrentJob) -> bool {
+async fn check(
+    meta: &Metainfo,
+    storage: &Arc<Storage>,
+    doubts: Doubts,
+    job: &TorrentJob,
+    checked: &AtomicU64,
+) -> bool {
     let Doubts { mut pieces, mut is_sample } = doubts;
     if pieces.is_empty() {
         return true;
@@ -260,16 +276,21 @@ async fn check(meta: &Metainfo, storage: &Arc<Storage>, doubts: Doubts, job: &To
     let step = (CHECK_STEP / u64::from(meta.piece_length)).max(1) as usize;
     loop {
         let mut are_good = true;
+        let mut done = 0;
         for some in pieces.chunks(step) {
+            if !is_sample {
+                checked.store(done, Ordering::Relaxed);
+            }
+            done += some.iter().map(|&piece| u64::from(meta.piece_size(piece))).sum::<u64>();
             if *job.stop.borrow() {
                 return false;
             }
             let (storage, some) = (storage.clone(), some.to_vec());
-            let checked = tokio::task::spawn_blocking(move || {
+            let result = tokio::task::spawn_blocking(move || {
                 // Every single one, since looking at a piece also corrects the state.
                 some.into_iter().filter(|&piece| !storage.check(piece)).count() == 0
             });
-            are_good &= checked.await.unwrap_or(false);
+            are_good &= result.await.unwrap_or(false);
         }
         if are_good || !is_sample {
             return true;
