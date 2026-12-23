@@ -27,11 +27,3 @@ private struct ModelAlerts: ViewModifier {
             }
     }
 }
-
-extension Optional {
-    /// For bindings that show something as long as there is a value.
-    var isPresent: Bool {
-        get { self != nil }
-        set { if !newValue { self = nil } }
-    }
-}
