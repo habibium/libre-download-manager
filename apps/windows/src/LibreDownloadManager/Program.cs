@@ -11,6 +11,8 @@ namespace LibreDownloadManager;
 
 internal static class Program
 {
+    private static int hasReported;
+
     [STAThread]
     private static int Main(string[] arguments)
     {
@@ -35,15 +37,44 @@ internal static class Program
             return 0;
         }
 
+        AppDomain.CurrentDomain.UnhandledException += (_, error) =>
+            Report(paths, "", error.ExceptionObject as Exception);
         Application.Start(_ =>
         {
             SynchronizationContext.SetSynchronizationContext(
                 new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            var app = new App(paths, Offer.FromArguments(arguments));
-            instance.Activated += (_, activation) =>
-                app.ActivateAgain((activation.Data as ILaunchActivatedEventArgs)?.Arguments ?? "");
+            try
+            {
+                var app = new App(paths, Offer.FromArguments(arguments));
+                app.UnhandledException += (_, error) => Report(paths, error.Message, error.Exception);
+                instance.Activated += (_, activation) =>
+                    app.ActivateAgain((activation.Data as ILaunchActivatedEventArgs)?.Arguments ?? "");
+            }
+            catch (Exception error)
+            {
+                Report(paths, "", error);
+                throw;
+            }
         });
         return 0;
+    }
+
+    /// <summary>Several places can hear of the same error, but the first one knows the most.</summary>
+    private static void Report(EnginePaths paths, string message, Exception? error)
+    {
+        if (Interlocked.Exchange(ref hasReported, 1) != 0)
+        {
+            return;
+        }
+        var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "";
+        var file = ErrorReport.Save(paths.StateDirectory, version, message, error);
+        // A test would wait for somebody who closes this.
+        if (!paths.IsIsolated)
+        {
+            NativeMethods.ShowError(
+                "The app has to close because of an error. Your downloads continue."
+                + (file is null ? "" : $"\n\nWhat has happened is written in\n{file}"));
+        }
     }
 
     private static void Redirect(AppInstance instance)

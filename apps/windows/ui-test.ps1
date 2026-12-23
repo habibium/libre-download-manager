@@ -672,6 +672,7 @@ finally {
         if ($helper -and -not $helper.HasExited) { Stop-Process $helper -Force }
     }
     if (-not $Succeeded) {
+        Get-Content (Join-Path $Work 'state\windows-app-error.log') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "      app: $_" }
         Get-Content (Join-Path $Work 'state\engine.log') -ErrorAction SilentlyContinue | Select-Object -Last 20 | ForEach-Object { Write-Host "      engine: $_" }
     }
     Start-Sleep -Milliseconds 500

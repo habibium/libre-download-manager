@@ -197,6 +197,10 @@ await step("opens the app", async () => {
   if (hasApp) {
     // Stays open: uninstalling has to close it.
     assert.deepEqual(askHost({ type: "open" }), { ok: true });
+    // After an error at the start, a message about it keeps the program open.
+    await sleep(3000);
+    const report = outside(`${state}\\windows-app-error.log`);
+    assert(!fs.existsSync(report), fs.existsSync(report) && fs.readFileSync(report, "utf8"));
   } else {
     assert.match(askHost({ type: "open" }).error, /LibreDownloadManager\.exe is missing/);
   }
