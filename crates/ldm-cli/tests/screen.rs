@@ -172,6 +172,13 @@ fn it_survives_a_crash_and_a_stop_of_the_engine() {
     assert!(!home.paths().socket.exists(), "it must not start the engine unasked");
     screen.send("r");
     screen.wait_until("the engine", |text| !text.contains("was stopped") && text.contains("Paused"));
+    screen.send(" ");
+    screen.wait_for("/s");
+    home.run(&["stop"]);
+    screen.wait_for("The download engine was stopped");
+    screen.send("q");
+    assert!(screen.wait_for_exit().success());
+    assert!(!screen.text().contains("continue"), "{}", screen.text());
 }
 
 #[test]
@@ -345,6 +352,11 @@ fn plain_ldm_shows_the_help_without_a_terminal() {
 fn quitting_right_after_a_command_still_carries_it_out() {
     let (home, server) = (Home::new(), TestServer::start_blocking());
     home.run(&["add", &endless(&server, "/large.iso")]);
+    let mut screen = home.screen(&["tui"]);
+    screen.wait_for("large.iso");
+    screen.send("q");
+    assert!(screen.wait_for_exit().success());
+    screen.wait_for("Downloads continue in the background.");
     let mut screen = home.screen(&["tui"]);
     screen.wait_for("large.iso");
     screen.send(" q");

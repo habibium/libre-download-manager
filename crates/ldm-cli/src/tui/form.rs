@@ -441,7 +441,7 @@ impl AddForm {
                 }
                 hints.push(("Tab", "Next field", KeyCode::Tab));
                 if self.focus == Field::Links {
-                    hints.push(("Alt+Enter", "New line", KeyCode::Null));
+                    hints.push(("Alt+Enter", "New line", KeyCode::Char('\n')));
                 }
                 hints.push(("Esc", "Cancel", KeyCode::Esc));
                 hints

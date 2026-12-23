@@ -25,7 +25,7 @@ use ratatui_core::terminal::Terminal;
 
 use crate::look::Look;
 use crate::{Error, calendar, platform, torrent};
-use app::{Answer, App, Dirty, Order};
+use app::{Answer, App, Connection, Dirty, Order};
 use canvas::Canvas;
 use engine::Engine;
 #[cfg(unix)]
@@ -86,11 +86,11 @@ pub fn run(links: Vec<String>) -> Result<(), Error> {
 
     // Threads that still want to tell something must not wait for us.
     drop(inbox);
-    let running = program.app.is_running();
+    let goes_on = program.app.is_running() && program.app.connection == Connection::Connected;
     program.engine.finish();
     match ended {
         Ok(End::Quit) => {
-            if running {
+            if goes_on {
                 println!("Downloads continue in the background. 'ldm stop' stops them.");
             }
             Ok(())

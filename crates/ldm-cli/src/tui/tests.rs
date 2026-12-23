@@ -648,6 +648,12 @@ fn the_mouse_reaches_everything() {
     screen.click("Space Resume");
     assert_eq!(screen.commands(), [Command::Resume(3)]);
     screen.click("a Add");
+    screen.keys("https://e.com/1");
+    screen.click("Alt+Enter New line");
+    screen.keys("https://e.com/2");
+    let lines = screen.lines();
+    let first = lines.iter().position(|line| line.contains("https://e.com/1")).unwrap();
+    assert!(lines[first + 1].contains("https://e.com/2"), "{}", screen.text());
     screen.click("[ Cancel ]");
     assert!(screen.app.dialog.is_none());
 }
