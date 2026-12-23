@@ -3,3 +3,4 @@
 *.pem
 *.zip
 /crates/ldm-torrent/interop/target
+__pycache__/

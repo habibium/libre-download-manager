@@ -15,9 +15,13 @@
     </p>
     <ul>
       <li>Pause and resume downloads, even after a restart</li>
-      <li>Add several links at once by pasting or dropping them</li>
-      <li>Limit the speed of one download or of all of them together</li>
-      <li>Choose how many downloads and connections run at the same time</li>
+      <li>Add links, magnet links and torrent files by pasting or dropping them</li>
+      <li>See the speed, a map of the parts and the servers of every download</li>
+      <li>Fetch a file from several mirrors at once and compare it with its checksum</li>
+      <li>Give urgent downloads priority, and limit the speed of one or of all of them</li>
+      <li>Choose which files of a torrent you want</li>
+      <li>See how much you have downloaded each day</li>
+      <li>Get told what helps when a download fails</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.habibium.LibreDownloadManager.desktop</launchable>

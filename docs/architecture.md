@@ -18,7 +18,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-ipc` | Protocol, blocking client, starting the engine on demand |
 | `crates/ldmd` | Background process: engine plus API server |
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
-| `apps/linux` | GTK 4 and libadwaita app |
+| `apps/linux` | GTK 4 and libadwaita app, see its [README](../apps/linux/README.md) |
 | `apps/android` | Jetpack Compose app with the engine inside, see [android.md](android.md) |
 | `apps/apple` | SwiftUI apps for the Mac, iPhone and iPad |
 | `apps/windows` | WinUI 3 app, see its [README](../apps/windows/README.md) |

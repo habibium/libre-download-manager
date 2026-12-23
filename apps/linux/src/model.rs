@@ -84,14 +84,24 @@ impl Downloads {
         self.by_id.borrow().get(&id).map(Download::info)
     }
 
-    pub fn any(&self, test: impl Fn(&DownloadInfo) -> bool) -> bool {
-        self.by_id.borrow().values().any(|download| test(&download.info()))
+    pub fn object(&self, id: DownloadId) -> Option<Download> {
+        self.by_id.borrow().get(&id).cloned()
+    }
+
+    /// Newest first.
+    pub fn infos(&self) -> impl Iterator<Item = Rc<DownloadInfo>> {
+        (0..self.store.n_items()).map(|position| self.at(position).info())
     }
 
     /// Whether `info` differs from the known entry in nothing that moves it between
     /// filters or changes what can be done with it.
     pub fn is_mere_progress(&self, info: &DownloadInfo) -> bool {
-        self.get(info.id).is_some_and(|known| known.state == info.state && known.filename == info.filename)
+        self.get(info.id).is_some_and(|known| {
+            known.state == info.state
+                && known.filename == info.filename
+                && known.priority == info.priority
+                && known.total == info.total
+        })
     }
 
     pub fn upsert(&self, info: DownloadInfo) {
@@ -142,19 +152,19 @@ impl Downloads {
     }
 
     fn ids(&self) -> impl Iterator<Item = DownloadId> {
-        (0..self.store.n_items()).map(|position| self.at(position).info().id)
+        self.infos().map(|info| info.id)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::cell::Cell;
 
     use ldm_ipc::types::DownloadState::{self, *};
 
     use super::*;
 
-    fn info(id: DownloadId, state: DownloadState) -> DownloadInfo {
+    pub fn info(id: DownloadId, state: DownloadState) -> DownloadInfo {
         DownloadInfo {
             id,
             url: format!("https://example.com/{id}"),
