@@ -66,6 +66,10 @@ const NO_SPACE: Advice = Advice {
 };
 const NO_ACCESS: Advice =
     Advice { hint: "The app cannot save files in this folder.", steps: &[Step::ChooseFolder, Step::Retry] };
+const NO_FOLDER: Advice = Advice {
+    hint: "Its drive may not be connected. What has arrived so far is kept.",
+    steps: &[Step::Retry, Step::ChooseFolder],
+};
 const TOO_LARGE: Advice = Advice {
     hint: "The drive of this folder cannot hold files as large as this one.",
     steps: &[Step::ChooseFolder],
@@ -100,11 +104,20 @@ pub fn on(error: &str) -> Advice {
     }
     if has(&["checksum", "does not match", "damaged"]) {
         DAMAGED
-    } else if has(&["no space left", "quota exceeded", "not enough space"]) {
+    } else if has(&["no space left", "disk is full", "quota exceeded", "not enough space"]) {
         NO_SPACE
+    } else if has(&["folder is not available"]) {
+        NO_FOLDER
     } else if has(&["file too large"]) {
         TOO_LARGE
-    } else if has(&["permission denied", "read-only", "no such file", "not a directory", "not permitted"]) {
+    } else if has(&[
+        "permission denied",
+        "no permission",
+        "read-only",
+        "no such file",
+        "not a directory",
+        "not permitted",
+    ]) {
         NO_ACCESS
     } else if has(&["web page instead"]) {
         SIGN_IN
@@ -159,6 +172,9 @@ mod tests {
             ("No space left on device (os error 28)", Step::FreeSpace),
             ("Permission denied (os error 13)", Step::ChooseFolder),
             ("Read-only file system (os error 30)", Step::ChooseFolder),
+            ("the disk is full", Step::FreeSpace),
+            ("no permission to write to the download folder", Step::ChooseFolder),
+            ("the download folder is not available", Step::Retry),
             ("File too large (os error 27)", Step::ChooseFolder),
             ("the checksum does not match", Step::StartOver),
             ("the certificate of a.test has expired", Step::OpenPage),
@@ -188,7 +204,19 @@ mod tests {
 
     #[test]
     fn every_advice_has_a_next_step() {
-        for advice in [SIGN_IN, GONE, BUSY, NO_SPACE, NO_ACCESS, TOO_LARGE, CHANGED, DAMAGED, UNSAFE] {
+        for advice in [
+            SIGN_IN,
+            GONE,
+            BUSY,
+            NO_SPACE,
+            NO_ACCESS,
+            NO_FOLDER,
+            TOO_LARGE,
+            CHANGED,
+            DAMAGED,
+            UNSAFE,
+            NO_CONNECTION,
+        ] {
             assert!(!advice.steps.is_empty() && !advice.hint.is_empty());
         }
     }
