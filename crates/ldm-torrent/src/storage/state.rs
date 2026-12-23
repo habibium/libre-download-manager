@@ -1,6 +1,7 @@
 //! What is on disk, and how it is saved.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::net::SocketAddr;
 
 use ldm_engine::types::MAP_CELLS;
 use ldm_engine::{TorrentPlace, files};
@@ -9,6 +10,7 @@ use super::{Home, layout};
 use crate::bencode::{self, Dictionary, Value};
 use crate::bitfield::Bitfield;
 use crate::metainfo::{BLOCK, Metainfo};
+use crate::wire::{compact, compact_v4, compact_v6};
 
 const VERSION: i64 = 1;
 
@@ -64,6 +66,8 @@ pub struct State {
     pub is_changed: bool,
     /// Read from a saved state.
     pub is_known: bool,
+    /// Users who had something the last time.
+    pub peers: Vec<SocketAddr>,
     /// Empty if the last run did not end properly.
     pub fingerprints: HashMap<usize, Fingerprint>,
 }
@@ -90,6 +94,7 @@ impl State {
             dirty: BTreeSet::new(),
             is_changed: false,
             is_known: false,
+            peers: Vec::new(),
             fingerprints: HashMap::new(),
         };
         let is_known = place.resume.as_deref().and_then(|resume| state.read(meta, resume)).is_some();
@@ -130,6 +135,8 @@ impl State {
                 String::from_utf8(name.bytes()?.to_vec()).ok()?;
         }
         self.spill = saved.list("spill")?.iter().map(number).collect::<Option<_>>()?;
+        self.peers = compact_v4(saved.bytes("peers").unwrap_or_default());
+        self.peers.extend(compact_v6(saved.bytes("peers6").unwrap_or_default()));
         for entry in saved.list("files").unwrap_or_default() {
             let [index, length, modified] = entry.list()? else { return None };
             let print = Fingerprint { length: length.integer()? as u64, modified: modified.integer()? };
@@ -160,8 +167,12 @@ impl State {
         let prints = fingerprints.iter().map(|(index, print)| {
             Value::List(vec![number(*index), (print.length as i64).into(), print.modified.into()])
         });
+        let (v4, v6): (Vec<SocketAddr>, Vec<SocketAddr>) = self.peers.iter().partition(|peer| peer.is_ipv4());
+        let (v4, v6) = (compact(&v4), compact(&v6));
         Dictionary::default()
             .with("version", VERSION)
+            .with("peers", &v4[..])
+            .with("peers6", &v6[..])
             .with("have", self.have.as_bytes())
             .with("selected", selected.as_bytes())
             .with("done", done.as_bytes())

@@ -93,11 +93,14 @@ fn progress_survives_a_pause_and_a_crash() {
         assert_eq!(user.files(), ["big.bin.part"]);
         let before = user.client.describe(&user.place()).downloaded[0];
         assert!(before >= 4 * MB);
+        // It remembers who had something.
+        user.peers.clear();
         user.start();
         user.wait("more", |user| user.running().numbers().downloaded > before).await;
         assert!(!user.phases().contains(&TorrentPhase::Checking));
         // Long enough for the state to be saved.
         user.crash().await;
+        user.peers.push(seed.address());
         user.start();
         user.complete().await;
         torrent.assert_files(user.folder.path());

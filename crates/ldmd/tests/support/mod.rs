@@ -79,8 +79,13 @@ impl Home {
     }
 
     pub fn start_with(&self, arguments: &[&str]) -> Daemon {
-        let mut daemon =
-            Daemon { child: self.command().args(arguments).spawn().unwrap(), paths: self.paths() };
+        self.start_with_env(arguments, &[])
+    }
+
+    pub fn start_with_env(&self, arguments: &[&str], environment: &[(&str, &str)]) -> Daemon {
+        let mut command = self.command();
+        command.args(arguments).envs(environment.iter().copied());
+        let mut daemon = Daemon { child: command.spawn().unwrap(), paths: self.paths() };
         eventually("the socket", || {
             assert_eq!(daemon.child.try_wait().unwrap(), None, "the engine did not start");
             Client::connect(&daemon.paths.socket).is_ok()

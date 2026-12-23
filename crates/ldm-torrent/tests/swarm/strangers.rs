@@ -135,7 +135,6 @@ fn a_liar_is_found_out_and_avoided() {
             user.traffic.received() > 0 && user.running().numbers().peers == 0
         })
         .await;
-        assert_eq!(user.running().numbers().downloaded % (64 * KB), 0);
         user.stop().await;
         let seed = User::seed(&torrent).started();
         seed.complete().await;

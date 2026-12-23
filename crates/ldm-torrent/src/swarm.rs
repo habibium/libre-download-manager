@@ -33,6 +33,8 @@ const MAX_PEERS: usize = if IS_PHONE { 40 } else { 80 };
 /// Most addresses that go around are of users who have left or cannot be called.
 const MAX_CONNECTING: usize = if IS_PHONE { 20 } else { 60 };
 const MAX_KNOWN: usize = 2000;
+/// For the next start.
+const MAX_REMEMBERED: usize = 100;
 const MAX_BANNED: usize = 1000;
 const MAX_FAILURES: u32 = 5;
 const RETRY: Duration = Duration::from_secs(30);
@@ -231,6 +233,7 @@ pub async fn run(
     running.links.lock().unwrap().clear();
     running.sources.store(0, Ordering::Relaxed);
     swarm.settle();
+    swarm.storage.remember_peers(swarm.best_peers());
     let Swarm { disk, discovery, mut conversations, mut calls, .. } = swarm;
     calls.abort_all();
     conversations.abort_all();
@@ -346,6 +349,7 @@ impl Swarm {
     /// Only ends with an error.
     async fn work(&mut self, channels: Channels, peers: &mut Vec<SocketAddr>) -> String {
         let Channels { mut events, mut done, mut found, mut callers, mut selection } = channels;
+        self.learn(self.storage.peers());
         self.learn(std::mem::take(peers));
         let mut seconds = interval(Duration::from_secs(1));
         seconds.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -896,6 +900,17 @@ impl Swarm {
         {
             self.enter(TorrentPhase::Connecting);
         }
+    }
+
+    /// Those with a connection first, then others who have never failed.
+    fn best_peers(&self) -> Vec<SocketAddr> {
+        let mut peers: Vec<SocketAddr> = self.peers.values().filter_map(|peer| peer.door).collect();
+        let good =
+            self.known.iter().filter(|(address, known)| known.failures == 0 && !peers.contains(address));
+        let good: Vec<SocketAddr> = good.map(|(address, _)| *address).collect();
+        peers.extend(good);
+        peers.truncate(MAX_REMEMBERED);
+        peers
     }
 
     /// Brings the numbers for the trackers up to date.

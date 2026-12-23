@@ -10,6 +10,7 @@ pub mod state;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
@@ -118,6 +119,16 @@ impl Storage {
             let _ = fs::remove_dir(folder);
         }
         Ok(())
+    }
+
+    /// From the last run, if there was one.
+    pub fn peers(&self) -> Vec<SocketAddr> {
+        self.lock().peers.clone()
+    }
+
+    /// To begin with next time.
+    pub fn remember_peers(&self, peers: Vec<SocketAddr>) {
+        self.lock().peers = peers;
     }
 
     pub fn have(&self) -> Bitfield {
