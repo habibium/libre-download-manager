@@ -1,0 +1,15 @@
+# Another client to test against, apart from the workspace: it brings 200 crates of its own.
+[workspace]
+
+[package]
+name = "interop"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+librqbit = { version = "=9.1.0", default-features = false }
+librqbit-core = { version = "=9.1.0", default-features = false, features = ["sha1-ring"] }
+librqbit-sha1-wrapper = { version = "=9.1.0", default-features = false, features = ["sha1-ring"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

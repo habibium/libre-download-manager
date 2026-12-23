@@ -7,7 +7,7 @@ const MAX_BYTES: usize = 200;
 const FALLBACK: &str = "download";
 
 /// Reduces `name` to a single harmless path component, or `None` if nothing is left.
-pub(crate) fn sanitize(name: &str) -> Option<String> {
+pub fn sanitize(name: &str) -> Option<String> {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let name: String = name
         .chars()
@@ -83,7 +83,7 @@ fn split_extension(name: &str) -> (&str, &str) {
 }
 
 /// "a.iso" becomes "a (2).iso".
-pub(crate) fn numbered(name: &str, number: u32) -> String {
+pub fn numbered(name: &str, number: u32) -> String {
     if number == 0 {
         return name.to_owned();
     }

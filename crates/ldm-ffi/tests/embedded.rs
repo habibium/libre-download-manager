@@ -2,11 +2,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use ldm_engine::types::Priority;
+use ldm_engine::types::{Kind, Priority};
 use ldm_ffi::{
     AddRequest, Config, DownloadState, Engine, EngineError, EngineEvent, EngineListener, SettingsChange,
 };
-use ldm_testserver::TestServer;
+use ldm_testserver::torrent::TestTorrent;
+use ldm_testserver::{Content, TestServer};
 
 struct Listener(Sender<EngineEvent>);
 
@@ -85,4 +86,34 @@ fn an_app_downloads_a_file() {
     let (engine, _events) = open(root.path());
     assert_eq!(engine.get(id).unwrap().state, DownloadState::Completed);
     assert_eq!(engine.settings().connections, 4);
+}
+
+#[test]
+fn an_app_looks_into_a_torrent_before_it_adds_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, _events) = open(root.path());
+    // Nobody is asked for a private one, as it has no tracker.
+    let files = [("a.bin", Content::new(1, 300_000)), ("b.bin", Content::new(2, 200_000))];
+    let torrent = TestTorrent::folder("Things", &files).private().base64();
+    let preview = wait(engine.inspect_torrent(None, Some(torrent.clone()))).unwrap();
+    assert_eq!((preview.name.as_str(), preview.total, preview.files.len()), ("Things", 500_000, 2));
+    let refused = wait(engine.inspect_torrent(Some("magnet:?dn=x".to_owned()), None));
+    assert!(matches!(refused, Err(EngineError::Invalid { .. })));
+
+    let request = AddRequest {
+        torrent: Some(torrent),
+        files: Some(vec![1]),
+        start_paused: true,
+        ..AddRequest::default()
+    };
+    let added = wait(engine.add(request)).unwrap();
+    assert_eq!((added.kind, added.total), (Kind::Torrent, Some(200_000)));
+    assert_eq!(wait(engine.select_files(added.id, vec![0, 1])).unwrap().total, Some(500_000));
+    let details = engine.details(added.id).unwrap().torrent.unwrap();
+    assert!(details.is_private && details.files.iter().all(|file| file.selected));
+    wait(engine.resume(added.id)).unwrap();
+    // The system does not continue torrents while the app is suspended.
+    assert!(wait(engine.hand_over(1_000_000)).is_empty());
+    wait(engine.remove(added.id, true)).unwrap();
+    wait(engine.shutdown());
 }

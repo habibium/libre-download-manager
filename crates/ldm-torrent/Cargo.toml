@@ -1,0 +1,25 @@
+[package]
+name = "ldm-torrent"
+description = "BitTorrent client for the engine: magnet links, .torrent files, trackers, DHT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Opens what reads the data of strangers to a fuzzer, see `fuzz`.
+fuzzing = ["tokio/rt-multi-thread"]
+
+[dependencies]
+ldm-engine.workspace = true
+getrandom = "0.4"
+sha1.workspace = true
+socket2 = "0.6"
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+url.workspace = true
+
+[dev-dependencies]
+ldm-testserver.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

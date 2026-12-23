@@ -3,11 +3,15 @@ import { captureInChromium } from "./chromium.js";
 import { cookiesFor } from "./cookies.js";
 import { captureInFirefox } from "./firefox.js";
 import { addDownload } from "./host.js";
+import { addMagnet, followMagnetLinks, hasSwitch } from "./magnets.js";
 
 const MENU_KINDS = ["link", "image", "video", "audio"];
+const WEB = ["http://*/*", "https://*/*"];
+const LINKS = [...WEB, "magnet:*"];
 
 if (chrome.downloads.onDeterminingFilename) captureInChromium();
 else captureInFirefox();
+followMagnetLinks();
 
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.contextMenus.removeAll();
@@ -16,7 +20,7 @@ chrome.runtime.onInstalled.addListener(async () => {
       id: kind,
       title: `Download ${kind} with Libre Download Manager`,
       contexts: [kind],
-      targetUrlPatterns: ["http://*/*", "https://*/*"],
+      targetUrlPatterns: kind === "link" ? LINKS : WEB,
     });
   }
 });
@@ -25,6 +29,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const isLink = info.menuItemId === "link";
   const url = isLink ? info.linkUrl : info.srcUrl;
   try {
+    if (/^magnet:/i.test(url)) return await addMagnet(url);
     await addDownload({
       url,
       cookies: await cookiesFor(url, {

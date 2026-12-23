@@ -259,6 +259,11 @@ impl Sources {
         Self { members: vec![origin], timing }
     }
 
+    /// For torrents, whose client keeps its own.
+    pub fn none() -> Self {
+        Self { members: Vec::new(), timing: Timing::default() }
+    }
+
     pub fn members(&self) -> &[Member] {
         &self.members
     }
