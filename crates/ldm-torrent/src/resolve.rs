@@ -3,16 +3,16 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ldm_engine::Resolved;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, interval, timeout};
+use tokio::time::{Instant, interval, timeout_at};
 
 use crate::CLIENT;
 use crate::discovery::{Account, Discovery, Request};
@@ -25,9 +25,17 @@ const MAX_PARALLEL: usize = 40;
 const MAX_KNOWN: usize = 1000;
 /// Somebody without the content may have it a little later.
 const RETRY: Duration = Duration::from_secs(45);
+/// Until they send something that helps.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Every part gives them more time as a whole.
+const TIME_PER_PART: Duration = Duration::from_secs(1);
 /// For what several users send at once.
 const MAX_MEMORY: usize = 2 * MAX_METADATA;
+
+struct Known {
+    last_call: Option<Instant>,
+    is_busy: bool,
+}
 
 pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
     let (found, mut peers) = mpsc::channel(64);
@@ -42,32 +50,32 @@ pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
         is_complete: false,
     };
     let _discovery = Discovery::start(network.clone(), request, found);
-    let memory = Arc::new(Semaphore::new(MAX_MEMORY / BLOCK as usize));
-    let mut known: HashMap<SocketAddr, Option<Instant>> =
-        magnet.peers.iter().map(|peer| (*peer, None)).collect();
+    let memory = Memory::new(MAX_MEMORY / BLOCK as usize);
+    let mut known = HashMap::new();
+    learn(&mut known, magnet.peers);
     let mut calls = JoinSet::new();
     let mut ticks = interval(Duration::from_secs(5));
     loop {
         let now = Instant::now();
-        let free = known.iter_mut().filter(|(_, last)| last.is_none_or(|last| now - last > RETRY));
-        for (&address, last) in free.take(MAX_PARALLEL - calls.len()) {
-            *last = Some(now);
-            let (peer_id, hash, memory) = (network.peer_id, magnet.info_hash, memory.clone());
-            calls.spawn(async move { (address, fetch(address, peer_id, hash, memory).await) });
+        let free = known
+            .iter_mut()
+            .filter(|(_, known)| !known.is_busy && known.last_call.is_none_or(|last| now - last > RETRY));
+        for (&address, known) in free.take(MAX_PARALLEL - calls.len()) {
+            (known.last_call, known.is_busy) = (Some(now), true);
+            let (peer_id, hash, share) = (network.peer_id, magnet.info_hash, memory.share());
+            calls.spawn(async move { (address, fetch(address, peer_id, hash, share).await) });
         }
         tokio::select! {
-            Some(more) = peers.recv() => {
-                for peer in more {
-                    if known.len() < MAX_KNOWN {
-                        known.entry(peer).or_insert(None);
-                    }
-                }
-            }
+            Some(more) = peers.recv() => learn(&mut known, more),
             // Every end counts, not only the good ones: a failure makes room for the next call.
             Some(ended) = calls.join_next(), if !calls.is_empty() => {
-                let Ok((address, Ok(info))) = ended else { continue };
-                let mut peers = vec![address];
-                peers.extend(known.into_keys().filter(|peer| *peer != address));
+                let Ok((address, result)) = ended else { continue };
+                if let Some(known) = known.get_mut(&address) {
+                    known.is_busy = false;
+                }
+                let Ok(info) = result else { continue };
+                let first = known.remove_entry(&address).map(|(address, _)| address);
+                let peers = first.into_iter().chain(known.into_keys()).collect();
                 return Resolved { content: wrap(&info, &magnet.trackers).into(), peers };
             }
             _ = ticks.tick() => {}
@@ -75,38 +83,113 @@ pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
     }
 }
 
-async fn fetch(
-    address: SocketAddr,
-    peer_id: Hash,
-    hash: InfoHash,
-    memory: Arc<Semaphore>,
-) -> io::Result<Vec<u8>> {
+fn learn(known: &mut HashMap<SocketAddr, Known>, peers: Vec<SocketAddr>) {
+    for peer in peers {
+        if known.contains_key(&peer) {
+            continue;
+        }
+        if known.len() >= MAX_KNOWN {
+            // Whoever names thousands that do not exist must not keep out the others.
+            let mut failed = known.iter().filter(|(_, known)| known.last_call.is_some() && !known.is_busy);
+            let Some(failed) = failed.next().map(|(peer, _)| *peer) else { return };
+            known.remove(&failed);
+        }
+        known.insert(peer, Known { last_call: None, is_busy: false });
+    }
+}
+
+/// What all users together may send at the same time. When it runs out, whoever holds the most gives
+/// way, so that a few large claims do not keep others from sending what is wanted.
+pub struct Memory {
+    most: usize,
+    shares: Mutex<HashMap<u64, usize>>,
+    next: AtomicU64,
+    changed: Notify,
+}
+
+pub struct Share {
+    memory: Arc<Memory>,
+    id: u64,
+}
+
+impl Memory {
+    /// In parts of the metadata.
+    pub fn new(most: usize) -> Arc<Self> {
+        let (shares, next, changed) = (Mutex::default(), AtomicU64::new(0), Notify::new());
+        Arc::new(Self { most, shares, next, changed })
+    }
+
+    pub fn share(self: &Arc<Self>) -> Share {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.shares.lock().unwrap().insert(id, 0);
+        Share { memory: self.clone(), id }
+    }
+}
+
+impl Share {
+    /// Room for one more part. `false` if this one has to give way.
+    fn take(&self) -> bool {
+        let mut shares = self.memory.shares.lock().unwrap();
+        let Some(own) = shares.get_mut(&self.id) else { return false };
+        *own += 1;
+        if shares.values().sum::<usize>() > self.memory.most {
+            let largest = shares.iter().max_by_key(|(_, parts)| **parts).map(|(id, _)| *id);
+            largest.and_then(|id| shares.remove(&id));
+            self.memory.changed.notify_waiters();
+        }
+        shares.contains_key(&self.id)
+    }
+
+    /// Returns once somebody else needs the room.
+    async fn is_lost(&self) {
+        loop {
+            let changed = self.memory.changed.notified();
+            if !self.memory.shares.lock().unwrap().contains_key(&self.id) {
+                return;
+            }
+            changed.await;
+        }
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        self.memory.shares.lock().unwrap().remove(&self.id);
+    }
+}
+
+async fn fetch(address: SocketAddr, peer_id: Hash, hash: InfoHash, share: Share) -> io::Result<Vec<u8>> {
     let useless = || io::Error::from(io::ErrorKind::NotFound);
     let own = Handshake { info_hash: hash, peer_id, has_extensions: true, is_fast: false, has_dht: false };
     let (mut stream, other) = call(address, own).await?;
     if !other.has_extensions {
         return Err(useless());
     }
-    receive(&mut stream, hash, memory).await
+    tokio::select! {
+        info = receive(&mut stream, hash, &share) => info,
+        () = share.is_lost() => Err(useless()),
+    }
 }
 
 /// After the greetings.
 pub async fn receive(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     hash: InfoHash,
-    memory: Arc<Semaphore>,
+    share: &Share,
 ) -> io::Result<Vec<u8>> {
     let useless = || io::Error::from(io::ErrorKind::NotFound);
     let introduction = Introduction { client: CLIENT.into(), metadata: METADATA, ..Introduction::default() };
     let mut bytes = Vec::new();
     Message::Extended(0, introduction.encode()).encode(&mut bytes);
-    stream.write_all(&bytes).await?;
+    // Neither signs of life nor a trickle may hold a place for long.
+    let start = Instant::now();
+    let mut deadline = start + PATIENCE;
+    timeout_at(deadline, stream.write_all(&bytes)).await??;
 
     let mut parts: Vec<Option<Vec<u8>>> = Vec::new();
     let (mut size, mut missing) = (0, 0);
-    let mut held = Vec::new();
     loop {
-        let message = timeout(PATIENCE, Message::read(stream)).await??;
+        let message = timeout_at(deadline, Message::read(stream)).await??;
         match message {
             Message::Extended(0, payload) if parts.is_empty() => {
                 let introduction = Introduction::decode(&payload).ok_or_else(useless)?;
@@ -119,19 +202,20 @@ pub async fn receive(
                     let request = Metadata::Request(piece).encode(0);
                     Message::Extended(introduction.metadata, request).encode(&mut requests);
                 }
-                stream.write_all(&requests).await?;
+                timeout_at(deadline, stream.write_all(&requests)).await??;
             }
             Message::Extended(METADATA, payload) => match Metadata::decode(&payload).ok_or_else(useless)? {
                 Metadata::Data { piece, data } => {
                     let length = size.saturating_sub(piece as usize * BLOCK as usize).min(BLOCK as usize);
                     let part =
                         parts.get_mut(piece as usize).filter(|part| part.is_none()).ok_or_else(useless)?;
-                    if data.len() != length {
+                    if data.len() != length || !share.take() {
                         return Err(useless());
                     }
-                    held.push(memory.clone().try_acquire_owned().map_err(io::Error::other)?);
                     *part = Some(data.to_vec());
                     missing -= 1;
+                    let there = (parts.len() - missing) as u32;
+                    deadline = (Instant::now() + PATIENCE).min(start + PATIENCE + TIME_PER_PART * there);
                 }
                 Metadata::Reject => return Err(useless()),
                 Metadata::Request(_) => {}
@@ -146,5 +230,115 @@ pub async fn receive(
             let is_usable = is_right && Metainfo::from_info(&info, Vec::new(), Vec::new()).is_ok();
             return is_usable.then_some(info).ok_or_else(useless);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ldm_engine::{HttpTransport, TorrentNetwork, TorrentSettings};
+    use ldm_testserver::Content;
+    use ldm_testserver::torrent::{TestTorrent, Tracker};
+    use tokio::io::{AsyncReadExt, DuplexStream, duplex};
+    use tokio::net::TcpListener;
+    use tokio::sync::watch;
+    use tokio::time::{sleep, timeout};
+
+    use super::*;
+    use crate::Options;
+
+    /// Sends metadata of this size, the first `count` parts at once, and then only signs of life.
+    async fn send(mut stream: impl AsyncRead + AsyncWrite + Unpin, info: Vec<u8>, count: usize) {
+        let introduction =
+            Introduction { metadata: METADATA, metadata_size: Some(info.len()), ..Introduction::default() };
+        let mut bytes = Vec::new();
+        Message::Extended(0, introduction.encode()).encode(&mut bytes);
+        for (piece, data) in info.chunks(BLOCK as usize).enumerate().take(count) {
+            let part = Metadata::Data { piece: piece as u32, data }.encode(info.len());
+            Message::Extended(METADATA, part).encode(&mut bytes);
+        }
+        // Whatever is asked for, it is on its way already.
+        while stream.write_all(&bytes).await.is_ok() {
+            bytes = vec![0; 4];
+            sleep(Duration::from_secs(5)).await;
+        }
+    }
+
+    fn pipe() -> (DuplexStream, DuplexStream) {
+        duplex(64 * 1024 * 1024)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn signs_of_life_are_not_enough() {
+        let (mut own, other) = pipe();
+        let sender = tokio::spawn(send(other, vec![0; 10 * BLOCK as usize], 9));
+        let start = Instant::now();
+        let share = Memory::new(100).share();
+        assert!(receive(&mut own, InfoHash([0; 20]), &share).await.is_err());
+        assert!(start.elapsed() <= PATIENCE + Duration::from_secs(1), "{:?}", start.elapsed());
+        sender.abort();
+    }
+
+    #[test]
+    fn whoever_holds_the_most_gives_way() {
+        let memory = Memory::new(10);
+        let [small, large, other] = [(); 3].map(|()| memory.share());
+        assert!((0..6).all(|_| large.take()) && (0..4).all(|_| other.take()));
+        assert!(small.take() && !large.take() && other.take());
+        drop(other);
+        assert!((0..9).all(|_| small.take()) && !small.take());
+        assert_eq!(memory.shares.lock().unwrap().len(), 0);
+    }
+
+    fn network(folder: &std::path::Path, bootstrap: Vec<String>) -> Arc<Network> {
+        let options = Options { bootstrap: bootstrap.into(), local_discovery: false };
+        let settings = watch::channel(TorrentSettings::default()).1;
+        let (transport, cache) = (Arc::new(HttpTransport::new()), folder.to_owned());
+        Network::start(Arc::new(options), TorrentNetwork { transport, settings, cache })
+    }
+
+    /// Has the metadata, or says that it has that much more of it.
+    async fn owner(torrent: &TestTorrent, claim: Option<usize>) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let info = claim.map_or(torrent.info(), |size| vec![0; size]);
+        let count = info.len().div_ceil(BLOCK as usize) - usize::from(claim.is_some());
+        let own = Handshake {
+            info_hash: InfoHash(torrent.info_hash()),
+            peer_id: crate::random::bytes(),
+            has_extensions: true,
+            is_fast: false,
+            has_dht: false,
+        };
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let info = info.clone();
+                tokio::spawn(async move {
+                    let mut greeting = [0; crate::wire::HANDSHAKE];
+                    stream.read_exact(&mut greeting).await?;
+                    // The liars come first.
+                    sleep(Duration::from_millis(if claim.is_some() { 0 } else { 700 })).await;
+                    stream.write_all(&own.encode()).await?;
+                    send(stream, info, count).await;
+                    Ok::<_, io::Error>(())
+                });
+            }
+        });
+        address
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_few_large_claims_do_not_keep_out_the_others() {
+        let torrent = TestTorrent::file("a.bin", Content::new(1, 200_000)).piece_length(16);
+        assert!(torrent.info().len() > 10 * BLOCK as usize);
+        let mut owners = vec![owner(&torrent, None).await];
+        for _ in 0..3 {
+            owners.push(owner(&torrent, Some(MAX_METADATA)).await);
+        }
+        let tracker = Tracker::start().await;
+        let link = Magnet::parse(&tracker.magnet(&torrent, &owners)).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let search = resolve(network(folder.path(), Vec::new()), link);
+        let found = timeout(Duration::from_secs(15), search).await.expect("the honest one");
+        assert_eq!(found.peers[0], owners[0]);
     }
 }

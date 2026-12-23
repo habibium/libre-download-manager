@@ -205,8 +205,8 @@ impl AsyncWrite for Tape<'_> {
 
 pub fn metadata(data: &[u8]) {
     RUNTIME.block_on(async {
-        let memory = Arc::new(Semaphore::new(64));
-        let result = resolve::receive(&mut Tape(data), InfoHash([0; 20]), memory).await;
+        let share = resolve::Memory::new(64).share();
+        let result = resolve::receive(&mut Tape(data), InfoHash([0; 20]), &share).await;
         assert!(result.is_err(), "nothing has this hash");
     });
 }

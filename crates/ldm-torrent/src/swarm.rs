@@ -475,11 +475,14 @@ impl Swarm {
 
     fn learn(&mut self, peers: Vec<SocketAddr>) {
         for address in peers {
-            if self.known.len() >= MAX_KNOWN {
-                break;
-            }
-            if self.is_banned(address, false) {
+            if self.is_banned(address, false) || self.known.contains_key(&address) {
                 continue;
+            }
+            // Whoever names thousands that do not exist must not keep out the others.
+            let mut failed = self.known.iter().filter(|(_, known)| known.failures > 0 && !known.is_busy);
+            if self.known.len() >= MAX_KNOWN {
+                let Some(failed) = failed.next().map(|(address, _)| *address) else { break };
+                self.known.remove(&failed);
             }
             self.known.entry(address).or_insert(Known {
                 failures: 0,
