@@ -187,11 +187,14 @@ impl Chart {
         self.add_controller(motion);
 
         // Touch has no pointer that hovers.
-        let press = gtk::GestureClick::builder().touch_only(true).build();
+        let press = gtk::GestureClick::new();
         press.connect_pressed(glib::clone!(
             #[weak(rename_to = chart)]
             self,
-            move |_, _, x, y| chart.point_to(Some((x as f32, y as f32)))
+            move |_, _, x, y| {
+                chart.grab_focus();
+                chart.point_to(Some((x as f32, y as f32)));
+            }
         ));
         self.add_controller(press);
 

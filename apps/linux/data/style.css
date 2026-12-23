@@ -32,6 +32,13 @@ listview.downloads > row {
   padding: 9px 14px 9px 6px;
 }
 
+/* Both are in a card, which has a background of its own. */
+listview.file-tree,
+textview.links,
+textview.links > text {
+  background: none;
+}
+
 .total-speed {
   padding: 6px 12px;
 }

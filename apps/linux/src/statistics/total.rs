@@ -45,8 +45,8 @@ impl Queue {
         self.running + self.seeding > 0
     }
 
-    /// "3 running, 2 waiting · 4 min left · 1.2 MB/s sent"
-    fn summary(&self, stats: &Stats) -> String {
+    /// "3 running, 2 waiting · 4 min left"
+    fn summary(&self, speed: u64) -> String {
         let counts = [(self.running, "running"), (self.waiting, "waiting"), (self.seeding, "seeding")];
         let counts: Vec<String> = counts
             .iter()
@@ -55,12 +55,9 @@ impl Queue {
             .collect();
         let mut summary = counts.join(", ");
         if let Some(seconds) =
-            self.needed.checked_div(stats.speed).filter(|_| !self.is_uncertain && self.needed > 0)
+            self.needed.checked_div(speed).filter(|_| !self.is_uncertain && self.needed > 0)
         {
             summary.push_str(&format!(" · {} left", format::duration(seconds.max(1))));
-        }
-        if self.running > 0 && stats.upload_speed > 0 {
-            summary.push_str(&format!(" · {} sent", format::speed(stats.upload_speed)));
         }
         summary
     }
@@ -97,13 +94,14 @@ impl Default for TotalSpeed {
         chart.set_hexpand(true);
         chart.set_valign(gtk::Align::Center);
         chart.set_can_target(false);
+        // The button has a text that says it all.
+        chart.set_accessible_role(gtk::AccessibleRole::Presentation);
         let content = gtk::Box::builder().spacing(18).homogeneous(true).build();
         content.append(&text);
         content.append(&chart);
         let root = gtk::Button::builder()
             .child(&content)
             .action_name("win.statistics")
-            .tooltip_text("Show Statistics")
             .css_classes(["card", "activatable", "total-speed"])
             .build();
         Self { root, speed, summary, chart }
@@ -116,7 +114,7 @@ impl TotalSpeed {
             (0, sent) if queue.seeding > 0 => format!("{} sent", format::speed(sent)),
             (_, _) => format::speed(stats.speed),
         };
-        let summary = queue.summary(stats);
+        let summary = queue.summary(stats.speed);
         set_text(&self.speed, &speed);
         set_text(&self.summary, &summary);
         self.chart.show(SpeedFigure {
@@ -126,9 +124,13 @@ impl TotalSpeed {
             is_compact: true,
             ..SpeedFigure::default()
         });
-        self.root.update_property(&[gtk::accessible::Property::Label(&format!(
-            "All downloads: {speed}, {summary}. Show statistics"
-        ))]);
+        let sent = match stats.upload_speed {
+            0 => String::new(),
+            sent => format!(", {} sent", format::speed(sent)),
+        };
+        let details = format!("{} received{sent}, {summary}", format::speed(stats.speed));
+        self.root.set_tooltip_text(Some(&format!("{details}\nShow Statistics")));
+        self.root.update_property(&[gtk::accessible::Property::Label(&format!("All downloads: {details}"))]);
     }
 }
 
@@ -145,10 +147,6 @@ mod tests {
         DownloadInfo { total, downloaded: 100, ..info(id, state) }
     }
 
-    fn at(speed: u64, upload_speed: u64) -> Stats {
-        Stats { speed, upload_speed, ..Stats::default() }
-    }
-
     #[test]
     fn only_what_runs_or_waits_counts() {
         let downloads = [
@@ -161,8 +159,8 @@ mod tests {
         let queue = Queue::of(&downloads);
         assert_eq!((queue.running, queue.waiting, queue.seeding), (1, 1, 1));
         assert_eq!((queue.needed, queue.is_uncertain), (1500, false));
-        assert_eq!(queue.summary(&at(100, 0)), "1 running, 1 waiting, 1 seeding · 15 s left");
-        assert_eq!(queue.summary(&at(0, 5)), "1 running, 1 waiting, 1 seeding · 5 B/s sent");
+        assert_eq!(queue.summary(100), "1 running, 1 waiting, 1 seeding · 15 s left");
+        assert_eq!(queue.summary(0), "1 running, 1 waiting, 1 seeding");
         assert!(queue.is_busy());
         assert!(!Queue::of(&downloads[2..4]).is_busy());
     }
@@ -170,6 +168,6 @@ mod tests {
     #[test]
     fn there_is_no_guess_without_a_size() {
         let queue = Queue::of(&[with(1, DownloadState::Downloading, None)]);
-        assert_eq!(queue.summary(&at(100, 0)), "1 running");
+        assert_eq!(queue.summary(100), "1 running");
     }
 }
