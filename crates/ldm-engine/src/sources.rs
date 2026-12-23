@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ldm_types::{SourceRole, SourceState};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::Timing;
@@ -49,6 +50,7 @@ pub(crate) struct Lane {
     is_accepted: AtomicBool,
     /// The worker is to end soon.
     leave: AtomicBool,
+    told_to_leave: Notify,
     activity: AtomicU8,
     received: AtomicU64,
     /// Bytes per second.
@@ -75,6 +77,7 @@ impl Lane {
             is_probe,
             is_accepted: AtomicBool::new(false),
             leave: AtomicBool::new(false),
+            told_to_leave: Notify::new(),
             activity: AtomicU8::new(Activity::Asking as u8),
             received: AtomicU64::new(0),
             speed: AtomicU64::new(0),
@@ -84,6 +87,18 @@ impl Lane {
 
     pub fn is_leaving(&self) -> bool {
         self.leave.load(Ordering::Relaxed)
+    }
+
+    fn dismiss(&self) {
+        self.leave.store(true, Ordering::Relaxed);
+        self.told_to_leave.notify_one();
+    }
+
+    /// Waits until the worker is to end.
+    pub async fn dismissed(&self) {
+        while !self.is_leaving() {
+            self.told_to_leave.notified().await;
+        }
     }
 
     pub fn set(&self, activity: Activity) {
@@ -125,6 +140,8 @@ struct Tracked {
 #[derive(Debug, Clone, PartialEq)]
 enum Standing {
     Ready,
+    /// Nobody has looked at it so far.
+    Untested,
     Testing,
     /// Not used for a reason that is not its fault.
     Unused(String),
@@ -192,7 +209,9 @@ impl Member {
     pub fn state(&self) -> SourceState {
         match self.standing {
             Standing::Ready if self.connections() > 0 => SourceState::Active,
-            Standing::Ready | Standing::Testing | Standing::Unused(_) => SourceState::Idle,
+            Standing::Ready | Standing::Untested | Standing::Testing | Standing::Unused(_) => {
+                SourceState::Idle
+            }
             Standing::Slow(_) => SourceState::Slow,
             Standing::Failed { .. } => SourceState::Failed,
         }
@@ -202,6 +221,7 @@ impl Member {
     pub fn note(&self) -> Option<String> {
         match &self.standing {
             Standing::Ready => self.quota.trouble().map(|error| error.message.clone()),
+            Standing::Untested => None,
             Standing::Testing => Some("Being tested".to_owned()),
             Standing::Unused(note) | Standing::Failed { note, .. } => Some(note.clone()),
             Standing::Slow(_) => Some("Much slower than the others".to_owned()),
@@ -249,7 +269,7 @@ impl Sources {
 
     /// Returns its index. It is not used before [`Self::admit`].
     pub fn add(&mut self, source: Arc<Source>, role: SourceRole, is_announced: bool) -> usize {
-        self.members.push(Member::new(source, role, is_announced, Standing::Testing));
+        self.members.push(Member::new(source, role, is_announced, Standing::Untested));
         self.members.len() - 1
     }
 
@@ -274,8 +294,13 @@ impl Sources {
         self.members.iter().skip(1).filter(is_ready).count()
     }
 
+    pub fn test(&mut self, member: usize) {
+        self.members[member].standing = Standing::Testing;
+    }
+
+    /// Whether more mirrors may become ready soon.
     pub fn is_testing(&self) -> bool {
-        self.members.iter().any(|member| member.standing == Standing::Testing)
+        self.members.iter().any(|m| matches!(m.standing, Standing::Untested | Standing::Testing))
     }
 
     /// The origin has just answered with `remote`, or has `failed`. `is_single` if it must not get
@@ -346,7 +371,7 @@ impl Sources {
     pub fn wakes_at(&self) -> Option<Instant> {
         let of = |member: &Member| match &member.standing {
             Standing::Ready => member.quota.wakes_at(),
-            Standing::Testing | Standing::Unused(_) => None,
+            Standing::Untested | Standing::Testing | Standing::Unused(_) => None,
             Standing::Slow(until) => Some(*until),
             Standing::Failed { until, .. } => *until,
         };
@@ -377,23 +402,25 @@ impl Sources {
         let count = self.members.len();
         let staying: Vec<usize> = self.members.iter().map(|member| member.staying().count()).collect();
         let is_running = staying.iter().any(|&lanes| lanes > 0);
+        let speeds: Vec<Option<f64>> =
+            self.members.iter().map(|member| member.growth.speed_per_lane()).collect();
+        let best = speeds.iter().flatten().copied().fold(0.0, f64::max);
+        let is_slow = |index: usize| speeds[index].is_some_and(|speed| speed < best * TOO_SLOW);
         let capacity = |index: usize| {
             let member = &self.members[index];
             if !self.is_usable(index, situation) || situation.is_steady && is_running && staying[index] == 0 {
                 return 0;
             }
-            let most = member.quota.limit().min(member.growth.level());
+            // Mirrors like that are given up, but the origin stays at hand.
+            let most = member.quota.limit().min(if is_slow(index) { 1 } else { member.growth.level() });
             if member.quota.is_open() { most } else { most.min(staying[index]) }
         };
         let capacities: Vec<usize> = (0..count).map(capacity).collect();
-        let speeds: Vec<Option<f64>> =
-            self.members.iter().map(|member| member.growth.speed_per_lane()).collect();
-        let best = speeds.iter().flatten().copied().fold(0.0, f64::max);
 
         let mut order: Vec<usize> = (0..count).filter(|&index| capacities[index] > 0).collect();
         order.sort_by(|&a, &b| {
             let rank = |index: usize| match speeds[index] {
-                _ if index == 0 && speeds[0].is_none_or(|speed| speed >= best * TOO_SLOW) => f64::INFINITY,
+                _ if index == 0 && !is_slow(0) => f64::INFINITY,
                 Some(speed) => speed,
                 None => f64::MAX,
             };
@@ -438,7 +465,8 @@ impl Sources {
             |member: &Member| member.growth.speed_per_lane().filter(|_| member.standing == Standing::Ready);
         let best = self.members.iter().filter_map(speed).fold(0.0, f64::max);
         for member in self.members.iter_mut().skip(1) {
-            if speed(member).is_some_and(|speed| speed < best * TOO_SLOW) {
+            let had_time = member.lanes.iter().any(|tracked| tracked.receiving_for >= LAGGING_AFTER);
+            if had_time && speed(member).is_some_and(|speed| speed < best * TOO_SLOW) {
                 let until = now + member.next_chance();
                 member.retire(Standing::Slow(until));
             }
@@ -505,7 +533,7 @@ impl Member {
         while self.staying().count() > share {
             let slowest = self.staying().min_by(|a, b| a.speed.total_cmp(&b.speed));
             let Some(slowest) = slowest else { return };
-            slowest.lane.leave.store(true, Ordering::Relaxed);
+            slowest.lane.dismiss();
         }
     }
 
@@ -563,7 +591,7 @@ impl Member {
         if let Some(address) = *slowest.lane.address.lock().unwrap() {
             self.source.addresses().is_slow(address);
         }
-        slowest.lane.leave.store(true, Ordering::Relaxed);
+        slowest.lane.dismiss();
         self.replace_after = Some(now + REPLACE_PAUSE.saturating_mul(1 << self.replacements.min(5)));
         self.replacements += 1;
     }

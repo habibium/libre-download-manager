@@ -1,5 +1,6 @@
 //! Parts of one file from several servers.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ldm_engine::Error;
@@ -452,5 +453,30 @@ fn one_connection_uses_one_source() {
         assert!(t.get(id).connections <= 1 && t.source(id, "mirror.test").downloaded == 0);
         origin.server.set_offline(true);
         t.delivers(id, content()).await;
+    });
+}
+
+/// Its connections must not take the places of better ones while they wait for an answer.
+#[test]
+fn an_origin_that_hardly_responds_makes_room() {
+    run(async {
+        let (t, [origin, mirror]) = network(["origin.test", "mirror.test"], patch(|_| {})).await;
+        let content = content_for("/a.bin", 60 * MB);
+        let requests = AtomicUsize::new(0);
+        let sluggish = Resource::new(content).throttle(60 * KB).hook(move |_, resource| {
+            if requests.fetch_add(1, Ordering::SeqCst) >= 4 {
+                resource.delay = Duration::from_secs(9);
+            }
+        });
+        let file = origin.server.mount(
+            "/a.bin",
+            sluggish.digest().header("Link", &format!("<{}>; rel=duplicate", mirror.url("/a.bin"))),
+        );
+        let copy = mirror.server.mount("/a.bin", Resource::new(content).throttle(1500 * KB));
+        let id = t.add(origin.url("/a.bin")).await;
+        t.wait(id, "the mirror to take over", |_| copy.active() >= 7).await;
+        assert!(file.active() <= 1, "{} connections to the origin", file.active());
+        assert!(t.get(id).downloaded < 30 * MB, "too late: {:#?}", t.get(id));
+        t.delivers(id, content).await;
     });
 }

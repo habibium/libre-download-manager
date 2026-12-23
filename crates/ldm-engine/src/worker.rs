@@ -176,6 +176,7 @@ impl Session {
                             tokio::select! {
                                 () = stopped(&mut stop) => return Err(Fault::Stopped),
                                 () = changed => {}
+                                () = lane.dismissed() => {}
                                 () = sleep(IDLE_WORKER_INTERVAL) => {}
                             }
                             continue;
@@ -185,6 +186,10 @@ impl Session {
                     let response = tokio::select! {
                         () = stopped(&mut stop) => Err(Fault::Stopped),
                         response = self.request(lane, index) => response,
+                        () = lane.dismissed() => {
+                            self.release(index);
+                            return Ok(());
+                        }
                     };
                     match response {
                         Ok(response) => {
@@ -297,10 +302,8 @@ impl Session {
                         if self.is_cut_off(index).await? {
                             return Ok(());
                         }
-                        if lane.is_leaving() {
-                            return Ok(());
-                        }
                     }
+                    () = lane.dismissed() => return Ok(()),
                 }
             };
             drop(next);

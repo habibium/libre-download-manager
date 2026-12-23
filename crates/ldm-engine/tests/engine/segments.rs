@@ -119,8 +119,9 @@ fn offsets_beyond_4_gib() {
         let partial = tree(&t.downloads()).pop_first().unwrap();
         assert!(size_on_disk(&partial) < 100 * MB, "the partial file is not sparse");
         let mut partial = fs::File::open(partial).unwrap();
-        let far: Vec<_> =
-            file.hits().iter().map(|hit| hit.offset).filter(|offset| *offset > 4 << 30).collect();
+        // Without connections that have just begun.
+        let begun = file.hits().into_iter().filter(|hit| hit.sent > MB);
+        let far: Vec<_> = begun.map(|hit| hit.offset).filter(|offset| *offset > 4 << 30).collect();
         assert!(!far.is_empty());
         for offset in far {
             let mut bytes = vec![0; 100_000];

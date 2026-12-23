@@ -217,7 +217,9 @@ impl Scout {
         let objection =
             self.handle.record(|record| objection(record)).map(|general| reason.unwrap_or(general));
         let mut waiting = VecDeque::new();
-        for mirror in candidates.into_iter().take(MAX_CANDIDATES) {
+        // The origin has just sent us to one of them, so that one is in use already.
+        let is_new = |mirror: &Mirror| lead.steps.iter().all(|step| step.url != mirror.url);
+        for mirror in candidates.into_iter().filter(is_new).take(MAX_CANDIDATES) {
             if objection.is_some() && waiting.len() == MAX_READY {
                 break;
             }
@@ -357,6 +359,7 @@ impl Scout {
         if is_announced && !self.handle.settings().use_mirrors {
             return self.leave_out(index, SWITCHED_OFF);
         }
+        self.shared.sources.lock().unwrap().test(index);
         let result = if is_covered { self.look_at(&source).await } else { self.compare(&source).await };
         match result {
             Ok(remote) => {
