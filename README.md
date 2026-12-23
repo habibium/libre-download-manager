@@ -2,7 +2,7 @@
 
 A download manager for Linux, Windows, Mac, iPhone, iPad and Android. It fetches files over several
 connections at once, pauses and resumes them, survives restarts, and takes over downloads from your
-browser. On a computer it consists of:
+browser. It also loads torrents, from magnet links and `.torrent` files. On a computer it consists of:
 
 - the app, `ldm-gtk` on Linux
 - `ldm`, the same for the terminal, with a full screen and with commands for scripts
@@ -135,7 +135,7 @@ and the Mac say where the folder is there.
 4. Click the extension's icon. It should say "Connected".
 
 After an upgrade, click the reload arrow of the extension on the same page. The **Errors** button
-there lists two entries that only Firefox understands; they are harmless.
+there lists entries for settings that only Firefox understands; they are harmless.
 
 ### Firefox
 
@@ -206,6 +206,14 @@ Click the icon to switch capturing off, or to skip files under 1 MB. **Download 
 Download Manager** in the context menu of links, images, audio and video works even when capturing is
 off.
 
+**Torrents.** A `.torrent` file goes to the app like every other download, whatever its size, and the app then
+loads what it stands for. Magnet links stay with the program that your system uses for them until you decide
+otherwise:
+
+- In Chromium and its relatives, click the icon and switch on **Take over magnet links**.
+- In Firefox, open **Settings › General › Applications**, find `magnet` and choose Libre Download Manager. If
+  your system has no other program for them, Firefox uses it right away. It asks before it adds a torrent.
+
 A "!" on the icon means that the browser withholds access to websites from the extension, so it sees no
 downloads. Click the icon to allow it.
 
@@ -232,9 +240,24 @@ Browsers offer no setting for an external download manager, and the alternatives
 | `nativeMessaging` | talk to the app |
 | `contextMenus` | add the context menu entries |
 | `notifications` | tell you when a download from the context menu fails |
-| `storage` | remember the two switches |
+| `scripting` | notice clicks on magnet links in Chromium, only while you have that switched on |
+| `storage` | remember the switches |
 
 Cookies go to the engine on your computer and from there only to the site they belong to.
+
+## Torrents
+
+Paste a magnet link where links go, or open a `.torrent` file. The app lists the files first, so that you can
+leave some out, also later. A torrent takes part in the queue, priorities and limits like every other download.
+
+When it is complete, it is sent to others until they have got as much as you have loaded, or until nobody has
+wanted anything for half an hour. Change that with `ldm settings seed-ratio`, limit it with `upload-limit`, or
+pause the torrent to end it at once.
+
+Everybody who loads or sends a torrent sees the addresses of the others; that is how it works. Private torrents
+only talk to their own tracker. A port that is open in the router helps to find more users: set `torrent-port`,
+or switch on `torrent-upnp` to let the engine ask the router. [docs/torrents.md](docs/torrents.md) tells how it
+works and what is missing.
 
 ## Command line
 

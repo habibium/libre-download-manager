@@ -107,6 +107,30 @@ lower priority, provided that this one can be resumed. While it runs, lower ones
 A limit for all downloads is divided 16 : 4 : 1 between `high`, `normal` and `low`; what one of them cannot
 use goes to the others.
 
+## Torrents
+
+`download.add` takes a magnet link as `url`, or the content of a `.torrent` file in Base64 as `torrent`. An
+`http` link whose answer is a `.torrent` file, by its type or name, becomes a torrent as well; it is fetched
+with the cookies and headers of the request, and the file itself is not kept. The same torrent a second time
+leads to the download that is there already.
+
+`torrent.inspect` lists the files before that. For a magnet link it asks other users, for two minutes at most.
+Closing the connection ends the search. Adding the torrent within half an hour fetches nothing again.
+
+`files` and `download.select_files` name the wanted files by `TorrentFile::index`. Hybrid torrents have hidden
+files, so there may be gaps between the indexes. More files of a complete torrent put it back into the queue.
+
+| State | Of a torrent |
+|---|---|
+| `connecting` | asks who has the files, or what a magnet link stands for; `total` may be missing until then |
+| `checking` | compares what is on disk; `downloaded` counts that |
+| `retrying` | nobody has sent anything for three minutes; `error` says why, as far as it is known |
+| `seeding` | complete, and still sent to others; ends by itself, see [torrents.md](torrents.md#sending) |
+
+`connections` are the users with a connection, `sources` those who send something. `uploaded` counts over the
+whole life. The addresses of trackers in `download.details` are cut after the host, because those of private
+communities hold a key.
+
 ## Checksums and mirrors
 
 `download.add` takes a `checksum`, such as `sha256:` and the hash in hexadecimal or Base64, and rejects what
@@ -128,4 +152,5 @@ relies on this and gives up the browser's own download only after the engine has
 A verified download starts at once, even if `max_concurrent` is reached, because its link may work only
 this once.
 
-If the client disconnects before it has received the answer, the engine drops the download again.
+If the client disconnects before it has received the answer, the engine drops the download again, unless it is
+a torrent that was in the list before.
