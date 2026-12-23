@@ -1,0 +1,24 @@
+  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  All 8   Active 6   Finished 2
+    Name                              Progress              Speed    Time left
+  ○ notes.pdf                         Queued
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%   12.4 MB/s   1 min 53 s
+  ╭─ Add download ───────────────────────────────────────────────────────────╮
+  │ Links         https://example.com/new.iso                                │
+  │                                                                          │
+  │ Folder        /home/ada/Downloads                                        │
+  │ File name     better.iso                                                 │
+  │ Priority      ‹ High ›                                                   │
+  │                                                                          │
+  │ ▸ More options                                                           │
+  │                                                                          │
+  │                                                                          │
+  │ [ Add ]  [ Cancel ]                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+ Enter Add  ← → Change  Tab Next field  Esc Cancel

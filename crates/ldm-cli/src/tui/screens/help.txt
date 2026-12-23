@@ -1,0 +1,24 @@
+  ╭─ Keys ───────────────────────────────────────────────────────────────────╮█
+  │ Downloads                                                              ┃ │
+  │ a            Add links or torrents. Pasting a link works, too          ┃ │
+  │ Space        Pause or resume, or try a failed one again                ┃ │
+▌ │ d            Remove from the list                                      ┃ │
+  │ x            Cancel, which deletes the partial data                    ┃ │
+  │ +  -         Higher or lower priority                                  ┃ │
+  │ l            Limit the speed                                           ┃ │
+  │ o  O         Open the file, or its folder                              ┃ │
+  │ y            Copy the link                                             ┃ │
+  │ P  R         Pause or resume all                                       ┃ │
+  │ c            Clear the finished ones from the list                     ┃ │
+  │                                                                        ┃ │
+  │ Moving around                                                          ┃ │
+  │ ↑ ↓  j k     Move. Page Up, Page Down, Home and End work, too          ┃ │
+  │ Enter  Tab   Go to the details, Esc goes back                          ┃ │
+  │ ← →          Overview, files and peers of a torrent                    ┃ │
+  │ /            Search by name                                            │ │
+  │ f            Show all, active or finished ones                         │ │
+  │ s            Statistics                                                │ │
+  │                                                                        │ │
+  │ Program                                                                │ │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+ Esc Close

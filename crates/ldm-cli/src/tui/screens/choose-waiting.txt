@@ -1,0 +1,24 @@
+  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  All 8   Active 6   Finished 2
+    Name                              Progress              Speed    Time left
+  ○ notes.pdf                         Queued
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%   12.4 MB/s   1 min 53 s
+  ╭─ Choose files ───────────────────────────────────────────────────────────╮
+  │                                                                          │
+  │ Fetching the list of files. For a magnet link, other users have to send  │
+  │ it, which can take a minute.                                             │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+ Enter Add without choosing  Esc Back

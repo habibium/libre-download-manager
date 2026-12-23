@@ -9,8 +9,9 @@ mod platform;
 mod report;
 mod show;
 mod torrent;
+mod tui;
 
-use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
+use std::io::{self, BufWriter, ErrorKind, Write};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 use std::{env, fmt, thread};
@@ -104,11 +105,19 @@ fn run(command: Command) -> Result<bool, Error> {
     match command {
         Command::Help(text) => out.write_all(text.as_bytes())?,
         Command::Version => writeln!(out, "ldm {}", env!("CARGO_PKG_VERSION"))?,
-        Command::Start | Command::Tui(_) => out.write_all(args::HELP.as_bytes())?,
+        Command::Start if !tui::is_possible() => out.write_all(args::HELP.as_bytes())?,
+        Command::Start => {
+            drop(out);
+            return tui::run(Vec::new()).map(|()| true);
+        }
+        Command::Tui(links) => {
+            drop(out);
+            return tui::run(links).map(|()| true);
+        }
         Command::Add(options) => {
             // `follow` writes to standard output itself.
             drop(out);
-            return add::add(options);
+            return add::add(*options);
         }
         Command::Follow(ids) => {
             drop(out);
