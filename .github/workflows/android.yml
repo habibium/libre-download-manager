@@ -89,6 +89,7 @@ jobs:
       - name: Build before the emulator needs the memory
         run: |
           cargo build --locked -p ldm-testserver
+          cargo build --locked -p ldm-torrent --example offer
           cd apps/android
           ./gradlew -Pldm.abis=x86_64 assembleDebug assembleDebugAndroidTest
       - name: Make room for the emulator and allow hardware acceleration
@@ -104,9 +105,13 @@ jobs:
           target: google_apis
           arch: x86_64
           cores: 4
+          # Every line runs in a shell of its own. The torrents print the command that forwards their ports.
           script: |
             target/debug/ldm-testserver > /dev/null 2>&1 &
+            target/debug/examples/offer > offer.log 2>&1 &
             adb reverse tcp:8800 tcp:8800
+            timeout 60 sh -c 'until grep -q "^for port" offer.log; do sleep 1; done'
+            grep "^for port" offer.log | sh
             cd apps/android && ./gradlew -Pldm.abis=x86_64 connectedDebugAndroidTest
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
