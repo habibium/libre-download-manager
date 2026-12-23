@@ -329,10 +329,15 @@ impl Conversation {
                 let mut bytes = Vec::with_capacity(13 + length as usize);
                 Message::Piece { piece, offset, length }.encode(&mut bytes);
                 bytes.resize(13 + length as usize, 0);
-                storage.read(piece, offset, &mut bytes[13..])?;
-                Ok(bytes)
+                let is_there = storage.read_for_others(piece, offset, &mut bytes[13..])?;
+                Ok(is_there.then_some(bytes))
             });
-            return bytes.await.map(|bytes| (bytes, u64::from(length)));
+            if let Some(bytes) = bytes.await? {
+                return Ok((bytes, u64::from(length)));
+            }
+            if !self.link.reject(request) {
+                return Err(io::ErrorKind::ConnectionAborted.into());
+            }
         }
     }
 }

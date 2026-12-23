@@ -1022,3 +1022,64 @@ fn an_older_copy_with_the_right_time_is_noticed_after_an_error() {
     storage.save(&f.host).unwrap();
     f.torrent.assert_files(f.folder.path());
 }
+
+/// The state only knows of the new name once that is safely on disk.
+#[test]
+fn a_file_can_be_read_while_it_gets_its_name() {
+    let f = Fixture::new(TestTorrent::file("a.bin", Content::new(1, 100 * KB)));
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    let mut data = vec![0; 100];
+    storage.close(Home::File(0));
+    fs::rename(f.path("a.bin.part"), f.path("a.bin")).unwrap();
+    storage.read(1, 5, &mut data).unwrap();
+    assert_eq!(data, f.torrent.piece(1)[5..105]);
+    // What somebody else has put there is not sent.
+    fs::rename(f.path("a.bin"), f.path("away")).unwrap();
+    fs::write(f.path("a.bin"), vec![1; 100 * KB as usize]).unwrap();
+    assert!(storage.read(1, 5, &mut data).is_err());
+}
+
+/// As in a real run, where others ask for what is there all the time.
+#[test]
+fn files_can_be_read_while_they_get_their_names_and_places() {
+    let files: Vec<_> =
+        (0..12).map(|n| (format!("{n}.bin"), Content::new(n + 1, 37 * KB + n * 29 * KB))).collect();
+    let files: Vec<_> = files.iter().map(|(name, content)| (name.as_str(), *content)).collect();
+    let f = Fixture::new(TestTorrent::folder("Things", &files).piece_length(32 * 1024));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    for _ in 0..8 {
+        *f.host.resume.lock().unwrap() = None;
+        let _ = fs::remove_dir_all(f.path("Things"));
+        let (storage, _) = f.open();
+        let is_over = AtomicBool::new(false);
+        let goes_on = || !is_over.load(Ordering::Relaxed) && std::time::Instant::now() < end;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while goes_on() {
+                    storage.save(&f.host).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                while goes_on() {
+                    for piece in storage.have().ones() {
+                        let mut data = vec![0; f.meta.block_size(piece, 0) as usize];
+                        if storage.read_for_others(piece, 0, &mut data).unwrap() {
+                            assert!(data == f.torrent.piece(piece)[..data.len()]);
+                        }
+                    }
+                }
+            });
+            for turn in 0..8 {
+                f.fetch(&storage, storage.wanted().ones().take(8));
+                let is_chosen = |file: &u32| !(file + turn).is_multiple_of(3);
+                storage.select(&(0..12).filter(is_chosen).collect::<Vec<_>>(), &f.host).unwrap();
+            }
+            storage.select(&(0..12).collect::<Vec<_>>(), &f.host).unwrap();
+            f.fetch_all(&storage);
+            is_over.store(true, Ordering::Relaxed);
+        });
+        storage.close_all(&f.host, true).unwrap();
+        f.torrent.assert_files(f.folder.path());
+    }
+}

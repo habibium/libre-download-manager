@@ -280,6 +280,16 @@ impl Storage {
         Ok(has_changed)
     }
 
+    /// For another user. `false` if the piece is not ours any more.
+    pub fn read_for_others(&self, piece: u32, offset: u32, buffer: &mut [u8]) -> io::Result<bool> {
+        let mut result = self.read(piece, offset, buffer);
+        if result.is_err() {
+            // A new choice of files may have moved it in the meantime.
+            result = self.read(piece, offset, buffer);
+        }
+        if self.has(piece) { result.map(|()| true) } else { Ok(false) }
+    }
+
     pub fn read(&self, piece: u32, offset: u32, buffer: &mut [u8]) -> io::Result<()> {
         let start = self.meta.piece_start(piece) + u64::from(offset);
         for part in self.parts(start, buffer.len()) {
@@ -293,7 +303,9 @@ impl Storage {
                             spill_start + (start + part.range.start as u64) - self.meta.piece_start(piece)
                         }
                     };
-                    files::read_at(&*self.handle(home, false)?, target, position)?;
+                    let file = self.handle(home, false);
+                    let file = file.or_else(|error| self.just_renamed(home).ok_or(error))?;
+                    files::read_at(&file, target, position)?;
                 }
             }
         }
@@ -767,6 +779,16 @@ impl Storage {
         }
         handles.push((home, file.clone()));
         Ok(file)
+    }
+
+    /// The state only learns of the final name once that is safely on disk. Until then, others may
+    /// already ask for something from the file.
+    fn just_renamed(&self, home: Home) -> Option<Arc<File>> {
+        let Home::File(index) = home else { return None };
+        let path = self.root.join(&self.lock().files[index].name);
+        let file = File::open(path).ok()?;
+        let opened = self.identities.lock().unwrap().get(&home).copied()?;
+        (files::identity(&file).ok()? == opened).then(|| Arc::new(file))
     }
 
     /// Whether the file that was opened is still the one with this name.
