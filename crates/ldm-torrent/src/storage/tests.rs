@@ -994,3 +994,31 @@ fn files_that_cannot_be_read_cost_nothing() {
     storage.close_all(&f.host, false).unwrap();
     f.fetch(&f.reopen().0, 1..2);
 }
+
+/// As from a backup that keeps the times.
+#[test]
+fn an_older_copy_with_the_right_time_is_noticed_after_an_error() {
+    let mut files = vec![("big.bin".to_owned(), Content::new(1, 512 * KB))];
+    files.extend((0..40).map(|n| (format!("s{n:02}.bin"), Content::new(n + 2, 64 * KB))));
+    let files: Vec<_> = files.iter().map(|(name, content)| (name.as_str(), *content)).collect();
+    let f = Fixture::new(TestTorrent::folder("Things", &files));
+    let (storage, _) = f.open();
+    f.fetch(&storage, 0..1);
+    storage.save(&f.host).unwrap();
+    let (part, copy) = (f.path("Things/big.bin.part"), f.path("copy"));
+    fs::copy(&part, &copy).unwrap();
+    let time = fs::metadata(&part).unwrap().modified().unwrap();
+    File::options().write(true).open(&copy).unwrap().set_modified(time).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    f.fetch(&storage, 1..4);
+    // More files than may be open, so that this one has to be opened again.
+    f.fetch(&storage, 8..42);
+    fs::rename(&copy, &part).unwrap();
+    assert!(storage.write_block(4, 0, &f.torrent.piece(4)[..BLOCK as usize]).is_err());
+    storage.close_all(&f.host, false).unwrap();
+    let (storage, wrong) = f.reopen();
+    assert_eq!(wrong, [1, 2, 3]);
+    f.fetch_all(&storage);
+    storage.save(&f.host).unwrap();
+    f.torrent.assert_files(f.folder.path());
+}

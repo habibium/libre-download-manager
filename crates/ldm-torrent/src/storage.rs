@@ -520,8 +520,11 @@ impl Storage {
                     files::sync_data(&file)?;
                     self.lock().note(home, modified(&file.metadata()?));
                 }
-                // Its older time shows that something is wrong with it.
-                Err(error) if error.kind() == io::ErrorKind::NotFound && !is_strict => {}
+                // Without a time, all of it is compared at the next start: what has its name by then
+                // may have the time of an older one.
+                Err(error) if error.kind() == io::ErrorKind::NotFound && !is_strict => {
+                    *self.lock().modified(home) = None;
+                }
                 Err(error) => return Err(error),
             }
         }
