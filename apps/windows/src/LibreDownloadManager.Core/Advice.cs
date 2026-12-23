@@ -33,11 +33,17 @@ public sealed partial record Advice(string Hint, params IReadOnlyList<DownloadCo
         DownloadCommand.OpenPage, DownloadCommand.Resume);
     private static readonly Advice NoConnection = new(
         "Check your internet connection. What has arrived so far is kept.", DownloadCommand.Resume, DownloadCommand.OpenPage);
+    private static readonly Advice NobodyThere = new(
+        "A torrent comes from other people, and one of them has to be online. Try again later.", DownloadCommand.Resume);
+    private static readonly Advice AddAgain = new(
+        "Remove it, then add its file or magnet link again.", DownloadCommand.Remove);
     private static readonly Advice Unknown = new("", DownloadCommand.Resume);
 
     private static readonly (string[] Words, Advice Advice)[] Reasons =
     [
         (["checksum", "does not match", "damaged"], Damaged),
+        (["nobody who", "nobody is there"], NobodyThere),
+        (["torrent file is gone"], AddAgain),
         (["disk is full", "not enough space", "no space left", "quota"], NoSpace),
         (["folder is not available"], NoFolder),
         (["no permission", "access is denied", "read-only", "write protected", "cannot find the path"], NoAccess),

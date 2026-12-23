@@ -14,6 +14,8 @@ public class AdviceTests
     [InlineData("the file does not match its SHA-256 checksum", DownloadCommand.StartOver)]
     [InlineData("the certificate of a.test has expired", DownloadCommand.OpenPage)]
     [InlineData("cannot connect to a.test: Connection refused", DownloadCommand.Resume)]
+    [InlineData("nobody who has this file is online right now", DownloadCommand.Resume)]
+    [InlineData("the torrent file is gone, add it once more", DownloadCommand.Remove)]
     [InlineData("something new", DownloadCommand.Resume)]
     public void The_first_step_fits_the_reason(string error, DownloadCommand first) =>
         Assert.Equal(first, Advice.On(error).Remedies[0]);

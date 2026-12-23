@@ -301,7 +301,10 @@ public sealed class AddViewModel : Observable
         {
             if (!cancellation.IsCancellationRequested)
             {
-                InspectionProblem = $"{problem.Message}. You can add the torrent and choose its files later in the details.";
+                // What is wrong with "this" torrent stays wrong, but somebody who has it may still turn up.
+                InspectionProblem = problem.Message.StartsWith("This ", StringComparison.Ordinal)
+                    ? problem.Message
+                    : $"{problem.Message}. You can add the torrent and choose its files later in the details.";
                 IsInspecting = false;
             }
         }

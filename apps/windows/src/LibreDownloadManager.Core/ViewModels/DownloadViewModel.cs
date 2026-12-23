@@ -48,7 +48,7 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     /// <summary>What the button that is always in reach does.</summary>
     public DownloadCommand MainCommand => Info.State switch
     {
-        DownloadState.Failed => Advice!.Remedies[0],
+        DownloadState.Failed => Advice!.Remedies.First(Allows),
         DownloadState.Completed => DownloadCommand.ShowInExplorer,
         { CanResume: true } => DownloadCommand.Resume,
         _ => DownloadCommand.Pause,
@@ -66,7 +66,9 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.Resume => Info.State.CanResume,
         DownloadCommand.LimitSpeed => !Info.State.HasFile && !Info.State.IsFinished,
         DownloadCommand.Cancel => Info.State.CanCancel,
-        DownloadCommand.StartOver or DownloadCommand.ChooseFolder => HasFailed,
+        DownloadCommand.StartOver => HasFailed,
+        // The engine answers with the torrent that is there already, whatever the folder.
+        DownloadCommand.ChooseFolder => HasFailed && Info.Kind == DownloadKind.Http,
         DownloadCommand.OpenPage => Links.IsWebLink(Info.Url),
         DownloadCommand.CopyLink => Info.Url.Length > 0,
         _ => true,

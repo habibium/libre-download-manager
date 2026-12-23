@@ -246,6 +246,9 @@ public class AddViewModelTests
         add.Text = Magnet;
         await Eventually.True(() => add.HasInspectionProblem);
         Assert.StartsWith("Unknown method torrent.inspect. You can add", add.InspectionProblem, StringComparison.Ordinal);
+        engine.Inspect = _ => throw FakeEngine.Refusal("this torrent holds no files");
+        add.Text = "magnet:?xt=urn:btih:77";
+        await Eventually.True(() => add.InspectionProblem == "This torrent holds no files");
         Assert.True(add.CanSubmit);
         add.Text = "https://a.test/1";
         Assert.False(add.HasInspectionProblem);
