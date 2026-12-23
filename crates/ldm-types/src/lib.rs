@@ -189,7 +189,7 @@ pub struct AddRequest {
     pub priority: Priority,
     /// `sha256:` and the hash in hexadecimal or Base64; also `sha1:`, `sha512:` and `md5:`.
     pub checksum: Option<String>,
-    /// Other addresses of the same file. They get neither cookies nor extra headers.
+    /// Other addresses of the same file, up to 32. They get neither cookies nor extra headers.
     pub mirrors: Vec<String>,
     /// Content of a `.torrent` file in Base64.
     pub torrent: Option<String>,
