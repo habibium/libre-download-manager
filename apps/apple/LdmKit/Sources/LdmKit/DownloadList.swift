@@ -6,21 +6,31 @@ import Observation
 public final class DownloadItem: Identifiable {
     public nonisolated let id: DownloadID
     /// Changes several times a second while the download runs. Views that read it are redrawn as
-    /// often, so everything that only needs the name or state reads those.
+    /// often, so everything that only needs one of the others reads those.
     public private(set) var download: Download
     public private(set) var filename: String
     public private(set) var state: DownloadState
+    public private(set) var priority: DownloadPriority
+    public private(set) var isVerified: Bool
+    /// A web link can turn out to be a torrent.
+    public private(set) var kind: DownloadKind
 
     init(_ download: Download) {
         id = download.id
         self.download = download
         filename = download.filename
         state = download.state
+        priority = download.priority
+        isVerified = download.isVerified
+        kind = download.kind
     }
 
     func update(_ new: Download) {
         if new.filename != filename { filename = new.filename }
         if new.state != state { state = new.state }
+        if new.priority != priority { priority = new.priority }
+        if new.isVerified != isVerified { isVerified = new.isVerified }
+        if new.kind != kind { kind = new.kind }
         if new != download { download = new }
     }
 }
@@ -44,12 +54,15 @@ public enum DownloadFilter: String, CaseIterable, Sendable {
 @MainActor
 @Observable
 public final class DownloadList {
+    /// Without those that were just removed.
     public private(set) var items: [DownloadItem] = []
     /// What filter and search leave over.
     public private(set) var visible: [DownloadItem] = []
     public private(set) var canPauseAny = false
     public private(set) var canResumeAny = false
     public private(set) var canClear = false
+    /// Something is running or being sent.
+    public private(set) var isBusy = false
 
     public var filter = DownloadFilter.all {
         didSet { if filter != oldValue { refresh() } }
@@ -58,17 +71,22 @@ public final class DownloadList {
         didSet { if search != oldValue { refresh() } }
     }
 
-    /// For one switch per filter, as in a menu.
-    public subscript(isFilteredBy filter: DownloadFilter) -> Bool {
-        get { self.filter == filter }
-        set { self.filter = filter }
+    /// Removed here, but the engine does not know yet.
+    @ObservationIgnored var hidden: Set<DownloadID> = [] {
+        didSet { if hidden != oldValue { rebuild() } }
     }
-
+    @ObservationIgnored private var all: [DownloadItem] = []
     @ObservationIgnored private var byID: [DownloadID: DownloadItem] = [:]
 
     public init() {}
 
     public subscript(id: DownloadID) -> DownloadItem? { byID[id] }
+
+    /// For one switch per filter, as in a menu.
+    public subscript(isFilteredBy filter: DownloadFilter) -> Bool {
+        get { self.filter == filter }
+        set { self.filter = filter }
+    }
 
     public var isEmpty: Bool { items.isEmpty }
 
@@ -76,7 +94,7 @@ public final class DownloadList {
     /// changes what can be done with it.
     func isMereProgress(_ new: Download) -> Bool {
         guard let known = byID[new.id] else { return false }
-        return known.state == new.state && known.filename == new.filename
+        return known.state == new.state && known.filename == new.filename && known.priority == new.priority
     }
 
     func upsert(_ download: Download) {
@@ -85,30 +103,28 @@ public final class DownloadList {
             return
         }
         insertOrUpdate(download)
-        refresh()
+        rebuild()
     }
 
-    func remove(_ id: DownloadID) {
-        guard byID.removeValue(forKey: id) != nil else { return }
-        items.removeAll { $0.id == id }
-        refresh()
+    func remove(_ ids: Set<DownloadID>) {
+        guard !ids.isDisjoint(with: byID.keys) else { return }
+        for id in ids { byID[id] = nil }
+        all.removeAll { ids.contains($0.id) }
+        rebuild()
     }
 
     /// Takes a snapshot, oldest first. Entries that stay keep their object and with it their row.
     func replaceAll(_ downloads: [Download]) {
         let wanted = Set(downloads.map(\.id))
-        if items.contains(where: { !wanted.contains($0.id) }) {
-            items.removeAll { !wanted.contains($0.id) }
-            byID = byID.filter { wanted.contains($0.key) }
-        }
-        if items.isEmpty {
-            let new = downloads.reversed().map(DownloadItem.init)
-            byID = Dictionary(uniqueKeysWithValues: new.map { ($0.id, $0) })
-            items = new
+        all.removeAll { !wanted.contains($0.id) }
+        byID = byID.filter { wanted.contains($0.key) }
+        if all.isEmpty {
+            all = downloads.reversed().map(DownloadItem.init)
+            byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         } else {
             downloads.forEach(insertOrUpdate)
         }
-        refresh()
+        rebuild()
     }
 
     private func insertOrUpdate(_ download: Download) {
@@ -118,18 +134,30 @@ public final class DownloadList {
         }
         let item = DownloadItem(download)
         byID[download.id] = item
-        items.insert(item, at: items.firstIndex { $0.id < download.id } ?? items.endIndex)
+        all.insert(item, at: all.firstIndex { $0.id < download.id } ?? all.endIndex)
+    }
+
+    private func rebuild() {
+        set(\.items, all.filter { !hidden.contains($0.id) })
+        refresh()
     }
 
     private func refresh() {
         let wanted = search.trimmingCharacters(in: .whitespaces)
-        let new = items.filter { item in
-            filter.accepts(item.state) && (wanted.isEmpty || item.filename.localizedCaseInsensitiveContains(wanted))
-        }
-        if new.map(\.id) != visible.map(\.id) { visible = new }
+        set(
+            \.visible,
+            items.filter { item in
+                filter.accepts(item.state)
+                    && (wanted.isEmpty || item.filename.localizedCaseInsensitiveContains(wanted))
+            })
         set(\.canPauseAny, items.contains { $0.state.canPause })
         set(\.canResumeAny, items.contains { $0.state == .paused })
         set(\.canClear, items.contains { $0.state.isFinished })
+        set(\.isBusy, items.contains { $0.state.isActive || $0.state == .seeding })
+    }
+
+    private func set(_ property: ReferenceWritableKeyPath<DownloadList, [DownloadItem]>, _ value: [DownloadItem]) {
+        if self[keyPath: property].map(\.id) != value.map(\.id) { self[keyPath: property] = value }
     }
 
     private func set(_ property: ReferenceWritableKeyPath<DownloadList, Bool>, _ value: Bool) {

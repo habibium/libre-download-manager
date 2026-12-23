@@ -1,27 +1,38 @@
 import XCTest
 
-/// Drives the app against an engine with its own state and download folder.
+/// Drives the app against an engine with its own state and download folder. Everything together is
+/// limited to 1 MB/s, so that there is something to look at.
 @MainActor
 final class MacUITests: XCTestCase {
     private var app: XCUIApplication!
+    private var window: XCUIElement { app.windows.firstMatch }
 
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    private func launch(dark: Bool = false) throws {
+    private func launch(dark: Bool = false, state: String = "LDM_TEST_STATE") throws {
         app = XCUIApplication()
-        app.launchEnvironment["LDM_STATE_DIR"] = try setting("LDM_TEST_STATE")
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"] + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
+        app.launchEnvironment["LDM_STATE_DIR"] = try setting(state)
+        // Torrents only ask the tracker of the test.
+        app.launchEnvironment["LDM_TORRENT_NODES"] = ""
+        app.launchArguments = [
+            "-ApplePersistenceIgnoreState", "YES", "-Panel", "details", "-LDMAppearance", dark ? "dark" : "light",
+            "-LDMSecondsToUndo", "60", "-LDMAnyEngine", state == "LDM_TEST_DEMO" ? "YES" : "NO",
+        ]
         app.launch()
     }
 
-    private func add(_ path: String) throws {
+    private func openAddDialog(with text: String) {
         app.typeKey("n", modifierFlags: .command)
         let links = app.descendants(matching: .any)["links"].firstMatch.appears()
         links.click()
         links.typeKey("a", modifierFlags: .command)
-        links.typeText(try setting("LDM_TEST_SERVER") + path)
+        links.typeText(text)
+    }
+
+    private func add(_ path: String) throws {
+        openAddDialog(with: try setting("LDM_TEST_SERVER") + path)
         app.sheets.buttons["Add"].click()
         app.element(with: String(path.dropFirst())).appears()
     }
@@ -29,45 +40,84 @@ final class MacUITests: XCTestCase {
     func testDownloadsFromStartToFinish() throws {
         try launch()
         app.element(with: "No Downloads").appears()
-        keepScreenshot("mac-light-empty", of: app.windows.firstMatch)
-
-        try add("/slow.bin")
-        app.buttons["Pause"].firstMatch.appears().click()
-        app.buttons["Resume"].firstMatch.appears()
-        app.element(with: "Paused").appears()
+        keepScreenshot("mac-light-empty", of: window)
 
         try add("/small.bin")
         app.buttons["Show in Finder"].firstMatch.appears()
         try add("/error-404.bin")
-        app.buttons["Retry"].firstMatch.appears()
-        app.buttons["Resume"].firstMatch.click()
+        app.element(with: "The file has moved").appears()
+        app.buttons["Open in Browser"].firstMatch.appears()
+        keepScreenshot("mac-light-error", of: window)
+
+        try add("/mirrored.bin")
+        app.element(with: "Parts").appears()
+        app.typeKey(.upArrow, modifierFlags: [.command, .option])
+        app.element(with: "High priority").appears()
+        // A few seconds make a line of the points in the graph.
+        Thread.sleep(forTimeInterval: 6)
+        keepScreenshot("mac-light-details", of: window)
+        app.typeKey(".", modifierFlags: .command)
+        app.element(with: "Paused").appears()
+
+        app.element(with: "small.bin").click()
+        app.typeKey(.delete, modifierFlags: [])
+        app.buttons["Undo"].firstMatch.appears().click()
+        app.element(with: "small.bin").appears()
+        app.typeKey("/", modifierFlags: [.command, .option])
         app.buttons["Pause"].firstMatch.appears()
-        app.element(with: "/s").appears()
-        keepScreenshot("mac-light-list", of: app.windows.firstMatch)
 
         // Closing the app does not stop the download.
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
         try launch(dark: true)
-        app.element(with: "slow.bin").appears()
+        app.element(with: "mirrored.bin").appears()
         app.buttons["Pause"].firstMatch.appears()
-        keepScreenshot("mac-dark-list", of: app.windows.firstMatch)
+        app.typeKey("i", modifierFlags: [.command, .shift])
+        app.element(with: "Downloaded Each Day").appears()
+        keepScreenshot("mac-dark-statistics", of: window)
+    }
 
-        app.typeKey("n", modifierFlags: .command)
-        app.descendants(matching: .any)["links"].firstMatch.appears()
-        keepScreenshot("mac-dark-add", of: app.windows.firstMatch)
-        app.sheets.buttons["Cancel"].click()
+    /// Pictures with full charts, from an engine that pretends.
+    func testMadeUpDownloads() throws {
+        for dark in [false, true] {
+            try launch(dark: dark, state: "LDM_TEST_DEMO")
+            let look = dark ? "dark" : "light"
+            for name in ["blender", "Big Buck Bunny"] {
+                app.element(with: name).appears().click()
+                app.element(with: "Parts").appears()
+                keepScreenshot("mac-\(look)-demo-\(name.prefix(3).lowercased())", of: window)
+            }
+            app.typeKey("i", modifierFlags: [.command, .shift])
+            app.element(with: "Downloaded Each Day").appears()
+            keepScreenshot("mac-\(look)-demo-statistics", of: window)
+            app.typeKey("q", modifierFlags: .command)
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        }
+    }
+
+    func testTorrentsAndSettings() throws {
+        try launch(dark: true)
+        app.element(with: "mirrored.bin").appears()
+        openAddDialog(with: try setting("LDM_TEST_MAGNET"))
+        app.element(with: "readme.txt").appears()
+        keepScreenshot("mac-dark-torrent", of: window)
+        app.sheets.buttons["Add"].click()
+        app.element(with: "Conference 2026").appears()
+        app.element(with: "Parts").appears()
+        keepScreenshot("mac-dark-torrent-details", of: window)
 
         app.typeKey(",", modifierFlags: .command)
         app.element(with: "Simultaneous downloads").appears()
-        keepScreenshot("mac-dark-settings", of: app.windows.element(boundBy: 0))
-        app.buttons["Browsers"].firstMatch.click()
-        app.element(with: "Take over downloads").appears()
-        keepScreenshot("mac-dark-browsers", of: app.windows.element(boundBy: 0))
+        for (tab, text) in [("Mirrors", "Use mirrors"), ("Torrents", "Send back"), ("Browsers", "Take over downloads")]
+        {
+            app.buttons[tab].firstMatch.click()
+            app.element(with: text).appears()
+            keepScreenshot("mac-dark-settings-\(tab.lowercased())", of: app.windows.element(boundBy: 0))
+        }
     }
 
     /// Last in the alphabet, because it stops the engine for good.
-    func testStoppingTheEngine() throws {
+    func testZeroProgramsRemain() throws {
         try launch()
         app.element(with: "small.bin").appears()
         app.menuBars.menuBarItems.element(boundBy: 1).click()

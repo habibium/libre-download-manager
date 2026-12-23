@@ -2,7 +2,10 @@ import Foundation
 import LdmKit
 
 /// Raised by the engine whenever a change would break an older app.
-let protocolVersion = 1
+let protocolVersion = 2
+
+/// The engine is older than the app.
+private let methodNotFound = -32601
 
 struct Nothing: Codable, Sendable {}
 
@@ -27,7 +30,9 @@ final class CallConnection {
         guard let message = try? JSONEncoder().encode(request) else { throw .misunderstood("invalid parameters") }
         try socket.send(message)
         let response: Response<Output> = try decode(socket.receive())
-        if let error = response.error { throw .refused(error.message) }
+        if let error = response.error {
+            throw .refused(error.code == methodNotFound ? EngineError.isNotSupported.message : error.message)
+        }
         guard response.id == lastID, let result = response.result else {
             throw .misunderstood("the answer does not match the request")
         }
@@ -50,6 +55,7 @@ private struct Request<Params: Encodable>: Encodable {
 
 private struct Response<Output: Decodable>: Decodable {
     struct Failure: Decodable {
+        var code: Int
         var message: String
     }
 

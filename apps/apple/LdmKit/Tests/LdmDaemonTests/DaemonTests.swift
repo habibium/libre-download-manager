@@ -44,9 +44,66 @@ struct DaemonTests {
         #expect(model.list.items.map(\.id) == [small, id])
 
         model.clearFinished()
+        model.commitRemoval()
         try await until("an empty list") { model.list.isEmpty }
         #expect(FileManager.default.fileExists(atPath: file.path))
         #expect(model.notice == nil)
+    }
+
+    @Test func detailsShowMapSourcesAndSpeed() async throws {
+        try fixture.startServer()
+        let (engine, downloads) = try await fixture.startConnected()
+        let id = try await engine.add(
+            AddRequest(
+                url: fixture.address + "/mirrored.bin", priority: .high,
+                mirrors: [fixture.address + "/mirror-a.bin", fixture.address + "/mirror-slow.bin"]))
+        let details = DetailsModel(downloads: downloads)
+        let following = Task { await details.follow(id) }
+        defer { following.cancel() }
+        try await until("the map") { !(details.map?.connections.isEmpty ?? true) }
+        #expect(details.map?.cells.count == 256)
+        #expect(downloads.list[id]?.priority == .high)
+        try await until("two samples") { (details.speed?.received.count ?? 0) >= 2 }
+        #expect(details.speed?.isLive == true)
+        #expect(details.sources.first?.description.hasPrefix("Original server") == true)
+        #expect(details.files == nil && details.peers.isEmpty)
+
+        downloads.lowerPriority(of: [id])
+        try await until("the priority") { downloads.list[id]?.priority == .normal }
+        try await engine.pause(id)
+        try await until("the end of the graph") { details.speed?.isLive == false }
+        downloads.showsStatistics = true
+        let watching = Task { await downloads.watch() }
+        defer { watching.cancel() }
+        try await until("the statistics") { downloads.statistics.hours.contains { $0.downloaded > 0 } }
+        #expect(downloads.statistics.speedHistory.contains { $0 > 0 })
+        #expect(downloads.statistics.freeSpace ?? 0 > 0)
+        #expect(downloads.shortage == nil)
+    }
+
+    @Test func aWrongChecksumIsNoticed() async throws {
+        try fixture.startServer()
+        let (engine, model) = try await fixture.startConnected()
+        let id = try await engine.add(
+            AddRequest(url: fixture.address + "/small.bin", checksum: "md5:" + String(repeating: "0", count: 32)))
+        try await until("the failure") { model.list[id]?.state == .failed }
+        let advice = try #require(model.list[id]?.download.advice(canChooseFolder: true))
+        #expect(advice.steps.first == .startOver, "\(model.list[id]?.download.error ?? "")")
+    }
+
+    /// Whether or not this engine knows torrents, there is an answer that can be shown.
+    @Test func whatIsNoTorrentIsRefusedInWords() async throws {
+        let (engine, _) = try await fixture.startConnected()
+        for torrent in [TorrentSource.file("ZGU="), .link("magnet:?xt=urn:btih:zz")] {
+            do {
+                _ = try await engine.inspect(torrent)
+                Issue.record("this is no torrent")
+            } catch {
+                #expect(!error.message.contains("unknown method"), "\(error.message)")
+                #expect(error.message.first?.isUppercase == true)
+            }
+        }
+        await #expect(throws: EngineError.self) { try await engine.selectFiles(1, [0]) }
     }
 
     @Test func failuresAreExplained() async throws {
@@ -68,9 +125,15 @@ struct DaemonTests {
         let editor = SettingsEditor(engine: model.engine, settings: try #require(model.settings))
         editor.connections = 5
         editor.maxConcurrent = 7
+        editor.seedRatio = 150
+        editor.usesMirrors = false
+        #expect(editor.addProxy("proxy.test"))
         await editor.flush()
         try await until("the settings") { model.settings?.connections == 5 }
         #expect(model.settings?.maxConcurrent == 7)
+        #expect(model.settings?.seedRatio == 150)
+        #expect(model.settings?.usesMirrors == false)
+        #expect(model.settings?.githubProxies.last == "https://proxy.test")
         let current: EngineSettings = try fixture.other().call("settings.get", Nothing())
         #expect(current == model.settings)
     }
@@ -208,6 +271,12 @@ struct DaemonTests {
         let all: [Download] = try fixture.other().call("download.list", Nothing())
         #expect(all.map(\.state) == [.paused])
         _ = try await pausing.value
+        // Removed right before the end, too.
+        model.perform(.remove, on: [id])
+        model.commitRemoval()
+        engine.finish()
+        let none: [Download] = try fixture.other().call("download.list", Nothing())
+        #expect(none.isEmpty)
     }
 
     @Test func manyDownloadsDoNotOverwhelmTheApp() async throws {

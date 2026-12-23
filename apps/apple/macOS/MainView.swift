@@ -9,31 +9,39 @@ struct MainView: View {
 
     var body: some View {
         DownloadListView(app: app)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if case .lost(_, let details, let action) = downloads.connection, !downloads.list.isEmpty {
-                    ConnectionBar(details: details, action: action, connect: app.engine.retryNow)
-                }
+            .folderPicker(isPresented: $app.isChoosingFolder, current: downloads.settings?.downloadDirectory ?? "") {
+                app.move(to: $0)
             }
+            .searchable(text: Bindable(downloads.list).search, prompt: "Search")
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    FilterPicker(list: downloads.list)
-                }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Add Download", systemImage: "plus") { downloads.offer([]) }
+                    Button("Add Download", systemImage: "plus") { downloads.open() }
                         .help("Add a download")
                         .disabled(downloads.connection != .connected)
                 }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Toggle("Statistics", systemImage: "chart.bar.xaxis", isOn: $app.showsStatistics)
+                        .help("Show statistics")
+                    Toggle("Details", systemImage: "sidebar.trailing", isOn: $app.showsDetails)
+                        .help("Show details of the selected download")
+                }
             }
-            .searchable(text: Bindable(downloads.list).search, prompt: "Search")
-            .dropDestination(for: LinkText.self) { items, _ in
-                form == nil && downloads.offerLinks(in: items.joined, otherwise: "This is not a web link")
+            .frame(minWidth: 380, minHeight: 320)
+            .inspector(isPresented: $app.showsPanel) {
+                PanelView(app: app).inspectorColumnWidth(min: 330, ideal: 420, max: 640)
             }
-            .pasteDestination(for: LinkText.self) { items in
-                downloads.offerLinks(in: items.joined, otherwise: "There is no web link in the clipboard")
+            .navigationTitle("Downloads")
+            .dropDestination(for: OfferedItem.self) { items, _ in
+                downloads.open(items, otherwise: "Only links, magnet links and torrent files can be added")
             }
+            .pasteDestination(for: OfferedItem.self) { items in
+                downloads.open(items, otherwise: "There is no link in the clipboard")
+            }
+            .onOpenURL { downloads.open([$0]) }
             .sheet(item: $form) { form in
-                AddView(form: form) { newest in
-                    if let newest { downloads.reveal(newest) }
+                AddView(form: form) { added in
+                    added.forEach(downloads.added)
+                    if let newest = added.last { downloads.reveal(newest) }
                     Task { await Notifications.askForPermission() }
                 }
             }
@@ -43,57 +51,23 @@ struct MainView: View {
             }
             .alerts(of: downloads)
             .onChange(of: canShowOffer, initial: true) { showOffer() }
-            .frame(minWidth: 460, minHeight: 280)
+            .task { await downloads.watch() }
+            .followsAppearanceOfTests()
     }
 
     /// Links can arrive before the engine has answered.
     private var canShowOffer: Bool {
-        downloads.offeredLinks != nil && downloads.settings != nil && downloads.connection == .connected
+        downloads.offer != nil && downloads.settings != nil && downloads.connection == .connected
     }
 
     private func showOffer() {
-        guard canShowOffer, let settings = downloads.settings, let links = downloads.takeOfferedLinks() else { return }
+        guard canShowOffer, let settings = downloads.settings, let offer = downloads.takeOffer() else { return }
         if let form {
-            form.add(links)
+            form.add(offer)
         } else {
             form = AddForm(
-                engine: downloads.engine, settings: settings, links: links.isEmpty ? AppModel.suggestedLinks : links)
+                engine: downloads.engine, settings: settings,
+                offer: offer.isEmpty ? Offer(links: AppModel.suggestedLinks) : offer)
         }
-    }
-}
-
-private struct FilterPicker: View {
-    @Bindable var list: DownloadList
-
-    var body: some View {
-        Picker("Show", selection: $list.filter) {
-            ForEach(DownloadFilter.allCases, id: \.self) { filter in
-                Text(filter.title).tag(filter)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .disabled(list.isEmpty)
-    }
-}
-
-/// Above a list that may be out of date.
-private struct ConnectionBar: View {
-    let details: String
-    let action: String
-    let connect: @MainActor () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label(details, systemImage: "exclamationmark.triangle")
-                Spacer()
-                Button(action, action: connect)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            Divider()
-        }
-        .background(.bar)
     }
 }

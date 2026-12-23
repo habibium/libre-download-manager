@@ -2,13 +2,41 @@ import Foundation
 
 public typealias DownloadID = UInt64
 
+public enum DownloadKind: String, Codable, Sendable {
+    case http
+    case torrent
+}
+
+/// Higher ones start first, may take the place of a lower one, and get most of a limited speed.
+public enum DownloadPriority: String, Codable, Sendable, CaseIterable {
+    case high
+    case normal
+    case low
+
+    public var title: String {
+        switch self {
+        case .high: "High"
+        case .normal: "Normal"
+        case .low: "Low"
+        }
+    }
+
+    public var higher: Self { self == .low ? .normal : .high }
+    public var lower: Self { self == .high ? .normal : .low }
+}
+
 public enum DownloadState: String, Codable, Sendable, CaseIterable {
     case queued
     case connecting
     case downloading
     /// Every connection failed; waiting before trying again.
     case retrying
+    /// Everything has arrived and is being compared with a checksum, or a torrent looks at what is
+    /// already there.
+    case checking
     case paused
+    /// A complete torrent that is still sent to others.
+    case seeding
     case completed
     case failed
     /// Stopped by the user and partial data deleted. Resuming starts from zero.
@@ -16,7 +44,7 @@ public enum DownloadState: String, Codable, Sendable, CaseIterable {
 
     public var isActive: Bool {
         switch self {
-        case .connecting, .downloading, .retrying: true
+        case .connecting, .downloading, .retrying, .checking: true
         default: false
         }
     }
@@ -28,7 +56,10 @@ public enum DownloadState: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    public var canPause: Bool { isActive || self == .queued }
+    /// The complete file is at its place.
+    public var hasFile: Bool { self == .completed || self == .seeding }
+
+    public var canPause: Bool { isActive || self == .queued || self == .seeding }
 
     public var canResume: Bool {
         switch self {
@@ -39,7 +70,7 @@ public enum DownloadState: String, Codable, Sendable, CaseIterable {
 
     public var canCancel: Bool {
         switch self {
-        case .completed, .cancelled: false
+        case .completed, .seeding, .cancelled: false
         default: true
         }
     }
@@ -47,6 +78,7 @@ public enum DownloadState: String, Codable, Sendable, CaseIterable {
 
 public struct Download: Sendable, Equatable, Identifiable {
     public var id: DownloadID
+    /// Empty for a torrent that came as a file.
     public var url: String
     /// May change until the server has answered.
     public var filename: String
@@ -55,10 +87,23 @@ public struct Download: Sendable, Equatable, Identifiable {
     /// Missing when the server did not announce a length.
     public var total: UInt64?
     public var downloaded: UInt64
+    /// Bytes per second.
+    public var speed: UInt64
+    public var connections: Int
     /// Missing until the server has answered once.
     public var resumable: Bool?
     /// Bytes per second; `0` means unlimited.
     public var speedLimit: UInt64
+    /// Written for the middle of a sentence.
+    public var error: String?
+    public var createdAt: Date
+    public var finishedAt: Date?
+    public var kind: DownloadKind
+    public var priority: DownloadPriority
+    /// Torrents only.
+    public var uploadSpeed: UInt64
+    /// The file matched a published checksum, or that of its torrent.
+    public var isVerified: Bool
     public var text: DisplayText
 
     public init(
@@ -69,8 +114,17 @@ public struct Download: Sendable, Equatable, Identifiable {
         state: DownloadState,
         total: UInt64? = nil,
         downloaded: UInt64 = 0,
+        speed: UInt64 = 0,
+        connections: Int = 0,
         resumable: Bool? = nil,
         speedLimit: UInt64 = 0,
+        error: String? = nil,
+        createdAt: Date = Date(timeIntervalSince1970: 0),
+        finishedAt: Date? = nil,
+        kind: DownloadKind = .http,
+        priority: DownloadPriority = .normal,
+        uploadSpeed: UInt64 = 0,
+        isVerified: Bool = false,
         text: DisplayText = DisplayText()
     ) {
         self.id = id
@@ -80,13 +134,22 @@ public struct Download: Sendable, Equatable, Identifiable {
         self.state = state
         self.total = total
         self.downloaded = downloaded
+        self.speed = speed
+        self.connections = connections
         self.resumable = resumable
         self.speedLimit = speedLimit
+        self.error = error
+        self.createdAt = createdAt
+        self.finishedAt = finishedAt
+        self.kind = kind
+        self.priority = priority
+        self.uploadSpeed = uploadSpeed
+        self.isVerified = isVerified
         self.text = text
     }
 
     public var file: URL {
-        URL(filePath: directory, directoryHint: .isDirectory).appending(path: filename, directoryHint: .notDirectory)
+        URL(filePath: directory, directoryHint: .isDirectory).appending(path: filename, directoryHint: .inferFromPath)
     }
 
     /// From 0 to 1, or `nil` when the length is unknown.
@@ -94,12 +157,18 @@ public struct Download: Sendable, Equatable, Identifiable {
         switch total {
         case 0?: 1
         case let total?: min(Double(downloaded) / Double(total), 1)
-        case nil: state == .completed ? 1 : nil
+        case nil: state.hasFile ? 1 : nil
         }
     }
 
+    /// A bar makes sense only on the way.
+    public var progress: Double? { state.isFinished || state.hasFile ? nil : fraction }
+
     /// A failed download counts as finished, but retrying it continues where it stopped.
     public var hasPartialData: Bool { state == .failed && downloaded > 0 }
+
+    /// What is still to be written.
+    public var missing: UInt64? { total.map { $0 - min(downloaded, $0) } }
 }
 
 /// Ready to show, so that no app needs rules of its own for sizes and durations.
@@ -112,21 +181,74 @@ public struct DisplayText: Codable, Sendable, Equatable {
     public var speed: String
     /// "2 min 10 s left", empty when unknown
     public var eta: String
+    /// "120 kB/s", empty when nothing is sent
+    public var upload: String
     /// What matters in the current state, joined with " · "
     public var summary: String
 
-    public init(status: String = "", size: String = "", speed: String = "", eta: String = "", summary: String = "") {
+    public init(
+        status: String = "", size: String = "", speed: String = "", eta: String = "", upload: String = "",
+        summary: String = ""
+    ) {
         self.status = status
         self.size = size
         self.speed = speed
         self.eta = eta
+        self.upload = upload
         self.summary = summary
+    }
+
+    /// The engine writes for terminals, too, where every space is the same.
+    public init(engineStatus: String, size: String, speed: String, eta: String, upload: String, summary: String) {
+        self.init(
+            status: Format.unbreakable(engineStatus), size: Format.unbreakable(size), speed: Format.unbreakable(speed),
+            eta: Format.unbreakable(eta), upload: Format.unbreakable(upload), summary: Format.unbreakable(summary))
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try values.decodeIfPresent(String.self, forKey: key) ?? "" }
+        self.init(
+            engineStatus: try text(.status), size: try text(.size), speed: try text(.speed), eta: try text(.eta),
+            upload: try text(.upload), summary: try text(.summary))
     }
 }
 
 extension Download: Decodable {
     enum CodingKeys: String, CodingKey {
-        case id, url, filename, directory, state, total, downloaded, resumable, text
+        case id, url, filename, directory, state, total, downloaded, speed, connections, resumable, error, kind
+        case priority, text
         case speedLimit = "speed_limit"
+        case createdAt = "created_at"
+        case finishedAt = "finished_at"
+        case uploadSpeed = "upload_speed"
+        case isVerified = "verified"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func date(_ key: CodingKeys) throws -> Date? {
+            try values.decodeIfPresent(TimeInterval.self, forKey: key).map(Date.init(timeIntervalSince1970:))
+        }
+        self.init(
+            id: try values.decode(DownloadID.self, forKey: .id),
+            url: try values.decode(String.self, forKey: .url),
+            filename: try values.decode(String.self, forKey: .filename),
+            directory: try values.decode(String.self, forKey: .directory),
+            state: try values.decode(DownloadState.self, forKey: .state),
+            total: try values.decodeIfPresent(UInt64.self, forKey: .total),
+            downloaded: try values.decode(UInt64.self, forKey: .downloaded),
+            speed: try values.decode(UInt64.self, forKey: .speed),
+            connections: try values.decode(Int.self, forKey: .connections),
+            resumable: try values.decodeIfPresent(Bool.self, forKey: .resumable),
+            speedLimit: try values.decode(UInt64.self, forKey: .speedLimit),
+            error: try values.decodeIfPresent(String.self, forKey: .error),
+            createdAt: try date(.createdAt) ?? Date(timeIntervalSince1970: 0),
+            finishedAt: try date(.finishedAt),
+            kind: try values.decodeIfPresent(DownloadKind.self, forKey: .kind) ?? .http,
+            priority: try values.decodeIfPresent(DownloadPriority.self, forKey: .priority) ?? .normal,
+            uploadSpeed: try values.decodeIfPresent(UInt64.self, forKey: .uploadSpeed) ?? 0,
+            isVerified: try values.decodeIfPresent(Bool.self, forKey: .isVerified) ?? false,
+            text: try values.decode(DisplayText.self, forKey: .text))
     }
 }

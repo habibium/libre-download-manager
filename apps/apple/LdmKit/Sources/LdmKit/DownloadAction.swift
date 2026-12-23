@@ -2,19 +2,20 @@
 public enum DownloadAction: Sendable, CaseIterable {
     case pause
     case resume
+    /// Also the priority.
     case limitSpeed
     case cancel
     case remove
-    case deleteFile
+    case removeWithFile
 
     public func isPossible(in state: DownloadState) -> Bool {
         switch self {
         case .pause: state.canPause
         case .resume: state.canResume
-        case .limitSpeed: !state.isFinished
+        case .limitSpeed: !state.isFinished && !state.hasFile
         case .cancel: state.canCancel
         case .remove: true
-        case .deleteFile: state == .completed
+        case .removeWithFile: state.hasFile
         }
     }
 }
@@ -28,24 +29,19 @@ extension DownloadState {
         default: "Resume"
         }
     }
+
+    public var pauseLabel: String { self == .seeding ? "Stop Seeding" : "Pause" }
 }
 
-/// A question to answer before something is lost.
+/// A question to answer before something is lost for good.
 @MainActor
 public struct Confirmation: Identifiable {
     public let id = 0
     public var title: String
     public var message: String
-    public var keep = "Keep"
+    public let keep = "Keep"
     public var goOn: String
     public var run: @MainActor () -> Void
-
-    init(title: String, message: String, goOn: String, run: @escaping @MainActor () -> Void) {
-        self.title = title
-        self.message = message
-        self.goOn = goOn
-        self.run = run
-    }
 
     static func cancelling(_ downloads: [Download], run: @escaping @MainActor () -> Void) -> Self {
         guard downloads.count == 1, let only = downloads.first else {
@@ -58,33 +54,21 @@ public struct Confirmation: Identifiable {
             goOn: "Cancel Download", run: run)
     }
 
-    static func removing(_ downloads: [Download], run: @escaping @MainActor () -> Void) -> Self {
-        guard downloads.count == 1, let only = downloads.first else {
-            return Self(
-                title: "Remove \(downloads.count) Downloads?",
-                message: "Some of them are not finished. The parts downloaded so far will be deleted.",
-                goOn: "Remove", run: run)
-        }
-        return Self(
-            title: "Remove Download?",
-            message: "“\(only.filename)” is not finished. The part downloaded so far will be deleted.",
-            goOn: "Remove", run: run)
-    }
-
-    static func deletingFiles(of downloads: [Download], run: @escaping @MainActor () -> Void) -> Self {
-        guard downloads.count == 1, let only = downloads.first else {
-            return Self(
-                title: "Delete \(downloads.count) Files?", message: "They will be permanently deleted.",
-                goOn: "Delete", run: run)
-        }
-        return Self(
-            title: "Delete File?", message: "“\(only.filename)” will be permanently deleted.", goOn: "Delete", run: run)
-    }
-
-    static func clearing(run: @escaping @MainActor () -> Void) -> Self {
+    static func startingOver(_ download: Download, run: @escaping @MainActor () -> Void) -> Self {
         Self(
-            title: "Clear Failed Downloads Too?",
-            message: "Some failed downloads could still be continued. The parts downloaded so far will be deleted.",
-            goOn: "Clear", run: run)
+            title: "Start Over?",
+            message: "The part of “\(download.filename)” downloaded so far will be deleted.", goOn: "Start Over",
+            run: run)
     }
+}
+
+/// What disappeared from the list and can still come back.
+public struct Removal: Sendable, Equatable, Identifiable {
+    public let id: Int
+    public let ids: Set<DownloadID>
+    /// "“a.iso” removed"
+    public let title: String
+    let withFiles: Bool
+    /// Were running, and go on after an undo.
+    let paused: [DownloadID]
 }

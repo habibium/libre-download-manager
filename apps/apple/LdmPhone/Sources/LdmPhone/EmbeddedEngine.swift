@@ -58,7 +58,8 @@ public final class EmbeddedEngine: LdmKit.Engine {
                 request: LDMEngine.AddRequest(
                     url: request.url, directory: request.directory, filename: request.filename,
                     connections: request.connections.map(UInt32.init), speedLimit: request.speedLimit,
-                    startPaused: request.startPaused)
+                    startPaused: request.startPaused, priority: .init(request.priority), checksum: request.checksum,
+                    mirrors: request.mirrors, torrent: request.torrent, files: request.files?.map(UInt32.init))
             ).id
         }
     }
@@ -79,6 +80,36 @@ public final class EmbeddedEngine: LdmKit.Engine {
         try await run { engine in try await engine.remove(id: id, deleteFile: deleteFile) }
     }
 
+    /// Undoing is over when the app leaves the screen, which gives this enough time.
+    public func post(removing id: DownloadID, deleteFile: Bool) {
+        Task { try? await remove(id, deleteFile: deleteFile) }
+    }
+
+    public func setPriority(_ id: DownloadID, to priority: DownloadPriority) async throws(LdmKit.EngineError) {
+        try await run { engine in _ = try await engine.setPriority(id: id, priority: .init(priority)) }
+    }
+
+    public func selectFiles(_ id: DownloadID, _ files: [Int]) async throws(LdmKit.EngineError) {
+        try await run { engine in _ = try await engine.selectFiles(id: id, files: files.map(UInt32.init)) }
+    }
+
+    public func details(of id: DownloadID) async throws(LdmKit.EngineError) -> LdmKit.DownloadDetails {
+        try await run { engine in .init(try engine.details(id: id)) }
+    }
+
+    public func statistics() async throws(LdmKit.EngineError) -> Statistics {
+        try await run { engine in .init(await engine.stats()) }
+    }
+
+    public func inspect(_ torrent: TorrentSource) async throws(LdmKit.EngineError) -> LdmKit.TorrentPreview {
+        try await run { engine in
+            switch torrent {
+            case .link(let link): .init(try await engine.inspectTorrent(url: link, torrent: nil))
+            case .file(let content): .init(try await engine.inspectTorrent(url: nil, torrent: content))
+            }
+        }
+    }
+
     public func setSpeedLimit(_ id: DownloadID, to limit: UInt64) async throws(LdmKit.EngineError) {
         try await run { engine in _ = try await engine.setSpeedLimit(id: id, bytesPerSecond: limit) }
     }
@@ -91,10 +122,6 @@ public final class EmbeddedEngine: LdmKit.Engine {
         try await run { engine in try await engine.resumeAll() }
     }
 
-    public func clearFinished() async throws(LdmKit.EngineError) {
-        try await run { engine in try await engine.clearFinished() }
-    }
-
     public func updateSettings(_ change: LdmKit.SettingsChange) async throws(LdmKit.EngineError) -> EngineSettings {
         try await run { engine in
             EngineSettings(
@@ -102,7 +129,10 @@ public final class EmbeddedEngine: LdmKit.Engine {
                     change: LDMEngine.SettingsChange(
                         downloadDir: change.downloadDirectory, connections: change.connections.map(UInt32.init),
                         maxConcurrent: change.maxConcurrent.map(UInt32.init), speedLimit: change.speedLimit,
-                        maxRetries: change.maxRetries.map(UInt32.init))))
+                        maxRetries: change.maxRetries.map(UInt32.init), useMirrors: change.usesMirrors,
+                        githubProxies: change.githubProxies, uploadLimit: change.uploadLimit,
+                        seedRatio: change.seedRatio.map(UInt32.init), torrentPort: change.torrentPort.map(UInt16.init),
+                        torrentUpnp: change.usesUPnP)))
         }
     }
 
@@ -123,6 +153,7 @@ public final class EmbeddedEngine: LdmKit.Engine {
 
     private static func describe(_ error: any Error) -> LdmKit.EngineError {
         switch error {
+        case let error as LdmKit.EngineError: error
         case LDMEngine.EngineError.NotFound(let reason), LDMEngine.EngineError.Invalid(let reason),
             LDMEngine.EngineError.Rejected(let reason), LDMEngine.EngineError.WrongState(let reason),
             LDMEngine.EngineError.Io(let reason):
@@ -255,41 +286,4 @@ func excludeFromBackup(_ url: URL) {
         values.isExcludedFromBackup = true
         try? url.setResourceValues(values)
     #endif
-}
-
-extension LdmKit.DownloadState {
-    init(_ state: LDMEngine.DownloadState) {
-        self =
-            switch state {
-            case .queued: .queued
-            case .connecting: .connecting
-            case .downloading: .downloading
-            case .retrying: .retrying
-            case .paused: .paused
-            case .completed: .completed
-            case .failed: .failed
-            case .cancelled: .cancelled
-            }
-    }
-}
-
-extension LdmKit.Download {
-    init(_ download: LDMEngine.Download) {
-        self.init(
-            id: download.id, url: download.url, filename: download.filename, directory: download.directory,
-            state: .init(download.state), total: download.total, downloaded: download.downloaded,
-            resumable: download.resumable, speedLimit: download.speedLimit,
-            text: DisplayText(
-                status: download.statusText, size: download.sizeText, speed: download.speedText,
-                eta: download.etaText, summary: download.summary))
-    }
-}
-
-extension EngineSettings {
-    init(_ settings: LDMEngine.Settings) {
-        self.init(
-            downloadDirectory: settings.downloadDir, connections: Int(settings.connections),
-            maxConcurrent: Int(settings.maxConcurrent), speedLimit: settings.speedLimit,
-            maxRetries: Int(settings.maxRetries))
-    }
 }

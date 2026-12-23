@@ -22,19 +22,29 @@ private struct ShareView: View {
     let attachments: [NSItemProvider]
     let finish: @MainActor () -> Void
 
-    @State private var links: [String]?
+    @State private var offer: Offer?
     @State private var problem: String?
 
     var body: some View {
         NavigationStack {
             List {
-                if let links, !links.isEmpty {
+                if let offer, !offer.isEmpty {
                     Section {
-                        ForEach(links, id: \.self) { link in
-                            Text(link).lineLimit(2).truncationMode(.middle)
+                        ForEach(offer.links, id: \.self) { link in
+                            Label {
+                                Text(Links.torrentName(link) ?? link).lineLimit(2).truncationMode(.middle)
+                            } icon: {
+                                Image(systemName: "link")
+                            }
+                        }
+                        ForEach(offer.torrents, id: \.name) { torrent in
+                            Label(torrent.name, systemImage: "doc.on.doc").lineLimit(2).truncationMode(.middle)
                         }
                     } footer: {
-                        Text("The download starts when you open Libre Download Manager.")
+                        Text(
+                            offer.torrents.isEmpty
+                                ? "The download starts when you open Libre Download Manager"
+                                : "Open Libre Download Manager to choose the files and to start the download")
                     }
                 }
                 if let problem {
@@ -43,8 +53,8 @@ private struct ShareView: View {
                 }
             }
             .overlay {
-                if links?.isEmpty == true {
-                    ContentUnavailableView("No Web Link Found", systemImage: "link")
+                if offer?.isEmpty == true, problem == nil {
+                    ContentUnavailableView("No Link or Torrent File Found", systemImage: "link")
                 }
             }
             .navigationTitle("Add Download")
@@ -54,34 +64,41 @@ private struct ShareView: View {
                     Button("Cancel", role: .cancel, action: finish)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add", action: add).disabled(links?.isEmpty != false)
+                    Button("Add", action: add).disabled(offer?.isEmpty != false)
                 }
             }
         }
-        .task { links = await find() }
+        .task { await find() }
     }
 
     private func add() {
         do {
-            guard let shared = SharedLinks() else {
+            guard let shared = SharedOffers() else {
                 problem = "This copy of the app was signed without a shared folder, so it cannot take links from here."
                 return
             }
-            try shared.add(links ?? [])
+            try shared.add(offer ?? Offer())
             finish()
         } catch {
             problem = error.localizedDescription
         }
     }
 
-    private func find() async -> [String] {
-        var texts: [LinkText] = []
+    private func find() async {
+        var items: [OfferedItem] = []
         for attachment in attachments {
-            let text: LinkText? = await withCheckedContinuation { continuation in
-                _ = attachment.loadTransferable(type: LinkText.self) { continuation.resume(returning: try? $0.get()) }
+            let item: OfferedItem? = await withCheckedContinuation { continuation in
+                _ = attachment.loadTransferable(type: OfferedItem.self) { result in
+                    continuation.resume(returning: try? result.get())
+                }
             }
-            if let text { texts.append(text) }
+            if let item { items.append(item) }
         }
-        return Links.find(in: texts.joined)
+        do throws(EngineError) {
+            offer = try Offer(items)
+        } catch {
+            offer = Offer()
+            problem = error.message
+        }
     }
 }

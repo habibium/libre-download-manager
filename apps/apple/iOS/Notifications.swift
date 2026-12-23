@@ -6,7 +6,7 @@ enum Notifications {
     /// Nothing happens without permission.
     static func show(_ download: Download) {
         let content = UNMutableNotificationContent()
-        content.title = download.state == .completed ? "Download finished" : "Download failed"
+        content.title = download.state.hasFile ? "Download finished" : "Download failed"
         content.body = download.filename
         content.userInfo = ["id": NSNumber(value: download.id)]
         let request = UNNotificationRequest(identifier: "download-\(download.id)", content: content, trigger: nil)

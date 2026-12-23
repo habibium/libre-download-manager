@@ -85,6 +85,11 @@ Needs macOS 14 or newer, on Apple silicon or Intel.
 4. For the `ldm` command, choose **Settings › Command Line › Install**. This creates a link in
    `/usr/local/bin`, or in `~/.local/bin` if the first one belongs to the administrator.
 
+Paste links with ⌘V, or drop them onto the window, also magnet links and torrent files. Beside the list, the app
+shows the speed, a map of the parts and the servers of the selected download, or statistics of all. ⌥⌘↑ and ⌥⌘↓
+change the priority, ⌫ removes and ⌘Z brings it back. **Settings › Torrents › Use for Torrents** opens magnet
+links and torrent files with this app; it does not take them over by itself.
+
 Closing the app does not stop downloads. **Quit and Stop Downloads** in the app menu does.
 
 To uninstall, switch off **Take over downloads from browsers**, remove the command, choose **Quit and Stop
@@ -93,11 +98,12 @@ Downloads** and move the app to the trash. The list and the settings are in
 
 ## iPhone and iPad
 
-Needs iOS or iPadOS 17. Add links in the app, from the share sheet of other apps, or with the **Download
-Link** action in Shortcuts. Files appear in the Files app, in the folder of this app.
+Needs iOS or iPadOS 17. Add links, magnet links and torrent files in the app, from the share sheet of other
+apps, or links with the **Download Link** action in Shortcuts. Files appear in the Files app, in the folder of
+this app. Tap a download for its speed, parts and sources; the iPad shows them beside the list.
 
-When you leave the app, iOS itself continues the downloads. Not possible for files that a server only sends
-in one go, and for links with a password: these run while the app is open, and the list says so. If you
+When you leave the app, iOS itself continues the downloads. Not possible for torrents, for files that a server
+only sends in one go, and for links with a password: these run while the app is open, and the list says so. If you
 swipe the app away, everything waits until you open it again.
 
 There is no ready-made package: iOS only installs apps that are signed with an Apple developer account. See
