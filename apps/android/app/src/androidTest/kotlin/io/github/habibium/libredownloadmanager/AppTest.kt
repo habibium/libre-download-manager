@@ -167,9 +167,11 @@ class AppTest {
     fun detailsShowWhereTheFileComesFrom() = runBlocking<Unit> {
         ActivityScenario.launch(MainActivity::class.java).use {
             val mirrors = listOf("$SERVER/mirror-a.bin", "$SERVER/mirror-b.bin")
-            val id = app.downloads.add(AddRequest("$SERVER/mirrored.bin", mirrors = mirrors, speedLimit = 2_000_000u))
+            val id = app.downloads.add(AddRequest("$SERVER/mirrored.bin", mirrors = mirrors))
             // The folder may hold a file of this name.
             val name = awaitDownload(id, "several sources") { it.sources > 1u }.filename
+            // Slow enough to look at it, but only now, because a limited download needs no mirrors.
+            app.downloads.engine().setSpeedLimit(id, 1_000_000u)
             await(name)
             compose.onNodeWithText(name).performClick()
             await("Average")
