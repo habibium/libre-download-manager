@@ -80,6 +80,16 @@ public sealed partial class AddDialog : ContentDialog
     private async void TorrentFile_Click(object sender, RoutedEventArgs e) =>
         await ViewModel.TakeAsync(await pickTorrents());
 
+    private void Content_DragOver(object sender, DragEventArgs e) => Dropped.Welcome(e, ViewModel.CanEdit);
+
+    private async void Content_Drop(object sender, DragEventArgs e)
+    {
+        var deferral = e.GetDeferral();
+        var offer = await Dropped.ReadAsync(e.DataView);
+        deferral.Complete();
+        await ViewModel.TakeAsync(offer);
+    }
+
     private static string DropLabel(string name) => $"Leave out {name}";
 
     [DynamicWindowsRuntimeCast(typeof(Button))]

@@ -12,7 +12,13 @@
     Opened="Dialog_Opened"
     PrimaryButtonClick="Dialog_PrimaryButtonClick"
     PrimaryButtonText="Add">
-    <Grid MinWidth="300" MinHeight="280">
+    <Grid
+        MinWidth="300"
+        MinHeight="280"
+        AllowDrop="True"
+        Background="Transparent"
+        DragOver="Content_DragOver"
+        Drop="Content_Drop">
         <ProgressBar
             VerticalAlignment="Top"
             AutomationProperties.Name="Adding"
