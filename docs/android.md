@@ -78,6 +78,8 @@ install others.
 
 The tests on a device or emulator download from the test server of this repository. They remove every
 download of the app they run in, and they switch Wi-Fi and mobile data off and on.
+They have to pass on small screens as well: GitHub runs them on 320 × 640 units, which is what
+`avdmanager create avd` makes without a `--device`.
 
 ```sh
 cargo run -p ldm-testserver &              # port 8800
