@@ -15,13 +15,20 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.Folders
@@ -48,6 +57,10 @@ private fun QuestionDialog(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    if (isWindowLow) {
+        LowDialog(title, confirm, dismiss, onConfirm, onDismiss, content)
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -57,6 +70,31 @@ private fun QuestionDialog(
         confirmButton = { TextButton(onConfirm) { Text(confirm) } },
         dismissButton = { TextButton(onDismiss) { Text(dismiss) } },
     )
+}
+
+/** Scrolls as a whole, because a title and buttons that stay would leave no room for the rest. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LowDialog(
+    title: String,
+    confirm: String,
+    dismiss: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) = BasicAlertDialog(onDismiss) {
+    Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+            Text(title, Modifier.semantics { heading() }, AlertDialogDefaults.titleContentColor, style = MaterialTheme.typography.headlineSmall)
+            CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium, content)
+            }
+            Row(Modifier.align(Alignment.End), Arrangement.spacedBy(8.dp)) {
+                TextButton(onDismiss) { Text(dismiss) }
+                TextButton(onConfirm) { Text(confirm) }
+            }
+        }
+    }
 }
 
 @Composable

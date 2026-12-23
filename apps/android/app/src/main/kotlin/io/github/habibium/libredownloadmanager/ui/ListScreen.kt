@@ -72,7 +72,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -176,7 +175,6 @@ fun ListScreen(
         snackbarHost = { SnackbarHost(actions.snackbars) },
         floatingActionButton = {
             if (!empty && selected == null) {
-                val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
                 val atTop by remember { derivedStateOf { grid.firstVisibleItemIndex == 0 } }
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.add_download)) },
@@ -184,7 +182,7 @@ fun ListScreen(
                     icon = { Symbol(R.drawable.ic_add, description = stringResource(R.string.add_download)) },
                     onClick = { adding = true },
                     // It would cover much of a low window.
-                    expanded = atTop && height >= 480.dp,
+                    expanded = atTop && !isWindowLow,
                 )
             }
         },

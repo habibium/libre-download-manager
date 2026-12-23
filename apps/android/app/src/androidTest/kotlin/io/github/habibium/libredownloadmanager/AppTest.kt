@@ -3,6 +3,7 @@ package io.github.habibium.libredownloadmanager
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -74,7 +75,7 @@ class AppTest {
 
     private fun openForm() {
         await("No downloads")
-        compose.onNodeWithText("Add download").performClick()
+        compose.onNodeWithText("Add download").performScrollTo().performClick()
     }
 
     private suspend fun addSlow(name: String) = app.downloads.add(AddRequest("$SERVER/slow.bin", filename = name))
@@ -104,6 +105,20 @@ class AppTest {
             compose.onNodeWithText("Delete").performClick()
             await("No downloads")
             assertFalse(File(download.path).exists())
+        }
+    }
+
+    @Test
+    fun aKeyboardLeavesRoomForTheFormInALowWindow() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            openForm()
+            val links = compose.onNode(hasSetTextAction() and hasText("Links"))
+            links.performTextInput("$SERVER/small.bin")
+            compose.waitUntil("the keyboard is there", 20_000) { "mInputShown=true" in shell("dumpsys input_method") }
+            links.assertIsDisplayed()
+            compose.onNodeWithText("Add").performScrollTo().assertIsDisplayed().performClick()
+            await("20.0\u00a0kB")
         }
     }
 

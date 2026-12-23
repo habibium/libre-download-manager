@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -147,7 +148,13 @@ fun AddSheet(app: App, offer: Offer, onAdded: (count: Int, newest: ULong) -> Uni
     fun hide(then: () -> Unit) {
         scope.launch { sheet.hide() }.invokeOnCompletion { then() }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, sheetMaxWidth = 640.dp) {
+    val low = isWindowLow
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        sheetMaxWidth = 640.dp,
+        dragHandle = if (low) null else ({ BottomSheetDefaults.DragHandle() }),
+    ) {
         val entry = choosing
         // The form keeps what was typed while the files are chosen.
         val form = rememberSaveableStateHolder()
@@ -157,6 +164,7 @@ fun AddSheet(app: App, offer: Offer, onAdded: (count: Int, newest: ULong) -> Uni
             form.SaveableStateProvider("form") {
                 AddForm(
                     app,
+                    low,
                     text,
                     fromApp = !offer.isEmpty,
                     torrents,
@@ -173,6 +181,7 @@ fun AddSheet(app: App, offer: Offer, onAdded: (count: Int, newest: ULong) -> Uni
 @Composable
 private fun ColumnScope.AddForm(
     app: App,
+    low: Boolean,
     text: TextFieldState,
     fromApp: Boolean,
     torrents: MutableList<TorrentEntry>,
@@ -280,15 +289,32 @@ private fun ColumnScope.AddForm(
         }
     }
 
-    Text(
-        stringResource(R.string.add_download),
-        Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleLarge,
-    )
+    val buttons = @Composable { modifier: Modifier ->
+        FormButtons(
+            busy,
+            enabled = (entered.isNotEmpty() || torrents.isNotEmpty()) && limitValid && (!single || sumValid && mirrorsValid),
+            onAdd = {
+                error = null
+                busy = true
+                scope.launch {
+                    try {
+                        submit()
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            onCancel,
+            modifier.padding(vertical = 16.dp),
+        )
+    }
+
+    if (!low) FormTitle(Modifier.padding(horizontal = 24.dp))
     Column(
         Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         Arrangement.spacedBy(12.dp),
     ) {
+        if (low) FormTitle(Modifier.padding(top = 16.dp))
         LinksField(text, error, enabled = !busy, focused = !fromApp)
         for (entry in torrents) TorrentCard(entry, onChoose = { onChoose(entry) }, onRemove = { torrents -= entry })
         for (link in entered.filter(Links::isTorrent).take(MAX_CARDS)) {
@@ -356,37 +382,34 @@ private fun ColumnScope.AddForm(
                 SwitchRow(stringResource(R.string.start_paused), stringResource(R.string.start_paused_text), paused, { paused = it })
             }
         }
+        if (low) buttons(Modifier)
     }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-        Arrangement.spacedBy(8.dp, Alignment.End),
-        Alignment.CenterVertically,
-    ) {
-        TextButton(onCancel) { Text(stringResource(R.string.dismiss)) }
-        val adding = stringResource(R.string.add)
-        Button(
-            onClick = {
-                error = null
-                busy = true
-                scope.launch {
-                    try {
-                        submit()
-                    } finally {
-                        busy = false
-                    }
-                }
-            },
-            enabled = (entered.isNotEmpty() || torrents.isNotEmpty()) && !busy && limitValid &&
-                (!single || sumValid && mirrorsValid),
-        ) {
-            if (busy) {
-                CircularProgressIndicator(
-                    Modifier.size(20.dp).semantics { contentDescription = adding },
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Text(adding)
-            }
+    if (!low) buttons(Modifier.padding(horizontal = 24.dp))
+}
+
+@Composable
+private fun FormTitle(modifier: Modifier) = Text(
+    stringResource(R.string.add_download),
+    modifier.padding(bottom = 16.dp).semantics { heading() },
+    style = MaterialTheme.typography.titleLarge,
+)
+
+@Composable
+private fun FormButtons(busy: Boolean, enabled: Boolean, onAdd: () -> Unit, onCancel: () -> Unit, modifier: Modifier) = Row(
+    modifier.fillMaxWidth(),
+    Arrangement.spacedBy(8.dp, Alignment.End),
+    Alignment.CenterVertically,
+) {
+    TextButton(onCancel) { Text(stringResource(R.string.dismiss)) }
+    val adding = stringResource(R.string.add)
+    Button(onAdd, enabled = enabled && !busy) {
+        if (busy) {
+            CircularProgressIndicator(
+                Modifier.size(20.dp).semantics { contentDescription = adding },
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Text(adding)
         }
     }
 }
