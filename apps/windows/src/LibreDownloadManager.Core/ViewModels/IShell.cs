@@ -27,7 +27,8 @@ public interface IShell
     /// <summary>Null takes the message away.</summary>
     void Show(Notice? notice);
 
-    void CopyText(string text);
+    /// <summary>False if another program is holding the clipboard.</summary>
+    bool CopyText(string text);
 
     void OpenFile(string path);
 
@@ -43,4 +44,11 @@ public interface IShell
     Task<bool> MoveToRecycleBinAsync(string path);
 
     void Close();
+}
+
+public static class ShellExtensions
+{
+    public static void Copy(this IShell shell, string text, string done) => shell.Show(shell.CopyText(text)
+        ? new Notice(done)
+        : new Notice("Another program is using the clipboard. Try again", IsError: true));
 }

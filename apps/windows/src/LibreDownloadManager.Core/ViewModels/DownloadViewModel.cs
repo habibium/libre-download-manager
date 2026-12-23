@@ -17,6 +17,9 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     public string NameEnd =>
         Path.GetExtension(Filename) is { Length: <= LongestExtension } end && end.Length < Filename.Length ? end : "";
 
+    /// <summary>A torrent with several files. The engine does not say so, but its name has no ending then.</summary>
+    public bool IsFolder => Info.Kind == DownloadKind.Torrent && NameEnd.Length == 0;
+
     public string Status => Info.Text.Status;
     public string Summary => Format.Unbroken(Info.Text.Summary);
     /// <summary>Others have a grey bar.</summary>

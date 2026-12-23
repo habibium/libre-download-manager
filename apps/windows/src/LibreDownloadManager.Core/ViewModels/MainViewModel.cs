@@ -99,7 +99,10 @@ public sealed class MainViewModel : Observable
     /// <summary>The list stays in view, so the loss is told above it.</summary>
     public bool IsLostWithDownloads => connection == Connection.Lost && !List.IsEmpty;
 
-    public (string Title, string Text) NoMatch => (List.Search.Trim(), List.Filter) switch
+    public string NoMatchTitle => NoMatch.Title;
+    public string NoMatchText => NoMatch.Text;
+
+    private (string Title, string Text) NoMatch => (List.Search.Trim(), List.Filter) switch
     {
         ({ Length: > 0 }, _) => ("No results found", "Try a different search or show all downloads"),
         (_, Filter.Active) => ("Nothing is running", "Add a link, or resume a paused download"),
@@ -155,7 +158,7 @@ public sealed class MainViewModel : Observable
         set
         {
             isVisible = value;
-            Details.IsWindowVisible = value;
+            Details.IsVisible = value && IsListVisible;
             Statistics.IsWindowVisible = value;
             UpdatePolling();
             DrawProgress();
@@ -169,6 +172,7 @@ public sealed class MainViewModel : Observable
         set
         {
             isListVisible = value;
+            Details.IsVisible = value && IsVisible;
             UpdatePolling();
         }
     }
@@ -285,7 +289,7 @@ public sealed class MainViewModel : Observable
         };
         foreach (var name in (ReadOnlySpan<string>)
         [
-            nameof(NoMatch), nameof(IsLostWithDownloads), nameof(CanAdd), nameof(HasDownloads), nameof(CanPauseAll),
+            nameof(NoMatchTitle), nameof(NoMatchText), nameof(IsLostWithDownloads), nameof(CanAdd), nameof(HasDownloads), nameof(CanPauseAll),
             nameof(CanResumeAll), nameof(CanClearFinished), nameof(IsRunning), nameof(ShowsBrowserHintWithDownloads),
         ])
         {
@@ -489,8 +493,9 @@ public sealed class MainViewModel : Observable
                 removals.Remove([.. able.Select(download => download.Info)]);
                 break;
             case DownloadCommand.CopyLink when able.Count > 0:
-                shell.CopyText(string.Join('\n', able.Select(download => download.Info.Url)));
-                shell.Show(new Notice(able.Count == 1 ? "Link copied" : $"{able.Count} links copied"));
+                shell.Copy(
+                    string.Join('\n', able.Select(download => download.Info.Url)),
+                    able.Count == 1 ? "Link copied" : $"{able.Count} links copied");
                 break;
             default:
                 foreach (var download in able)

@@ -22,7 +22,7 @@ public sealed class DetailsViewModel : Observable
     private DownloadDetails? details;
     private int choices;
     private bool isOpen;
-    private bool isWindowVisible = true;
+    private bool isVisible = true;
     private bool showsAllPeers;
 
     public DetailsViewModel(IEngine engine, IShell shell)
@@ -65,11 +65,12 @@ public sealed class DetailsViewModel : Observable
         }
     }
 
-    internal bool IsWindowVisible
+    /// <summary>Whether anybody can see the place where they are shown.</summary>
+    internal bool IsVisible
     {
         set
         {
-            isWindowVisible = value;
+            isVisible = value;
             UpdatePolling();
         }
     }
@@ -152,8 +153,7 @@ public sealed class DetailsViewModel : Observable
 
     public void Copy(FactRow fact)
     {
-        shell.CopyText(fact.Copy);
-        shell.Show(new Notice($"{fact.Label} copied"));
+        shell.Copy(fact.Copy, $"{fact.Name} copied");
     }
 
     public void OpenFolder()
@@ -164,7 +164,7 @@ public sealed class DetailsViewModel : Observable
         }
     }
 
-    private void UpdatePolling() => poll.IsActive = IsOpen && isWindowVisible && Download is not null;
+    private void UpdatePolling() => poll.IsActive = IsOpen && isVisible && Download is not null;
 
     private async Task AskAsync()
     {
@@ -383,7 +383,9 @@ public sealed class FactRow : Observable
     public string Copy => fact.Copy;
     public bool CanCopy => fact.Copy.Length > 0;
     public bool IsFolder => fact.IsFolder;
-    public string CopyLabel => $"Copy {Label.ToLowerInvariant()}";
+    /// <summary>Without what follows a comma, such as the outcome of a checksum.</summary>
+    public string Name => Label.Split(',')[0];
+    public string CopyLabel => $"Copy {(char.IsUpper(Name[1]) ? Name : Name.ToLowerInvariant())}";
 
     internal void Show(Fact changed)
     {

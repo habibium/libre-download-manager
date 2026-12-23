@@ -128,7 +128,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal([1UL], Ids);
         main.Receive(new EngineMessage.Updated(Info(1, Completed)));
         Assert.Empty(Ids);
-        Assert.Equal((MainContent.NoMatch, "Nothing is running"), (main.Content, main.NoMatch.Title));
+        Assert.Equal((MainContent.NoMatch, "Nothing is running"), (main.Content, main.NoMatchTitle));
         main.List.Filter = Filter.Finished;
         Assert.Equal([3UL, 2UL, 1UL], Ids);
     }
@@ -151,7 +151,7 @@ public sealed class MainViewModelTests : IDisposable
         main.List.Search = " datei ";
         Assert.Equal([1UL], Ids);
         main.List.Search = "nothing";
-        Assert.Equal((MainContent.NoMatch, "No results found"), (main.Content, main.NoMatch.Title));
+        Assert.Equal((MainContent.NoMatch, "No results found"), (main.Content, main.NoMatchTitle));
     }
 
     [Fact]

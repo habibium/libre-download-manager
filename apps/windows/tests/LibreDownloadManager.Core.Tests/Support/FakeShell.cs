@@ -26,7 +26,17 @@ internal sealed class FakeShell : IShell
     public Task<string?> PickFolderAsync(string current) => Task.FromResult(Folder);
     public Task ShowAddDialogAsync(AddViewModel add) => WhileAdding(add);
     public void Show(Notice? notice) => Notices.Add(notice);
-    public void CopyText(string text) => Opened.Add($"copy {text}");
+    public bool IsClipboardFree { get; set; } = true;
+
+    public bool CopyText(string text)
+    {
+        if (IsClipboardFree)
+        {
+            Opened.Add($"copy {text}");
+        }
+        return IsClipboardFree;
+    }
+
     public void OpenFile(string path) => Opened.Add($"open {path}");
     public void OpenLink(string link) => Opened.Add($"link {link}");
     public void SelectInExplorer(string path) => Opened.Add($"select {path}");
