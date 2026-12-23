@@ -58,6 +58,8 @@ pub struct Trial {
     selected: Vec<u32>,
     /// What the user has made of files, by name.
     mine: HashMap<PathBuf, Vec<u8>>,
+    /// Those that were replaced by a copy. They may stay if nothing proves what they are.
+    copies: HashSet<PathBuf>,
     clock: SystemTime,
 }
 
@@ -67,8 +69,8 @@ impl Trial {
         let selected: Vec<u32> = (0..meta.files.len() as u32).collect();
         let place = place(&folder, &selected, &host);
         let (storage, _) = Storage::open(meta.clone(), &place, &host).expect("an empty folder");
-        let (mine, clock) = (HashMap::new(), SystemTime::now());
-        Self { meta, content, folder, host, storage, selected, mine, clock }
+        let (mine, copies, clock) = (HashMap::new(), HashSet::new(), SystemTime::now());
+        Self { meta, content, folder, host, storage, selected, mine, copies, clock }
     }
 
     pub fn step(&mut self, action: u8, choice: u8) {
@@ -151,9 +153,14 @@ impl Trial {
                 let _ = fs::remove_file(self.storage.root.join(SPILL));
             }
             2 => {
+                self.mine.remove(&part);
                 let _ = fs::remove_file(part);
             }
             _ => {
+                // Once it is fetched again, the name of the partial file is ours.
+                if self.mine.remove(&part).is_some() {
+                    let _ = fs::remove_file(part);
+                }
                 self.mine.remove(&target);
                 let _ = fs::remove_file(target);
             }
@@ -162,7 +169,7 @@ impl Trial {
 
     /// Whatever has a final name may be edited, and a name that is still free may be taken.
     fn edit(&mut self, choice: u8) {
-        let (_, _, target) = self.file(choice);
+        let (index, _, target) = self.file(choice);
         let mut content = fs::read(&target).unwrap_or_default();
         match choice % 4 {
             0 => content.extend(b"mine"),
@@ -173,7 +180,15 @@ impl Trial {
             }
             _ => content.push(1),
         }
-        if self.put(&target, &content) {
+        let file = &self.meta.files[index];
+        let is_right = content == self.content[file.start as usize..file.end() as usize];
+        if !self.put(&target, &content) {
+            return;
+        }
+        if is_right {
+            self.mine.remove(&target);
+            self.copies.insert(target);
+        } else {
             self.mine.insert(target, content);
         }
     }
@@ -181,12 +196,14 @@ impl Trial {
     /// By a copy with the same content, or a partial file by an older one.
     fn replace(&mut self, choice: u8) {
         let (index, part, target) = self.file(choice);
-        let is_done = self.storage.lock().files[index].status == Status::Done;
+        let saved = State::load(&self.meta, &place(&self.folder, &self.selected, &self.host));
+        let is_done = saved.files[index].status == Status::Done;
         let path = if choice.is_multiple_of(2) { &target } else { &part };
         if let Ok(content) = fs::read(path) {
             let _ = fs::remove_file(path);
             self.put(path, &content);
-        } else if is_done && !choice.is_multiple_of(2) {
+            self.copies.insert(path.clone());
+        } else if is_done && target.exists() && !choice.is_multiple_of(2) {
             // A finished file has no partial one, so this belongs to somebody else.
             self.put(&part, b"of another program");
             self.mine.insert(part, b"of another program".to_vec());
@@ -217,7 +234,7 @@ impl Trial {
                 assert!(found == right, "{} counts as finished, but is wrong", known.name);
             }
         }
-        for (path, content) in &self.mine {
+        for (path, content) in self.precious() {
             assert!(fs::read(path).is_ok_and(|found| found == *content), "{path:?} is not ours");
         }
     }
@@ -240,9 +257,15 @@ impl Trial {
         let place = place(&self.folder, &self.selected, &self.host);
         Storage::delete(self.meta.clone(), &place, true).expect("nothing is in the way");
         for path in files_below(&self.folder.0) {
-            assert!(self.mine.contains_key(&path), "{path:?} was left behind");
+            let may_stay = self.mine.contains_key(&path) || self.copies.contains(&path);
+            assert!(may_stay, "{path:?} was left behind");
         }
-        self.mine.iter().for_each(|(path, _)| assert!(path.exists(), "{path:?} is not ours"));
+        self.precious().for_each(|(path, _)| assert!(path.exists(), "{path:?} is not ours"));
+    }
+
+    /// An empty file holds nothing that could be lost.
+    fn precious(&self) -> impl Iterator<Item = (&PathBuf, &Vec<u8>)> {
+        self.mine.iter().filter(|(_, content)| !content.is_empty())
     }
 }
 

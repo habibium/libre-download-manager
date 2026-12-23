@@ -34,6 +34,8 @@ pub struct FileState {
     pub has_part: bool,
     /// When its data was changed for the last time by us, in nanoseconds since 1970.
     pub modified: Option<i64>,
+    /// Finished, but changed since, and a part of it could not be compared.
+    pub is_unsure: bool,
     /// Bytes on disk.
     stored: u64,
     /// Pieces that it still lacks.
@@ -91,6 +93,7 @@ impl State {
                 status: Status::Open,
                 has_part: false,
                 modified: None,
+                is_unsure: false,
                 stored: 0,
                 missing: 0,
             })
@@ -151,6 +154,9 @@ impl State {
         if let Some(parts) = set("parts") {
             parts.ones().for_each(|index| self.files[index as usize].has_part = true);
         }
+        if let Some(unsure) = set("unsure") {
+            unsure.ones().for_each(|index| self.files[index as usize].is_unsure = true);
+        }
         for entry in saved.bytes("modified").unwrap_or_default().chunks_exact(12) {
             let (index, modified) = entry.split_at(4);
             let index = u32::from_le_bytes(index.try_into().ok()?);
@@ -197,6 +203,7 @@ impl State {
         let done = set(|file| file.status == Status::Done);
         let foreign = set(|file| file.status == Status::Foreign);
         let parts = set(|file| file.has_part);
+        let unsure = set(|file| file.is_unsure);
         let partial = self
             .partial
             .iter()
@@ -218,6 +225,7 @@ impl State {
             .with("names", Value::List(names.collect()))
             .with("spill", Value::List(self.spill.iter().map(|&piece| number(piece as usize)).collect()))
             .with("parts", parts.as_bytes())
+            .with("unsure", unsure.as_bytes())
             .encode()
     }
 
@@ -344,7 +352,7 @@ impl State {
     /// What is at its place is not what we have put there, or nothing at all.
     pub fn disown(&mut self, meta: &Metainfo, index: usize, status: Status) {
         let file = &mut self.files[index];
-        (file.status, file.has_part, file.modified) = (status, false, None);
+        (file.status, file.has_part, file.modified, file.is_unsure) = (status, false, None, false);
         for piece in meta.pieces_of(&meta.files[index]) {
             self.forget_piece(meta, piece);
         }

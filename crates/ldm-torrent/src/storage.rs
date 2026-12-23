@@ -111,7 +111,7 @@ impl Storage {
         for (index, file) in files.iter().enumerate().filter(|(index, _)| !meta.files[*index].is_padding) {
             let (part, target) = (storage.root.join(&file.part), storage.root.join(&file.name));
             let is_partial = file.status == Status::Open;
-            if is_partial && !exists(&part) && storage.lock().has_all(&meta, index) {
+            if is_partial && file.has_part && !exists(&part) && storage.lock().has_all(&meta, index) {
                 // The engine ended right after giving it its name.
                 storage.lock().files[index].status = Status::Done;
             }
@@ -142,16 +142,16 @@ impl Storage {
     /// Whether a finished file still has the content of the torrent.
     fn is_untouched(&self, index: usize) -> bool {
         let file = &self.meta.files[index];
-        let (path, modified) = {
-            let state = self.lock();
-            (self.root.join(&state.files[index].name), state.files[index].modified)
-        };
+        let FileState { name, modified, is_unsure, .. } = self.lock().files[index].clone();
+        let path = self.root.join(name);
         let Some(found) = modified_at(&path, file.length) else { return false };
-        // Another time alone says little, for instance after a copy from another drive.
-        let mut pieces = self.meta.pieces_of(file).filter(|&piece| self.has(piece)).peekable();
-        Some(found) == modified
-            || file.length == 0
-            || (pieces.peek().is_some() && pieces.all(|piece| self.matches(piece).unwrap_or(false)))
+        if Some(found) == modified && !is_unsure {
+            return true;
+        }
+        // Another time alone says little, for instance after a copy from another drive. But what
+        // cannot be compared as a whole may be the user's.
+        let has_all = self.lock().has_all(&self.meta, index);
+        has_all && self.meta.pieces_of(file).all(|piece| self.matches(piece).unwrap_or(false))
     }
 
     /// From the last run, if there was one.
@@ -243,8 +243,8 @@ impl Storage {
                 continue;
             }
             let path = self.root.join(&state.files[index].name);
-            if modified_at(&path, file.length).is_none_or(|found| Some(found) != state.files[index].modified)
-            {
+            let FileState { modified, is_unsure, .. } = state.files[index];
+            if is_unsure || modified.is_none() || modified_at(&path, file.length) != modified {
                 let status = if exists(&path) { Status::Foreign } else { Status::Open };
                 state.disown(&self.meta, index, status);
                 drop(state);
@@ -321,6 +321,17 @@ impl Storage {
         for (home, doubt) in std::mem::take(&mut state.doubts) {
             let (Doubt::Changed(modified) | Doubt::Guessed(modified)) = doubt;
             *state.modified(home) = Some(modified);
+            // A piece at its border may have gone with a neighbour, and nobody knows about its part.
+            if let Home::File(index) = home
+                && state.files[index].status == Status::Done
+            {
+                let is_unsure = !state.has_all(&self.meta, index);
+                if is_unsure && matches!(doubt, Doubt::Guessed(_)) {
+                    state.disown(&self.meta, index, Status::Open);
+                } else {
+                    state.files[index].is_unsure = is_unsure;
+                }
+            }
         }
         state.is_changed = true;
     }
@@ -339,6 +350,8 @@ impl Storage {
         }
         // The state only follows once the data is there, so that an error leaves it right.
         for &index in &added {
+            let part = self.root.join(&self.lock().files[index].part);
+            self.lock().files[index].has_part |= adopt(&part, self.meta.files[index].length);
             for (piece, data) in self.shared_parts(index)? {
                 self.write_shared_part(Home::File(index), index, piece, &data)?;
             }
@@ -359,11 +372,9 @@ impl Storage {
             state.recount(&self.meta);
             state.is_changed = true;
         }
-        if dropped.iter().any(|&index| self.lock().files[index].has_part) {
-            self.record(host, true)?;
-            self.remove_dropped()?;
-        }
-        Ok(())
+        // Otherwise a crash would leave partial files behind that nobody knows, or claims without data.
+        self.record(host, true)?;
+        self.remove_dropped()
     }
 
     /// The partial files of which the saved state claims nothing any more.
@@ -439,10 +450,14 @@ impl Storage {
     }
 
     fn save_and_finish(&self, host: &dyn TorrentHost) -> io::Result<()> {
-        if !self.lock().is_changed {
+        let finished = self.lock().finished(&self.meta);
+        if finished.is_empty() && !self.lock().is_changed {
             return Ok(());
         }
-        let finished = self.lock().finished(&self.meta);
+        // Nobody sends anything for these. The state has to know them before they get their names.
+        for &index in finished.iter().filter(|&&index| self.meta.files[index].length == 0) {
+            self.handle(Home::File(index), true)?;
+        }
         self.record(host, true)?;
         for &index in &finished {
             self.finish_file(index, host)?;
@@ -493,8 +508,7 @@ impl Storage {
     fn finish_file(&self, index: usize, host: &dyn TorrentHost) -> io::Result<()> {
         let home = Home::File(index);
         let part = self.root.join(&self.lock().files[index].part);
-        // Only an empty one can be complete without a partial file.
-        let file = self.handle(home, self.meta.files[index].length == 0)?;
+        let file = self.handle(home, false)?;
         if !self.is_at_its_place(home, &part) {
             return Err(replaced());
         }
@@ -689,7 +703,11 @@ impl Storage {
             _ => fs::OpenOptions::new().read(true).write(true).open(&path)?,
         };
         if !is_done {
-            let identity = identity(&file.metadata()?);
+            let found = file.metadata()?;
+            let identity = identity(&found);
+            if home != Home::Spill && found.len() != length {
+                return Err(replaced());
+            }
             let mut identities = self.identities.lock().unwrap();
             if !is_new && identities.get(&home).is_some_and(|before| *before != identity) {
                 return Err(replaced());
@@ -759,7 +777,7 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
             Status::Open => {
                 let is_known = before.selected || before.has_part;
                 // The engine ended right after giving the file its name, or the state was lost.
-                let may_be_done = !has_state || (is_known && state.has_all(meta, index));
+                let may_be_done = !has_state || (before.has_part && state.has_all(meta, index));
                 let done = modified_at(&target, file.length).filter(|_| may_be_done && !exists(&part));
                 let partial = modified_at(&part, file.length).filter(|_| is_known);
                 state.files[index].has_part = partial.is_some() || (before.has_part && exists(&part));
@@ -774,6 +792,7 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
                     }
                     _ => {
                         state.disown(meta, index, Status::Open);
+                        state.files[index].has_part = adopt(&part, file.length);
                         None
                     }
                 }
@@ -818,6 +837,12 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
     }
     state.recount(meta);
     doubtful.into_iter().filter(|&piece| state.have.get(piece)).collect()
+}
+
+/// Takes over a partial file from before a crash, or the one that reserves the name of a download.
+/// Nothing in it counts. Returns whether there is one.
+fn adopt(part: &Path, length: u64) -> bool {
+    exists(part) && files::open_or_create(part, length).is_ok()
 }
 
 /// Whether anything has this name, even a dangling link.

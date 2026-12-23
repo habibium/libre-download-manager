@@ -629,6 +629,26 @@ fn a_file_that_is_dropped_and_wanted_again_survives_a_crash() {
     f.torrent.assert_files(f.folder.path());
 }
 
+#[test]
+fn an_empty_file_of_somebody_else_is_not_ours() {
+    let f = Fixture::new(TestTorrent::folder(
+        "Things",
+        &[("a.bin", Content::new(1, 10 * KB)), ("empty", Content::new(2, 0))],
+    ));
+    let (storage, _) = f.open();
+    f.host.is_broken.store(true, Ordering::Relaxed);
+    storage.save(&f.host).unwrap_err();
+    f.host.is_broken.store(false, Ordering::Relaxed);
+    *f.host.resume.lock().unwrap() = Some(State::load(&f.meta, &f.place()).encode());
+    fs::remove_file(f.path("Things/empty.part")).unwrap();
+    fs::write(f.path("Things/empty"), "").unwrap();
+    let (storage, _) = f.reopen();
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    f.delete(true);
+    assert_eq!(f.files(), ["Things/empty"]);
+}
+
 /// Between the last save and the deletion.
 #[test]
 fn a_dropped_file_does_not_stay_after_a_crash() {
@@ -710,6 +730,32 @@ fn a_finished_file_may_change_while_its_neighbour_is_loading() {
     f.torrent.files[1].content.assert_file(&f.path("Things/sub/b.bin"));
 }
 
+/// The piece that would show the change is gone with its other half.
+#[test]
+fn a_change_may_come_out_later() {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    let mine = f.edit("Things/a.bin", |bytes| bytes[99 * KB as usize] ^= 0xff);
+    fs::remove_file(f.path("Things/sub/b.bin")).unwrap();
+    // Also if the engine starts again in between.
+    f.reopen().0.close_all(&f.host, true).unwrap();
+    let (storage, wrong) = f.reopen();
+    assert!(wrong.is_empty());
+    let write = || {
+        let data = f.torrent.piece(1);
+        let blocks = data.chunks(BLOCK as usize).zip(0..);
+        blocks.map(|(data, block)| storage.write_block(1, block, data).unwrap()).last()
+    };
+    assert_eq!([write(), write()], [Some(Written::Spoiled), Some(Written::Good)]);
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    f.delete(true);
+    assert_eq!(f.files(), ["Things/a.bin"]);
+    assert_eq!(fs::read(f.path("Things/a.bin")).unwrap(), mine);
+}
+
 #[test]
 fn an_innocent_neighbour_stays_ours() {
     let f = Fixture::new(three_files());
@@ -780,4 +826,65 @@ fn an_interrupted_check_leaves_its_doubts() {
     f.fetch_all(&storage);
     storage.close_all(&f.host, true).unwrap();
     assert_no_wrong_files(&f);
+}
+
+#[test]
+fn a_file_that_was_chosen_right_before_a_crash_leaves_nothing_behind() {
+    let mut f = Fixture::new(three_files());
+    f.selected = Some(vec![0]);
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    storage.save(&f.host).unwrap();
+    storage.select(&[0, 2], &f.host).unwrap();
+    f.fetch(&storage, 5..6);
+    assert!(f.path("Things/c.bin.part").exists());
+    drop(storage);
+    drop(f.open());
+    assert_eq!(f.files(), ["Things/.unselected.part", "Things/a.bin"]);
+}
+
+#[test]
+fn a_partial_file_that_was_cut_is_noticed() {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch(&storage, 2..3);
+    storage.save(&f.host).unwrap();
+    File::options().write(true).open(f.path("Things/sub/b.bin.part")).unwrap().set_len(100).unwrap();
+    storage.handles.lock().unwrap().clear();
+    let error = storage.write_block(3, 0, &f.torrent.piece(3)[..BLOCK as usize]).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    let (storage, _) = f.reopen();
+    assert!(!storage.has(2));
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    f.torrent.assert_files(f.folder.path());
+}
+
+/// The piece at the border went with the leftovers, so nothing can show the edit.
+#[test]
+fn removal_leaves_files_that_cannot_be_compared() {
+    let mut f = Fixture::new(three_files());
+    f.selected = Some(vec![0]);
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    f.edit("Things/a.bin", |bytes| bytes[99 * KB as usize] ^= 0xff);
+    f.delete(true);
+    assert_eq!(f.files(), ["Things/a.bin"]);
+}
+
+#[test]
+fn an_empty_file_that_is_chosen_later_is_finished() {
+    let mut f = Fixture::new(TestTorrent::folder(
+        "Things",
+        &[("a.bin", Content::new(1, 10 * KB)), ("empty", Content::new(2, 0))],
+    ));
+    f.selected = Some(vec![0]);
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    storage.save(&f.host).unwrap();
+    storage.select(&[0, 1], &f.host).unwrap();
+    storage.save(&f.host).unwrap();
+    assert!(storage.is_complete());
+    assert_eq!(f.files(), ["Things/a.bin", "Things/empty"]);
 }
