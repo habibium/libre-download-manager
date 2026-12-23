@@ -129,14 +129,33 @@ impl Fact {
     }
 }
 
+/// libadwaita takes the whole row for decoration, which hides the number from screen readers.
+pub fn spin_row(title: &str, adjustment: &gtk::Adjustment) -> adw::SpinRow {
+    let row = adw::SpinRow::builder()
+        .title(title)
+        .adjustment(adjustment)
+        .accessible_role(gtk::AccessibleRole::Group)
+        .build();
+    let row_widget = row.upcast_ref::<gtk::Widget>();
+    row_widget.update_property(&[gtk::accessible::Property::Label(title)]);
+    if let Some(number) = find::<gtk::SpinButton>(row_widget, |_| true) {
+        number.update_property(&[gtk::accessible::Property::Label(title)]);
+    }
+    row
+}
+
 fn find_label(widget: &gtk::Widget, class: &str) -> Option<gtk::Label> {
-    if let Some(label) = widget.downcast_ref::<gtk::Label>().filter(|label| label.has_css_class(class)) {
-        return Some(label.clone());
+    find(widget, |label: &gtk::Label| label.has_css_class(class))
+}
+
+fn find<W: IsA<gtk::Widget>>(widget: &gtk::Widget, is_wanted: impl Fn(&W) -> bool + Copy) -> Option<W> {
+    if let Some(found) = widget.downcast_ref::<W>().filter(|widget| is_wanted(widget)) {
+        return Some(found.clone());
     }
     let mut child = widget.first_child();
     while let Some(widget) = child {
-        if let Some(label) = find_label(&widget, class) {
-            return Some(label);
+        if let Some(found) = find(&widget, is_wanted) {
+            return Some(found);
         }
         child = widget.next_sibling();
     }

@@ -19,7 +19,7 @@ use crate::menus::{PRIORITIES, priority_label};
 use crate::preferred_width::PreferredWidth;
 use crate::space::shortage;
 use crate::speed::SpeedLimit;
-use crate::widgets::{give_natural_height, is_enter};
+use crate::widgets::{give_natural_height, is_enter, spin_row};
 use crate::window::Window;
 use crate::{checksum, folder, links};
 use torrent::{Source, Torrent};
@@ -187,6 +187,7 @@ impl AddDialog {
 
     fn set_up_links(&self) {
         let imp = self.imp();
+        imp.links.add_css_class("links");
         imp.links.set_wrap_mode(gtk::WrapMode::Char);
         imp.links.set_accepts_tab(false);
         imp.links.set_input_purpose(gtk::InputPurpose::Url);
@@ -250,9 +251,9 @@ impl AddDialog {
 
     fn build_options(&self, settings: &Settings) -> adw::PreferencesGroup {
         let imp = self.imp();
-        let connections = adw::SpinRow::with_range(1.0, Settings::MAX_CONNECTIONS.into(), 1.0);
-        connections.set_title("Connections");
-        connections.set_value(settings.connections.into());
+        let highest = f64::from(Settings::MAX_CONNECTIONS);
+        let adjustment = gtk::Adjustment::new(settings.connections.into(), 1.0, highest, 1.0, 4.0, 0.0);
+        let connections = spin_row("Connections", &adjustment);
         let speed = SpeedLimit::new("Limit Speed", "");
         imp.checksum.set_title(CHECKSUM);
         imp.checksum.connect_changed(glib::clone!(

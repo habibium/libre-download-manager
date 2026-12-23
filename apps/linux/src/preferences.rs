@@ -13,6 +13,7 @@ use crate::engine::Engine;
 use crate::folder;
 use crate::links::is_web_link;
 use crate::speed::SpeedLimit;
+use crate::widgets::spin_row;
 
 /// Turns a series of clicks on + into one update.
 const SETTLE: Duration = Duration::from_millis(250);
@@ -248,8 +249,8 @@ impl PreferencesDialog {
         range: std::ops::RangeInclusive<u32>,
         set: impl Fn(&mut SettingsPatch, u32) + 'static,
     ) -> adw::SpinRow {
-        let row = adw::SpinRow::with_range((*range.start()).into(), (*range.end()).into(), 1.0);
-        row.set_title(title);
+        let (start, end) = (f64::from(*range.start()), f64::from(*range.end()));
+        let row = spin_row(title, &gtk::Adjustment::new(start, start, end, 1.0, 10.0, 0.0));
         row.set_subtitle(subtitle);
         row.connect_value_notify(glib::clone!(
             #[weak(rename_to = dialog)]
