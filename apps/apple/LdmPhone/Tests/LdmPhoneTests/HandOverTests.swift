@@ -287,6 +287,33 @@ struct HandOverTests {
         #expect(await phone.engine.downloads().isEmpty)
     }
 
+    /// Paused, so that nobody outside is asked for it.
+    @Test func torrentFilesHaveFilesToChoose() async throws {
+        defer { finish() }
+        let phone = await Phone(home: home)
+        let files = ["a.txt", "b.txt"].map { "d6:lengthi10e4:pathl5:\($0)ee" }.joined()
+        let hash = String(repeating: "x", count: 20)
+        let content = "d4:infod5:filesl\(files)e4:name4:Test12:piece lengthi16384e6:pieces20:\(hash)ee"
+        let torrent = TorrentSource.file(Data(content.utf8).base64EncodedString())
+        let preview = try await phone.engine.inspect(torrent)
+        #expect(preview.name == "Test")
+        #expect(preview.files.map(\.path) == ["a.txt", "b.txt"])
+
+        let settings = try #require(phone.model.settings)
+        let form = AddForm(engine: phone.engine, settings: settings)
+        let file = home.appending(path: "x.torrent")
+        try Data(content.utf8).write(to: file)
+        form.add(files: [file])
+        try await until("the files") { form.torrents.first?.progress == .ready }
+        form.torrents[0].files.toggle(form.torrents[0].files.rows[0].id)
+        form.startsPaused = true
+        let result = await form.submit()
+        let id = try #require(result.added.first, "\(form.error ?? "")")
+        #expect(try await phone.engine.details(of: id).torrent?.files.map(\.selected) == [false, true])
+        try await phone.engine.selectFiles(id, [0])
+        #expect(try await phone.engine.details(of: id).torrent?.files.map(\.selected) == [true, false])
+    }
+
     @Test func errorPagesAreNotPieces() async throws {
         defer { finish() }
         let phone = await Phone(home: home)

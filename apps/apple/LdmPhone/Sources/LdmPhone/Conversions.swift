@@ -143,16 +143,3 @@ extension Statistics {
             freeSpace: stats.freeSpace)
     }
 }
-
-// Until the engine library has these itself. Its own ones are preferred, so this can go then.
-extension LDMEngine.Engine {
-    @_disfavoredOverload
-    func selectFiles(id: UInt64, files: [UInt32]) async throws -> LDMEngine.Download {
-        throw LdmKit.EngineError.isNotSupported
-    }
-
-    @_disfavoredOverload
-    func inspectTorrent(url: String?, torrent: String?) async throws -> LDMEngine.TorrentPreview {
-        throw LdmKit.EngineError.isNotSupported
-    }
-}
