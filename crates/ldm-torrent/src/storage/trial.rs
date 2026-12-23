@@ -69,6 +69,7 @@ impl Trial {
         let selected: Vec<u32> = (0..meta.files.len() as u32).collect();
         let place = place(&folder, &selected, &host);
         let (storage, _) = Storage::open(meta.clone(), &place, &host).expect("an empty folder");
+        storage.save(&host).expect("an empty folder");
         let (mine, copies, clock) = (HashMap::new(), HashSet::new(), SystemTime::now());
         Self { meta, content, folder, host, storage, selected, mine, copies, clock }
     }
@@ -125,6 +126,7 @@ impl Trial {
                 "piece {piece} is not what it claims to be"
             );
         }
+        storage.save(&self.host).expect("nothing is in the way");
         self.storage = storage;
     }
 
@@ -133,9 +135,9 @@ impl Trial {
         let start = self.meta.piece_start(piece) as usize + (block * BLOCK) as usize;
         let mut data = self.content[start..][..self.meta.block_size(piece, block) as usize].to_vec();
         data[0] ^= u8::from(!is_right);
-        self.storage.write_block(piece, block, &data).map(|written| {
-            assert!(is_right || written != Written::Good, "wrong data was taken for right");
-        })
+        let written = self.storage.write_block(piece, block, &data)?;
+        assert!(is_right || written != Written::Good, "wrong data was taken for right");
+        if written == Written::Spoiled { self.storage.save(&self.host) } else { Ok(()) }
     }
 
     fn fetch(&self, piece: u8, is_right: bool) -> io::Result<()> {
