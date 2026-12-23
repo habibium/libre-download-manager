@@ -9,11 +9,70 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!--
+                Colours of the charts. The accent brush of WinUI is the colour of the window in high contrast.
+                App.xaml.cs picks SentBrush to go with the accent colour.
+            -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="ReceivedBrush" Color="{ThemeResource SystemAccentColorLight2}" />
+                    <SolidColorBrush x:Key="SentBrush" Color="#E88A3C" />
+                    <SolidColorBrush x:Key="GridBrush" Color="#1FFFFFFF" />
+                    <SolidColorBrush x:Key="TrackBrush" Color="#24FFFFFF" />
+                    <SolidColorBrush x:Key="IdleBrush" Color="#8BFFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ReceivedBrush" Color="{ThemeResource SystemAccentColorDark1}" />
+                    <SolidColorBrush x:Key="SentBrush" Color="#C25E0C" />
+                    <SolidColorBrush x:Key="GridBrush" Color="#19000000" />
+                    <SolidColorBrush x:Key="TrackBrush" Color="#19000000" />
+                    <SolidColorBrush x:Key="IdleBrush" Color="#72000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="ReceivedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SentBrush" Color="{ThemeResource SystemColorHotlightColor}" />
+                    <SolidColorBrush x:Key="GridBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                    <SolidColorBrush x:Key="TrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                    <SolidColorBrush x:Key="IdleBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <!-- As wide as the pages of the Windows settings. -->
             <x:Double x:Key="ContentMaxWidth">1000</x:Double>
 
-            <Style x:Key="SummaryStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
+            <!-- Layers of charts, named after Ink and LayerStyle. -->
+            <Style x:Key="ReceivedFillStyle" TargetType="Path">
+                <Setter Property="Fill" Value="{ThemeResource ReceivedBrush}" />
+            </Style>
+            <Style x:Key="ReceivedLineStyle" TargetType="Path">
+                <Setter Property="Stroke" Value="{ThemeResource ReceivedBrush}" />
+            </Style>
+            <Style x:Key="SentFillStyle" TargetType="Path">
+                <Setter Property="Fill" Value="{ThemeResource SentBrush}" />
+            </Style>
+            <Style x:Key="SentLineStyle" TargetType="Path">
+                <Setter Property="Stroke" Value="{ThemeResource SentBrush}" />
+            </Style>
+            <Style x:Key="GridLineStyle" TargetType="Path">
+                <Setter Property="Stroke" Value="{ThemeResource GridBrush}" />
+            </Style>
+            <Style x:Key="TrackFillStyle" TargetType="Path">
+                <Setter Property="Fill" Value="{ThemeResource TrackBrush}" />
+            </Style>
+            <Style x:Key="DimLineStyle" TargetType="Path">
+                <Setter Property="Stroke" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+            <Style x:Key="StrongLineStyle" TargetType="Path">
+                <Setter Property="Stroke" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+            </Style>
+
+            <Style x:Key="BodyLargeStrongStyle" BasedOn="{StaticResource BodyLargeTextBlockStyle}" TargetType="TextBlock">
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="SecondaryTextStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+            <Style x:Key="SummaryStyle" BasedOn="{StaticResource SecondaryTextStyle}" TargetType="TextBlock">
                 <Setter Property="MaxLines" Value="3" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                 <Setter Property="TextWrapping" Value="Wrap" />
@@ -21,11 +80,29 @@
             <Style x:Key="FailedSummaryStyle" BasedOn="{StaticResource SummaryStyle}" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
             </Style>
+            <Style x:Key="SectionTitleStyle" BasedOn="{StaticResource BodyStrongTextBlockStyle}" TargetType="TextBlock">
+                <Setter Property="Margin" Value="0,24,0,8" />
+                <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
+            </Style>
+
             <Style x:Key="IconButtonStyle" BasedOn="{StaticResource SubtleButtonStyle}" TargetType="Button">
                 <Setter Property="Width" Value="36" />
                 <Setter Property="Height" Value="36" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="CardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+                <Setter Property="Padding" Value="16" />
+            </Style>
+
+            <!-- Colour means that something is running. -->
+            <Style x:Key="RunningProgressStyle" BasedOn="{StaticResource DefaultProgressBarStyle}" TargetType="ProgressBar" />
+            <Style x:Key="IdleProgressStyle" BasedOn="{StaticResource DefaultProgressBarStyle}" TargetType="ProgressBar">
+                <Setter Property="Foreground" Value="{ThemeResource IdleBrush}" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>
