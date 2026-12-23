@@ -1,7 +1,7 @@
 //! Runs one torrent: whom to talk to, whom to ask for what, whom to send something.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -37,6 +37,10 @@ const MAX_KNOWN: usize = 2000;
 /// For the next start.
 const MAX_REMEMBERED: usize = 100;
 const MAX_BANNED: usize = 1000;
+/// Several users may share an address, but nobody needs so many liars at the same one.
+const MAX_LIARS: usize = 3;
+/// Blocks of wrong pieces for which it is still open who has sent what is wrong.
+const MAX_EVIDENCE: usize = 1 << 18;
 const MAX_FAILURES: u32 = 5;
 const RETRY: Duration = Duration::from_secs(30);
 /// Of users who get something from us at the same time.
@@ -56,7 +60,6 @@ const USELESS: Duration = Duration::from_secs(90);
 const PEX_INTERVAL: Duration = Duration::from_secs(60);
 const PEX_ROUNDS: u32 = 6;
 const MAX_PEX: usize = 50;
-const MAX_SUSPICION: u32 = 4;
 /// Events that are dealt with before their consequences.
 const MAX_EVENTS: usize = 32;
 /// Bytes checked in one go, between two looks at whether to stop.
@@ -166,7 +169,6 @@ struct Peer {
     sent: u64,
     /// Has sent a part of a good piece.
     is_proven: bool,
-    suspicion: u32,
     /// See [`Candidate::is_dry`].
     is_dry: bool,
     /// Has refused something, and is only asked again after a moment.
@@ -184,6 +186,22 @@ struct Known {
     next_try: Instant,
     is_busy: bool,
     is_seed: bool,
+}
+
+/// What somebody has sent of a piece that was wrong. Whoever is to blame turns out when it is right.
+struct Attempt {
+    /// Per block, with [`UNKNOWN`] for what was there before.
+    senders: Vec<PeerId>,
+    digests: Vec<u64>,
+    /// They may have left by then.
+    addresses: HashMap<PeerId, Address>,
+}
+
+#[derive(Clone, Copy)]
+struct Address {
+    ip: IpAddr,
+    /// Where others can reach them.
+    door: Option<SocketAddr>,
 }
 
 /// Of somebody whom we have called.
@@ -209,7 +227,9 @@ pub struct Swarm {
     peers: HashMap<PeerId, Peer>,
     next_id: PeerId,
     known: HashMap<SocketAddr, Known>,
-    banned: HashSet<IpAddr>,
+    /// Proven liars, by the ports that they listen on, or 0.
+    banned: HashMap<IpAddr, Vec<u16>>,
+    cases: BTreeMap<u32, Vec<Attempt>>,
     calls: JoinSet<(SocketAddr, Option<Answer>)>,
     conversations: JoinSet<()>,
     events: Events,
@@ -368,7 +388,8 @@ impl Swarm {
             peers: HashMap::new(),
             next_id: UNKNOWN + 1,
             known: HashMap::new(),
-            banned: HashSet::new(),
+            banned: HashMap::new(),
+            cases: BTreeMap::new(),
             calls: JoinSet::new(),
             conversations: JoinSet::new(),
             news: Vec::new(),
@@ -412,7 +433,7 @@ impl Swarm {
                     heard.drain(..).for_each(|(id, event)| self.hear(id, event));
                 }
                 Some(done) = done.recv() => match done {
-                    Done::Piece { piece, is_good } => self.judge(piece, is_good),
+                    Done::Piece { piece, is_good, digests } => self.judge(piece, is_good, digests),
                     Done::Selected => self.start_over(),
                     Done::Saved => {
                         // Goes to the disk with the next change.
@@ -453,7 +474,7 @@ impl Swarm {
             if self.known.len() >= MAX_KNOWN {
                 break;
             }
-            if self.banned.contains(&address.ip()) {
+            if self.is_banned(address, false) {
                 continue;
             }
             self.known.entry(address).or_insert(Known {
@@ -561,7 +582,7 @@ impl Swarm {
         is_incoming: bool,
     ) -> Option<(Arc<Link>, mpsc::Receiver<Vec<u8>>)> {
         let is_unwanted = self.peers.len() >= MAX_PEERS
-            || self.banned.contains(&address.ip())
+            || self.is_banned(address, is_incoming)
             || self.peers.values().any(|peer| peer.id == handshake.peer_id);
         if is_unwanted {
             return None;
@@ -596,7 +617,6 @@ impl Swarm {
                 received: 0,
                 sent: 0,
                 is_proven: false,
-                suspicion: 0,
                 is_dry: false,
                 is_resting: false,
                 door: (!is_incoming).then_some(address),
@@ -609,6 +629,13 @@ impl Swarm {
             self.enter(TorrentPhase::Downloading);
         }
         Some((link, messages))
+    }
+
+    /// Whoever calls us shows only their address, not which of several users behind it they are.
+    fn is_banned(&self, address: SocketAddr, is_incoming: bool) -> bool {
+        self.banned
+            .get(&address.ip())
+            .is_some_and(|doors| is_incoming || doors.len() >= MAX_LIARS || doors.contains(&address.port()))
     }
 
     /// The consequences of what has just happened. In rounds, as letting somebody go may concern
@@ -850,12 +877,22 @@ impl Swarm {
         }
     }
 
-    fn judge(&mut self, piece: u32, is_good: bool) {
+    /// `digests` tells the blocks of a wrong piece from those that are right later.
+    fn judge(&mut self, piece: u32, is_good: bool, digests: Vec<u64>) {
         if is_good {
             for id in self.picker.finished(piece) {
                 if let Some(peer) = self.peers.get_mut(&id) {
                     peer.is_proven = true;
-                    peer.suspicion = 0;
+                }
+            }
+            for attempt in self.cases.remove(&piece).into_iter().flatten() {
+                let blocks = attempt.senders.iter().zip(attempt.digests.iter().zip(&digests));
+                let liars: BTreeSet<PeerId> =
+                    blocks.filter(|(_, (sent, right))| sent != right).map(|(sender, _)| *sender).collect();
+                for id in liars {
+                    if let Some(&address) = attempt.addresses.get(&id) {
+                        self.ban(id, address);
+                    }
                 }
             }
             self.have.set(piece);
@@ -863,20 +900,44 @@ impl Swarm {
             self.news.push(piece);
             return;
         }
-        let senders: BTreeSet<PeerId> = self.picker.was_wrong(piece, Instant::now()).into_iter().collect();
+        let senders = self.picker.was_wrong(piece, Instant::now());
         self.released.insert(piece);
-        for &id in &senders {
-            let Some(peer) = self.peers.get_mut(&id) else { continue };
-            peer.suspicion += 1;
-            if senders.len() == 1 || peer.suspicion >= MAX_SUSPICION {
-                let address = peer.link.address;
-                if self.banned.len() < MAX_BANNED {
-                    self.banned.insert(address.ip());
+        let addresses: HashMap<PeerId, Address> = senders
+            .iter()
+            .filter_map(|id| {
+                let peer = self.peers.get(id)?;
+                Some((*id, Address { ip: peer.link.address.ip(), door: peer.door }))
+            })
+            .collect();
+        match senders.first() {
+            Some(&only) if senders.iter().all(|sender| *sender == only) => {
+                if let Some(&address) = addresses.get(&only) {
+                    self.ban(only, address);
                 }
-                self.known.remove(&address);
-                self.leaving.push(id);
+            }
+            _ => {
+                let evidence = self.cases.values().flatten().map(|attempt| attempt.digests.len());
+                if evidence.sum::<usize>() + digests.len() <= MAX_EVIDENCE {
+                    let attempt = Attempt { senders, digests, addresses };
+                    self.cases.entry(piece).or_default().push(attempt);
+                }
             }
         }
+    }
+
+    fn ban(&mut self, id: PeerId, address: Address) {
+        let is_new = !self.banned.contains_key(&address.ip);
+        if !is_new || self.banned.len() < MAX_BANNED {
+            let doors = self.banned.entry(address.ip).or_default();
+            let door = address.door.map_or(0, |door| door.port());
+            if doors.len() < MAX_LIARS && !doors.contains(&door) {
+                doors.push(door);
+            }
+        }
+        if let Some(door) = address.door {
+            self.known.remove(&door);
+        }
+        self.leaving.push(id);
     }
 
     fn spread_news(&mut self) {

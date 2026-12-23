@@ -218,6 +218,18 @@ impl Storage {
         Ok(())
     }
 
+    /// Tells apart what was sent for the blocks of a piece at different times.
+    pub fn digests(&self, piece: u32) -> io::Result<Vec<u64>> {
+        let mut buffer = vec![0; BLOCK as usize];
+        let digest = |block: u32| {
+            let data = &mut buffer[..self.meta.block_size(piece, block) as usize];
+            self.read(piece, block * BLOCK, data)?;
+            let digest: Hash = Sha1::digest(data).into();
+            Ok(u64::from_le_bytes(digest[..8].try_into().expect("eight bytes")))
+        };
+        (0..self.meta.blocks(piece)).map(digest).collect()
+    }
+
     /// Compares a doubtful piece with its hash and corrects the state.
     pub fn check(&self, piece: u32) -> bool {
         if self.matches(piece).unwrap_or(false) {

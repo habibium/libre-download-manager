@@ -163,17 +163,8 @@ fn a_liar_in_a_good_company_does_not_stop_the_others() {
         let mut user = User::new(&torrent);
         user.peers = vec![liar.address, good.address, other.address];
         user.start();
-        // All of them have the same address, so the honest ones have to come back as well.
-        user.wait("all of it or nobody left", |user| {
-            user.is_complete() || user.running().numbers().peers == 0
-        })
-        .await;
-        if !user.is_complete() {
-            user.stop().await;
-            user.peers = vec![good.address];
-            user.start();
-            user.complete().await;
-        }
+        // All of them have the same address, but only one of them lies.
+        user.complete().await;
         torrent.assert_files(user.folder.path());
     });
 }

@@ -134,7 +134,8 @@ impl Stage {
                     let written =
                         self.swarm.storage.write_block(piece, index, &data).expect("a disk that works");
                     if written != Written::More {
-                        self.swarm.judge(piece, written == Written::Good);
+                        let digests = self.swarm.storage.digests(piece).expect("was just written");
+                        self.swarm.judge(piece, written == Written::Good, digests);
                     }
                 }
                 Job::Select(files) => {
@@ -285,6 +286,57 @@ mod tests {
             waited += 1;
             assert!(waited < 30, "still {:?}", play.stage.swarm.wanted.ones().collect::<Vec<_>>());
         }
-        assert!(play.stage.is_there(silent[0]));
+        assert!(!play.stage.is_there(liar) && play.stage.is_there(silent[0]));
+    }
+
+    /// Whoever completes what a liar has begun must not be blamed for it.
+    #[tokio::test(start_paused = true)]
+    async fn only_liars_are_banned() {
+        let mut play = play(12);
+        let doors: Vec<SocketAddr> = (1..=3).map(|port| ([8, 8, 8, 8], port).into()).collect();
+        let full = Bitfield::full(12).as_bytes().to_vec();
+        let [liar, good, other] = [0, 1, 2].map(|index| {
+            let id = play.stage.join(true, Some(doors[index])).unwrap();
+            play.stage.says(id, Message::Bitfield(full.clone()));
+            play.stage.says(id, Message::Unchoke);
+            play.stage.follow_up();
+            id
+        });
+        let mut rounds = 0;
+        while !play.is_complete() {
+            for id in [liar, good, other] {
+                if let Some(&block) = play.stage.asked(id).first() {
+                    play.delivers(id, block, id != liar);
+                }
+            }
+            play.stage.work_of_the_disk();
+            play.stage.follow_up();
+            play.seconds(1).await;
+            rounds += 1;
+            assert!(rounds < 500);
+        }
+        let swarm = &play.stage.swarm;
+        assert_eq!([0, 1, 2].map(|index| swarm.is_banned(doors[index], false)), [true, false, false]);
+        assert!(swarm.is_banned(doors[1], true), "whoever calls us from there may be the liar");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_pays_for_what_was_there_before() {
+        let mut play = play(8);
+        let liar = play.helper(true);
+        for piece in 0..8 {
+            play.delivers(liar, Block { piece, index: 0 }, false);
+        }
+        play.stage.work_of_the_disk();
+        play.stage.leaves(liar);
+        // As after the next start.
+        play.stage.swarm.start_over();
+        play.stage.follow_up();
+        let honest = play.helper(true);
+        for _ in 0..20 {
+            play.works(honest);
+            play.seconds(1).await;
+        }
+        assert!(play.is_complete() && play.stage.swarm.banned.is_empty());
     }
 }
