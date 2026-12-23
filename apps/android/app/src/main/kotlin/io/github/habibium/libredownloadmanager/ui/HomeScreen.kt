@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -88,13 +89,14 @@ fun HomeScreen(app: App, requested: ULong?, onRequestDone: () -> Unit, notificat
     val covered = page == Page.Downloads && shown != null && !twoPanes
     Box(Modifier.fillMaxSize().background(pageColor)) {
         Row(Modifier.fillMaxSize()) {
-            if (wide) Rail(page) { page = it }
+            if (wide) Box(if (covered) Modifier.clearAndSetSemantics {} else Modifier) { Rail(page) { page = it } }
             val inset = if (wide) {
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Start)
             } else {
                 WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
             }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
+            // Screen readers must not wander below the page that covers it.
+            Column(Modifier.weight(1f).fillMaxHeight().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                 Box(Modifier.weight(1f).then(if (wide || !selecting) Modifier.consumeWindowInsets(inset) else Modifier)) {
                     pages.SaveableStateProvider(page) {
                         when (page) {

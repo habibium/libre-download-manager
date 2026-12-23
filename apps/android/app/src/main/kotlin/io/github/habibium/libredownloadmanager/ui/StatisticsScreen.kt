@@ -199,7 +199,7 @@ private fun filesText(files: Long) = pluralStringResource(R.plurals.files, files
 private fun TotalsCard(figures: Figures) = Card {
     val days = figures.days
     val stats = figures.stats
-    val total = Day(LocalDate.EPOCH, stats.totalDownloaded.asLong(), stats.totalUploaded.asLong(), stats.totalFiles.asLong())
+    val total = Day(downloaded = stats.totalDownloaded.asLong(), uploaded = stats.totalUploaded.asLong(), files = stats.totalFiles.asLong())
     Heading(stringResource(R.string.downloaded_title))
     for ((name, sum) in listOf(
         stringResource(R.string.today) to days.last(),

@@ -1,5 +1,6 @@
 package io.github.habibium.libredownloadmanager
 
+import android.annotation.SuppressLint
 import android.os.Environment
 import io.github.habibium.libredownloadmanager.engine.Download
 
@@ -14,6 +15,7 @@ data class Space(val free: Long, val needed: Long) {
             .filter { !it.state.isFinished && !it.hasFile }
             .sumOf { ((it.total ?: 0uL).asLong() - it.downloaded.asLong()).coerceAtLeast(0) }
 
+        @SuppressLint("UsableSpace") // What the system could clear is of no use to files that are written by path.
         fun free(): Long = Environment.getExternalStorageDirectory().usableSpace
     }
 }

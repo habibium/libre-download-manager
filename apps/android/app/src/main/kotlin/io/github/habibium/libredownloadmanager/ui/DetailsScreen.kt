@@ -498,7 +498,7 @@ private fun LazyListScope.files(torrent: TorrentDetails, info: Download, state: 
     val open = state.openFolders ?: if (tree.files.size <= 20) tree.folders.mapTo(HashSet()) { it.path } else emptySet()
     val rows = tree.rows(open)
     heading("files", R.string.files_title) {
-        stringResource(R.string.files_chosen, chosen.size, torrent.files.size, Format.size(tree.size(chosen)))
+        pluralStringResource(R.plurals.files_chosen, torrent.files.size, chosen.size, torrent.files.size, Format.size(tree.size(chosen)))
     }
     itemsIndexed(rows, key = { _, node -> "file ${node.path}" }) { index, node ->
         Surface(

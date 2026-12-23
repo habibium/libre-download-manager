@@ -66,6 +66,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -408,7 +409,13 @@ private fun TorrentCard(entry: TorrentEntry, onChoose: () -> Unit, onRemove: (()
                 Column(Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.titleSmall.asName())
                     val text = entry.problem ?: preview?.let {
-                        stringResource(R.string.files_chosen, entry.chosen?.size ?: it.files.size, it.files.size, Format.size(entry.size))
+                        pluralStringResource(
+                            R.plurals.files_chosen,
+                            it.files.size,
+                            entry.chosen?.size ?: it.files.size,
+                            it.files.size,
+                            Format.size(entry.size),
+                        )
                     }
                     if (text != null) {
                         Text(
@@ -453,7 +460,7 @@ private fun ColumnScope.ChooseFiles(app: App, entry: TorrentEntry, onDone: () ->
     val chosen = entry.chosen ?: all
     var open by remember { mutableStateOf(if (all.size <= 20) tree.folders.mapTo(HashSet()) { it.path } else emptySet<String>()) }
     val rows = remember(tree, open) { tree.rows(open) }
-    val count = stringResource(R.string.files_chosen, chosen.size, all.size, Format.size(tree.size(chosen)))
+    val count = pluralStringResource(R.plurals.files_chosen, all.size, chosen.size, all.size, Format.size(tree.size(chosen)))
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp).heightIn(min = 48.dp)
             .triStateToggleable(

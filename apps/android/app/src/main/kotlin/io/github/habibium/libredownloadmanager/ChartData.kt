@@ -64,7 +64,7 @@ object ChartData {
 }
 
 /** The traffic of one day in the time zone of the user. */
-data class Day(val date: LocalDate, val downloaded: Long = 0, val uploaded: Long = 0, val files: Long = 0) {
+data class Day(val date: LocalDate = LocalDate.ofEpochDay(0), val downloaded: Long = 0, val uploaded: Long = 0, val files: Long = 0) {
     operator fun plus(other: Day) =
         copy(downloaded = downloaded + other.downloaded, uploaded = uploaded + other.uploaded, files = files + other.files)
 
@@ -82,6 +82,6 @@ data class Day(val date: LocalDate, val downloaded: Long = 0, val uploaded: Long
             return days.toList()
         }
 
-        fun sum(days: List<Day>): Day = days.reduceOrNull(Day::plus) ?: Day(LocalDate.EPOCH)
+        fun sum(days: List<Day>): Day = days.reduceOrNull(Day::plus) ?: Day()
     }
 }
