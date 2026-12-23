@@ -3,9 +3,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use ldm_engine::Error;
 use ldm_engine::types::{AddRequest, DownloadState, SourceRole, SourceState};
-use ldm_testserver::{Content, Etag, Ranges, Resource, content_for};
+use ldm_engine::{Engine, Error};
+use ldm_testserver::{Content, Etag, Ranges, Resource, TestServer, content_for};
 use tokio::time::sleep;
 
 use crate::network::*;
@@ -501,5 +501,35 @@ fn an_origin_that_hardly_responds_makes_room() {
         assert!(file.active() <= 1, "{} connections to the origin", file.active());
         assert!(t.get(id).downloaded < 30 * MB, "too late: {:#?}", t.get(id));
         t.delivers(id, content).await;
+    });
+}
+
+/// Otherwise the damaged parts could not be told from the good ones.
+#[test]
+fn a_killed_engine_knows_what_came_from_mirrors() {
+    run(async {
+        let root = new_root();
+        std::fs::create_dir(root.join("downloads")).unwrap();
+        let server = TestServer::start().await;
+        let file = server.mount("/a.bin", slow(3 * MB));
+        let copy = server.mount("/copy.bin", slow(3 * MB).damage(0..SIZE));
+        let first = Crashable::open(&root).await;
+        let id = first
+            .add(request(file.url(), |r| {
+                r.mirrors = vec![copy.url()];
+                r.checksum = Some(format!("sha256:{}", content().sha256()));
+            }))
+            .await;
+        wait_on(&first.engine, id, "progress", |info| info.sources == 2 && info.downloaded > 14 * MB).await;
+        first.crash().await;
+
+        file.update(|resource| resource.bandwidth = 12 * MB);
+        let engine = Engine::open(config(&root)).await.unwrap();
+        let info = completed(&engine, id).await;
+        assert!(info.verified);
+        content().assert_file(&info.path());
+        // What was on its way when the engine died, and a little for the repair.
+        assert_little_waste(&file, 8 * MB);
+        assert!(copy.sent() > 2 * MB);
     });
 }

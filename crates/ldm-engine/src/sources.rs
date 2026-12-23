@@ -412,13 +412,16 @@ impl Sources {
         let count = self.members.len();
         let staying: Vec<usize> = self.members.iter().map(|member| member.staying().count()).collect();
         let is_running = staying.iter().any(|&lanes| lanes > 0);
+        // Nobody has to keep up with a source that is not there any more.
+        let is_usable = |index: &usize| self.is_usable(*index, situation);
+        let speed = |index: usize| self.members[index].growth.speed_per_lane();
         let speeds: Vec<Option<f64>> =
-            self.members.iter().map(|member| member.growth.speed_per_lane()).collect();
+            (0..count).map(|index| Some(index).filter(is_usable).and_then(speed)).collect();
         let best = speeds.iter().flatten().copied().fold(0.0, f64::max);
         let is_slow = |index: usize| speeds[index].is_some_and(|speed| speed < best * TOO_SLOW);
         let capacity = |index: usize| {
             let member = &self.members[index];
-            if !self.is_usable(index, situation) || situation.is_steady && is_running && staying[index] == 0 {
+            if !is_usable(&index) || situation.is_steady && is_running && staying[index] == 0 {
                 return 0;
             }
             // Mirrors like that are given up, but the origin stays at hand.
@@ -705,6 +708,20 @@ mod tests {
         // The origin is kept, but does not cost more than one place.
         let mut sources = with_mirrors(1);
         assert_eq!(simulate(&mut sources, &[&each(0.02 * MB), &each(MB)], 8, 20.0).await, [1, 7]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_is_compared_with_a_mirror_that_is_gone() {
+        let each = |speed: f64| move |lanes: usize| speed * lanes as f64;
+        let mut sources = with_mirrors(1);
+        let speeds: [&dyn Fn(usize) -> f64; 2] = [&each(0.05 * MB), &each(3.0 * MB)];
+        assert_eq!(simulate(&mut sources, &speeds, 8, 20.0).await, [1, 7]);
+        let lanes = sources.members[1].lanes.iter().map(|tracked| tracked.lane.clone());
+        lanes.collect::<Vec<_>>().iter().for_each(|lane| sources.close_lane(lane));
+        let lanes = sources.members[0].lanes.iter().map(|tracked| tracked.lane.clone());
+        lanes.collect::<Vec<_>>().iter().for_each(|lane| sources.close_lane(lane));
+        sources.refuse(1, "gone");
+        assert_eq!(simulate(&mut sources, &speeds, 8, 20.0).await, [8, 0]);
     }
 
     #[tokio::test(start_paused = true)]
