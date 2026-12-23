@@ -777,8 +777,11 @@ fn look_at_files(meta: &Metainfo, root: &Path, state: &mut State) -> Vec<u32> {
                 let is_known = before.selected || before.has_part;
                 // The engine ended right after giving the file its name, or the state was lost.
                 let may_be_done = !has_state || (before.has_part && state.has_all(meta, index));
-                let done = modified_at(&target, file.length).filter(|_| may_be_done && !exists(&part));
-                let partial = modified_at(&part, file.length).filter(|_| is_known);
+                let look = |is_needed: bool, path: &Path| {
+                    is_needed.then(|| modified_at(path, file.length)).flatten()
+                };
+                let done = look(may_be_done && !exists(&part), &target);
+                let partial = look(is_known, &part);
                 state.files[index].has_part = partial.is_some() || (before.has_part && exists(&part));
                 match (done, partial) {
                     (Some(modified), _) => {

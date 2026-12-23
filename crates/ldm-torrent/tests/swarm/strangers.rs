@@ -281,6 +281,25 @@ fn false_metadata_is_not_believed() {
 }
 
 #[test]
+fn silent_callers_do_not_keep_out_the_others() {
+    run(async {
+        let torrent = file(MB);
+        let user = User::new(&torrent).started();
+        user.wait("the start", |user| !user.phases().is_empty()).await;
+        let mut silent = Vec::new();
+        for _ in 0..100 {
+            silent.push(TcpStream::connect(user.address()).await.unwrap());
+        }
+        let mut stream = TcpStream::connect(user.address()).await.unwrap();
+        stream.write_all(&handshake(&torrent, [0; 8])).await.unwrap();
+        let mut greeting = [0; 68];
+        let answer = timeout(Duration::from_secs(5), stream.read_exact(&mut greeting)).await;
+        assert!(answer.is_ok_and(|answer| answer.is_ok()));
+        drop(silent);
+    });
+}
+
+#[test]
 fn endless_lists_of_users_do_not_fill_the_memory() {
     run(async {
         let torrent = file(MB);
