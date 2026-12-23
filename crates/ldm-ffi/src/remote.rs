@@ -68,6 +68,7 @@ pub struct Source {
 
 #[uniffi::remote(Record)]
 pub struct TorrentFile {
+    /// Counts from 0. Show it to people counting from 1, if at all.
     pub index: u32,
     /// Below the folder of the torrent, with `/` between the parts.
     pub path: String,
