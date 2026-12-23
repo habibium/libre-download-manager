@@ -7,9 +7,8 @@ import Testing
 /// Offers torrents on this computer: `cargo build -p ldm-torrent --example offer`.
 private let offer = programs?.appending(path: "examples/offer")
 
-// One after the other, because the example always uses the same port.
 @Suite(
-    .serialized, .enabled(if: offer.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false),
+    .enabled(if: offer.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false),
     .timeLimit(.minutes(1)))
 @MainActor
 struct TorrentTests {
@@ -24,13 +23,14 @@ struct TorrentTests {
         setenv("LDM_TORRENT_NODES", "", 1)
         fixture = try Fixture()
         sender.executableURL = offer
+        sender.arguments = ["0"]
         let output = Pipe()
         sender.standardOutput = output
         try sender.run()
         var text = ""
         while !text.contains("For an Android device") {
             let more = output.fileHandleForReading.availableData
-            if more.isEmpty { throw WaitedInVain(what: "torrents, port 8802 may be taken") }
+            if more.isEmpty { throw WaitedInVain(what: "torrents") }
             text += String(decoding: more, as: UTF8.self)
         }
         let lines = text.split(separator: "\n").map(String.init)
