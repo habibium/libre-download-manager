@@ -148,6 +148,14 @@ class AppTest {
             compose.onNodeWithContentDescription("Priority").performClick()
             compose.onNodeWithText("Low priority").performClick()
             for (id in ids) awaitDownload(id, "low priority") { it.priority == Priority.LOW }
+            compose.onNodeWithContentDescription("More options").performClick()
+            compose.onNodeWithText("Select…").performClick()
+            await("Select downloads")
+            compose.onNodeWithContentDescription("Pause").assertIsNotEnabled()
+            compose.onNodeWithText("first.bin").performClick()
+            await("1 selected")
+            compose.onNodeWithText("first.bin").performClick()
+            await("All 2")
             compose.onNodeWithText("first.bin").performTouchInput { longClick() }
             compose.onNodeWithContentDescription("Select all").performClick()
             compose.onNodeWithContentDescription("Pause").performClick()

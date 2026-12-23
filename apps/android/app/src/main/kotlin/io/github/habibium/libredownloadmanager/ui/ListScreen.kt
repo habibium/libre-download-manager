@@ -137,8 +137,9 @@ fun ListScreen(
         searching = false
     }
     LaunchedEffect(selected == null, selected?.isEmpty()) {
-        if (selected?.isEmpty() == true) selection = null
-        onSelecting(selected != null && selected.isNotEmpty())
+        // All that was selected is gone. The menu begins without any.
+        if (selected?.isEmpty() == true && selection?.isNotEmpty() == true) selection = null
+        onSelecting(selected != null)
     }
     fun closeSearch() {
         searching = false
@@ -227,9 +228,9 @@ fun ListScreen(
                                     shown = selected == null && item.id == shown,
                                     onClick = {
                                         val current = selection
-                                        if (current == null) onShow(item.id) else selection = current.toggle(item.id)
+                                        if (current == null) onShow(item.id) else selection = current.toggle(item.id).ifEmpty { null }
                                     },
-                                    onLongClick = { selection = (selection ?: emptySet()).toggle(item.id) },
+                                    onLongClick = { selection = (selection ?: emptySet()).toggle(item.id).ifEmpty { null } },
                                     modifier = Modifier.animateItem(),
                                 )
                             }
