@@ -106,4 +106,6 @@ impl RunningTorrent for Broken {
     }
 
     fn select(&self, _: Vec<u32>) {}
+
+    fn limit_sources(&self, _: u32) {}
 }

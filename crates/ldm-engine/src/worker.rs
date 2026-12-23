@@ -57,6 +57,8 @@ pub(crate) enum Fault {
     Changed,
     /// A range request was answered with the whole file.
     NoRanges,
+    /// The answer is a torrent, which is something else to fetch.
+    Torrent(Box<Response>),
     /// Disk trouble; retrying does not help.
     Local(String),
     Net {

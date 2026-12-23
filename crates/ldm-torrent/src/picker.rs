@@ -83,7 +83,8 @@ impl Picker {
         self.wanted.is_empty()
     }
 
-    pub fn is_wanted(&self, piece: u32) -> bool {
+    #[cfg(test)]
+    fn is_wanted(&self, piece: u32) -> bool {
         self.position.contains_key(&piece) || self.active.contains_key(&piece)
     }
 

@@ -46,6 +46,9 @@ pub trait RunningTorrent: Send + Sync + 'static {
 
     /// Fetches these files, by index, and no others.
     fn select(&self, files: Vec<u32>);
+
+    /// Asks no more than so many users for data at the same time.
+    fn limit_sources(&self, count: u32);
 }
 
 /// The engine's side of a running torrent.
@@ -197,8 +200,13 @@ impl TorrentTraffic {
     pub async fn receive(&self, bytes: usize) {
         self.shared.received.fetch_add(bytes as u64, Ordering::Relaxed);
         self.shared.limiter.take(bytes).await;
-        self.shared.share.take(bytes).await;
-        self.download_limiter.take(bytes).await;
+        if self.shared.share.rate() > 0 {
+            // All shares add up to the limit. In the queue for the common one, many small blocks
+            // would lose against the large ones of other downloads.
+            self.shared.share.take(bytes).await;
+        } else {
+            self.download_limiter.take(bytes).await;
+        }
     }
 
     /// Call before sending data.

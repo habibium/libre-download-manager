@@ -35,6 +35,7 @@ pub(crate) enum Outcome {
     Completed,
     Stopped,
     Failed(String),
+    Torrent(Box<Response>),
 }
 
 pub(crate) struct Transfer {
@@ -93,6 +94,7 @@ impl Transfer {
             self.shared.speed.store(0, Ordering::Relaxed);
             match fault {
                 Fault::Stopped => return Outcome::Stopped,
+                Fault::Torrent(response) => return Outcome::Torrent(response),
                 Fault::Local(message) => return Outcome::Failed(message),
                 Fault::Changed | Fault::NoRanges => {
                     let counted = self.restarts + 1;
@@ -350,6 +352,9 @@ impl Transfer {
                 }
                 (Err(fault), None) => return Err(fault),
             };
+            if resumed.is_none() && self.remote.is_none() && self.handle.is_torrent(&response) {
+                return Err(Fault::Torrent(Box::new(response)));
+            }
             let same_file =
                 self.remote.as_ref().is_some_and(|r| r.is_same_file(&response, total_length(&response)));
             match (response.status, resumed) {
@@ -620,16 +625,16 @@ async fn checkpoint_regularly(handle: Handle, session: Arc<Session>) {
     }
 }
 
-struct SpeedMeter {
+pub(crate) struct SpeedMeter {
     samples: VecDeque<(Instant, u64)>,
 }
 
 impl SpeedMeter {
-    fn new(received: u64) -> Self {
+    pub fn new(received: u64) -> Self {
         Self { samples: VecDeque::from([(Instant::now(), received)]) }
     }
 
-    fn update(&mut self, received: u64) -> u64 {
+    pub fn update(&mut self, received: u64) -> u64 {
         let now = Instant::now();
         self.samples.push_back((now, received));
         while self.samples.len() > 2 && now - self.samples[1].0 >= SPEED_WINDOW {

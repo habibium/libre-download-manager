@@ -69,6 +69,7 @@ pub struct Running {
     known: AtomicU32,
     problem: Mutex<Option<String>>,
     selection: watch::Sender<Option<Vec<u32>>>,
+    max_sources: AtomicU32,
 }
 
 impl Running {
@@ -82,6 +83,7 @@ impl Running {
             known: AtomicU32::new(0),
             problem: Mutex::default(),
             selection: watch::Sender::new(None),
+            max_sources: AtomicU32::new(u32::MAX),
         })
     }
 }
@@ -119,6 +121,10 @@ impl RunningTorrent for Running {
 
     fn select(&self, files: Vec<u32>) {
         self.selection.send_replace(Some(files));
+    }
+
+    fn limit_sources(&self, count: u32) {
+        self.max_sources.store(count, Ordering::Relaxed);
     }
 }
 
@@ -659,8 +665,11 @@ impl Swarm {
     }
 
     fn ask(&mut self, id: PeerId) {
+        let most = self.running.max_sources.load(Ordering::Relaxed) as usize;
+        let is_limited =
+            most < MAX_PEERS && self.peers.values().filter(|peer| !peer.asked.is_empty()).count() >= most;
         let Some(peer) = self.peers.get_mut(&id) else { return };
-        if peer.is_choking || !peer.is_interesting {
+        if peer.is_choking || !peer.is_interesting || (is_limited && peer.asked.is_empty()) {
             return;
         }
         let window = peer.window.min(peer.limit) as usize;

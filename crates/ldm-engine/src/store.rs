@@ -3,12 +3,13 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ldm_types::{DownloadId, DownloadState, Priority, Settings};
 use serde::{Deserialize, Serialize};
 
 use crate::disk;
+use crate::engine::TorrentRecord;
 use crate::segments::Span;
 use crate::statistics::Statistics;
 use crate::transport::Response;
@@ -130,9 +131,64 @@ pub(crate) struct Record {
     pub peak_speed: u64,
     #[serde(default)]
     pub verified: bool,
+    #[serde(default)]
+    pub torrent: Option<TorrentRecord>,
+}
+
+/// What belongs to a torrent, next to its record.
+#[derive(Clone, Copy)]
+pub(crate) enum Attachment {
+    /// Of its `.torrent` file.
+    Content,
+    /// Which parts are on disk, as its client wrote it.
+    Resume,
+}
+
+const ATTACHMENTS: [Attachment; 2] = [Attachment::Content, Attachment::Resume];
+
+impl Attachment {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Content => "torrent",
+            Self::Resume => "resume",
+        }
+    }
 }
 
 impl Record {
+    /// Everything that a new one does not say differently.
+    pub fn new(id: DownloadId, queue_position: u64) -> Self {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        Self {
+            id,
+            url: String::new(),
+            headers: Vec::new(),
+            directory: PathBuf::new(),
+            filename: String::new(),
+            filename_fixed: false,
+            part: None,
+            remote: None,
+            expected_size: None,
+            spans: Vec::new(),
+            connections: None,
+            speed_limit: 0,
+            state: DownloadState::Queued,
+            error: None,
+            created_at: now,
+            finished_at: None,
+            queue_position,
+            finalizing: false,
+            handed_over: false,
+            priority: Priority::Normal,
+            checksum: None,
+            mirrors: Vec::new(),
+            active_seconds: 0,
+            peak_speed: 0,
+            verified: false,
+            torrent: None,
+        }
+    }
+
     pub fn part_path(&self) -> Option<PathBuf> {
         self.part.as_ref().map(|part| self.directory.join(part))
     }
@@ -148,6 +204,9 @@ impl Record {
         self.expected_size = None;
         self.spans.clear();
         self.finalizing = false;
+        if let Some(torrent) = &mut self.torrent {
+            (torrent.is_claimed, torrent.is_complete, torrent.downloaded) = (false, false, 0);
+        }
     }
 
     /// Unfinished without a transfer of our own.
@@ -241,8 +300,13 @@ impl Store {
 
     pub fn load_downloads(&self) -> io::Result<Vec<Record>> {
         let mut records = Vec::new();
+        let mut attachments = Vec::new();
         for entry in fs::read_dir(self.dir.join("downloads"))? {
             let path = entry?.path();
+            if ATTACHMENTS.iter().any(|kind| path.extension().is_some_and(|other| other == kind.extension()))
+            {
+                attachments.push(path.clone());
+            }
             if path.extension().is_some_and(|extension| extension == "json") {
                 records.extend(read_json::<Record>(&path).map(|mut record| {
                     self.make_absolute(&mut record.directory);
@@ -250,7 +314,35 @@ impl Store {
                 }));
             }
         }
+        // Left by an engine that was killed in between. A new download may get the same number.
+        let is_known = |path: &PathBuf| {
+            records
+                .iter()
+                .any(|record: &Record| path.file_stem().is_some_and(|id| *id == *record.id.to_string()))
+        };
+        for orphan in attachments.iter().filter(|path| !is_known(path)) {
+            let _ = fs::remove_file(orphan);
+        }
         Ok(records)
+    }
+
+    pub fn attach(&self, id: DownloadId, kind: Attachment, content: &[u8]) -> io::Result<()> {
+        self.check_open()?;
+        write_private(&self.attachment_path(id, kind), content)
+    }
+
+    pub fn attachment(&self, id: DownloadId, kind: Attachment) -> Option<Vec<u8>> {
+        fs::read(self.attachment_path(id, kind)).ok()
+    }
+
+    pub fn detach(&self, id: DownloadId, kind: Attachment) {
+        if self.check_open().is_ok() {
+            let _ = fs::remove_file(self.attachment_path(id, kind));
+        }
+    }
+
+    fn attachment_path(&self, id: DownloadId, kind: Attachment) -> PathBuf {
+        self.dir.join("downloads").join(format!("{id}.{}", kind.extension()))
     }
 
     pub fn save_download(&self, mut record: Record) -> io::Result<()> {
@@ -261,6 +353,7 @@ impl Store {
 
     pub fn delete_download(&self, id: DownloadId) -> io::Result<()> {
         self.check_open()?;
+        ATTACHMENTS.iter().for_each(|&kind| self.detach(id, kind));
         ignore_missing(fs::remove_file(self.download_path(id)))
     }
 
