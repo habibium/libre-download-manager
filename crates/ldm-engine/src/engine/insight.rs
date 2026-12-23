@@ -22,6 +22,9 @@ const SAMPLES_PER_SAVE: u32 = 30;
 impl Engine {
     /// For a view of one download, called about once a second.
     pub fn details(&self, id: DownloadId) -> Result<DownloadDetails> {
+        if let Some(details) = self.torrent_details(id)? {
+            return Ok(details);
+        }
         let mut state = self.inner.lock();
         let uses_mirrors = state.settings.use_mirrors;
         let entry = state.entry(id)?;
@@ -60,7 +63,9 @@ impl Engine {
             let speeds = state.downloads.values().filter_map(|entry| entry.live.as_ref());
             let stats = Stats {
                 speed: speeds.map(|live| live.shared.speed.load(Ordering::Relaxed)).sum(),
+                upload_speed: state.upload_speed(),
                 speed_history: state.history.until(Instant::now()),
+                upload_history: state.upload_history.until(Instant::now()),
                 hours: state.statistics.hours(),
                 total_downloaded: state.statistics.downloaded,
                 total_uploaded: state.statistics.uploaded,
@@ -114,6 +119,7 @@ async fn measure_regularly(inner: Weak<Inner>) {
         samples += 1;
         if is_over || samples % SAMPLES_PER_SAVE == 0 {
             inner.save_statistics().await;
+            inner.save_torrents().await;
         }
         if is_over {
             return;
@@ -122,31 +128,43 @@ async fn measure_regularly(inner: Weak<Inner>) {
 }
 
 impl State {
+    fn upload_speed(&self) -> u64 {
+        self.downloads.values().map(|entry| entry.info().upload_speed).sum()
+    }
+
     fn measure(&mut self, tick: Instant) {
-        let mut received = 0;
+        let (mut received, mut sent) = (0, 0);
         for entry in self.downloads.values_mut() {
-            received += entry.measure(tick);
+            let (new, given) = entry.measure_both(tick);
+            (received, sent) = (received + new, sent + given);
         }
         let since = self.measured.replace(tick).unwrap_or(tick - SAMPLE_INTERVAL);
         // What ended since the last tick is in there as well.
         let received = received + std::mem::take(&mut self.received_since);
+        let sent = sent + std::mem::take(&mut self.sent_since);
         self.history.push(tick, per_second(received, tick - since));
-        self.statistics.count(now(), received, 0, 0);
+        self.upload_history.push(tick, per_second(sent, tick - since));
+        self.statistics.count(now(), received, sent, 0);
     }
 
     /// Without a limit, lower priorities only get fewer connections.
     fn share_speed(&self) {
         let limit = self.settings.speed_limit;
-        let live = || self.downloads.values().filter_map(|entry| Some((entry, entry.live.as_ref()?)));
+        let loading = || self.downloads.values().filter(|entry| entry.record.state.is_active());
+        let live = || loading().filter_map(|entry| Some((entry, entry.live.as_ref()?)));
         if limit == 0 {
             live().for_each(|(_, live)| live.shared.share.set_rate(0));
             return;
         }
         let claims: Vec<Claim> = live()
-            .map(|(entry, live)| Claim {
-                priority: entry.record.priority,
-                speed: live.shared.speed.load(Ordering::Relaxed),
-                share: live.shared.share.rate(),
+            .map(|(entry, live)| match entry.is_waiting_for_peers() {
+                // As if it had far more than it can use.
+                true => Claim { priority: entry.record.priority, speed: 1, share: u64::MAX },
+                false => Claim {
+                    priority: entry.record.priority,
+                    speed: live.shared.speed.load(Ordering::Relaxed),
+                    share: live.shared.share.rate(),
+                },
             })
             .collect();
         for ((_, live), share) in live().zip(divide(limit, &claims)) {
@@ -156,6 +174,12 @@ impl State {
 }
 
 impl Entry {
+    /// What has arrived and what was sent since the last time.
+    pub(super) fn measure_both(&mut self, now: Instant) -> (u64, u64) {
+        let time = self.live.as_ref().map(|live| now.saturating_duration_since(live.measured));
+        (self.measure(now), self.measure_upload(now, time.unwrap_or_default()))
+    }
+
     fn sources(&self, uses_mirrors: bool) -> Vec<Source> {
         let record = &self.record;
         let (received, foreign) = match &self.live {
@@ -225,7 +249,7 @@ impl Entry {
     }
 }
 
-fn per_second(bytes: u64, time: Duration) -> u64 {
+pub(super) fn per_second(bytes: u64, time: Duration) -> u64 {
     // A few packets right after the start say nothing about the speed.
     (bytes as f64 / time.as_secs_f64().max(0.2)) as u64
 }

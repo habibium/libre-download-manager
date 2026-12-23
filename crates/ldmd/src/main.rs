@@ -106,8 +106,26 @@ fn parse_options() -> Result<Option<Options>, lexopt::Error> {
     Ok(Some(options))
 }
 
+/// `LDM_TORRENT_NODES` replaces the public nodes that lead into the DHT, separated by commas. With an
+/// empty one, only trackers and links tell about other users, which is what tests need.
+#[cfg(feature = "torrents")]
+fn torrent_options() -> ldm_torrent::Options {
+    match std::env::var("LDM_TORRENT_NODES") {
+        Ok(nodes) => ldm_torrent::Options {
+            bootstrap: nodes.split(',').filter(|node| !node.is_empty()).map(str::to_owned).collect(),
+            local_discovery: false,
+        },
+        Err(_) => ldm_torrent::Options::default(),
+    }
+}
+
 async fn run(options: Options, paths: Paths) -> io::Result<()> {
-    let config = EngineConfig::new(&paths.state_dir, platform::default_download_dir());
+    #[cfg_attr(not(feature = "torrents"), expect(unused_mut))]
+    let mut config = EngineConfig::new(&paths.state_dir, platform::default_download_dir());
+    #[cfg(feature = "torrents")]
+    {
+        config.torrents = Some(Arc::new(ldm_torrent::Client::new(torrent_options())));
+    }
     // Also takes the lock that makes this the only engine for these paths.
     let engine = Engine::open(config).await.map_err(io::Error::other)?;
     if options.notify {

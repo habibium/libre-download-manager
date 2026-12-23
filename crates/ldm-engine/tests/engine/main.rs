@@ -28,6 +28,7 @@ mod segments;
 mod servers;
 mod state;
 mod support;
+mod torrents;
 mod transport;
 mod verify;
 #[cfg(windows)]

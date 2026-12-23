@@ -13,7 +13,7 @@ const MAX_NUMBER: u32 = 9999;
 /// Windows tells only readers which parts of a file are allocated.
 const READ: bool = cfg!(windows);
 
-pub(crate) fn part_name(name: &str) -> String {
+pub fn part_name(name: &str) -> String {
     format!("{name}.part")
 }
 
@@ -38,12 +38,44 @@ pub(crate) fn create(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// For somebody who keeps track of several partial files. Creates folders and file if necessary.
+pub fn open_or_create(path: &Path, length: u64) -> io::Result<File> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+    if file.metadata()?.len() != length {
+        #[cfg(windows)]
+        windows::allow_holes(&file);
+        file.set_len(length)?;
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+pub fn read_at(file: &File, bytes: &mut [u8], offset: u64) -> io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, bytes, offset)
+}
+
+#[cfg(windows)]
+pub fn read_at(file: &File, mut bytes: &mut [u8], mut offset: u64) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let read = std::os::windows::fs::FileExt::seek_read(file, bytes, offset)?;
+        if read == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        bytes = &mut bytes[read..];
+        offset += read as u64;
+    }
+    Ok(())
+}
+
 pub(crate) fn open_part(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(READ).write(true).open(path)
 }
 
 /// Renames without ever replacing an existing file.
-pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -78,7 +110,7 @@ pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
 /// Returns once the whole file is safely on disk, marked as a download where browsers do that.
 /// Not every drive can keep the mark, and the file is worth more than that.
 #[cfg_attr(not(windows), expect(unused_variables))]
-pub(crate) fn complete(file: &File, path: &Path, url: &str, referrer: Option<&str>) -> io::Result<()> {
+pub fn complete(file: &File, path: &Path, url: &str, referrer: Option<&str>) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     let _ = crate::quarantine::apply(path);
     sync(file)?;
@@ -88,12 +120,12 @@ pub(crate) fn complete(file: &File, path: &Path, url: &str, referrer: Option<&st
 }
 
 /// Returns once the file survives a power failure.
-pub(crate) fn sync(file: &File) -> io::Result<()> {
+pub fn sync(file: &File) -> io::Result<()> {
     or_plain_sync(file, file.sync_all())
 }
 
 /// Like `sync`, but without metadata that is not needed to read the content.
-pub(crate) fn sync_data(file: &File) -> io::Result<()> {
+pub fn sync_data(file: &File) -> io::Result<()> {
     or_plain_sync(file, file.sync_data())
 }
 
@@ -126,7 +158,7 @@ pub(crate) fn free_space(directory: &Path) -> io::Result<u64> {
 
 /// Makes a rename survive a power failure.
 #[cfg(unix)]
-pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
+pub fn sync_parent(path: &Path) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         match sync(&File::open(directory)?) {
             // Not every file system can sync a directory.
@@ -139,17 +171,17 @@ pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
 
 /// Renaming itself does.
 #[cfg(windows)]
-pub(crate) fn sync_parent(_path: &Path) -> io::Result<()> {
+pub fn sync_parent(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
 #[cfg(unix)]
-pub(crate) fn write_at(file: &File, bytes: &[u8], offset: u64) -> io::Result<()> {
+pub fn write_at(file: &File, bytes: &[u8], offset: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::write_all_at(file, bytes, offset)
 }
 
 #[cfg(windows)]
-pub(crate) fn write_at(file: &File, mut bytes: &[u8], mut offset: u64) -> io::Result<()> {
+pub fn write_at(file: &File, mut bytes: &[u8], mut offset: u64) -> io::Result<()> {
     while !bytes.is_empty() {
         let written = std::os::windows::fs::FileExt::seek_write(file, bytes, offset)?;
         if written == 0 {
