@@ -193,6 +193,26 @@ class AppTest {
         }
     }
 
+    @Test
+    fun anotherFolderHelpsWhereTheFirstIsClosed() = runBlocking<Unit> {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val closed = app.downloads.add(AddRequest("$SERVER/small.bin", directory = "/system/closed", priority = Priority.HIGH))
+            awaitState(closed, DownloadState.FAILED)
+            compose.waitUntil(20_000) {
+                compose.onAllNodes(hasContentDescription("Choose another folder")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Choose another folder").performClick()
+            compose.onNodeWithText("Subfolder (optional)").performTextInput("LDM test")
+            compose.onNodeWithText("Select").performClick()
+            await("20.0\u00a0kB")
+            val moved = app.downloads.engine().list().single()
+            assertEquals(Folders.join(Folders.Place.Downloads, "LDM test"), moved.directory)
+            assertEquals(Priority.HIGH, moved.priority)
+        }
+        clearDownloads()
+        shell("rmdir '/sdcard/Download/LDM test'")
+    }
+
     private fun shareFile(name: String, content: ByteArray): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
