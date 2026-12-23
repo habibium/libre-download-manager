@@ -24,6 +24,8 @@ pub enum Job {
         data: Vec<u8>,
         permit: OwnedSemaphorePermit,
     },
+    /// Everything that is there of an unfinished piece, since somebody else sends all of it again.
+    Drop(u32),
     Select(Vec<u32>),
 }
 
@@ -168,6 +170,7 @@ impl Writer {
                             let _ = done.send(Done::Piece { piece, is_good, digests });
                         }
                     }
+                    Job::Drop(piece) => storage.drop_unfinished(piece),
                     Job::Select(files) => {
                         storage.select(&files, &*host)?;
                         let _ = done.send(Done::Changed);

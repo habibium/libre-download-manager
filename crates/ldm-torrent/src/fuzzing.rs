@@ -259,7 +259,8 @@ pub fn swarm(data: &[u8]) {
         stage.says(honest, Message::HaveAll);
         stage.says(honest, Message::Unchoke);
         stage.follow_up();
-        for _ in 0..200 {
+        // The others are silent from now on, and everybody may have a turn first.
+        for _ in 0..20_000 {
             while let Some(&block) = stage.asked(honest).first() {
                 stage.delivers(honest, block, content_of(block));
                 stage.work_of_the_disk();

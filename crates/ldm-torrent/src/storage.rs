@@ -312,16 +312,21 @@ impl Storage {
         Ok(())
     }
 
-    /// Tells apart what was sent for the blocks of a piece at different times.
+    pub fn drop_unfinished(&self, piece: u32) {
+        if !self.has(piece) {
+            self.lock().forget_piece(&self.meta, piece);
+        }
+    }
+
+    /// Of all blocks of a piece.
     pub fn digests(&self, piece: u32) -> io::Result<Vec<u64>> {
         let mut buffer = vec![0; BLOCK as usize];
-        let digest = |block: u32| {
+        let digest_of = |block: u32| {
             let data = &mut buffer[..self.meta.block_size(piece, block) as usize];
             self.read(piece, block * BLOCK, data)?;
-            let digest: Hash = Sha1::digest(data).into();
-            Ok(u64::from_le_bytes(digest[..8].try_into().expect("eight bytes")))
+            Ok(digest(data))
         };
-        (0..self.meta.blocks(piece)).map(digest).collect()
+        (0..self.meta.blocks(piece)).map(digest_of).collect()
     }
 
     /// Compares a doubtful piece with its hash and corrects the state. After an error, that must not
@@ -812,6 +817,12 @@ impl Storage {
             }
         }
     }
+}
+
+/// Tells apart what was sent for the same block at different times.
+pub fn digest(data: &[u8]) -> u64 {
+    let digest: Hash = Sha1::digest(data).into();
+    u64::from_le_bytes(digest[..8].try_into().expect("eight bytes"))
 }
 
 /// A stretch of data in one file.

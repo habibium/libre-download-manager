@@ -124,6 +124,9 @@ impl Stage {
 
     pub fn delivers(&mut self, id: PeerId, block: Block, data: Vec<u8>) {
         let permit = self.permits.clone().try_acquire_owned().expect("nobody closes it");
+        if let Some(peer) = self.swarm.peers.get(&id) {
+            peer.link.received.fetch_add(data.len() as u64, Ordering::Relaxed);
+        }
         self.swarm.hear(id, Event::Data { block, data, permit });
     }
 
@@ -140,6 +143,7 @@ impl Stage {
                         self.swarm.judge(piece, written == Written::Good, digests);
                     }
                 }
+                Job::Drop(piece) => self.swarm.storage.drop_unfinished(piece),
                 Job::Select(files) => {
                     self.swarm.storage.select(&files, &Host).expect("a disk that works");
                     self.swarm.start_over();
@@ -224,6 +228,21 @@ mod tests {
             }
         }
 
+        fn sends(&mut self, id: PeerId, block: Block, is_right: bool) {
+            self.delivers(id, block, is_right);
+            self.stage.work_of_the_disk();
+            self.stage.follow_up();
+        }
+
+        /// The only piece was wrong before.
+        fn spoil(&mut self) {
+            let liar = self.helper(true);
+            for block in self.stage.asked(liar) {
+                self.sends(liar, block, block.index > 0);
+            }
+            assert!(!self.stage.is_there(liar));
+        }
+
         async fn seconds(&mut self, seconds: u32) {
             for _ in 0..seconds {
                 advance(Duration::from_secs(1)).await;
@@ -298,6 +317,96 @@ mod tests {
             assert!(waited < 30, "still {:?}", play.stage.swarm.wanted.ones().collect::<Vec<_>>());
         }
         assert!(!play.stage.is_there(liar) && play.stage.is_there(silent[0]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn somebody_who_was_good_before_does_not_keep_a_wrong_piece_in_silence() {
+        for is_fast in [false, true] {
+            let mut play = play(2);
+            let silent = play.helper(is_fast);
+            for block in play.stage.asked(silent).into_iter().take(5) {
+                play.sends(silent, block, block.piece == 0);
+            }
+            let honest = play.helper(is_fast);
+            play.stage.says(silent, Message::Choke);
+            play.stage.follow_up();
+            play.works(honest);
+            play.stage.says(silent, Message::Unchoke);
+            play.stage.follow_up();
+            for _ in 0..60 {
+                play.works(honest);
+                play.seconds(1).await;
+            }
+            assert!(play.is_complete());
+        }
+    }
+
+    /// Those who send what is under way to its end, one block after the other.
+    #[tokio::test(start_paused = true)]
+    async fn slow_users_send_a_wrong_piece_again() {
+        for (count, pace) in [(1, 33), (2, 4), (2, 8), (2, 11), (2, 14), (2, 33), (5, 33)] {
+            let mut play = play(1);
+            play.spoil();
+            let users: Vec<PeerId> = (0..count).map(|_| play.helper(true)).collect();
+            let mut under_way = vec![None; count];
+            let (mut seconds, mut sent) = (0, 0);
+            while !play.is_complete() {
+                for (&id, under_way) in users.iter().zip(&mut under_way) {
+                    if let Some((block, _)) = under_way.filter(|(_, end)| seconds >= *end) {
+                        (*under_way, sent) = (None, sent + 1);
+                        play.sends(id, block, true);
+                    }
+                    let next = play.stage.asked(id).first().copied();
+                    *under_way = under_way.or(next.map(|block| (block, seconds + pace)));
+                }
+                play.seconds(1).await;
+                seconds += 1;
+                assert!(seconds < 1000, "one block every {pace} seconds from each of {count}");
+            }
+            assert!(sent <= 4 + 4 * count, "{sent} blocks instead of 4 from {count}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn our_own_limit_does_not_cost_anybody_the_turn() {
+        let mut play = play(1);
+        play.spoil();
+        let users = [play.helper(true), play.helper(true)];
+        let holder = users.into_iter().find(|id| !play.stage.asked(*id).is_empty()).unwrap();
+        for _ in 0..4 {
+            let block = play.stage.asked(holder)[0];
+            play.stage.swarm.peers[&holder].link.is_waiting.store(true, Ordering::Relaxed);
+            play.seconds(50).await;
+            play.sends(holder, block, true);
+        }
+        assert!(play.is_complete());
+    }
+
+    /// Everybody who sends a part of the same attempt would look guilty, so nobody could be banned.
+    #[tokio::test(start_paused = true)]
+    async fn a_liar_who_leaves_the_last_block_to_others_is_found_out() {
+        let mut play = play(1);
+        play.spoil();
+        let (liar, honest) = (play.helper(false), play.helper(false));
+        let (mut lies, mut seconds) = (0, 0);
+        while !play.is_complete() {
+            for block in play.stage.asked(liar).into_iter().filter(|block| block.index != 3) {
+                play.sends(liar, block, block.index != 0);
+                lies += 1;
+            }
+            if play.stage.is_there(liar) {
+                play.stage.says(liar, Message::Choke);
+                play.stage.follow_up();
+                play.stage.says(liar, Message::Unchoke);
+                play.stage.follow_up();
+            }
+            play.works(honest);
+            play.seconds(1).await;
+            seconds += 1;
+            assert!(seconds < 60);
+        }
+        assert!(lies <= 6 && play.stage.is_there(honest));
+        assert_eq!(play.stage.is_there(liar), lies == 0, "nobody is let go for nothing");
     }
 
     /// Whoever completes what a liar has begun must not be blamed for it.

@@ -25,8 +25,9 @@ use crate::disk::{Disk, Done, Job, blocking};
 use crate::metainfo::{BLOCK, Metainfo};
 use crate::network::{Caller, Network};
 use crate::peer::{Conversation, Event, Events, Link, MAX_REQUESTS, call};
-use crate::picker::{Block, Candidate, PeerId, Picker, UNKNOWN};
-use crate::storage::Storage;
+use crate::picker::{Block, Candidate, Passed, PeerId, Picker, UNKNOWN};
+use crate::storage::{Storage, digest};
+use crate::turn::{Rank, Volunteer};
 use crate::wire::{Handshake, Introduction, METADATA, Message, PEX, Request, pex_message};
 use crate::{CLIENT, random};
 
@@ -56,6 +57,7 @@ const MAX_WINDOW: f64 = 500.0;
 const PIPELINE: f64 = 2.5;
 /// Somebody who does not deliver for so long is asked for less.
 const SNUBBED: Duration = Duration::from_secs(30);
+const TICK: Duration = Duration::from_secs(1);
 const USELESS: Duration = Duration::from_secs(90);
 /// Between two lists of other users.
 const PEX_INTERVAL: Duration = Duration::from_secs(60);
@@ -151,6 +153,7 @@ impl RunningTorrent for Running {
 /// Another user with a connection.
 struct Peer {
     link: Arc<Link>,
+    since: Instant,
     /// Closes the connection.
     conversation: Option<AbortHandle>,
     id: [u8; 20],
@@ -175,8 +178,8 @@ struct Peer {
     is_proven: bool,
     /// See [`Candidate::is_dry`].
     is_dry: bool,
-    /// Has refused something, and is only asked again after a moment.
-    is_resting: bool,
+    /// Has refused something, and is not asked again before.
+    rests_until: Option<Instant>,
     fuss: u32,
     /// Where others can reach them.
     door: Option<SocketAddr>,
@@ -193,11 +196,11 @@ struct Known {
     is_seed: bool,
 }
 
-/// What somebody has sent of a piece that was wrong. Whoever is to blame turns out when it is right.
-struct Attempt {
-    /// Per block, with [`UNKNOWN`] for what was there before.
-    senders: Vec<PeerId>,
-    digests: Vec<u64>,
+/// What was sent for a piece that was wrong. Whoever is to blame turns out when it is right.
+#[derive(Default)]
+struct Case {
+    /// Who has sent something for which block, with its digest.
+    claims: BTreeSet<(u32, PeerId, u64)>,
     /// They may have left by then.
     addresses: HashMap<PeerId, Address>,
 }
@@ -234,7 +237,7 @@ pub struct Swarm {
     known: HashMap<SocketAddr, Known>,
     /// Proven liars, by the ports that they listen on, or 0.
     banned: HashMap<IpAddr, Vec<u16>>,
-    cases: BTreeMap<u32, Vec<Attempt>>,
+    cases: BTreeMap<u32, Case>,
     calls: JoinSet<(SocketAddr, Option<Answer>)>,
     conversations: JoinSet<()>,
     events: Events,
@@ -401,7 +404,7 @@ impl Swarm {
             is_complete,
             events,
         };
-        swarm.picker.want(&swarm.meta, &swarm.wanted, &swarm.storage.partial(), Instant::now());
+        swarm.picker.want(&swarm.meta, &swarm.wanted, &swarm.storage.partial());
         swarm.enter(if is_complete { TorrentPhase::Complete } else { TorrentPhase::Connecting });
         (swarm, Channels { events: event_receiver, done, found: found_receiver, callers, selection })
     }
@@ -411,7 +414,7 @@ impl Swarm {
         let Channels { mut events, mut done, mut found, mut callers, mut selection } = channels;
         self.learn(self.storage.peers());
         self.learn(std::mem::take(peers));
-        let mut seconds = interval(Duration::from_secs(1));
+        let mut seconds = interval(TICK);
         seconds.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut news = interval(Duration::from_millis(250));
         news.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -594,6 +597,7 @@ impl Swarm {
             id,
             Peer {
                 link: link.clone(),
+                since: now,
                 conversation: None,
                 id: handshake.peer_id,
                 pieces: Bitfield::new(self.meta.pieces()),
@@ -613,7 +617,7 @@ impl Swarm {
                 sent: 0,
                 is_proven: false,
                 is_dry: false,
-                is_resting: false,
+                rests_until: None,
                 fuss: 0,
                 door: (!is_incoming).then_some(address),
                 told: HashSet::new(),
@@ -644,6 +648,7 @@ impl Swarm {
             for id in std::mem::take(&mut self.leaving) {
                 self.part(id);
             }
+            self.pass_turns();
             let released = std::mem::take(&mut self.released);
             let mut hungry = std::mem::take(&mut self.hungry);
             if !released.is_empty() {
@@ -662,13 +667,50 @@ impl Swarm {
     /// Those who deliver come before those who might, and silent ones come last.
     fn best_first(&self, ids: impl IntoIterator<Item = PeerId>) -> Vec<PeerId> {
         let rank = |id: PeerId| {
-            let peer = self.peers.get(&id)?;
             let chance = u32::from_ne_bytes(random::bytes());
-            Some(((peer.is_snubbed, !peer.is_proven, Reverse(peer.speed as u64), chance), id))
+            Some(((self.peers.get(&id)?.rank(), chance), id))
         };
         let mut ranking: Vec<_> = ids.into_iter().filter_map(rank).collect();
         ranking.sort_unstable();
         ranking.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Pieces that were wrong go on to somebody else when a turn is over.
+    fn pass_turns(&mut self) {
+        if self.picker.suspicious().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let is_limited = self.is_limited();
+        let is_willing = |(id, peer): &(&PeerId, &Peer)| {
+            !peer.is_choking
+                && peer.is_interesting
+                && (!is_limited || peer.is_source())
+                && !self.picker.owes_a_piece(**id)
+        };
+        let willing = self.peers.iter().filter(is_willing);
+        let mut volunteers: Vec<Volunteer> =
+            willing.map(|(&id, peer)| Volunteer { id, rank: peer.rank(), since: peer.since }).collect();
+        for piece in self.picker.suspicious().iter().copied().collect::<Vec<_>>() {
+            if volunteers.is_empty() {
+                return;
+            }
+            let has_it = |volunteer: &&Volunteer| {
+                self.peers.get(&volunteer.id).is_some_and(|peer| peer.pieces.get(piece))
+            };
+            let those = volunteers.iter().filter(has_it);
+            let Some(Passed { from, to, has_data }) = self.picker.pass_on(piece, those, now) else {
+                continue;
+            };
+            if has_data {
+                self.disk.send(Job::Drop(piece));
+            }
+            if let Some(from) = from {
+                self.give_up(from, |block| block.piece == piece);
+            }
+            volunteers.retain(|volunteer| volunteer.id != to);
+            self.hungry.insert(to);
+        }
     }
 
     fn introduce(&self, other: &Handshake, output: &mut Vec<u8>) {
@@ -766,11 +808,11 @@ impl Swarm {
                     let block = request.block();
                     if peer.asked.remove(&block) {
                         peer.link.owed.fetch_sub(1, Ordering::Relaxed);
-                        self.picker.release(block, id, Instant::now());
+                        self.picker.release(block, id);
                         self.released.insert(block.piece);
                         // Asking the same one again at once would go round in circles.
                         peer.window = (peer.window / 2.0).max(1.0);
-                        peer.is_resting = true;
+                        peer.rests_until.get_or_insert_with(Instant::now);
                     }
                 }
                 Message::Port(port) => {
@@ -816,17 +858,20 @@ impl Swarm {
         self.hungry.insert(id);
     }
 
-    fn ask(&mut self, id: PeerId) {
+    /// Whether nobody else may be asked for the time being.
+    fn is_limited(&self) -> bool {
         let most = self.running.max_sources.load(Ordering::Relaxed) as usize;
-        let is_source = |peer: &&Peer| !peer.asked.is_empty() && !peer.is_snubbed;
-        let is_limited = most < MAX_PEERS && self.peers.values().filter(is_source).count() >= most;
+        most < MAX_PEERS && self.peers.values().filter(|peer| peer.is_source()).count() >= most
+    }
+
+    fn ask(&mut self, id: PeerId) {
+        let is_limited = self.is_limited();
         let Some(peer) = self.peers.get_mut(&id) else { return };
-        if !peer.has_room() || (is_limited && !is_source(&&*peer)) {
+        if !peer.has_room() || (is_limited && !peer.is_source()) {
             return;
         }
         let (room, now) = (peer.room(), Instant::now());
-        let candidate =
-            Candidate { id, pieces: &peer.pieces, is_proven: peer.is_proven, is_dry: peer.is_dry };
+        let candidate = Candidate { id, pieces: &peer.pieces, is_dry: peer.is_dry };
         let asked = &peer.asked;
         let (blocks, is_dry) =
             self.picker.pick(&self.meta, candidate, |block| asked.contains(&block), room, now);
@@ -857,6 +902,9 @@ impl Swarm {
         }
         // One that was given up may still arrive, and is as good as any other.
         if self.picker.arrived(block, id, now) {
+            if self.picker.suspicious().contains(&block.piece) {
+                self.note(block.piece, [(block.index, id, digest(&data))].into());
+            }
             self.disk.send(Job::Write { block, data, permit });
             if self.picker.is_ending() {
                 self.cancel_elsewhere(id, block);
@@ -877,6 +925,19 @@ impl Swarm {
         }
     }
 
+    /// Keeps what is needed to find out who lies.
+    fn note(&mut self, piece: u32, claims: BTreeSet<(u32, PeerId, u64)>) {
+        let count = self.cases.values().map(|case| case.claims.len()).sum::<usize>();
+        if count + claims.len() > MAX_EVIDENCE {
+            return;
+        }
+        let addresses: Vec<_> =
+            claims.iter().filter_map(|&(_, id, _)| Some((id, self.address_of(id)?))).collect();
+        let case = self.cases.entry(piece).or_default();
+        case.addresses.extend(addresses);
+        case.claims.extend(claims);
+    }
+
     /// `digests` tells the blocks of a wrong piece from those that are right later.
     fn judge(&mut self, piece: u32, is_good: bool, digests: Vec<u64>) {
         if is_good {
@@ -885,12 +946,14 @@ impl Swarm {
                     peer.is_proven = true;
                 }
             }
-            for attempt in self.cases.remove(&piece).into_iter().flatten() {
-                let blocks = attempt.senders.iter().zip(attempt.digests.iter().zip(&digests));
+            if let Some(case) = self.cases.remove(&piece) {
+                let is_wrong = |claim: &&(u32, PeerId, u64)| {
+                    digests.get(claim.0 as usize).is_some_and(|right| *right != claim.2)
+                };
                 let liars: BTreeSet<PeerId> =
-                    blocks.filter(|(_, (sent, right))| sent != right).map(|(sender, _)| *sender).collect();
+                    case.claims.iter().filter(is_wrong).map(|claim| claim.1).collect();
                 for id in liars {
-                    if let Some(&address) = attempt.addresses.get(&id) {
+                    if let Some(&address) = case.addresses.get(&id) {
                         self.ban(id, address);
                     }
                 }
@@ -901,28 +964,23 @@ impl Swarm {
             return;
         }
         let senders = self.picker.was_wrong(piece, Instant::now());
-        self.released.insert(piece);
-        let addresses: HashMap<PeerId, Address> = senders
-            .iter()
-            .filter_map(|id| {
-                let peer = self.peers.get(id)?;
-                Some((*id, Address { ip: peer.link.address.ip(), door: peer.door }))
-            })
-            .collect();
-        match senders.first() {
-            Some(&only) if senders.iter().all(|sender| *sender == only) => {
-                if let Some(&address) = addresses.get(&only) {
-                    self.ban(only, address);
-                }
+        // Otherwise it may have been any of them.
+        if let Some(&only) = senders.first()
+            && senders.iter().all(|sender| *sender == only)
+        {
+            let noted = || self.cases.get(&piece)?.addresses.get(&only).copied();
+            if let Some(address) = self.address_of(only).or_else(noted) {
+                self.ban(only, address);
             }
-            _ => {
-                let evidence = self.cases.values().flatten().map(|attempt| attempt.digests.len());
-                if evidence.sum::<usize>() + digests.len() <= MAX_EVIDENCE {
-                    let attempt = Attempt { senders, digests, addresses };
-                    self.cases.entry(piece).or_default().push(attempt);
-                }
-            }
+            return;
         }
+        let claims = (0..).zip(senders).zip(digests).map(|((block, id), digest)| (block, id, digest));
+        self.note(piece, claims.filter(|(_, id, _)| *id != UNKNOWN).collect());
+    }
+
+    fn address_of(&self, id: PeerId) -> Option<Address> {
+        let peer = self.peers.get(&id)?;
+        Some(Address { ip: peer.link.address.ip(), door: peer.door })
     }
 
     fn ban(&mut self, id: PeerId, address: Address) {
@@ -972,7 +1030,9 @@ impl Swarm {
         }
         self.have = self.storage.have();
         self.wanted = self.storage.wanted();
-        self.picker.want(&self.meta, &self.wanted, &self.storage.partial(), Instant::now());
+        self.picker.want(&self.meta, &self.wanted, &self.storage.partial());
+        // More of them may still wait for the disk.
+        self.picker.suspicious().iter().for_each(|&piece| self.disk.send(Job::Drop(piece)));
         if self.is_complete && !self.storage.is_complete() {
             self.is_complete = false;
             let now = Instant::now();
@@ -1007,9 +1067,8 @@ impl Swarm {
     /// Somebody else may take over what they were asked for.
     fn release_all(&mut self, id: PeerId) {
         let Some(peer) = self.peers.get_mut(&id) else { return };
-        let now = Instant::now();
         for block in peer.asked.drain() {
-            self.picker.release(block, id, now);
+            self.picker.release(block, id);
             self.released.insert(block.piece);
         }
     }
@@ -1020,7 +1079,7 @@ impl Swarm {
         if let Some(conversation) = &peer.conversation {
             conversation.abort();
         }
-        self.picker.peer_gone(id, &peer.pieces, Instant::now());
+        self.picker.peer_gone(id, &peer.pieces);
         self.running.links.lock().unwrap().remove(&id);
         if self.peers.is_empty() {
             self.lonely_since = Instant::now();
@@ -1039,7 +1098,7 @@ impl Swarm {
         let mut cancels = Vec::new();
         for block in blocks {
             peer.asked.remove(&block);
-            self.picker.release(block, id, Instant::now());
+            self.picker.release(block, id);
             self.released.insert(block.piece);
             cancels.push(Message::Cancel(request(&self.meta, block)));
         }
@@ -1060,6 +1119,10 @@ impl Swarm {
             }
             if peer.link.is_waiting.load(Ordering::Relaxed) {
                 peer.last_data = now;
+                self.picker.excuse(id, TICK);
+            }
+            if peer.rests_until.is_some_and(|end| now >= end) {
+                peer.rests_until = None;
             }
             if !peer.asked.is_empty() && now - peer.last_data > SNUBBED {
                 (peer.is_snubbed, peer.is_accelerating, peer.window) = (true, false, 1.0);
@@ -1071,15 +1134,9 @@ impl Swarm {
             if is_full && now - peer.useful_since > USELESS {
                 useless.push(id);
             }
-            peer.is_resting = false;
             peer.fuss = peer.fuss.saturating_sub(CALM);
         }
         stuck.into_iter().for_each(|id| self.give_up(id, |_| true));
-        for (id, piece) in self.picker.stalled(now) {
-            self.give_up(id, |block| block.piece == piece);
-            self.picker.pass_on(piece, now);
-            self.released.insert(piece);
-        }
         // Makes room for others who may be better.
         self.leaving.extend(useless.into_iter().take(3));
         let ids: Vec<PeerId> = self.peers.keys().copied().collect();
@@ -1210,12 +1267,26 @@ fn fuss(event: &Event) -> u32 {
 }
 
 impl Peer {
+    fn rank(&self) -> Rank {
+        let merit = match self.link.received.load(Ordering::Relaxed) {
+            _ if self.is_proven => 0,
+            1.. => 1,
+            0 => 2,
+        };
+        (self.is_snubbed, merit, Reverse(self.speed as u64))
+    }
+
+    /// Whether they are sending something.
+    fn is_source(&self) -> bool {
+        !self.asked.is_empty() && !self.is_snubbed
+    }
+
     /// Whether to ask them for more. In bundles, which saves packets.
     fn has_room(&self) -> bool {
         let room = self.room();
         !self.is_choking
             && self.is_interesting
-            && !self.is_resting
+            && self.rests_until.is_none()
             && room > 0
             && (self.asked.is_empty() || room >= self.most_asked() / 4)
     }
