@@ -3,34 +3,57 @@ using System.Text.Json.Serialization;
 
 namespace LibreDownloadManager.Core.Protocol;
 
-[JsonConverter(typeof(DownloadStateConverter))]
+[JsonConverter(typeof(SnakeCaseConverter<DownloadState>))]
 public enum DownloadState
 {
     Queued,
     Connecting,
     Downloading,
     Retrying,
+    /// <summary>Everything is there and is being compared with a checksum.</summary>
+    Checking,
     Paused,
+    /// <summary>A complete torrent that is still sent to others.</summary>
+    Seeding,
     Completed,
     Failed,
     Cancelled,
 }
 
-public sealed class DownloadStateConverter()
-    : JsonStringEnumConverter<DownloadState>(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false);
+[JsonConverter(typeof(SnakeCaseConverter<DownloadKind>))]
+public enum DownloadKind
+{
+    Http,
+    Torrent,
+}
+
+/// <summary>In rising order.</summary>
+[JsonConverter(typeof(SnakeCaseConverter<Priority>))]
+public enum Priority
+{
+    Low,
+    Normal,
+    High,
+}
+
+public sealed class SnakeCaseConverter<T>()
+    : JsonStringEnumConverter<T>(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false) where T : struct, Enum;
 
 /// <summary>The same rules as <c>DownloadState</c> in <c>crates/ldm-types</c>.</summary>
 public static class DownloadStates
 {
     extension(DownloadState state)
     {
-        public bool IsActive =>
-            state is DownloadState.Connecting or DownloadState.Downloading or DownloadState.Retrying;
+        public bool IsActive => state is DownloadState.Connecting or DownloadState.Downloading
+            or DownloadState.Retrying or DownloadState.Checking;
 
         public bool IsFinished =>
             state is DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled;
 
-        public bool CanPause => state.IsActive || state == DownloadState.Queued;
+        /// <summary>The complete file is at its place.</summary>
+        public bool HasFile => state is DownloadState.Seeding or DownloadState.Completed;
+
+        public bool CanPause => state.IsActive || state is DownloadState.Queued or DownloadState.Seeding;
 
         public bool CanResume =>
             state is DownloadState.Paused or DownloadState.Failed or DownloadState.Cancelled;

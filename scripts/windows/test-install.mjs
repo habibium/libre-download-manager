@@ -27,6 +27,11 @@ const VENDORS = [
 ];
 const hostKey = (vendor, host = HOST) => key(vendor, "NativeMessagingHosts", host);
 const SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
+const TORRENT = "LibreDownloadManager.Torrent";
+const MAGNET = "LibreDownloadManager.Magnet";
+const CAPABILITIES = key("LibreDownloadManager", "Capabilities");
+/** Another program that opens torrents. */
+const OTHER = "com.example.torrents";
 const TIMEOUT = 60_000;
 
 const isWindows = process.platform === "win32";
@@ -65,6 +70,9 @@ function succeed(program, args, options) {
 
 const registry = (name, ...value) => run("reg.exe", ["query", name, ...value]);
 const exists = (name) => registry(name).code === 0;
+/** Without a name, the default value. Empty if there is none. */
+const value = (name, of) => /REG_SZ[ \t]+(.*)/.exec(registry(name, ...(of ? ["/v", of] : ["/ve"])).text)?.[1].trim() ?? "";
+const openWith = (type) => value(key("Classes", type, "shell", "open", "command"));
 const userPath = () => registry("HKCU\\Environment", "/v", "Path").text.match(/REG_\w+\s+(.*)/)?.[1].trim() ?? "";
 const variable = (name) => succeed("cmd.exe", ["/d", "/c", `echo %${name}%`]);
 
@@ -113,6 +121,8 @@ async function step(name, action) {
 assert(!exists(UNINSTALL) && !fs.existsSync(outside(state)), "Libre Download Manager is in use here");
 assert.deepEqual(enginePids(), [], "an engine is running");
 const pathBefore = userPath();
+/** On a build server there may be another program for them already. */
+const isFree = !["magnet", ".torrent"].some((type) => exists(`HKCR\\${type}`) || exists(key("Classes", type)));
 
 const server = start(path.join(testPrograms, "ldm-testserver.exe"), ["--port", "0"]);
 let site;
@@ -141,6 +151,21 @@ await step("installs", async () => {
     assert(!isWindows || shortcut.includes(Buffer.from(APP_ID, "utf16le")), "the shortcut lacks the application ID");
   }
   assert.deepEqual(enginePids(), [], "installing started an engine");
+});
+
+function checkTorrents(areOurs) {
+  const command = areOurs ? `"${folder}\\LibreDownloadManager.exe" "%1"` : "";
+  for (const type of [TORRENT, MAGNET]) {
+    assert.equal(openWith(type).toLowerCase(), command.toLowerCase(), type);
+  }
+  assert.equal(exists(CAPABILITIES), areOurs);
+  assert.equal(value(key("RegisteredApplications"), "Libre Download Manager") !== "", areOurs);
+  assert.equal(value(key("Classes", ".torrent")) === TORRENT, areOurs);
+  assert.equal(openWith("magnet").includes("LibreDownloadManager.exe"), areOurs);
+}
+
+await step("opens magnet links and torrent files", async () => {
+  checkTorrents(hasApp && isFree);
 });
 
 const downloads = {};
@@ -223,11 +248,43 @@ await step("uninstalls", async () => {
     assert(!exists(hostKey(vendor)), `${vendor} is still registered`);
   }
   assert(!exists(UNINSTALL) && !exists(key("Classes", "AppUserModelId", APP_ID)));
+  checkTorrents(false);
+  if (isFree) {
+    assert(!exists(key("Classes", ".torrent")) && !exists(key("Classes", "magnet")), "empty keys are left");
+  }
   assert(fs.existsSync(outside(`${state}\\settings.json`)) || fs.existsSync(outside(`${state}\\downloads`)), "the state is gone");
   for (const file of ["small.bin", "plain.bin", "unfinished.bin.part"]) {
     assert(fs.existsSync(outside(`${downloads.folder}\\${file}`)), `${file} is gone`);
     fs.rmSync(outside(`${downloads.folder}\\${file}`));
   }
   fs.rmSync(outside(state), { recursive: true });
+});
+
+await step("leaves torrents to the program that has them", async () => {
+  if (!hasApp || !isFree) {
+    return;
+  }
+  const set = (name, text) => succeed("reg.exe", ["add", name, "/ve", "/d", text, "/f"]);
+  const uninstall = async () => {
+    succeed(`${folder}\\unins000.exe`, SILENT);
+    await eventually("the end of the uninstaller", () => !fs.existsSync(outside(folder)));
+  };
+  set(key("Classes", OTHER, "shell", "open", "command"), "C:\\other.exe");
+  set(key("Classes", ".torrent"), OTHER);
+  succeed(inside(setup), SILENT);
+  checkTorrents(false);
+  assert.equal(value(key("Classes", ".torrent")), OTHER);
+  await uninstall();
+
+  succeed(inside(setup), [...SILENT, "/TASKS=torrentsinstead"]);
+  checkTorrents(true);
+  // The other program takes them back, and uninstalling must not undo that.
+  set(key("Classes", ".torrent"), OTHER);
+  await uninstall();
+  assert.equal(value(key("Classes", ".torrent")), OTHER);
+  assert(!exists(key("Classes", "magnet")) && !exists(key("Classes", TORRENT)));
+  succeed("reg.exe", ["delete", key("Classes", ".torrent"), "/f"]);
+  succeed("reg.exe", ["delete", key("Classes", OTHER), "/f"]);
+  fs.rmSync(outside(state), { recursive: true, force: true });
 });
 process.exit();

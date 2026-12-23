@@ -131,5 +131,5 @@ test-install:
 # Needs sway, grim, xkbcli, at-spi2-core and python-gobject; opens no window on your screen.
 test-linux-ui:
 	$(CARGO) build -p ldm-gtk -p ldmd -p ldm-testserver
-	$(CARGO) build -p ldm-gtk --example demo_engine
+	$(CARGO) build -p ldm-demo
 	/usr/bin/python3 apps/linux/tests/ui/run.py

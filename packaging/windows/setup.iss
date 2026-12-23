@@ -13,6 +13,9 @@
 #define AppUserModelId "io.github.habibium.LibreDownloadManager"
 #define App "LibreDownloadManager.exe"
 #define HasApp FileExists(Stage + "\app\" + App)
+#define TorrentId "LibreDownloadManager.Torrent"
+#define MagnetId "LibreDownloadManager.Magnet"
+#define Capabilities "Software\LibreDownloadManager\Capabilities"
 #define Homepage "https://github.com/habibium/libre-download-manager"
 
 [Setup]
@@ -48,6 +51,7 @@ OutputBaseFilename=LibreDownloadManager-{#Version}-{#Arch}-setup
 Compression=lzma2/max
 SolidCompression=yes
 ChangesEnvironment=yes
+ChangesAssociations=yes
 ; Programs that Setup starts inherit it. An engine could then no longer save to a download
 ; folder that the user has moved with a junction. Without administrator rights there is
 ; nothing it could protect.
@@ -61,6 +65,10 @@ SignedUninstaller=yes
 Name: path; Description: "Make the &ldm command available in terminals"
 #if HasApp
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+; Two entries of which one is shown, because only the flags decide what is selected at first, also
+; without a window. The answer given last time applies again.
+Name: torrents; Description: "Open &magnet links and torrent files with this app"; Check: not OthersOpenTorrents
+Name: torrentsinstead; Description: "Open &magnet links and torrent files with this app instead of the current one"; Flags: unchecked; Check: OthersOpenTorrents
 #endif
 
 [Files]
@@ -81,6 +89,31 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#App}"; AppUserModelID: "{#AppU
 [Registry]
 ; Written by the engine when it shows its first notification.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppUserModelId}"; Flags: dontcreatekey uninsdeletekey
+#if HasApp
+#define Torrents "Tasks: torrents torrentsinstead"
+Root: HKCU; Subkey: "Software\Classes\{#TorrentId}"; ValueType: string; ValueData: "Torrent file"; Flags: uninsdeletekey; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\{#TorrentId}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#App},0"; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\{#TorrentId}\shell\open\command"; ValueType: string; ValueData: """{app}\{#App}"" ""%1"""; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\.torrent\OpenWithProgids"; ValueType: string; ValueName: "{#TorrentId}"; Flags: uninsdeletevalue uninsdeletekeyifempty; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\{#MagnetId}"; ValueType: string; ValueData: "Magnet link"; Flags: uninsdeletekey; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\{#MagnetId}"; ValueType: string; ValueName: "URL Protocol"; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\{#MagnetId}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#App},0"; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\{#MagnetId}\shell\open\command"; ValueType: string; ValueData: """{app}\{#App}"" ""%1"""; {#Torrents}
+; Lists the app in the settings of Windows, under "Default apps".
+Root: HKCU; Subkey: "Software\LibreDownloadManager"; Flags: uninsdeletekey; {#Torrents}
+Root: HKCU; Subkey: "{#Capabilities}"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#Name}"; {#Torrents}
+Root: HKCU; Subkey: "{#Capabilities}"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Downloads files and torrents"; {#Torrents}
+Root: HKCU; Subkey: "{#Capabilities}\FileAssociations"; ValueType: string; ValueName: ".torrent"; ValueData: "{#TorrentId}"; {#Torrents}
+Root: HKCU; Subkey: "{#Capabilities}\URLAssociations"; ValueType: string; ValueName: "magnet"; ValueData: "{#MagnetId}"; {#Torrents}
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#Name}"; ValueData: "{#Capabilities}"; Flags: uninsdeletevalue; {#Torrents}
+; Makes it the default where the user has not chosen a program. RemoveDefaults takes these back,
+; because another program may have replaced them meanwhile.
+Root: HKCU; Subkey: "Software\Classes\.torrent"; ValueType: string; ValueData: "{#TorrentId}"; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\magnet"; ValueType: string; ValueData: "URL:Magnet link"; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\magnet"; ValueType: string; ValueName: "URL Protocol"; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\magnet\DefaultIcon"; ValueType: string; ValueData: "{app}\{#App},0"; {#Torrents}
+Root: HKCU; Subkey: "Software\Classes\magnet\shell\open\command"; ValueType: string; ValueData: """{app}\{#App}"" ""%1"""; {#Torrents}
+#endif
 
 [Run]
 #if HasApp
@@ -93,9 +126,50 @@ const
   NewParagraph = #13#10#13#10;
   EnvironmentKey = 'Environment';
   SuccessWithRestart = 3010;
+  Classes = 'Software\Classes\';
+  FileChoice = 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.torrent\UserChoice';
+  LinkChoice = 'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\magnet\UserChoice';
 
 var
   EngineWasRunning: Boolean;
+
+#if HasApp
+{ Classes of the user come before those of the computer. }
+function ClassValue(const Name: String): String;
+begin
+  if not RegQueryStringValue(HKCU, Classes + Name, '', Result) then
+    RegQueryStringValue(HKLM, Classes + Name, '', Result);
+end;
+
+{ Entries of programs that are no longer installed do not count. Apps from the store have no command. }
+function IsOther(const Id: String): Boolean;
+begin
+  Result := (RegKeyExists(HKCU, Classes + Id) or RegKeyExists(HKLM, Classes + Id))
+    and (Pos(Lowercase('{#App}'), Lowercase(ClassValue(Id + '\shell\open\command'))) = 0);
+end;
+
+{ What the user has chosen comes before what programs have registered. }
+function OthersOpenTorrents: Boolean;
+var
+  Id: String;
+begin
+  if not RegQueryStringValue(HKCU, FileChoice, 'ProgId', Id) then
+    Id := ClassValue('.torrent');
+  Result := (Id <> '') and IsOther(Id);
+  if not RegQueryStringValue(HKCU, LinkChoice, 'ProgId', Id) then
+    Id := 'magnet';
+  Result := Result or IsOther(Id);
+end;
+
+procedure RemoveDefaults;
+begin
+  if ClassValue('.torrent') = '{#TorrentId}' then
+    RegDeleteValue(HKCU, Classes + '.torrent', '');
+  RegDeleteKeyIfEmpty(HKCU, Classes + '.torrent');
+  if Pos(Lowercase('{#App}'), Lowercase(ClassValue('magnet\shell\open\command'))) > 0 then
+    RegDeleteKeyIncludingSubkeys(HKCU, Classes + 'magnet');
+end;
+#endif
 
 { Console programs would flash up without SW_HIDE. }
 function RunHidden(const FileName, Parameters: String): Boolean;
@@ -268,6 +342,11 @@ begin
     RunHidden('ldm-native-host.exe', '--unregister');
     ChangePath(False);
   end;
+#if HasApp
+  { After Setup has taken back its own entries, so that empty keys can go. }
+  if CurUninstallStep = usPostUninstall then
+    RemoveDefaults;
+#endif
   State := ExpandConstant('{localappdata}\libre-download-manager');
   if (CurUninstallStep = usPostUninstall) and DirExists(State) then
     if SuppressibleMsgBox('Also delete the settings and the list of downloads?' + NewParagraph +
