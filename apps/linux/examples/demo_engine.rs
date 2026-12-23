@@ -585,7 +585,8 @@ impl Item {
         if info.downloaded < last && info.state == DownloadState::Downloading {
             info.downloaded += step;
         }
-        info.eta_seconds = info.total.map(|total| (total - info.downloaded.min(total)) / info.speed.max(1));
+        info.eta_seconds =
+            info.total.and_then(|total| (total - info.downloaded.min(total)).checked_div(info.speed));
         describe(info);
         let count = self.details.connections.len() as u64;
         for connection in &mut self.details.connections {
