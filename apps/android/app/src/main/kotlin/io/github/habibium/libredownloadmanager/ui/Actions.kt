@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import io.github.habibium.libredownloadmanager.App
@@ -28,10 +27,11 @@ import io.github.habibium.libredownloadmanager.LocalNetwork
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.SharedFiles
 import io.github.habibium.libredownloadmanager.Step
-import io.github.habibium.libredownloadmanager.any
+import io.github.habibium.libredownloadmanager.engine.AddRequest
 import io.github.habibium.libredownloadmanager.engine.Download
+import io.github.habibium.libredownloadmanager.engine.Kind
 import io.github.habibium.libredownloadmanager.engine.Priority
-import io.github.habibium.libredownloadmanager.hasPartialData
+import io.github.habibium.libredownloadmanager.infos
 import io.github.habibium.libredownloadmanager.isFinished
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -39,12 +39,10 @@ import kotlinx.coroutines.launch
 /** Something to answer before it happens. */
 sealed interface Question {
     data class Cancel(val download: Download) : Question
-
-    /** Data will be lost, or files can be deleted as well. */
-    data class Remove(val downloads: List<Download>) : Question
+    data class StartOver(val download: Download) : Question
     data class DeleteFile(val download: Download) : Question
     data class Limit(val download: Download) : Question
-    data object ClearFinished : Question
+    data class Folder(val download: Download) : Question
 }
 
 /** What can be done with downloads, from the list, the details and the selection alike. */
@@ -78,19 +76,10 @@ class Actions(
         if (download.downloaded > 0uL) question = Question.Cancel(download) else downloads.launch { cancel(download.id) }
     }
 
-    /** Asks if something would be lost, and offers to undo it otherwise. */
+    /** Can be undone while the message about it is visible. */
     fun remove(list: List<Download>) {
         if (list.isEmpty()) return
-        val losesData = list.any { !it.state.isFinished && !it.hasFile || it.hasPartialData }
-        if (losesData) question = Question.Remove(list) else removeWithUndo(list)
-    }
-
-    fun removeNow(list: List<Download>, deleteFiles: Boolean) = list.forEach {
-        downloads.launch { remove(it.id, deleteFiles && it.hasFile) }
-    }
-
-    private fun removeWithUndo(list: List<Download>) {
-        val removal = downloads.removeSoon(list.mapTo(HashSet()) { it.id })
+        val removal = downloads.removeSoon(list)
         val message = if (list.size == 1) {
             context.getString(R.string.removed, list.single().filename)
         } else {
@@ -109,8 +98,28 @@ class Actions(
     }
 
     fun clearFinished() {
-        val finished = downloads.items.value.map { it.info }.filter { it.state.isFinished }
-        if (downloads.items.value.any { it.hasPartialData }) question = Question.ClearFinished else removeWithUndo(finished)
+        remove(downloads.items.value.infos().filter { it.state.isFinished })
+    }
+
+    fun startOver(download: Download) = downloads.launch {
+        if (download.downloaded > 0uL) cancel(download.id)
+        resume(download.id)
+    }
+
+    /** The engine cannot move a download, so this adds it again and drops the failed one. */
+    fun moveTo(directory: String, download: Download) = downloads.launch {
+        val details = details(download.id)
+        val request = AddRequest(
+            url = download.url,
+            directory = directory,
+            filename = download.filename.takeIf { download.kind == Kind.HTTP },
+            speedLimit = download.speedLimit,
+            priority = download.priority,
+            checksum = details.checksum.takeIf { download.kind == Kind.HTTP },
+            files = details.torrent?.files?.filter { it.selected }?.map { it.index }?.ifEmpty { null },
+        )
+        add(request)
+        remove(download.id, deleteFile = false)
     }
 
     fun copy(@StringRes label: Int, text: String) {
@@ -126,10 +135,9 @@ class Actions(
     fun take(step: Step, download: Download) {
         when (step) {
             Step.Retry -> resume(listOf(download))
-            Step.StartOver -> downloads.launch {
-                cancel(download.id)
-                resume(download.id)
-            }
+            Step.StartOver ->
+                if (download.downloaded > 0uL) question = Question.StartOver(download) else startOver(download)
+            Step.ChooseFolder -> question = Question.Folder(download)
             Step.FreeSpace -> freeSpace()
             Step.OpenLink -> browse(download.url)
             Step.OpenWebsite -> browse(download.url.toUri().run { "$scheme://$authority/" })
@@ -183,31 +191,31 @@ fun Questions(app: App, actions: Actions) {
             },
             onDismiss = done,
         )
-        is Question.Remove -> {
-            val list = question.downloads
-            val single = list.singleOrNull()
-            RemoveDialog(
-                title = pluralStringResource(R.plurals.remove_title, list.size, list.size),
-                text = if (single != null) {
-                    stringResource(R.string.remove_partial_text, single.filename)
-                } else {
-                    stringResource(R.string.remove_partial_many)
-                },
-                offerFiles = list.any { it.hasFile },
-                onConfirm = { deleteFiles ->
-                    done()
-                    actions.removeNow(list, deleteFiles)
-                },
-                onDismiss = done,
-            )
-        }
+        is Question.StartOver -> ConfirmDialog(
+            title = stringResource(R.string.start_over_title),
+            text = stringResource(R.string.cancel_text, question.download.filename),
+            confirm = stringResource(R.string.start_over),
+            onConfirm = {
+                done()
+                actions.startOver(question.download)
+            },
+            onDismiss = done,
+        )
+        is Question.Folder -> FolderDialog(
+            question.download.directory,
+            onConfirm = { directory ->
+                done()
+                actions.moveTo(directory, question.download)
+            },
+            onDismiss = done,
+        )
         is Question.DeleteFile -> ConfirmDialog(
             title = stringResource(R.string.delete_title),
             text = stringResource(R.string.delete_text, question.download.filename, folderName(question.download.directory)),
             confirm = stringResource(R.string.delete),
             onConfirm = {
                 done()
-                actions.removeNow(listOf(question.download), deleteFiles = true)
+                downloads.launch { remove(question.download.id, deleteFile = true) }
             },
             onDismiss = done,
         )
@@ -217,16 +225,6 @@ fun Questions(app: App, actions: Actions) {
             onConfirm = { limit ->
                 done()
                 downloads.launch { setSpeedLimit(question.download.id, limit) }
-            },
-            onDismiss = done,
-        )
-        Question.ClearFinished -> ConfirmDialog(
-            title = stringResource(R.string.clear_title),
-            text = stringResource(R.string.clear_text_partial),
-            confirm = stringResource(R.string.clear_confirm),
-            onConfirm = {
-                done()
-                downloads.launch { clearFinished() }
             },
             onDismiss = done,
         )

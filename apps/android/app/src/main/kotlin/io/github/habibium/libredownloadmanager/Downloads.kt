@@ -5,6 +5,7 @@ import io.github.habibium.libredownloadmanager.engine.AddRequest
 import io.github.habibium.libredownloadmanager.engine.Config
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadDetails
+import io.github.habibium.libredownloadmanager.engine.DownloadState
 import io.github.habibium.libredownloadmanager.engine.Engine
 import io.github.habibium.libredownloadmanager.engine.EngineEvent
 import io.github.habibium.libredownloadmanager.engine.EngineException
@@ -15,7 +16,9 @@ import io.github.habibium.libredownloadmanager.engine.Stats
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -145,21 +148,33 @@ class Downloads(
     }
 
     /** Entries that the user has removed but can still bring back. */
-    class Removal internal constructor(val ids: Set<ULong>)
+    class Removal internal constructor(val ids: Set<ULong>, internal val pausing: Deferred<List<ULong>>)
 
     private var removal: Removal? = null
 
-    /** Takes entries off the list, but tells the engine only with [finishRemoval]. Main thread. */
-    fun removeSoon(ids: Set<ULong>): Removal {
+    /** Takes entries off the list and pauses them, but removes them only with [finishRemoval]. Main thread. */
+    fun removeSoon(downloads: List<Download>): Removal {
         finishRemoval()
+        val ids = downloads.mapTo(HashSet()) { it.id }
         list.hide(ids)
-        return Removal(ids).also { removal = it }
+        // To pause a torrent that is complete would end its seeding.
+        val running = downloads.filter { it.canPause && it.state != DownloadState.SEEDING }.map { it.id }
+        val pausing = scope.async { running.filter { id -> succeeds { pause(id) } } }
+        return Removal(ids, pausing).also { removal = it }
+    }
+
+    private suspend fun succeeds(action: suspend EngineInterface.() -> Unit) = try {
+        engine().action()
+        true
+    } catch (_: EngineException) {
+        false
     }
 
     fun undo(removal: Removal) {
         if (this.removal !== removal) return
         this.removal = null
         list.show(removal.ids)
+        scope.launch { removal.pausing.await().forEach { id -> succeeds { resume(id) } } }
     }
 
     /** Does nothing if [removal] is not the last one any more. */
@@ -168,6 +183,7 @@ class Downloads(
         this.removal = null
         val ids = removal.ids
         scope.launch {
+            removal.pausing.await()
             for (id in ids) {
                 try {
                     engine().remove(id, deleteFile = false)

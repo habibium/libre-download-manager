@@ -163,7 +163,7 @@ class Notifications(private val context: Context) {
                     .setContentText(download.filename)
                     .setContentIntent(openFile(download))
             DownloadState.FAILED -> {
-                val text = "${download.filename}: ${download.error.orEmpty()}"
+                val text = "${download.filename}: ${Help.plain(download.error.orEmpty())}"
                 builder.setContentTitle(context.getString(R.string.download_failed))
                     .setContentText(text)
                     .setStyle(Notification.BigTextStyle().bigText(text))

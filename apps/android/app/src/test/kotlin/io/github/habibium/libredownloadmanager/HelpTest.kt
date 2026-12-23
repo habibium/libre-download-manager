@@ -12,14 +12,16 @@ class HelpTest {
     fun everyErrorHasAWayOut() {
         for ((error, step) in listOf(
             "the disk is full" to Step.FreeSpace,
-            "no permission to write to the download folder" to Step.Retry,
+            "no permission to write to the download folder" to Step.ChooseFolder,
+            "the download folder is not available" to Step.ChooseFolder,
+            "cannot write the file: Input/output error (os error 5)" to Step.ChooseFolder,
             "the server answered 404 Not Found" to Step.OpenWebsite,
             "the server answered 403 Forbidden" to Step.OpenLink,
             "the server returned a web page instead of the file" to Step.OpenLink,
             "the server answered 503 Service Unavailable" to Step.Retry,
             "the server now offers a different file" to Step.StartOver,
             "the file keeps changing on the server" to Step.StartOver,
-            "the file does not match its checksum" to Step.StartOver,
+            "the file does not match its SHA-256 checksum" to Step.StartOver,
             "the server redirects in circles" to Step.OpenWebsite,
             "the certificate of example.com has expired" to Step.Retry,
             "cannot find the server example.com" to Step.Retry,
@@ -28,6 +30,20 @@ class HelpTest {
             assertNotEquals(error, R.string.help_unknown, Help.of(error).text)
         }
         assertEquals(Help(R.string.help_unknown, Step.Retry), Help.of("something new"))
+    }
+
+    @Test
+    fun withoutALinkNothingNeedsOne() {
+        for (error in listOf("the download folder is not available", "the server answered 403 Forbidden", "the server redirects in circles")) {
+            val failed = download(1, state = DownloadState.FAILED).copy(url = "", error = error)
+            assertEquals(error, listOf(Step.Retry), Help.of(failed).steps)
+        }
+    }
+
+    @Test
+    fun numbersOfTheSystemAreLeftOut() {
+        assertEquals("cannot write the file: Input/output error", Help.plain("cannot write the file: Input/output error (os error 5)"))
+        assertEquals("Failed: a (b) · 3 B", Help.plain("Failed: a (b) · 3 B"))
     }
 
     @Test

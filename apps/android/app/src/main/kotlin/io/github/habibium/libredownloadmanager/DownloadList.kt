@@ -21,9 +21,6 @@ class DownloadItem(info: Download) {
 val DownloadState.isFinished
     get() = this == DownloadState.COMPLETED || this == DownloadState.FAILED || this == DownloadState.CANCELLED
 
-/** A failed download counts as finished, but retrying it continues where it stopped. */
-val Download.hasPartialData get() = state == DownloadState.FAILED && downloaded > 0uL
-
 /** Equal only to itself. A flow would otherwise swallow a list in which just the states have changed. */
 private class Revision(items: List<DownloadItem>) : List<DownloadItem> by items
 

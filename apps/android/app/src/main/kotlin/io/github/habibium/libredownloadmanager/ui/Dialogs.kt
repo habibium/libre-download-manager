@@ -73,40 +73,6 @@ fun ConfirmDialog(
 }
 
 @Composable
-fun RemoveDialog(
-    title: String,
-    text: String,
-    offerFiles: Boolean,
-    onConfirm: (deleteFiles: Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var deleteFiles by rememberSaveable { mutableStateOf(false) }
-    QuestionDialog(
-        title = title,
-        confirm = stringResource(R.string.remove_confirm),
-        dismiss = stringResource(R.string.keep),
-        onConfirm = { onConfirm(deleteFiles) },
-        onDismiss = onDismiss,
-    ) {
-        Text(text)
-        if (offerFiles) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .toggleable(deleteFiles, role = Role.Checkbox, onValueChange = { deleteFiles = it }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(deleteFiles, onCheckedChange = null)
-                Text(
-                    stringResource(R.string.remove_files),
-                    Modifier.padding(start = 12.dp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun SpeedLimitDialog(
     name: String?,
     limit: ULong,

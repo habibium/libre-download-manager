@@ -183,7 +183,7 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (info.state == DownloadState.QUEUED && waiting != null) stringResource(waiting.text) else shortStatus(info),
+                        if (info.state.waits && waiting != null) stringResource(waiting.text) else shortStatus(info),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (info.state == DownloadState.FAILED) {
                             MaterialTheme.colorScheme.error
@@ -207,7 +207,7 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
                     )
                     if (info.etaText.isNotEmpty()) Text(info.etaText.keepUnits(), style = MaterialTheme.typography.titleMedium)
                 }
-                LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth().height(8.dp))
+                LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth().height(8.dp), progressColor(info.state))
                 Text(
                     info.sizeText.keepUnits(),
                     style = MaterialTheme.typography.bodyMedium,
@@ -218,7 +218,7 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
             Text(info.sizeText.keepUnits(), style = MaterialTheme.typography.titleMedium)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val main = MainAction.of(info.state)
+            val main = MainAction.of(info)
             // After a failure, the card below offers what helps.
             if (info.state != DownloadState.FAILED) {
                 Button({ main.run(actions, info) }) { ButtonContent(main.icon, main.label) }
@@ -263,13 +263,12 @@ private fun ButtonContent(icon: Int, @StringRes label: Int) {
 
 @Composable
 private fun HelpCard(info: Download, actions: Actions) {
-    val error = info.error.orEmpty()
     val context = LocalContext.current
     val blocked by produceState(false, info.url) {
         value = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
             LocalNetwork.blocked(context, listOf(info.url)).isNotEmpty()
     }
-    val help = remember(error, blocked) { Help.of(error, blocked) }
+    val help = remember(info.error, blocked) { Help.of(info, blocked) }
     Surface(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -277,7 +276,7 @@ private fun HelpCard(info: Download, actions: Actions) {
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
         Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
-            Text(error.replaceFirstChar(Char::titlecase), style = MaterialTheme.typography.titleMedium.asWritten())
+            Text(Help.plain(info.error.orEmpty()).replaceFirstChar(Char::titlecase), style = MaterialTheme.typography.titleMedium.asWritten())
             Text(stringResource(help.text), style = MaterialTheme.typography.bodyMedium)
             FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
                 help.steps.forEachIndexed { index, step ->
@@ -370,19 +369,22 @@ private fun PartsCard(info: Download, details: DownloadDetails) = Card {
     val percent = stringResource(R.string.percent, Format.percent(info.downloaded.asLong(), total))
     val count = details.connections.size
     val connected = if (count > 0) pluralStringResource(R.plurals.connections_count, count, count) else null
-    Heading(stringResource(R.string.parts_title), figures = connected)
+    var touched by remember { mutableStateOf<Int?>(null) }
+    val stretch = touched?.takeIf { it < details.map.size }?.let { cell ->
+        val (start, end) = ChartData.stretchOf(cell, total, details.map.size)
+        stringResource(R.string.stretch, Format.size(start), Format.size(end), details.map[cell].toInt())
+    }
+    Heading(stringResource(R.string.parts_title), figures = stretch ?: connected)
     PartsMap(
         details.map,
         connections,
         MaterialTheme.colorScheme.primary,
         cardColor,
         description = stringResource(R.string.parts_description, listOfNotNull(percent, connected).joinToString(", ")),
+        touched = touched,
+        onTouch = { touched = it },
     )
-    Text(
-        stringResource(if (count > 0) R.string.parts_legend_connections else R.string.parts_legend),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    PartsLegend(MaterialTheme.colorScheme.primary, connected = count > 0)
 }
 
 private fun LazyListScope.sources(info: Download, details: DownloadDetails) {
@@ -604,7 +606,7 @@ private fun facts(info: Download, details: DownloadDetails): List<Fact> = buildL
     if (info.speedLimit > 0uL && !info.hasFile) add(Fact(R.string.speed_limit, Format.speed(info.speedLimit)))
     if (info.createdAt > 0uL) add(Fact(R.string.added_at, Moments.of(context, info.createdAt.toLong())))
     info.finishedAt?.takeIf { info.hasFile }?.let { add(Fact(R.string.finished_at, Moments.of(context, it.toLong()))) }
-    if (details.activeSeconds > 0uL) add(Fact(R.string.took, Format.duration(details.activeSeconds.toLong())))
+    if (details.activeSeconds > 0uL) add(Fact(if (info.hasFile) R.string.took else R.string.active_time, Format.duration(details.activeSeconds.toLong())))
     if (!info.hasFile && info.kind == Kind.HTTP) {
         val answer = when (info.resumable) {
             true -> R.string.resumable_yes

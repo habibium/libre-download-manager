@@ -34,7 +34,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.DownloadItem
+import io.github.habibium.libredownloadmanager.Format
+import io.github.habibium.libredownloadmanager.Help
 import io.github.habibium.libredownloadmanager.R
+import io.github.habibium.libredownloadmanager.Step
 import io.github.habibium.libredownloadmanager.Waiting
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadState
@@ -48,13 +51,13 @@ class MainAction(@param:DrawableRes val icon: Int, @param:StringRes val label: I
         private val open = MainAction(R.drawable.ic_open_in_new, R.string.open) { open(it) }
         private val pause = MainAction(R.drawable.ic_pause, R.string.pause) { pause(listOf(it)) }
         private val resume = MainAction(R.drawable.ic_play_arrow, R.string.resume) { resume(listOf(it)) }
-        private val retry = MainAction(R.drawable.ic_refresh, R.string.retry) { resume(listOf(it)) }
         private val again = MainAction(R.drawable.ic_refresh, R.string.download_again) { resume(listOf(it)) }
+        private val steps = Step.entries.associateWith { step -> MainAction(step.icon, step.label) { take(step, it) } }
 
-        fun of(state: DownloadState) = when (state) {
+        fun of(info: Download) = when (info.state) {
             DownloadState.COMPLETED, DownloadState.SEEDING -> open
             DownloadState.PAUSED -> resume
-            DownloadState.FAILED -> retry
+            DownloadState.FAILED -> steps.getValue(Help.of(info).steps.first())
             DownloadState.CANCELLED -> again
             else -> pause
         }
@@ -75,7 +78,7 @@ fun DownloadRow(
     modifier: Modifier = Modifier,
 ) {
     val info = item.info
-    val main = MainAction.of(info.state)
+    val main = MainAction.of(info)
     var menuOpen by remember { mutableStateOf(false) }
     val largeText = LocalDensity.current.fontScale >= 1.5f
     Surface(
@@ -122,6 +125,7 @@ fun DownloadRow(
                     LinearProgressIndicator(
                         progress = { item.info.fraction?.toFloat() ?: 0f },
                         modifier = Modifier.fillMaxWidth(),
+                        color = progressColor(info.state),
                         // The usual track has the colour of a selected row.
                         trackColor = if (selected == true || shown) cardColor else ProgressIndicatorDefaults.linearTrackColor,
                     )
@@ -173,10 +177,17 @@ fun summary(info: Download, waiting: Waiting?): String {
         // Always two lines. Wrapped text would jump with every change of a digit.
         return "${info.sizeText}\n" + listOf(info.speedText, info.etaText).filter(String::isNotEmpty).joinToString(" · ")
     }
-    if (info.state != DownloadState.QUEUED || waiting == null) return info.summary
+    if (info.state == DownloadState.SEEDING && waiting == null) {
+        val sent = stringResource(R.string.sent_size, Format.size(info.uploaded))
+        return "${info.statusText} · ${info.sizeText}\n" + listOf(sent, info.uploadText).filter(String::isNotEmpty).joinToString(" · ")
+    }
+    if (!info.state.waits || waiting == null) return Help.plain(info.summary)
     val reason = stringResource(waiting.text)
     return if (info.sizeText.isEmpty()) reason else stringResource(R.string.waiting_with_size, reason, info.sizeText)
 }
+
+/** Whether it stands still without a network that may be used. */
+val DownloadState.waits get() = this == DownloadState.QUEUED || this == DownloadState.SEEDING
 
 /** Everything that is possible now. [withMain] also what a button next to the menu does. */
 @Composable
@@ -192,7 +203,10 @@ fun DownloadMenu(info: Download, actions: Actions, withMain: Boolean, onDone: ()
     )
 
     val state = info.state
-    if (withMain) MainAction.of(state).let { main -> entry(main.label) { main.run(actions, info) } }
+    if (withMain) MainAction.of(info).let { main -> entry(main.label) { main.run(actions, info) } }
+    if (state == DownloadState.FAILED && MainAction.of(info).label != R.string.retry) {
+        entry(R.string.retry) { actions.resume(listOf(info)) }
+    }
     if (state == DownloadState.SEEDING) entry(R.string.stop_seeding) { actions.pause(listOf(info)) }
     if (info.hasFile) {
         if (info.kind == Kind.HTTP) entry(R.string.share) { actions.share(info) }
