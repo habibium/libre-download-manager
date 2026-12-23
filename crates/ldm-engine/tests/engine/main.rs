@@ -2,6 +2,7 @@
 
 mod changed;
 mod checksums;
+mod connections;
 mod events;
 mod handover;
 mod headers;

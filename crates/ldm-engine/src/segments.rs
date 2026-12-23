@@ -12,10 +12,10 @@ const MIN_BLIND_SPLIT: u64 = 1024 * 1024;
 const MIN_SECONDS_LEFT: f64 = 1.5;
 /// A connection that has started sending and is silent for this long loses its whole remaining range.
 const STALLED_SECONDS: f64 = 5.0;
-/// The same while others receive data, so that the network as a whole is fine.
+/// The same if others went on receiving data, so that the network as a whole is fine.
 const STALLED_ALONE_SECONDS: f64 = 2.0;
-/// How recent that data has to be.
-const LIVELY_SECONDS: f64 = 0.5;
+/// For how long they have to. Otherwise all fell silent together.
+const ALONE_SECONDS: f64 = 0.2;
 /// A server that has not even answered loses the range to another server after this time. Its own
 /// connections wait, because some servers answer one request at a time.
 const UNANSWERED_SECONDS: f64 = 4.0;
@@ -133,9 +133,8 @@ impl Segment {
         }
     }
 
-    /// Where another worker may take over, if that is worthwhile. `is_lively` tells that others are
-    /// receiving data right now.
-    fn split_point(&self, taker: Taker, is_lively: bool) -> Option<u64> {
+    /// Where another worker may take over, if that is worthwhile. `last_arrival` is that of any data.
+    fn split_point(&self, taker: Taker, last_arrival: Instant) -> Option<u64> {
         let remaining = self.remaining();
         let silent = self.silent_seconds();
         if !self.confirmed {
@@ -144,7 +143,9 @@ impl Segment {
             }
             return (remaining >= MIN_BLIND_SPLIT).then(|| self.divide(taker));
         }
-        let patience = if is_lively { STALLED_ALONE_SECONDS } else { STALLED_SECONDS };
+        let is_alone =
+            last_arrival.saturating_duration_since(self.last_activity).as_secs_f64() >= ALONE_SECONDS;
+        let patience = if is_alone { STALLED_ALONE_SECONDS } else { STALLED_SECONDS };
         if remaining > 0 && silent >= patience {
             return Some(self.claimed);
         }
@@ -263,19 +264,20 @@ pub(crate) struct Segments {
     list: Vec<Segment>,
     splittable: bool,
     foreign: Vec<Stretch>,
+    last_arrival: Option<Instant>,
 }
 
 impl Segments {
     pub fn from_spans(spans: &[Span], foreign: &[Stretch]) -> Self {
         let list = spans.iter().map(|&span| Segment::new(span, false)).collect();
-        Self { list, splittable: true, foreign: foreign.to_vec() }
+        Self { list, splittable: true, foreign: foreign.to_vec(), last_arrival: None }
     }
 
     /// One segment for the whole file, already owned by the caller as index 0.
     pub fn whole(end: u64, splittable: bool) -> Self {
         let mut segment = Segment::new(Span { start: 0, done: 0, end }, true);
         segment.confirmed = true;
-        Self { list: vec![segment], splittable, foreign: Vec::new() }
+        Self { list: vec![segment], splittable, ..Self::default() }
     }
 
     /// Everything on disk, with finished neighbours merged.
@@ -338,16 +340,16 @@ impl Segments {
         if !self.splittable {
             return Next::Wait;
         }
-        let receiving = || self.list.iter().filter(|s| s.owned && s.confirmed && s.remaining() > 0);
-        let is_lively = receiving().any(|s| s.last_activity.elapsed().as_secs_f64() < LIVELY_SECONDS);
-        let speeds: Vec<f64> = receiving().filter_map(Segment::speed).collect();
+        let receiving = self.list.iter().filter(|s| s.owned && s.confirmed && s.remaining() > 0);
+        let speeds: Vec<f64> = receiving.filter_map(Segment::speed).collect();
         let usual_speed = speeds.iter().sum::<f64>() / speeds.len().max(1) as f64;
+        let last_arrival = self.last_arrival.unwrap_or_else(Instant::now);
         let split = self
             .list
             .iter()
             .enumerate()
             .filter_map(|(index, s)| {
-                Some((index, s.split_point(taker, is_lively)?, s.seconds_left(usual_speed)))
+                Some((index, s.split_point(taker, last_arrival)?, s.seconds_left(usual_speed)))
             })
             .max_by(|(.., a), (.., b)| a.total_cmp(b));
         let Some((victim, at, _)) = split else {
@@ -417,6 +419,9 @@ impl Segments {
         let offset = segment.claimed;
         segment.claimed += accepted;
         segment.count(accepted);
+        if accepted > 0 {
+            self.last_arrival = Some(Instant::now());
+        }
         (offset, accepted as usize)
     }
 
@@ -549,6 +554,79 @@ mod tests {
         let rescue = segment(segments.next(Taker::default()));
         assert_eq!(segments.range(rescue), (10 * MIB - 1000, 10 * MIB));
         assert_eq!(segments.claim(0, 1000).1, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silence_is_noticed_sooner_if_others_receive_data() {
+        let mut segments = Segments::whole(10 * MIB, true);
+        let second = segment(segments.next(Taker::default()));
+        segments.confirm(second);
+        segments.claim(second, 5 * MIB as usize - 1000);
+        segments.claim(0, 5 * MIB as usize - 1000);
+        advance(Duration::from_millis(300)).await;
+        segments.claim(0, 1000);
+        advance(Duration::from_millis(1600)).await;
+        assert_eq!(segments.next(Taker::default()), Next::Wait);
+        advance(Duration::from_millis(200)).await;
+        let rescue = segment(segments.next(Taker::default()));
+        assert_eq!(segments.range(rescue), (10 * MIB - 1000, 10 * MIB));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connections_divide_a_segment_by_their_speed() {
+        let mut segments = Segments::whole(100 * MIB, true);
+        advance(Duration::from_secs(1)).await;
+        segments.claim(0, 4 * MIB as usize);
+        let taker = Taker { source: 1, speed: Some(12.0 * MIB as f64) };
+        let second = segment(segments.next(taker));
+        assert_eq!(segments.range(second), (28 * MIB, 100 * MIB));
+        // One that has not begun yet is divided in two halves.
+        let third = segment(segments.next(taker));
+        assert_eq!(segments.range(third).1 - segments.range(third).0, 36 * MIB);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn another_server_takes_over_what_was_not_answered() {
+        let mut segments = Segments::whole(2 * MIB, true);
+        let mirror = Taker { source: 1, speed: None };
+        let second = segment(segments.next(mirror));
+        segments.request(second);
+        segments.claim(0, MIB as usize - 1000);
+        advance(Duration::from_secs(5)).await;
+        assert_eq!(segments.next(mirror), Next::Segment(2), "halves of what is waiting");
+        let whole = segment(segments.next(Taker::default()));
+        assert_eq!(segments.range(whole).1 - segments.range(whole).0, MIB / 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_mirrors_have_sent_is_known_and_can_be_left_out() {
+        let mut segments = Segments::whole(4 * MIB, true);
+        let second = segment(segments.next(Taker { source: 2, speed: None }));
+        for _ in 0..2 {
+            for index in [0, second] {
+                segments.claim(index, 1000);
+                segments.wrote(index, 1000);
+            }
+        }
+        let start = 2 * MIB;
+        assert_eq!(segments.foreign(), [Stretch { start, end: start + 2000, source: 2 }]);
+        segments.release(second);
+        assert_eq!(segments.next(Taker::default()), Next::Segment(second));
+        segments.claim(second, 1000);
+        segments.wrote(second, 1000);
+        assert_eq!(segments.foreign().len(), 1);
+
+        assert_eq!(without(&[], 10), [Span { start: 0, done: 10, end: 10 }]);
+        let stretch = |start, end| Stretch { start, end, source: 1 };
+        assert_eq!(
+            without(&[stretch(50, 60), stretch(0, 10), stretch(60, 70)], 100),
+            [
+                Span { start: 0, done: 0, end: 10 },
+                Span { start: 10, done: 50, end: 60 },
+                Span { start: 60, done: 60, end: 70 },
+                Span { start: 70, done: 100, end: 100 },
+            ]
+        );
     }
 
     #[tokio::test(start_paused = true)]
