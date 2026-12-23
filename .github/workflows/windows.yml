@@ -40,9 +40,27 @@ env:
   NUGET_PACKAGES: ${{ github.workspace }}\..\nuget
 
 jobs:
-  test:
+  engine:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - run: cargo clippy --workspace --exclude ldm-gtk --all-targets --locked -- --deny warnings
+      - run: cargo test --workspace --exclude ldm-gtk --locked --no-fail-fast
+        if: ${{ !cancelled() }}
+
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,7 +68,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-pc-windows-msvc
-          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -62,21 +79,15 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - run: cargo clippy --workspace --exclude ldm-gtk --all-targets --locked -- --deny warnings
-      # Later steps also run after a failure, to learn as much as possible from every run.
-      - name: Test the engine and programs
-        if: ${{ !cancelled() }}
-        run: cargo test --workspace --exclude ldm-gtk --locked --no-fail-fast
       - name: Build the programs
-        if: ${{ !cancelled() }}
         run: |
           cargo build --locked -p ldmd -p ldm-testserver -p ldm-demo
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --locked -p ldm-torrent --example offer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --release --locked -p ldm-cli -p ldmd -p ldm-native-host -p ldm-testserver
+      # Later steps also run after a failure, to learn as much as possible from every run.
       - name: Test and publish the app
-        if: ${{ !cancelled() }}
         run: ./apps/windows/build.ps1
       - name: Use the app like a person
         if: ${{ !cancelled() }}
