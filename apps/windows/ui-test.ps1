@@ -420,7 +420,11 @@ try {
     [void](Wait-Until 'a high priority' { (Get-Download 'slow.bin').priority -eq 'high' })
     Send-Keys '{SUBTRACT}'
     [void](Wait-Until 'a normal priority' { (Get-Download 'slow.bin').priority -eq 'normal' })
-    Write-Step 'changes the priority by keyboard'
+    Send-Keys '{ENTER}'
+    Wait-ForState 'slow.bin' 'paused'
+    Send-Keys '{ENTER}'
+    Wait-ForState 'slow.bin' 'downloading'
+    Write-Step 'changes the priority, pauses and resumes by keyboard'
 
     Select-Row 'small.bin'
     (Get-Row 'error-404.bin').GetCurrentPattern($Selection).AddToSelection()

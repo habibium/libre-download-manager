@@ -382,7 +382,7 @@
                 ContextRequested="List_ContextRequested"
                 DoubleTapped="List_DoubleTapped"
                 ItemTemplate="{StaticResource DownloadTemplate}"
-                KeyDown="List_KeyDown"
+                PreviewKeyDown="List_PreviewKeyDown"
                 SelectionChanged="List_SelectionChanged"
                 SelectionMode="Extended"
                 SizeChanged="List_SizeChanged"

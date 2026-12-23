@@ -348,8 +348,9 @@ public sealed partial class DownloadsPage : UserControl
         }
     }
 
+    /// <summary>Before the list itself, which takes Enter for choosing a row.</summary>
     [DynamicWindowsRuntimeCast(typeof(ListViewItem))]
-    private async void List_KeyDown(object sender, KeyRoutedEventArgs e)
+    private async void List_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // A button inside the row handles its own keys.
         if (e.OriginalSource is not ListViewItem || DownloadAt(e.OriginalSource) is not { } download)
