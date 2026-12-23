@@ -387,7 +387,11 @@ impl Swarm {
                 Some(done) = done.recv() => match done {
                     Done::Piece { piece, is_good } => self.judge(piece, is_good),
                     Done::Selected => self.start_over(),
-                    Done::Saved => self.look_for_completion(),
+                    Done::Saved => {
+                        // Goes to the disk with the next change.
+                        self.storage.remember_peers(self.best_peers());
+                        self.look_for_completion();
+                    }
                     Done::Failed(error) => return files::disk_error(&error),
                 },
                 Some(peers) = found.recv() => self.learn(peers),

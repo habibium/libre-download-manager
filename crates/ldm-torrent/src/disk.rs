@@ -116,16 +116,19 @@ impl Writer {
         if let Some((_, task)) = saving {
             let _ = task.await;
         }
-        let (storage, host) = (self.storage.clone(), self.host.clone());
-        let closed = blocking(move || storage.close_all(&*host)).await;
-        match result {
-            Ok(()) => closed,
+        let result = match result {
+            Ok(()) => Ok(()),
             Err(error) => {
                 let copy = io::Error::new(error.kind(), error.to_string());
                 let _ = self.done.send(Done::Failed(error));
+                // Until `finish`, the torrent may still add something to the state.
+                while jobs.recv().await.is_some() {}
                 Err(copy)
             }
-        }
+        };
+        let (storage, host) = (self.storage.clone(), self.host.clone());
+        let closed = blocking(move || storage.close_all(&*host)).await;
+        result.and(closed)
     }
 
     async fn process(&self, batch: Vec<Job>) -> io::Result<()> {

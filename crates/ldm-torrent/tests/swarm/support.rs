@@ -4,6 +4,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,6 +41,7 @@ struct Host {
     phases: Mutex<Vec<TorrentPhase>>,
     resume: Mutex<Option<Vec<u8>>>,
     name: Mutex<Option<String>>,
+    is_full: AtomicBool,
 }
 
 impl TorrentHost for Host {
@@ -48,6 +50,10 @@ impl TorrentHost for Host {
     }
 
     fn save(&self, resume: Vec<u8>) -> io::Result<()> {
+        // Only once, so that the last save works again.
+        if self.is_full.swap(false, Ordering::Relaxed) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         *self.resume.lock().unwrap() = Some(resume);
         Ok(())
     }
@@ -172,6 +178,18 @@ impl User {
         let session = self.session.take().unwrap();
         session.task.abort();
         let _ = session.task.await;
+    }
+
+    /// The next save fails for lack of space.
+    pub fn fill_disk(&self) {
+        self.host.is_full.store(true, Ordering::Relaxed);
+    }
+
+    pub async fn failure(&mut self) -> String {
+        match self.session.take().unwrap().task.await.unwrap() {
+            TorrentOutcome::Failed(message) => message,
+            TorrentOutcome::Stopped => panic!("it was only stopped"),
+        }
     }
 
     pub fn phases(&self) -> Vec<TorrentPhase> {

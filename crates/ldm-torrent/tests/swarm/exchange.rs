@@ -110,6 +110,25 @@ fn progress_survives_a_pause_and_a_crash() {
 }
 
 #[test]
+fn a_full_disk_is_only_a_pause() {
+    run(async {
+        let torrent = TestTorrent::file("big.bin", Content::new(1, 80 * MB)).piece_length(256 * 1024);
+        let seed = User::seed(&torrent).started();
+        seed.complete().await;
+        let mut user = User::new(&torrent).knows(&[&seed]).started();
+        user.progress(4 * MB).await;
+        user.fill_disk();
+        assert_eq!(user.failure().await, "the disk is full");
+        // It knows by itself whom to ask, and does not begin anew.
+        user.peers.clear();
+        user.start();
+        assert!(user.running().numbers().downloaded >= 4 * MB);
+        user.complete().await;
+        torrent.assert_files(user.folder.path());
+    });
+}
+
+#[test]
 fn the_selection_changes_on_the_way() {
     run(async {
         let torrent = mixed();
