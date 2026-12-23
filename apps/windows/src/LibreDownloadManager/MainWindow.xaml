@@ -35,7 +35,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="4">
                     <Button
                         AccessKey="S"
-                        AutomationProperties.AutomationId="Statistics"
+                        AutomationProperties.AutomationId="OpenStatistics"
                         AutomationProperties.Name="Statistics"
                         Click="Statistics_Click"
                         Style="{StaticResource IconButtonStyle}"
@@ -45,7 +45,7 @@
                     <Button
                         x:Name="SettingsButton"
                         AccessKey="E"
-                        AutomationProperties.AutomationId="Settings"
+                        AutomationProperties.AutomationId="OpenSettings"
                         AutomationProperties.Name="Settings"
                         Click="Settings_Click"
                         IsEnabled="False"

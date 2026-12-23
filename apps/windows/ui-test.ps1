@@ -600,7 +600,7 @@ try {
     })
     Write-Step 'shows a torrent and chooses its files'
 
-    Invoke-Element (Wait-Element -Id 'Statistics')
+    Invoke-Element (Wait-Element -Id 'OpenStatistics')
     [void](Wait-Element -Id 'DaysChart')
     Save-Screenshot 'dark-demo-statistics'
     Send-Keys '%{LEFT}'
