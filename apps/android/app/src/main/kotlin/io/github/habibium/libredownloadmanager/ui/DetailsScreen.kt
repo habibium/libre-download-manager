@@ -294,70 +294,39 @@ private fun HelpCard(info: Download, actions: Actions) {
 }
 
 @Composable
-private fun SpeedCard(info: Download, details: DownloadDetails, moving: Boolean) = Card {
+private fun SpeedCard(info: Download, details: DownloadDetails, moving: Boolean) {
     val average = Format.speed(minOf(details.averageSpeed, details.peakSpeed))
     val highest = Format.speed(details.peakSpeed)
-    var age by remember { mutableStateOf<Int?>(null) }
-    val samples = remember(details) { details.speedHistory.toSamples() }
-    val scrubbed = age?.takeIf { it < samples.size }
-    Heading(stringResource(R.string.speed_title))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (moving) {
-            Figure(
-                if (scrubbed == null) stringResource(R.string.now) else stringResource(R.string.ago, Format.duration(scrubbed.toLong())),
-                Format.speed(if (scrubbed == null) info.speed.asLong() else samples[samples.size - 1 - scrubbed]),
-            )
-        }
-        Figure(stringResource(R.string.average), average)
-        Figure(stringResource(R.string.highest), highest)
-    }
-    if (moving && samples.isNotEmpty()) {
-        val limit = info.speedLimit.asLong()
-        SpeedChart(
-            samples = samples,
-            color = MaterialTheme.colorScheme.primary,
-            background = cardColor,
-            description = stringResource(R.string.speed_description, Format.speed(info.speed), average, highest),
-            startLabel = agoLabel(),
-            nowLabel = stringResource(R.string.now_axis),
-            limit = limit,
-            limitLabel = stringResource(R.string.limit_label, Format.speed(limit)),
-            scrubbedAge = scrubbed,
-            onScrub = { age = it },
-        )
-    }
+    SpeedPanel(
+        title = stringResource(R.string.speed_title),
+        now = info.speed.asLong().takeIf { moving },
+        samples = remember(details) { details.speedHistory.toSamples() },
+        figures = listOf(stringResource(R.string.average) to average, stringResource(R.string.highest) to highest),
+        color = MaterialTheme.colorScheme.primary,
+        description = stringResource(R.string.speed_description, Format.speed(info.speed), average, highest),
+        limit = info.speedLimit.asLong(),
+    )
 }
 
 @Composable
-private fun SentCard(info: Download, details: DownloadDetails, moving: Boolean) = Card {
-    val samples = remember(details) { details.uploadHistory.toSamples() }
-    Heading(stringResource(R.string.sent_title))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (moving) Figure(stringResource(R.string.now), Format.speed(info.uploadSpeed))
-        Figure(stringResource(R.string.in_total), Format.size(info.uploaded))
-        val total = info.total?.asLong() ?: 0
-        if (total > 0) {
-            Figure(stringResource(R.string.share_ratio), stringResource(R.string.percent, (info.uploaded.asLong() * 100.0 / total).toInt()))
-        }
-    }
-    if (moving && samples.any { it > 0 }) {
-        SpeedChart(
-            samples = samples,
-            color = uploadColor,
-            background = cardColor,
-            description = stringResource(R.string.sent_description, Format.speed(info.uploadSpeed), Format.size(info.uploaded)),
-            startLabel = agoLabel(),
-            nowLabel = stringResource(R.string.now_axis),
-            height = 96.dp,
-        )
-    }
-}
-
-/** For the left end of a time axis. */
-@Composable
-fun agoLabel(): (Int) -> String {
-    val pattern = stringResource(R.string.ago)
-    return { seconds -> pattern.format(Format.duration(seconds.toLong())) }
+private fun SentCard(info: Download, details: DownloadDetails, moving: Boolean) {
+    val total = info.total?.asLong() ?: 0
+    SpeedPanel(
+        title = stringResource(R.string.sent_title),
+        now = info.uploadSpeed.asLong().takeIf { moving },
+        samples = remember(details) { details.uploadHistory.toSamples() },
+        figures = listOfNotNull(
+            stringResource(R.string.in_total) to Format.size(info.uploaded),
+            if (total > 0) {
+                stringResource(R.string.share_ratio) to stringResource(R.string.percent, (info.uploaded.asLong() * 100.0 / total).toInt())
+            } else {
+                null
+            },
+        ),
+        color = uploadColor,
+        description = stringResource(R.string.sent_description, Format.speed(info.uploadSpeed), Format.size(info.uploaded)),
+        height = 96.dp,
+    )
 }
 
 @Composable

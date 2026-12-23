@@ -18,8 +18,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
@@ -149,23 +151,70 @@ private class Axis(scope: CacheDrawScope, measurer: TextMeasurer, style: TextSty
 }
 
 /**
+ * Speeds in figures and as a graph. While a finger is on the graph, the first figure tells what it points at.
+ * [now] is null for what does not run, which has no graph either. [otherwise] stands in for an empty one.
+ */
+@Composable
+fun SpeedPanel(
+    title: String,
+    now: Long?,
+    samples: LongArray,
+    figures: List<Pair<String, String>>,
+    color: Color,
+    description: String,
+    height: Dp = 148.dp,
+    limit: Long = 0,
+    otherwise: String? = null,
+) = Card {
+    var age by remember { mutableStateOf<Int?>(null) }
+    val pointed = age?.takeIf { it < samples.size }
+    val ago = stringResource(R.string.ago)
+    fun agoText(seconds: Int) = ago.format(Format.duration(seconds.toLong()))
+    Heading(title)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (now != null) {
+            val name = if (pointed == null) stringResource(R.string.now) else agoText(pointed)
+            Figure(name, Format.speed(if (pointed == null) now else samples[samples.size - 1 - pointed]))
+        }
+        for ((name, value) in figures) Figure(name, value)
+    }
+    if (now != null && samples.any { it > 0 }) {
+        SpeedChart(
+            samples = samples,
+            color = color,
+            background = cardColor,
+            description = description,
+            startLabel = ::agoText,
+            nowLabel = stringResource(R.string.now_axis),
+            height = height,
+            limit = limit,
+            limitLabel = stringResource(R.string.limit_label, Format.speed(limit)),
+            scrubbedAge = pointed,
+            onScrub = { age = it },
+        )
+    } else if (otherwise != null) {
+        Note(otherwise)
+    }
+}
+
+/**
  * Speed over time. [samples] has one value per second, the latest last. [onScrub] gets the age in seconds of
  * the sample under the finger, or null when it is lifted.
  */
 @Composable
-fun SpeedChart(
+private fun SpeedChart(
     samples: LongArray,
     color: Color,
     background: Color,
     description: String,
     startLabel: (seconds: Int) -> String,
     nowLabel: String,
+    height: Dp,
+    limit: Long,
+    limitLabel: String,
+    scrubbedAge: Int?,
+    onScrub: (Int?) -> Unit,
     modifier: Modifier = Modifier,
-    limit: Long = 0,
-    limitLabel: String = "",
-    scrubbedAge: Int? = null,
-    onScrub: (Int?) -> Unit = {},
-    height: Dp = 148.dp,
 ) {
     val measurer = rememberTextMeasurer()
     val direction = LocalLayoutDirection.current

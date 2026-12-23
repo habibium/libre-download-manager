@@ -2,7 +2,6 @@ package io.github.habibium.libredownloadmanager.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -116,50 +115,32 @@ fun StatisticsScreen(app: App, actions: Actions) {
 }
 
 @Composable
-private fun SpeedCard(figures: Figures) = Card {
+private fun SpeedCard(figures: Figures) {
     val samples = figures.speeds
-    var age by remember { mutableStateOf<Int?>(null) }
-    val scrubbed = age?.takeIf { it < samples.size }
     // Pauses are no part of the average.
     val average = Format.speed(samples.filter { it > 0 }.ifEmpty { listOf(0L) }.average().toLong())
     val highest = Format.speed(samples.maxOrNull() ?: 0)
-    val now = Format.speed(figures.stats.speed)
-    Heading(stringResource(R.string.speed_title))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Figure(
-            if (scrubbed == null) stringResource(R.string.now) else stringResource(R.string.ago, Format.duration(scrubbed.toLong())),
-            if (scrubbed == null) now else Format.speed(samples[samples.size - 1 - scrubbed]),
-        )
-        Figure(stringResource(R.string.average), average)
-        Figure(stringResource(R.string.highest), highest)
-    }
-    if (samples.any { it > 0 }) {
-        SpeedChart(
-            samples = samples,
-            color = MaterialTheme.colorScheme.primary,
-            background = cardColor,
-            description = stringResource(R.string.speed_description, now, average, highest),
-            startLabel = agoLabel(),
-            nowLabel = stringResource(R.string.now_axis),
-            scrubbedAge = scrubbed,
-            onScrub = { age = it },
-        )
-    } else {
-        Note(stringResource(R.string.nothing_running))
-    }
+    SpeedPanel(
+        title = stringResource(R.string.speed_title),
+        now = figures.stats.speed.asLong(),
+        samples = samples,
+        figures = listOf(stringResource(R.string.average) to average, stringResource(R.string.highest) to highest),
+        color = MaterialTheme.colorScheme.primary,
+        description = stringResource(R.string.speed_description, Format.speed(figures.stats.speed), average, highest),
+        otherwise = stringResource(R.string.nothing_running),
+    )
 }
 
 @Composable
-private fun SentCard(figures: Figures) = Card {
-    val now = Format.speed(figures.stats.uploadSpeed)
-    Heading(stringResource(R.string.sent_title), figures = stringResource(R.string.now_figure, now))
-    SpeedChart(
+private fun SentCard(figures: Figures) {
+    val stats = figures.stats
+    SpeedPanel(
+        title = stringResource(R.string.sent_title),
+        now = stats.uploadSpeed.asLong(),
         samples = figures.uploads,
+        figures = listOf(stringResource(R.string.highest) to Format.speed(figures.uploads.max())),
         color = uploadColor,
-        background = cardColor,
-        description = stringResource(R.string.sent_description, now, Format.size(figures.stats.totalUploaded)),
-        startLabel = agoLabel(),
-        nowLabel = stringResource(R.string.now_axis),
+        description = stringResource(R.string.sent_description, Format.speed(stats.uploadSpeed), Format.size(stats.totalUploaded)),
         height = 96.dp,
     )
 }
@@ -238,10 +219,3 @@ private fun SpaceCard(space: Space, actions: Actions) {
         }
     }
 }
-
-@Composable
-private fun Note(text: String) = Text(
-    text.keepUnits(),
-    style = MaterialTheme.typography.bodyMedium,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-)

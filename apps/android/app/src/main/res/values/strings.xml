@@ -206,7 +206,6 @@
     <string name="no_statistics">Nothing to show yet</string>
     <string name="no_statistics_text">Speed and amounts appear here with your first download</string>
     <string name="nothing_running">Nothing has been running in the last minutes.</string>
-    <string name="now_figure">now %1$s</string>
     <string name="last_days" tools:ignore="PluralsCandidate">Last %1$d days</string>
     <string name="most_on">%1$s on %2$s, the most</string>
     <string name="nothing_downloaded">nothing downloaded</string>

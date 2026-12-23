@@ -37,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -48,14 +47,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.Hyphens
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.R
-import io.github.habibium.libredownloadmanager.engine.DownloadState
 import io.github.habibium.libredownloadmanager.SpeedLimit
+import io.github.habibium.libredownloadmanager.engine.DownloadState
 
 @Composable
 fun Symbol(@DrawableRes icon: Int, modifier: Modifier = Modifier, description: String? = null) {
@@ -116,6 +112,13 @@ fun Figure(name: String, value: String, modifier: Modifier = Modifier) {
         Text(value.keepUnits(), style = MaterialTheme.typography.titleMedium)
     }
 }
+
+@Composable
+fun Note(text: String) = Text(
+    text.keepUnits(),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+)
 
 /** One of a few choices that are all visible. */
 @Composable
