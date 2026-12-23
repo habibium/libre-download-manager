@@ -453,12 +453,19 @@ const checks = {
     const flip = () => popup.evaluate(`document.querySelector("#magnets").click()`);
     await until("the switch", () => popup.evaluate(`!document.querySelector("#magnets").disabled`));
     assert.equal(await popup.evaluate(`document.querySelector("#magnets-row").hidden`), false);
-    // What the page does about it at the end shows whether anybody else took the click.
+    // What the page does about it at the end shows whether anybody else took the click. One that nobody
+    // takes makes Chromium ask about other programs, and that question swallows all further clicks. So
+    // the page keeps the first one to itself.
     const tab = await openPage(site);
     await tab.evaluate(`{
       document.body.innerHTML = '<a href="${magnet.replaceAll("&", "&amp;")}" style="position:fixed;inset:0">x</a>';
       globalThis.wasTaken = undefined;
-      addEventListener("click", (event) => setTimeout(() => (wasTaken = event.defaultPrevented)));
+      globalThis.keepsClicks = true;
+      addEventListener("click", (event) => {
+        if (!keepsClicks) return setTimeout(() => (wasTaken = event.defaultPrevented));
+        wasTaken = event.defaultPrevented;
+        event.preventDefault();
+      });
     }`);
     const press = async () => {
       await tab.evaluate("wasTaken = undefined");
@@ -476,7 +483,15 @@ const checks = {
 
     await flip();
     await until("the script", async () => (await scripts()).length === 1);
-    await until("the click to be taken", async () => (await press()).taken);
+    await until("the script in the page", () =>
+      worker.evaluate(`(async () => {
+        const [page] = await chrome.tabs.query({ url: ${JSON.stringify(`${new URL(site).origin}/*`)} });
+        const func = () => Boolean(globalThis.ldmWatchesMagnets);
+        return (await chrome.scripting.executeScript({ target: { tabId: page.id }, func }))[0].result;
+      })()`),
+    );
+    await tab.evaluate("keepsClicks = false");
+    assert.deepEqual(await press(), { taken: true });
     const [download] = await until("the torrent", () => torrents().length > 0 && torrents());
     assert.equal(download.filename, "A torrent & more");
     ldm("cancel", "all");
