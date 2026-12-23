@@ -57,6 +57,9 @@ const MAX_WINDOW: f64 = 500.0;
 const PIPELINE: f64 = 2.5;
 /// Somebody who does not deliver for so long is asked for less.
 const SNUBBED: Duration = Duration::from_secs(30);
+/// Before they are asked again. What they are in the middle of may still arrive until then, and would
+/// come twice otherwise.
+const REST: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_secs(1);
 const USELESS: Duration = Duration::from_secs(90);
 /// Between two lists of other users.
@@ -178,7 +181,7 @@ struct Peer {
     is_proven: bool,
     /// See [`Candidate::is_dry`].
     is_dry: bool,
-    /// Has refused something, and is not asked again before.
+    /// Has refused something or was silent, and is not asked again before.
     rests_until: Option<Instant>,
     fuss: u32,
     /// Where others can reach them.
@@ -897,6 +900,7 @@ impl Swarm {
         peer.last_data = now;
         peer.useful_since = now;
         peer.is_snubbed = false;
+        peer.rests_until = None;
         if peer.asked.remove(&block) && peer.is_accelerating {
             peer.window = (peer.window + 1.0).min(peer.limit);
         }
@@ -1126,6 +1130,7 @@ impl Swarm {
             }
             if !peer.asked.is_empty() && now - peer.last_data > SNUBBED {
                 (peer.is_snubbed, peer.is_accelerating, peer.window) = (true, false, 1.0);
+                peer.rests_until = Some(now + REST);
                 stuck.push(id);
             }
             if peer.is_interested && !peer.link.is_choked.load(Ordering::Relaxed) {

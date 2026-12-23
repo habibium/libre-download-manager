@@ -367,6 +367,22 @@ mod tests {
         }
     }
 
+    /// What somebody is in the middle of cannot be taken back, and would come twice.
+    #[tokio::test(start_paused = true)]
+    async fn slow_users_are_not_asked_again_at_once() {
+        let mut play = play(1);
+        let slow = play.helper(true);
+        let first = play.stage.asked(slow)[0];
+        play.seconds(33).await;
+        assert!(play.stage.asked(slow).is_empty());
+        play.sends(slow, first, true);
+        let next = play.stage.asked(slow);
+        assert!(!next.is_empty() && !next.contains(&first));
+        // But nobody is forgotten.
+        play.seconds(45).await;
+        assert!(!play.stage.asked(slow).is_empty());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn our_own_limit_does_not_cost_anybody_the_turn() {
         let mut play = play(1);
