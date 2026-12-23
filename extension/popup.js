@@ -1,5 +1,6 @@
 import { hasWebsiteAccess, requestWebsiteAccess } from "./access.js";
 import { callHost } from "./host.js";
+import { hasSwitch } from "./magnets.js";
 import { loadSettings, saveSettings } from "./settings.js";
 
 const status = document.querySelector("#status");
@@ -16,7 +17,9 @@ function showProblem(error) {
 
 async function bindSwitches() {
   const settings = await loadSettings();
-  for (const [selector, key] of [["#capture", "capture"], ["#skip-small", "skipSmall"]]) {
+  document.querySelector("#magnets-row").hidden = !hasSwitch;
+  const switches = [["#capture", "capture"], ["#skip-small", "skipSmall"], ["#magnets", "magnets"]];
+  for (const [selector, key] of switches) {
     const input = document.querySelector(selector);
     input.checked = settings[key];
     input.disabled = false;

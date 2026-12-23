@@ -10,8 +10,9 @@ publish.workspace = true
 [dependencies]
 lexopt.workspace = true
 rustix = { workspace = true, features = ["net"] }
+sha1.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true

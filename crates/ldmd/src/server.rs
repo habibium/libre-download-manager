@@ -143,7 +143,15 @@ impl<'a> Connection<'a> {
         if request.method == Add::NAME && request.params["verify"] == true {
             return self.add_verified(id.unwrap_or_default(), request).await;
         }
-        let result = dispatch(self.server, request).await;
+        let result = if request.method == InspectTorrent::NAME {
+            tokio::select! {
+                result = dispatch(self.server, request) => result,
+                // Nobody waits for the answer any more, and looking for it costs others something.
+                () = hung_up(&mut self.reader) => return Err(io::ErrorKind::ConnectionAborted.into()),
+            }
+        } else {
+            dispatch(self.server, request).await
+        };
         let succeeded = result.is_ok();
         let answered = match id {
             Some(id) => self.respond(id, result).await,
@@ -164,6 +172,7 @@ impl<'a> Connection<'a> {
     /// The browser goes on with its own copy unless it hears that the engine
     /// has accepted, so a download it did not hear about must not stay.
     async fn add_verified(&mut self, id: Value, request: Request) -> io::Result<()> {
+        let newest = self.server.engine.list().last().map(|download| download.id);
         let mut adding = pin!(dispatch(self.server, request));
         let (result, gone) = tokio::select! {
             result = &mut adding => (result, false),
@@ -171,6 +180,8 @@ impl<'a> Connection<'a> {
             () = hung_up(&mut self.reader) => (adding.await, true),
         };
         let added = result.as_ref().ok().and_then(|download| download["id"].as_u64());
+        // A torrent that was in the list before is none of this client's business.
+        let added = added.filter(|added| newest.is_none_or(|newest| *added > newest));
         let answered = match gone {
             true => Err(io::ErrorKind::ConnectionAborted.into()),
             false => self.respond(id, result).await,
@@ -238,6 +249,14 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
             answer::<SetPriority>(engine.set_priority(id, priority).await)
         }
         Details::NAME => answer::<Details>(engine.details(parse::<Details>(params)?.id)),
+        SelectFiles::NAME => {
+            let SelectFilesParams { id, files } = parse::<SelectFiles>(params)?;
+            answer::<SelectFiles>(engine.select_files(id, files).await)
+        }
+        InspectTorrent::NAME => {
+            let InspectParams { url, torrent } = parse::<InspectTorrent>(params)?;
+            answer::<InspectTorrent>(engine.inspect_torrent(url, torrent).await)
+        }
         GetStats::NAME => answer::<GetStats>(Ok(engine.stats().await)),
         PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
         ResumeAll::NAME => answer::<ResumeAll>(engine.resume_all().await.map(|()| Empty {})),

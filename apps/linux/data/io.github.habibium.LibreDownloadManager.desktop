@@ -8,4 +8,5 @@ Icon=io.github.habibium.LibreDownloadManager
 Terminal=false
 StartupNotify=true
 Categories=GTK;GNOME;Network;FileTransfer;
-Keywords=download;downloader;accelerator;resume;files;http;https;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+Keywords=download;downloader;accelerator;resume;files;http;https;torrent;magnet;

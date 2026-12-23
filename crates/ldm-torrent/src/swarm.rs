@@ -1,0 +1,1058 @@
+//! Runs one torrent: whom to talk to, whom to ask for what, whom to send something.
+
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use ldm_engine::types::Peer as PeerInfo;
+use ldm_engine::{
+    RunningTorrent, TorrentHost, TorrentInsight, TorrentJob, TorrentNumbers, TorrentOutcome, TorrentPhase,
+    TorrentTraffic, files,
+};
+use tokio::net::TcpStream;
+use tokio::sync::{OwnedSemaphorePermit, mpsc, watch};
+use tokio::task::{AbortHandle, JoinSet};
+use tokio::time::{Instant, MissedTickBehavior, interval};
+
+use crate::address::is_credible;
+use crate::bitfield::Bitfield;
+use crate::discovery::{self, Account, Discovery};
+use crate::disk::{Disk, Done, Job, blocking};
+use crate::metainfo::{BLOCK, Metainfo};
+use crate::network::{Caller, Network};
+use crate::peer::{Conversation, Event, Events, Link, MAX_REQUESTS, call};
+use crate::picker::{Block, PeerId, Picker, UNKNOWN};
+use crate::storage::{Doubts, Storage};
+use crate::wire::{Handshake, Introduction, METADATA, Message, PEX, Request, pex_message};
+use crate::{CLIENT, random};
+
+const IS_PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+const MAX_PEERS: usize = if IS_PHONE { 40 } else { 80 };
+/// Most addresses that go around are of users who have left or cannot be called.
+const MAX_CONNECTING: usize = if IS_PHONE { 20 } else { 60 };
+const MAX_KNOWN: usize = 2000;
+/// For the next start.
+const MAX_REMEMBERED: usize = 100;
+const MAX_BANNED: usize = 1000;
+const MAX_FAILURES: u32 = 5;
+const RETRY: Duration = Duration::from_secs(30);
+/// Of users who get something from us at the same time.
+const UPLOAD_SLOTS: usize = 8;
+const CHOKE_INTERVAL: Duration = Duration::from_secs(10);
+/// How often somebody new gets a chance to prove himself, in rounds.
+const LUCKY_ROUNDS: u32 = 3;
+/// Blocks that one user is asked for in advance.
+const FIRST_WINDOW: f64 = 8.0;
+const MAX_WINDOW: f64 = 500.0;
+/// Seconds of data to be on the way.
+const PIPELINE: f64 = 2.5;
+/// Somebody who does not deliver for so long is asked for less.
+const SNUBBED: Duration = Duration::from_secs(30);
+const USELESS: Duration = Duration::from_secs(90);
+/// Between two lists of other users.
+const PEX_INTERVAL: Duration = Duration::from_secs(60);
+const PEX_ROUNDS: u32 = 6;
+const MAX_PEX: usize = 50;
+const MAX_SUSPICION: u32 = 4;
+/// Bytes checked in one go, between two looks at whether to stop.
+const CHECK_STEP: u64 = 32 * 1024 * 1024;
+const SHOWN_PEERS: usize = 100;
+const NOT_CHECKING: u64 = u64::MAX;
+
+/// The view that the engine has of a running torrent.
+pub struct Running {
+    meta: Arc<Metainfo>,
+    storage: OnceLock<Arc<Storage>>,
+    /// Until the storage is open.
+    before: (TorrentInsight, (u64, u64)),
+    links: Mutex<HashMap<PeerId, Arc<Link>>>,
+    /// Bytes compared so far, or `NOT_CHECKING`.
+    checked: AtomicU64,
+    sources: AtomicU32,
+    known: AtomicU32,
+    problem: Mutex<Option<String>>,
+    selection: watch::Sender<Option<Vec<u32>>>,
+    max_sources: AtomicU32,
+}
+
+impl Running {
+    pub fn new(meta: Arc<Metainfo>, job: &TorrentJob) -> Arc<Self> {
+        Arc::new(Self {
+            before: Storage::describe(&meta, &job.place),
+            meta,
+            storage: OnceLock::new(),
+            links: Mutex::default(),
+            checked: AtomicU64::new(NOT_CHECKING),
+            sources: AtomicU32::new(0),
+            known: AtomicU32::new(0),
+            problem: Mutex::default(),
+            selection: watch::Sender::new(None),
+            max_sources: AtomicU32::new(u32::MAX),
+        })
+    }
+}
+
+impl RunningTorrent for Running {
+    fn numbers(&self) -> TorrentNumbers {
+        let (downloaded, total) = self.storage.get().map_or(self.before.1, |storage| storage.progress());
+        let downloaded = match self.checked.load(Ordering::Relaxed) {
+            NOT_CHECKING => downloaded,
+            checked => checked.min(total),
+        };
+        TorrentNumbers {
+            downloaded,
+            total,
+            peers: self.links.lock().unwrap().len() as u32,
+            sources: self.sources.load(Ordering::Relaxed),
+            problem: self.problem.lock().unwrap().clone(),
+        }
+    }
+
+    fn insight(&self) -> TorrentInsight {
+        let Some(storage) = self.storage.get() else { return self.before.0.clone() };
+        let (map, downloaded) = storage.map_and_files();
+        let mut peers: Vec<PeerInfo> = {
+            let links = self.links.lock().unwrap();
+            let describe = |link: &Arc<Link>| PeerInfo {
+                address: link.address.to_string(),
+                client: link.client.lock().unwrap().clone(),
+                speed: link.speed.load(Ordering::Relaxed),
+                upload_speed: link.upload_speed.load(Ordering::Relaxed),
+                progress: f64::from(link.pieces.load(Ordering::Relaxed)) / f64::from(self.meta.pieces()),
+            };
+            links.values().map(describe).collect()
+        };
+        peers.sort_by_key(|peer| std::cmp::Reverse((peer.speed + peer.upload_speed, peer.address.clone())));
+        peers.truncate(SHOWN_PEERS);
+        TorrentInsight { map, downloaded, peers, known_peers: self.known.load(Ordering::Relaxed) }
+    }
+
+    fn select(&self, files: Vec<u32>) {
+        self.selection.send_replace(Some(files));
+    }
+
+    fn limit_sources(&self, count: u32) {
+        self.max_sources.store(count, Ordering::Relaxed);
+    }
+}
+
+/// Another user with a connection.
+struct Peer {
+    link: Arc<Link>,
+    /// Closes the connection.
+    conversation: AbortHandle,
+    id: [u8; 20],
+    pieces: Bitfield,
+    /// What we wait for.
+    asked: HashSet<Block>,
+    is_choking: bool,
+    is_interested: bool,
+    /// Whether we have said that we want something.
+    is_interesting: bool,
+    window: f64,
+    is_accelerating: bool,
+    limit: f64,
+    last_data: Instant,
+    is_snubbed: bool,
+    useful_since: Instant,
+    speed: f64,
+    upload_speed: f64,
+    received: u64,
+    sent: u64,
+    suspicion: u32,
+    /// Where others can reach them.
+    door: Option<SocketAddr>,
+    told: HashSet<SocketAddr>,
+    last_gossip: u32,
+    last_pex: Option<Instant>,
+}
+
+/// Somebody who might have something.
+struct Known {
+    failures: u32,
+    next_try: Instant,
+    is_busy: bool,
+    is_seed: bool,
+}
+
+/// Of somebody whom we have called.
+type Answer = (TcpStream, Handshake, OwnedSemaphorePermit);
+
+pub struct Swarm {
+    meta: Arc<Metainfo>,
+    storage: Arc<Storage>,
+    running: Arc<Running>,
+    host: Arc<dyn TorrentHost>,
+    traffic: Arc<TorrentTraffic>,
+    network: Arc<Network>,
+    account: Arc<Account>,
+    uploaded_before: u64,
+    disk: Disk,
+    discovery: Discovery,
+    picker: Picker,
+    have: Bitfield,
+    wanted: Bitfield,
+    is_complete: bool,
+    phase: TorrentPhase,
+    lonely_since: Instant,
+    peers: HashMap<PeerId, Peer>,
+    next_id: PeerId,
+    known: HashMap<SocketAddr, Known>,
+    banned: HashSet<IpAddr>,
+    calls: JoinSet<(SocketAddr, Option<Answer>)>,
+    conversations: JoinSet<()>,
+    events: Events,
+    /// Pieces that others have not heard of yet.
+    news: Vec<u32>,
+    round: u32,
+    lucky: Option<PeerId>,
+}
+
+/// Until told to stop, or until the disk makes trouble.
+pub async fn run(
+    meta: Arc<Metainfo>,
+    running: Arc<Running>,
+    network: Arc<Network>,
+    mut job: TorrentJob,
+) -> TorrentOutcome {
+    let place = job.place.clone();
+    let opening = {
+        let meta = meta.clone();
+        blocking(move || Storage::open(meta, &place)).await
+    };
+    let (storage, doubts) = match opening {
+        Ok((storage, doubts)) => (Arc::new(storage), doubts),
+        Err(error) => return TorrentOutcome::Failed(files::disk_error(&error)),
+    };
+    let _ = running.storage.set(storage.clone());
+    let is_checked = check(&meta, &storage, doubts, &job, &running.checked).await;
+    running.checked.store(NOT_CHECKING, Ordering::Relaxed);
+    if !is_checked {
+        // Doubts remain, so the older state has to stay as it is.
+        return TorrentOutcome::Stopped;
+    }
+    if job.only_seed && !storage.is_complete() {
+        return TorrentOutcome::Failed("the files are not at their place any more".into());
+    }
+    let mut stop = job.stop.clone();
+    let swarm = Swarm::start(meta, storage, running.clone(), network, &mut job);
+    let (mut swarm, channels) = swarm;
+    let failure = tokio::select! {
+        _ = stop.wait_for(|stop| *stop) => None,
+        failure = swarm.work(channels, &mut job.peers) => Some(failure),
+    };
+    running.links.lock().unwrap().clear();
+    running.sources.store(0, Ordering::Relaxed);
+    swarm.settle();
+    swarm.storage.remember_peers(swarm.best_peers());
+    let Swarm { disk, discovery, mut conversations, mut calls, .. } = swarm;
+    calls.abort_all();
+    conversations.abort_all();
+    let (closed, ()) = tokio::join!(disk.finish(), discovery.say_goodbye());
+    match (failure, closed) {
+        (Some(message), _) => TorrentOutcome::Failed(message),
+        (None, Err(error)) => TorrentOutcome::Failed(files::disk_error(&error)),
+        (None, Ok(())) => TorrentOutcome::Stopped,
+    }
+}
+
+/// Looks at what cannot be trusted. `false` if it was interrupted.
+async fn check(
+    meta: &Metainfo,
+    storage: &Arc<Storage>,
+    doubts: Doubts,
+    job: &TorrentJob,
+    checked: &AtomicU64,
+) -> bool {
+    let Doubts { mut pieces, mut is_sample } = doubts;
+    if pieces.is_empty() {
+        return true;
+    }
+    if !is_sample {
+        job.host.enter(TorrentPhase::Checking);
+    }
+    let step = (CHECK_STEP / u64::from(meta.piece_length)).max(1) as usize;
+    loop {
+        let mut are_good = true;
+        let mut done = 0;
+        for some in pieces.chunks(step) {
+            if !is_sample {
+                checked.store(done, Ordering::Relaxed);
+            }
+            done += some.iter().map(|&piece| u64::from(meta.piece_size(piece))).sum::<u64>();
+            if *job.stop.borrow() {
+                return false;
+            }
+            let (storage, some) = (storage.clone(), some.to_vec());
+            let result = tokio::task::spawn_blocking(move || {
+                // Every single one, since looking at a piece also corrects the state.
+                some.into_iter().filter(|&piece| !storage.check(piece)).count() == 0
+            });
+            are_good &= result.await.unwrap_or(false);
+        }
+        if are_good || !is_sample {
+            return true;
+        }
+        is_sample = false;
+        pieces = storage.doubt_everything();
+        job.host.enter(TorrentPhase::Checking);
+    }
+}
+
+pub struct Channels {
+    events: mpsc::Receiver<(PeerId, Event)>,
+    done: mpsc::UnboundedReceiver<Done>,
+    found: mpsc::Receiver<Vec<SocketAddr>>,
+    callers: mpsc::Receiver<Caller>,
+    selection: watch::Receiver<Option<Vec<u32>>>,
+}
+
+impl Swarm {
+    fn start(
+        meta: Arc<Metainfo>,
+        storage: Arc<Storage>,
+        running: Arc<Running>,
+        network: Arc<Network>,
+        job: &mut TorrentJob,
+    ) -> (Self, Channels) {
+        let (events, event_receiver) = mpsc::channel(256);
+        let (found, found_receiver) = mpsc::channel(64);
+        let (disk, done) = Disk::start(meta.clone(), storage.clone(), job.host.clone());
+        let account = Arc::new(Account::default());
+        account.uploaded.store(job.uploaded, Ordering::Relaxed);
+        let is_complete = storage.is_complete();
+        let (stored, total) = storage.progress();
+        account.left.store(total - stored, Ordering::Relaxed);
+        let request = discovery::Request {
+            hash: meta.info_hash,
+            trackers: meta.trackers.clone(),
+            is_private: meta.is_private,
+            account: account.clone(),
+            is_complete,
+        };
+        let callers = network.answer(meta.info_hash);
+        let discovery = Discovery::start(network.clone(), request, found);
+        let mut selection = running.selection.subscribe();
+        // The place in the job may be older than the last wish.
+        selection.mark_changed();
+        let mut swarm = Self {
+            have: storage.have(),
+            wanted: storage.wanted(),
+            picker: Picker::new(&meta),
+            host: job.host.clone(),
+            traffic: job.traffic.clone(),
+            uploaded_before: job.uploaded,
+            phase: TorrentPhase::Checking,
+            lonely_since: Instant::now(),
+            peers: HashMap::new(),
+            next_id: UNKNOWN + 1,
+            known: HashMap::new(),
+            banned: HashSet::new(),
+            calls: JoinSet::new(),
+            conversations: JoinSet::new(),
+            news: Vec::new(),
+            round: 0,
+            lucky: None,
+            meta,
+            storage,
+            running,
+            network,
+            account,
+            disk,
+            discovery,
+            is_complete,
+            events,
+        };
+        swarm.picker.want(&swarm.meta, &swarm.wanted, &swarm.storage.partial());
+        swarm.enter(if is_complete { TorrentPhase::Complete } else { TorrentPhase::Connecting });
+        (swarm, Channels { events: event_receiver, done, found: found_receiver, callers, selection })
+    }
+
+    /// Only ends with an error.
+    async fn work(&mut self, channels: Channels, peers: &mut Vec<SocketAddr>) -> String {
+        let Channels { mut events, mut done, mut found, mut callers, mut selection } = channels;
+        self.learn(self.storage.peers());
+        self.learn(std::mem::take(peers));
+        let mut seconds = interval(Duration::from_secs(1));
+        seconds.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut news = interval(Duration::from_millis(250));
+        news.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut chokes = interval(CHOKE_INTERVAL);
+        chokes.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                Some((id, event)) = events.recv() => self.hear(id, event),
+                Some(done) = done.recv() => match done {
+                    Done::Piece { piece, is_good } => self.judge(piece, is_good),
+                    Done::Selected => self.start_over(),
+                    Done::Saved => {
+                        // Goes to the disk with the next change.
+                        self.storage.remember_peers(self.best_peers());
+                        self.look_for_completion();
+                    }
+                    Done::Failed(error) => return files::disk_error(&error),
+                },
+                Some(peers) = found.recv() => self.learn(peers),
+                Some(caller) = callers.recv() => self.welcome(caller),
+                Some(call) = self.calls.join_next(), if !self.calls.is_empty() => {
+                    if let Ok((address, answer)) = call {
+                        self.called(address, answer);
+                    }
+                }
+                Some(_) = self.conversations.join_next(), if !self.conversations.is_empty() => {}
+                Ok(()) = selection.changed() => {
+                    if let Some(files) = selection.borrow_and_update().clone() {
+                        self.disk.send(Job::Select(files));
+                    }
+                }
+                _ = seconds.tick() => self.tick(),
+                _ = news.tick(), if !self.news.is_empty() => self.spread_news(),
+                _ = chokes.tick() => self.choose_whom_to_serve(true),
+            }
+        }
+    }
+
+    fn enter(&mut self, phase: TorrentPhase) {
+        if self.phase != phase {
+            self.phase = phase;
+            self.host.enter(phase);
+        }
+    }
+
+    fn learn(&mut self, peers: Vec<SocketAddr>) {
+        for address in peers {
+            if self.known.len() >= MAX_KNOWN {
+                break;
+            }
+            if self.banned.contains(&address.ip()) {
+                continue;
+            }
+            self.known.entry(address).or_insert(Known {
+                failures: 0,
+                next_try: Instant::now(),
+                is_busy: false,
+                is_seed: false,
+            });
+        }
+        self.running.known.store(self.known.len() as u32, Ordering::Relaxed);
+        self.call_more();
+    }
+
+    fn handshake(&self) -> Handshake {
+        Handshake {
+            info_hash: self.meta.info_hash,
+            peer_id: self.network.peer_id,
+            has_extensions: true,
+            is_fast: true,
+            has_dht: !self.meta.is_private,
+        }
+    }
+
+    fn call_more(&mut self) {
+        let room = MAX_CONNECTING.saturating_sub(self.calls.len());
+        if room == 0 || self.peers.len() >= MAX_PEERS {
+            return;
+        }
+        let now = Instant::now();
+        let mut next: Vec<(u32, SocketAddr)> = self
+            .known
+            .iter()
+            .filter(|(_, known)| {
+                !known.is_busy && known.next_try <= now && !(self.is_complete && known.is_seed)
+            })
+            .map(|(address, known)| (known.failures, *address))
+            .collect();
+        next.sort_unstable_by_key(|(failures, _)| *failures);
+        for (_, address) in next.into_iter().take(room) {
+            let Ok(permit) = self.network.connections.clone().try_acquire_owned() else { return };
+            if let Some(known) = self.known.get_mut(&address) {
+                known.is_busy = true;
+            }
+            let handshake = self.handshake();
+            self.calls.spawn(async move {
+                let answer = call(address, handshake).await.ok();
+                (address, answer.map(|(stream, handshake)| (stream, handshake, permit)))
+            });
+        }
+    }
+
+    fn called(&mut self, address: SocketAddr, answer: Option<Answer>) {
+        let is_met = answer.is_some_and(|(stream, handshake, permit)| {
+            self.meet(Caller { stream, address, handshake, permit }, false)
+        });
+        if !is_met {
+            self.set_free(address, true);
+        }
+        self.call_more();
+    }
+
+    /// May be called again after a while.
+    fn set_free(&mut self, address: SocketAddr, has_failed: bool) {
+        let Some(known) = self.known.get_mut(&address) else { return };
+        known.is_busy = false;
+        known.failures = if has_failed { known.failures + 1 } else { 0 };
+        known.next_try = Instant::now() + RETRY * 2u32.pow(known.failures.min(6));
+        if known.failures >= MAX_FAILURES {
+            self.known.remove(&address);
+        }
+    }
+
+    fn welcome(&mut self, caller: Caller) {
+        self.meet(caller, true);
+    }
+
+    /// Whether the conversation has begun.
+    fn meet(&mut self, caller: Caller, is_incoming: bool) -> bool {
+        let Caller { stream, address, handshake, permit } = caller;
+        let is_unwanted = self.peers.len() >= MAX_PEERS
+            || self.banned.contains(&address.ip())
+            || self.peers.values().any(|peer| peer.id == handshake.peer_id);
+        if is_unwanted {
+            return false;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let (link, messages) = Link::new(id, address, is_incoming, handshake.is_fast, &handshake.peer_id);
+        let mut greeting = if is_incoming { self.handshake().encode().to_vec() } else { Vec::new() };
+        self.introduce(&handshake, &mut greeting);
+        let _ = link.send_bytes(greeting);
+        let conversation = Conversation {
+            link: link.clone(),
+            meta: self.meta.clone(),
+            storage: self.storage.clone(),
+            traffic: self.traffic.clone(),
+            buffered: self.network.buffered.clone(),
+            events: self.events.clone(),
+        };
+        let conversation = self.conversations.spawn(async move {
+            conversation.run(stream, messages).await;
+            drop(permit);
+        });
+        self.running.links.lock().unwrap().insert(id, link.clone());
+        let now = Instant::now();
+        self.peers.insert(
+            id,
+            Peer {
+                link,
+                conversation,
+                id: handshake.peer_id,
+                pieces: Bitfield::new(self.meta.pieces()),
+                asked: HashSet::new(),
+                is_choking: true,
+                is_interested: false,
+                is_interesting: false,
+                window: FIRST_WINDOW,
+                is_accelerating: true,
+                limit: MAX_WINDOW,
+                last_data: now,
+                is_snubbed: false,
+                useful_since: now,
+                speed: 0.0,
+                upload_speed: 0.0,
+                received: 0,
+                sent: 0,
+                suspicion: 0,
+                door: (!is_incoming).then_some(address),
+                told: HashSet::new(),
+                last_gossip: self.round.wrapping_sub(PEX_ROUNDS - 1),
+                last_pex: None,
+            },
+        );
+        if !self.is_complete {
+            self.enter(TorrentPhase::Downloading);
+        }
+        true
+    }
+
+    fn introduce(&self, other: &Handshake, output: &mut Vec<u8>) {
+        match self.have.count() {
+            _ if other.is_fast && self.have.is_full() => Message::HaveAll.encode(output),
+            0 if other.is_fast => Message::HaveNone.encode(output),
+            0 => {}
+            _ => Message::Bitfield(self.have.as_bytes().to_vec()).encode(output),
+        }
+        if other.has_extensions {
+            let introduction = Introduction {
+                client: CLIENT.to_owned(),
+                metadata: if self.meta.is_private { 0 } else { METADATA },
+                pex: if self.meta.is_private { 0 } else { PEX },
+                metadata_size: (!self.meta.is_private).then_some(self.meta.info.len()),
+                port: Some(*self.network.port.borrow()).filter(|port| *port != 0),
+                requests: Some(MAX_REQUESTS),
+            };
+            Message::Extended(0, introduction.encode()).encode(output);
+        }
+        if other.has_dht && !self.meta.is_private {
+            let port = self.network.dht_port();
+            port.into_iter().for_each(|port| Message::Port(port).encode(output));
+        }
+    }
+
+    fn hear(&mut self, id: PeerId, event: Event) {
+        let pieces = self.meta.pieces();
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        match event {
+            Event::Gone => self.part(id),
+            Event::Data { block, data, permit } => self.take(id, block, data, permit),
+            Event::Introduced(introduction) => {
+                if let Some(port) = introduction.port {
+                    let door = SocketAddr::new(peer.link.address.ip(), port);
+                    peer.door.get_or_insert(door);
+                }
+                if let Some(requests) = introduction.requests {
+                    peer.limit = (requests as f64).min(MAX_WINDOW);
+                }
+            }
+            Event::Found(peers) => {
+                let now = Instant::now();
+                if peer.last_pex.is_none_or(|last| now - last > PEX_INTERVAL / 2) {
+                    peer.last_pex = Some(now);
+                    let teller = peer.link.address.ip();
+                    let credible = peers.into_iter().filter(|peer| is_credible(*peer, teller));
+                    let credible = credible.take(MAX_PEX * 2).collect();
+                    self.learn(credible);
+                }
+            }
+            Event::Message(message) => match message {
+                Message::Choke => {
+                    peer.is_choking = true;
+                    // With the newer protocol, every request gets an answer of its own.
+                    if !peer.link.is_fast {
+                        self.release_all(id);
+                    }
+                }
+                Message::Unchoke => {
+                    peer.is_choking = false;
+                    peer.last_data = Instant::now();
+                    self.ask(id);
+                }
+                Message::Interested => {
+                    peer.is_interested = true;
+                    self.choose_whom_to_serve(false);
+                }
+                Message::NotInterested => peer.is_interested = false,
+                Message::Have(piece) if piece < pieces => {
+                    if peer.pieces.set(piece) {
+                        self.picker.peer_has(piece);
+                    }
+                    self.weigh(id);
+                }
+                Message::Bitfield(bytes) => match Bitfield::from_bytes(&bytes, pieces) {
+                    Some(bits) => self.replace_pieces(id, bits),
+                    None => self.part(id),
+                },
+                Message::HaveAll if peer.link.is_fast => self.replace_pieces(id, Bitfield::full(pieces)),
+                Message::HaveNone if peer.link.is_fast => self.replace_pieces(id, Bitfield::new(pieces)),
+                Message::Reject(request) if peer.link.is_fast => {
+                    let block = request.block();
+                    if peer.asked.remove(&block) {
+                        peer.link.owed.fetch_sub(1, Ordering::Relaxed);
+                        self.picker.release(block);
+                        // Asking the same one again at once would go round in circles.
+                        peer.window = (peer.window / 2.0).max(1.0);
+                    }
+                }
+                Message::Port(port) => {
+                    let address = SocketAddr::new(peer.link.address.ip(), port);
+                    if !self.meta.is_private {
+                        self.network.meet_node(address);
+                    }
+                }
+                _ => self.part(id),
+            },
+        }
+    }
+
+    fn replace_pieces(&mut self, id: PeerId, pieces: Bitfield) {
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        self.picker.peer_gone(&peer.pieces);
+        pieces.ones().for_each(|piece| self.picker.peer_has(piece));
+        peer.pieces = pieces;
+        self.weigh(id);
+    }
+
+    /// Decides whether they have something for us, or are of no use at all.
+    fn weigh(&mut self, id: PeerId) {
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        peer.link.pieces.store(peer.pieces.count(), Ordering::Relaxed);
+        if peer.pieces.is_full() {
+            if let Some(known) = self.known.get_mut(&peer.link.address) {
+                known.is_seed = true;
+            }
+            // Neither side has anything to offer to the other.
+            if self.is_complete {
+                return self.part(id);
+            }
+        }
+        let is_interesting = !self.is_complete && peer.pieces.has_any_of(&self.wanted);
+        if is_interesting != peer.is_interesting {
+            peer.is_interesting = is_interesting;
+            let message = if is_interesting { Message::Interested } else { Message::NotInterested };
+            if !peer.link.send(&[message]) {
+                return self.part(id);
+            }
+        }
+        self.ask(id);
+    }
+
+    fn ask(&mut self, id: PeerId) {
+        let most = self.running.max_sources.load(Ordering::Relaxed) as usize;
+        let is_limited =
+            most < MAX_PEERS && self.peers.values().filter(|peer| !peer.asked.is_empty()).count() >= most;
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        if peer.is_choking || !peer.is_interesting || (is_limited && peer.asked.is_empty()) {
+            return;
+        }
+        let window = peer.window.min(peer.limit) as usize;
+        let room = window.saturating_sub(peer.asked.len());
+        // In bundles, which saves packets.
+        if room == 0 || (room < window / 4 && !peer.asked.is_empty()) {
+            return;
+        }
+        let asked = &peer.asked;
+        let blocks = self.picker.pick(&self.meta, id, &peer.pieces, |block| asked.contains(&block), room);
+        if blocks.is_empty() {
+            return;
+        }
+        if peer.asked.is_empty() {
+            peer.last_data = Instant::now();
+        }
+        peer.asked.extend(&blocks);
+        peer.link.owed.fetch_add(blocks.len() as i64, Ordering::Relaxed);
+        let requests: Vec<Message> =
+            blocks.into_iter().map(|block| Message::Request(request(&self.meta, block))).collect();
+        if !peer.link.send(&requests) {
+            self.part(id);
+        }
+    }
+
+    fn take(&mut self, id: PeerId, block: Block, data: Vec<u8>, permit: OwnedSemaphorePermit) {
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        let now = Instant::now();
+        peer.last_data = now;
+        peer.useful_since = now;
+        peer.is_snubbed = false;
+        if peer.asked.remove(&block) && peer.is_accelerating {
+            peer.window = (peer.window + 1.0).min(peer.limit);
+        }
+        // One that was given up may still arrive, and is as good as any other.
+        if self.picker.arrived(block, id) {
+            self.disk.send(Job::Write { block, data, permit });
+            if self.picker.is_ending() {
+                self.cancel_elsewhere(id, block);
+            }
+        }
+        self.ask(id);
+    }
+
+    fn cancel_elsewhere(&mut self, id: PeerId, block: Block) {
+        let cancel = Message::Cancel(request(&self.meta, block));
+        let mut deaf = Vec::new();
+        for (&other, peer) in self.peers.iter_mut().filter(|(other, _)| **other != id) {
+            if peer.asked.remove(&block) && !peer.link.send(std::slice::from_ref(&cancel)) {
+                deaf.push(other);
+            }
+        }
+        deaf.into_iter().for_each(|id| self.part(id));
+    }
+
+    fn judge(&mut self, piece: u32, is_good: bool) {
+        if is_good {
+            for id in self.picker.finished(piece) {
+                if let Some(peer) = self.peers.get_mut(&id) {
+                    peer.suspicion = peer.suspicion.saturating_sub(1);
+                }
+            }
+            self.have.set(piece);
+            self.wanted.clear(piece);
+            self.news.push(piece);
+            return;
+        }
+        let senders = self.picker.was_wrong(piece);
+        for &id in &senders {
+            let Some(peer) = self.peers.get_mut(&id) else { continue };
+            peer.suspicion += 1;
+            if senders.len() == 1 || peer.suspicion >= MAX_SUSPICION {
+                let address = peer.link.address;
+                if self.banned.len() < MAX_BANNED {
+                    self.banned.insert(address.ip());
+                }
+                self.known.remove(&address);
+                self.part(id);
+            }
+        }
+    }
+
+    fn spread_news(&mut self) {
+        let news = std::mem::take(&mut self.news);
+        let mut deaf = Vec::new();
+        for (&id, peer) in &self.peers {
+            let unknown: Vec<Message> = news
+                .iter()
+                .filter(|piece| !peer.pieces.get(**piece))
+                .map(|&piece| Message::Have(piece))
+                .collect();
+            if !unknown.is_empty() && !peer.link.send(&unknown) {
+                deaf.push(id);
+            }
+        }
+        deaf.into_iter().for_each(|id| self.part(id));
+        self.weigh_all();
+    }
+
+    fn weigh_all(&mut self) {
+        let ids: Vec<PeerId> = self.peers.keys().copied().collect();
+        ids.into_iter().for_each(|id| self.weigh(id));
+    }
+
+    /// The selection has changed.
+    fn start_over(&mut self) {
+        let ids: Vec<PeerId> = self.peers.keys().copied().collect();
+        for id in ids {
+            let Some(peer) = self.peers.get_mut(&id) else { continue };
+            let cancels: Vec<Message> =
+                peer.asked.drain().map(|block| Message::Cancel(request(&self.meta, block))).collect();
+            if !cancels.is_empty() && !peer.link.send(&cancels) {
+                self.part(id);
+            }
+        }
+        self.have = self.storage.have();
+        self.wanted = self.storage.wanted();
+        self.picker.want(&self.meta, &self.wanted, &self.storage.partial());
+        if self.is_complete && !self.storage.is_complete() {
+            self.is_complete = false;
+            let now = Instant::now();
+            self.lonely_since = now;
+            // They were let go because there was nothing left to ask for.
+            self.known
+                .values_mut()
+                .filter(|known| known.failures == 0)
+                .for_each(|known| known.next_try = now);
+            self.enter(if self.peers.is_empty() {
+                TorrentPhase::Connecting
+            } else {
+                TorrentPhase::Downloading
+            });
+            self.call_more();
+        }
+        self.weigh_all();
+        self.look_for_completion();
+    }
+
+    fn look_for_completion(&mut self) {
+        if self.is_complete || !self.storage.is_complete() {
+            return;
+        }
+        self.is_complete = true;
+        self.settle();
+        self.discovery.completed();
+        self.spread_news();
+        self.enter(TorrentPhase::Complete);
+    }
+
+    fn release_all(&mut self, id: PeerId) {
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        peer.asked.drain().for_each(|block| self.picker.release(block));
+        // Somebody else may take them over.
+        let others: Vec<PeerId> = self.peers.keys().copied().filter(|other| *other != id).collect();
+        others.into_iter().for_each(|other| self.ask(other));
+    }
+
+    fn part(&mut self, id: PeerId) {
+        self.release_all(id);
+        let Some(peer) = self.peers.remove(&id) else { return };
+        peer.conversation.abort();
+        self.picker.peer_gone(&peer.pieces);
+        self.running.links.lock().unwrap().remove(&id);
+        if self.peers.is_empty() {
+            self.lonely_since = Instant::now();
+        }
+        if !peer.link.is_incoming {
+            let was_useful =
+                [&peer.link.received, &peer.link.sent].iter().any(|bytes| bytes.load(Ordering::Relaxed) > 0);
+            self.set_free(peer.link.address, !was_useful);
+        }
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let mut sources = 0;
+        let (mut stuck, mut useless) = (Vec::new(), Vec::new());
+        let is_full = self.peers.len() >= MAX_PEERS;
+        for (&id, peer) in &mut self.peers {
+            peer.measure();
+            if peer.speed > 1.0 {
+                sources += 1;
+            }
+            if peer.link.is_waiting.load(Ordering::Relaxed) {
+                peer.last_data = now;
+            }
+            if !peer.asked.is_empty() && !peer.is_snubbed && now - peer.last_data > SNUBBED {
+                stuck.push(id);
+            }
+            if peer.is_interested && !peer.link.is_choked.load(Ordering::Relaxed) {
+                peer.useful_since = now;
+            }
+            if is_full && now - peer.useful_since > USELESS {
+                useless.push(id);
+            }
+        }
+        for id in stuck {
+            let Some(peer) = self.peers.get_mut(&id) else { continue };
+            (peer.is_snubbed, peer.is_accelerating, peer.window) = (true, false, 1.0);
+            let cancels: Vec<Message> =
+                peer.asked.iter().map(|block| Message::Cancel(request(&self.meta, *block))).collect();
+            let hears = peer.link.send(&cancels);
+            self.release_all(id);
+            if !hears {
+                self.part(id);
+            }
+        }
+        // Makes room for others who may be better.
+        useless.into_iter().take(3).for_each(|id| self.part(id));
+        let ids: Vec<PeerId> = self.peers.keys().copied().collect();
+        ids.into_iter().for_each(|id| {
+            self.ask(id);
+            self.gossip(id);
+        });
+        self.call_more();
+
+        self.running.sources.store(sources, Ordering::Relaxed);
+        *self.running.problem.lock().unwrap() = self.discovery.problem();
+        self.settle();
+        if self.phase == TorrentPhase::Downloading
+            && self.peers.is_empty()
+            && now - self.lonely_since > Duration::from_secs(5)
+        {
+            self.enter(TorrentPhase::Connecting);
+        }
+    }
+
+    /// Those with a connection first, then others who have never failed.
+    fn best_peers(&self) -> Vec<SocketAddr> {
+        let mut peers: Vec<SocketAddr> = self.peers.values().filter_map(|peer| peer.door).collect();
+        let good =
+            self.known.iter().filter(|(address, known)| known.failures == 0 && !peers.contains(address));
+        let good: Vec<SocketAddr> = good.map(|(address, _)| *address).collect();
+        peers.extend(good);
+        peers.truncate(MAX_REMEMBERED);
+        peers
+    }
+
+    /// Brings the numbers for the trackers up to date.
+    fn settle(&self) {
+        let (stored, total) = self.storage.progress();
+        self.account.left.store(total.saturating_sub(stored), Ordering::Relaxed);
+        self.account.downloaded.store(self.traffic.received(), Ordering::Relaxed);
+        self.account.uploaded.store(self.uploaded_before + self.traffic.sent(), Ordering::Relaxed);
+    }
+
+    /// Tells somebody about the others once a minute.
+    fn gossip(&mut self, id: PeerId) {
+        if self.meta.is_private {
+            return;
+        }
+        let Some(peer) = self.peers.get(&id) else { return };
+        let pex_id = peer.link.pex_id.load(Ordering::Relaxed);
+        if pex_id == 0 || self.round.wrapping_sub(peer.last_gossip) < PEX_ROUNDS {
+            return;
+        }
+        let doors: HashSet<SocketAddr> = self
+            .peers
+            .iter()
+            .filter(|(other, _)| **other != id)
+            .filter_map(|(_, other)| other.door)
+            .filter(|door| is_credible(*door, peer.link.address.ip()))
+            .collect();
+        let added: Vec<SocketAddr> = doors.difference(&peer.told).copied().take(MAX_PEX).collect();
+        let dropped: Vec<SocketAddr> = peer.told.difference(&doors).copied().take(MAX_PEX).collect();
+        let round = self.round;
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        peer.last_gossip = round;
+        if added.is_empty() && dropped.is_empty() {
+            return;
+        }
+        peer.told.extend(&added);
+        dropped.iter().for_each(|door| {
+            peer.told.remove(door);
+        });
+        let message = Message::Extended(pex_id, pex_message(&added, &dropped));
+        if !peer.link.send(&[message]) {
+            self.part(id);
+        }
+    }
+
+    /// Those who give the most get the most, plus one by chance. When complete, it is about who takes
+    /// it the fastest.
+    fn choose_whom_to_serve(&mut self, is_regular: bool) {
+        let serving = |peer: &Peer| !peer.link.is_choked.load(Ordering::Relaxed);
+        if is_regular {
+            self.round = self.round.wrapping_add(1);
+        } else if self.peers.values().filter(|peer| serving(peer) && peer.is_interested).count()
+            >= UPLOAD_SLOTS
+        {
+            return;
+        }
+        let mut ranking: Vec<(PeerId, f64)> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| peer.is_interested && (self.is_complete || !peer.is_snubbed))
+            .map(|(&id, peer)| (id, if self.is_complete { peer.upload_speed } else { peer.speed }))
+            .collect();
+        ranking.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        let mut chosen: HashSet<PeerId> = ranking.iter().take(UPLOAD_SLOTS - 1).map(|(id, _)| *id).collect();
+        let rest: Vec<PeerId> = self
+            .peers
+            .iter()
+            .filter(|(id, peer)| peer.is_interested && !chosen.contains(id))
+            .map(|(id, _)| *id)
+            .collect();
+        let is_still_there = self.lucky.is_some_and(|lucky| rest.contains(&lucky));
+        if !is_still_there || (is_regular && self.round.is_multiple_of(LUCKY_ROUNDS)) {
+            self.lucky = rest.get(random::below(rest.len())).copied();
+        }
+        chosen.extend(self.lucky);
+        let mut deaf = Vec::new();
+        for (&id, peer) in &self.peers {
+            let hears = match (serving(peer), chosen.contains(&id)) {
+                (false, true) => peer.link.unchoke(),
+                // Nobody loses the place just because somebody else came between two rounds.
+                (true, false) if is_regular => peer.link.choke(),
+                _ => true,
+            };
+            if !hears {
+                deaf.push(id);
+            }
+        }
+        deaf.into_iter().for_each(|id| self.part(id));
+    }
+}
+
+impl Peer {
+    /// Once a second.
+    fn measure(&mut self) {
+        let (received, sent) =
+            (self.link.received.load(Ordering::Relaxed), self.link.sent.load(Ordering::Relaxed));
+        let smooth =
+            |speed: f64, new: u64| if speed == 0.0 { new as f64 } else { speed * 0.7 + new as f64 * 0.3 };
+        self.speed = smooth(self.speed, received - self.received);
+        self.upload_speed = smooth(self.upload_speed, sent - self.sent);
+        (self.received, self.sent) = (received, sent);
+        let shown = |speed: f64| if speed < 1.0 { 0 } else { speed as u64 };
+        self.link.speed.store(shown(self.speed), Ordering::Relaxed);
+        self.link.upload_speed.store(shown(self.upload_speed), Ordering::Relaxed);
+        let needed = self.speed * PIPELINE / f64::from(BLOCK);
+        if self.is_accelerating && self.window > needed * 2.0 + FIRST_WINDOW * 4.0 {
+            self.is_accelerating = false;
+        }
+        if !self.is_accelerating && !self.is_snubbed {
+            self.window = (needed + 2.0).min(self.limit);
+        }
+    }
+}
+
+fn request(meta: &Metainfo, block: Block) -> Request {
+    Request { piece: block.piece, offset: block.offset(), length: meta.block_size(block.piece, block.index) }
+}
