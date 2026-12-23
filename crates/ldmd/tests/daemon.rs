@@ -132,8 +132,9 @@ fn progress_adds_up_over_several_kills() {
     set_connections(&mut daemon.client(), 6);
     let id = add(&mut daemon.client(), file.url());
     let mut saved = 0;
-    // The state is saved every two seconds, so the short runs may add nothing.
-    for milliseconds in [2400, 20, 2400, 200, 2400] {
+    // The state is saved every two seconds, so the short runs may add nothing. Slow disks need longer.
+    let long = if cfg!(windows) { 4500 } else { 2400 };
+    for milliseconds in [long, 20, long, 200, long] {
         thread::sleep(Duration::from_millis(milliseconds));
         daemon.kill();
         daemon = home.start();
@@ -503,6 +504,10 @@ fn a_shutdown_whose_client_has_gone_still_ends_the_process() {
     let daemon = home.start();
     let mut raw = daemon.raw();
     raw.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"engine.shutdown\"}\n").unwrap();
+    // macOS cannot tell who has sent it any more once the client has gone, so the engine must have
+    // let it in before.
+    #[cfg(target_os = "macos")]
+    thread::sleep(Duration::from_millis(100));
     drop(raw);
     assert!(daemon.wait().success());
     // Nothing is left that could remove the socket of the next engine.
