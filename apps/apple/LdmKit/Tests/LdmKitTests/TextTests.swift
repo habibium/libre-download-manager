@@ -30,10 +30,18 @@ struct LinksTests {
     }
 
     @Test func magnetLinksMayHaveAName() {
-        func named(_ name: String) -> String? { Links.magnetName("magnet:?xt=urn:btih:abc&dn=\(name)&tr=x") }
+        func named(_ name: String) -> String? { Links.torrentName("magnet:?xt=urn:btih:abc&dn=\(name)&tr=x") }
         #expect(named("na%C3%AFve+file%20%26%20more.iso") == "naïve file & more.iso")
         #expect(named("") == nil)
-        #expect(Links.magnetName("magnet:?xt=urn:btih:abc") == nil)
+        #expect(Links.torrentName("magnet:?xt=urn:btih:abc") == nil)
+        #expect(Links.torrentName("https://a.test/dir/My%20File.torrent?key=1") == "My File")
+    }
+
+    @Test func torrentsAreKnownByTheirLink() {
+        #expect(Links.isTorrent("magnet:?xt=urn:btih:abc"))
+        #expect(Links.isTorrent("https://a.test/x.TORRENT?key=1#top"))
+        #expect(!Links.isTorrent("https://a.test/x.iso?from=y.torrent"))
+        #expect(!Links.isTorrent("x.torrent"))
     }
 
     @Test func findsLinksInProseAndLists() {

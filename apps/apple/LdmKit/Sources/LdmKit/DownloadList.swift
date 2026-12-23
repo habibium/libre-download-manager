@@ -12,6 +12,8 @@ public final class DownloadItem: Identifiable {
     public private(set) var state: DownloadState
     public private(set) var priority: DownloadPriority
     public private(set) var isVerified: Bool
+    /// A web link can turn out to be a torrent.
+    public private(set) var kind: DownloadKind
 
     init(_ download: Download) {
         id = download.id
@@ -20,6 +22,7 @@ public final class DownloadItem: Identifiable {
         state = download.state
         priority = download.priority
         isVerified = download.isVerified
+        kind = download.kind
     }
 
     func update(_ new: Download) {
@@ -27,6 +30,7 @@ public final class DownloadItem: Identifiable {
         if new.state != state { state = new.state }
         if new.priority != priority { priority = new.priority }
         if new.isVerified != isVerified { isVerified = new.isVerified }
+        if new.kind != kind { kind = new.kind }
         if new != download { download = new }
     }
 }

@@ -21,12 +21,29 @@ public enum Links {
         }
     }
 
-    /// The name that a magnet link gives its download.
-    public static func magnetName(_ link: String) -> String? {
-        let query = link.split(separator: "?", maxSplits: 1).last ?? ""
-        let name = query.split(separator: "&").first { $0.hasPrefix("dn=") }?.dropFirst("dn=".count)
-        let decoded = name.map { $0.replacing("+", with: " ") }?.removingPercentEncoding
-        return decoded.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+    /// Whether it leads to a torrent, as far as the link itself tells.
+    public static func isTorrent(_ text: some StringProtocol) -> Bool {
+        isMagnet(text) || isWebLink(text) && address(text).lowercased().hasSuffix(ending)
+    }
+
+    /// The name that a link to a torrent gives it.
+    public static func torrentName(_ link: String) -> String? {
+        var name: String?
+        if isMagnet(link) {
+            let query = link.split(separator: "?", maxSplits: 1).last ?? ""
+            let value = query.split(separator: "&").first { $0.hasPrefix("dn=") }?.dropFirst("dn=".count)
+            name = value.map { $0.replacing("+", with: " ") }.map(String.init)
+        } else {
+            name = address(link).split(separator: "/").last.map { String($0.dropLast(ending.count)) }
+        }
+        let decoded = name?.removingPercentEncoding ?? ""
+        return decoded.allSatisfy(\.isWhitespace) ? nil : decoded
+    }
+
+    private static let ending = ".torrent"
+
+    private static func address(_ link: some StringProtocol) -> String {
+        String(link.prefix { !"?#".contains($0) })
     }
 
     private static func hasGaps(_ text: some StringProtocol) -> Bool {

@@ -52,7 +52,10 @@ struct NotificationTests {
         """
 
     @Test func snapshots() throws {
-        let settings = #"{"download_dir":"/d","connections":8,"max_concurrent":3,"speed_limit":0,"max_retries":8,"use_mirrors":true,"github_proxies":["https://p.test"],"upload_limit":0,"seed_ratio":100,"torrent_port":0,"torrent_upnp":false}"#
+        let settings = #"""
+            {"download_dir":"/d","connections":8,"max_concurrent":3,"speed_limit":0,"max_retries":8,"use_mirrors":true,\#
+            "github_proxies":["https://p.test"],"upload_limit":0,"seed_ratio":100,"torrent_port":0,"torrent_upnp":false}
+            """#
         let notification = try read(
             #"{"jsonrpc":"2.0","method":"snapshot","params":{"downloads":[\#(full)],"settings":\#(settings)}}"#)
         guard case .message(.snapshot(let downloads, let current)) = notification else { throw WaitedInVain(what: "") }

@@ -104,7 +104,7 @@ public final class EmbeddedEngine: LdmKit.Engine {
     public func inspect(_ torrent: TorrentSource) async throws(LdmKit.EngineError) -> LdmKit.TorrentPreview {
         try await run { engine in
             switch torrent {
-            case .magnet(let link): .init(try await engine.inspectTorrent(url: link, torrent: nil))
+            case .link(let link): .init(try await engine.inspectTorrent(url: link, torrent: nil))
             case .file(let content): .init(try await engine.inspectTorrent(url: nil, torrent: content))
             }
         }

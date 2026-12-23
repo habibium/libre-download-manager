@@ -94,7 +94,7 @@ struct DaemonTests {
     /// Whether or not this engine knows torrents, there is an answer that can be shown.
     @Test func whatIsNoTorrentIsRefusedInWords() async throws {
         let (engine, _) = try await fixture.startConnected()
-        for torrent in [TorrentSource.file("ZGU="), .magnet("magnet:?xt=urn:btih:zz")] {
+        for torrent in [TorrentSource.file("ZGU="), .link("magnet:?xt=urn:btih:zz")] {
             do {
                 _ = try await engine.inspect(torrent)
                 Issue.record("this is no torrent")

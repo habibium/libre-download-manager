@@ -13,7 +13,7 @@ public final class AddForm: Identifiable {
         didSet {
             guard text != oldValue else { return }
             error = nil
-            followMagnets()
+            followLinks()
         }
     }
     public private(set) var torrents: [TorrentDraft] = []
@@ -47,7 +47,7 @@ public final class AddForm: Identifiable {
     public var links: [String] { Links.lines(of: text) }
     private var count: Int { links.count + torrents.count { $0.isFile } }
     /// Name, checksum and mirrors cannot fit several files, and a torrent brings its own.
-    public var isSingleFile: Bool { count <= 1 && torrents.isEmpty && !links.contains { Links.isMagnet($0) } }
+    public var isSingleFile: Bool { count <= 1 && torrents.isEmpty && !links.contains { Links.isTorrent($0) } }
     public var canSubmit: Bool { !isBusy && count > 0 && !torrents.contains(where: \.hasNothingChosen) }
     public var shownDirectory: String { directory ?? defaults.downloadDirectory }
 
@@ -79,7 +79,7 @@ public final class AddForm: Identifiable {
 
     public func remove(_ torrent: TorrentDraft) {
         torrents.removeAll { $0 === torrent }
-        if case .magnet(let link) = torrent.source { text = links.filter { $0 != link }.joined(separator: "\n") }
+        if case .link(let link) = torrent.source { text = links.filter { $0 != link }.joined(separator: "\n") }
     }
 
     private func add(_ torrent: TorrentDraft) {
@@ -87,17 +87,17 @@ public final class AddForm: Identifiable {
         Task { await torrent.inspect(with: engine) }
     }
 
-    /// Magnet links come and go with their lines.
-    private func followMagnets() {
-        let magnets = links.filter { Links.isMagnet($0) }
-        torrents.removeAll { if case .magnet(let link) = $0.source { !magnets.contains(link) } else { false } }
+    /// Links to torrents come and go with their lines.
+    private func followLinks() {
+        let wanted = links.filter { Links.isTorrent($0) }
+        torrents.removeAll { if case .link(let link) = $0.source { !wanted.contains(link) } else { false } }
         looking?.cancel()
-        let new = magnets.filter { link in !torrents.contains { $0.source == .magnet(link) } }
+        let new = wanted.filter { link in !torrents.contains { $0.source == .link(link) } }
         if new.isEmpty { return }
         looking = Task {
             try? await Task.sleep(for: Self.settlingTime)
             if Task.isCancelled { return }
-            for link in new { add(TorrentDraft(source: .magnet(link), name: Links.magnetName(link) ?? "Magnet link")) }
+            for link in new { add(TorrentDraft(source: .link(link), name: Links.torrentName(link) ?? "Magnet link")) }
         }
     }
 
@@ -174,7 +174,7 @@ public final class AddForm: Identifiable {
         links.map { link in
             var request = options
             request.url = link
-            let torrent = torrents.first { $0.source == .magnet(link) }
+            let torrent = torrents.first { $0.source == .link(link) }
             return Item(name: link, request: torrent?.request(options) ?? request)
         }
             + torrents.filter(\.isFile).map { Item(name: $0.name, file: $0, request: $0.request(options)) }

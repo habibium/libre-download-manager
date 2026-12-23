@@ -55,7 +55,8 @@ public struct AddRequest: Encodable, Sendable, Equatable {
 
 /// Where a torrent comes from.
 public enum TorrentSource: Sendable, Hashable {
-    case magnet(String)
+    /// A magnet link, or the address of a torrent file.
+    case link(String)
     /// Content of a torrent file in Base64.
     case file(String)
 }

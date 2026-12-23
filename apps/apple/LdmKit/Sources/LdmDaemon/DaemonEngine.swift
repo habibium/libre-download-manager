@@ -107,7 +107,7 @@ public final class DaemonEngine: Engine {
         }
         let question =
             switch torrent {
-            case .magnet(let link): Question(url: link)
+            case .link(let link): Question(url: link)
             case .file(let content): Question(torrent: content)
             }
         let queue = CallQueue(label: "engine-inspection", path: path, timeout: Self.inspectionTimeout)

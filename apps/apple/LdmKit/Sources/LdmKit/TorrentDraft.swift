@@ -51,7 +51,7 @@ public final class TorrentDraft: Identifiable {
     func request(_ options: AddRequest) -> AddRequest {
         var request = options
         switch source {
-        case .magnet(let link): request.url = link
+        case .link(let link): request.url = link
         case .file(let content): request.torrent = content
         }
         let chosen = files.chosen

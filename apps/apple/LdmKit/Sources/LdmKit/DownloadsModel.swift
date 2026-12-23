@@ -199,9 +199,9 @@ public final class DownloadsModel {
 
     // MARK: Actions
 
-    /// Those of `ids` for which `action` makes sense now, the newest first.
+    /// Those of `ids` for which `action` makes sense now, the newest first. None that were just removed.
     public func targets(of action: DownloadAction, in ids: Set<DownloadID>) -> [DownloadItem] {
-        ids.compactMap { list[$0] }.filter { action.isPossible(in: $0.state) }.sorted { $0.id > $1.id }
+        list.items.filter { ids.contains($0.id) && action.isPossible(in: $0.state) }
     }
 
     /// Asks first if something would be lost that cannot come back.

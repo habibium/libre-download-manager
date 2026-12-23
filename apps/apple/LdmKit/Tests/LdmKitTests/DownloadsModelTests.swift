@@ -102,6 +102,7 @@ struct DownloadsModelTests {
         // The engine goes on telling about it.
         model.receive(.updated(download(1, .paused, downloaded: 5)))
         #expect(model.list.visible.map(\.id) == [3])
+        #expect(model.targets(of: .remove, in: [1, 2, 3]).map(\.id) == [3])
 
         model.undoRemoval()
         #expect(model.list.visible.map(\.id) == [3, 2, 1])
