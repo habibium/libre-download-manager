@@ -7,7 +7,7 @@ struct PhoneApp: App {
 
     var body: some Scene {
         WindowGroup {
-            DownloadsScreen(phone: delegate.phone)
+            DownloadsScreen(phone: delegate.phone).followsAppearanceOfTests()
         }
         .commands { PhoneCommands(phone: delegate.phone) }
         .onChange(of: phase, initial: true) { _, phase in

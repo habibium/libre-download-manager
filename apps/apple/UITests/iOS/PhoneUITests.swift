@@ -12,7 +12,6 @@ final class PhoneUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         isPhone = try setting("LDM_TEST_DEVICE") == "iPhone"
-        XCUIDevice.shared.appearance = .light
         app = XCUIApplication()
         app.launch()
     }
@@ -81,13 +80,15 @@ final class PhoneUITests: XCTestCase {
         app.buttons["Resume"].firstMatch.appears().tap()
         app.element(with: "/s").appears()
 
-        XCUIDevice.shared.appearance = .dark
+        // The simulator ignores `XCUIDevice.appearance`.
+        app.terminate()
+        app.launchArguments = ["-LDMAppearance", "dark"]
+        app.launch()
         // There is another one in the details, which the iPad shows as well.
         app.navigationBars.buttons["More"].firstMatch.appears().tap()
         app.buttons["Statistics"].firstMatch.appears().tap()
         app.element(with: "Downloaded Each Day").appears()
-        // The system takes a moment to change its colours.
-        Thread.sleep(forTimeInterval: 1)
+        Thread.sleep(forTimeInterval: 5)
         keepScreenshot("ios-dark-statistics", of: app)
         goBack(from: "Statistics")
         app.element(with: "slow.bin").appears()
