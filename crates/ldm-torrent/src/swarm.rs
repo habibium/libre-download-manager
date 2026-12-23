@@ -19,7 +19,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::address::is_credible;
 use crate::bitfield::Bitfield;
-use crate::discovery::{self, Account, Discovery};
+use crate::discovery::{self, Account, Discovery, Found};
 use crate::disk::{Disk, Done, Job, blocking};
 use crate::metainfo::{BLOCK, Metainfo};
 use crate::network::{Caller, Network};
@@ -374,7 +374,9 @@ impl Swarm {
             is_private: meta.is_private,
             account: account.clone(),
             is_complete,
+            is_quiet: false,
         };
+        let found = Found { by_trackers: found.clone(), by_others: found };
         let callers = network.answer(meta.info_hash);
         let discovery = Discovery::start(network.clone(), request, found);
         let mut selection = running.selection.subscribe();

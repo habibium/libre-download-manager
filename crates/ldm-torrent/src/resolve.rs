@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, timeout_at};
 
 use crate::CLIENT;
-use crate::discovery::{Account, Discovery, Request};
+use crate::discovery::{Account, Discovery, Found, Request};
 use crate::metainfo::{BLOCK, Hash, InfoHash, Magnet, Metainfo, wrap};
 use crate::network::Network;
 use crate::peer::call;
@@ -35,10 +35,13 @@ const MAX_MEMORY: usize = 2 * MAX_METADATA;
 struct Known {
     last_call: Option<Instant>,
     is_busy: bool,
+    /// By a tracker.
+    is_named: bool,
 }
 
 pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
-    let (found, mut peers) = mpsc::channel(64);
+    let (by_trackers, mut named) = mpsc::channel(64);
+    let (by_others, mut others) = mpsc::channel(64);
     let account = Arc::new(Account::default());
     // Unknown, but not nothing: otherwise trackers would take us for somebody who has it.
     account.left.store(1, Ordering::Relaxed);
@@ -48,11 +51,12 @@ pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
         is_private: false,
         account,
         is_complete: false,
+        is_quiet: true,
     };
-    let _discovery = Discovery::start(network.clone(), request, found);
+    let _discovery = Discovery::start(network.clone(), request, Found { by_trackers, by_others });
     let memory = Memory::new(MAX_MEMORY / BLOCK as usize);
     let mut known = HashMap::new();
-    learn(&mut known, magnet.peers);
+    learn(&mut known, magnet.peers, false);
     let mut calls = JoinSet::new();
     let mut ticks = interval(Duration::from_secs(5));
     loop {
@@ -66,7 +70,8 @@ pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
             calls.spawn(async move { (address, fetch(address, peer_id, hash, share).await) });
         }
         tokio::select! {
-            Some(more) = peers.recv() => learn(&mut known, more),
+            Some(more) = named.recv() => learn(&mut known, more, true),
+            Some(more) = others.recv() => learn(&mut known, more, false),
             // Every end counts, not only the good ones: a failure makes room for the next call.
             Some(ended) = calls.join_next(), if !calls.is_empty() => {
                 let Ok((address, result)) = ended else { continue };
@@ -74,6 +79,9 @@ pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
                     known.is_busy = false;
                 }
                 let Ok(info) = result else { continue };
+                let is_private = Metainfo::from_info(&info, Vec::new(), Vec::new())
+                    .is_ok_and(|meta| meta.is_private);
+                known.retain(|_, known| known.is_named || !is_private);
                 let first = known.remove_entry(&address).map(|(address, _)| address);
                 let peers = first.into_iter().chain(known.into_keys()).collect();
                 return Resolved { content: wrap(&info, &magnet.trackers).into(), peers };
@@ -83,9 +91,10 @@ pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
     }
 }
 
-fn learn(known: &mut HashMap<SocketAddr, Known>, peers: Vec<SocketAddr>) {
+fn learn(known: &mut HashMap<SocketAddr, Known>, peers: Vec<SocketAddr>, is_named: bool) {
     for peer in peers {
-        if known.contains_key(&peer) {
+        if let Some(known) = known.get_mut(&peer) {
+            known.is_named |= is_named;
             continue;
         }
         if known.len() >= MAX_KNOWN {
@@ -94,7 +103,7 @@ fn learn(known: &mut HashMap<SocketAddr, Known>, peers: Vec<SocketAddr>) {
             let Some(failed) = failed.next().map(|(peer, _)| *peer) else { return };
             known.remove(&failed);
         }
-        known.insert(peer, Known { last_call: None, is_busy: false });
+        known.insert(peer, Known { last_call: None, is_busy: false, is_named });
     }
 }
 
@@ -239,12 +248,13 @@ mod tests {
     use ldm_testserver::Content;
     use ldm_testserver::torrent::{TestTorrent, Tracker};
     use tokio::io::{AsyncReadExt, DuplexStream, duplex};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, UdpSocket};
     use tokio::sync::watch;
     use tokio::time::{sleep, timeout};
 
     use super::*;
     use crate::Options;
+    use crate::dht::Dht;
 
     /// Sends metadata of this size, the first `count` parts at once, and then only signs of life.
     async fn send(mut stream: impl AsyncRead + AsyncWrite + Unpin, info: Vec<u8>, count: usize) {
@@ -340,5 +350,47 @@ mod tests {
         let search = resolve(network(folder.path(), Vec::new()), link);
         let found = timeout(Duration::from_secs(15), search).await.expect("the honest one");
         assert_eq!(found.peers[0], owners[0]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn private_torrents_only_keep_users_of_their_trackers() {
+        let public = TestTorrent::file("a.bin", Content::new(1, 200_000));
+        let node = async |bootstrap: Vec<String>| {
+            Dht::start(UdpSocket::bind("127.0.0.1:0").await.unwrap(), bootstrap.into(), Vec::new())
+        };
+        let first = node(Vec::new()).await;
+        let bootstrap = vec![format!("127.0.0.1:{}", first.port)];
+        let mut nodes = Vec::new();
+        for _ in 0..10 {
+            nodes.push(node(bootstrap.clone()).await);
+        }
+        for torrent in [public.clone().private(), public] {
+            let hash = InfoHash(torrent.info_hash());
+            let stranger = owner(&torrent, None).await;
+            let (found, mut announced) = mpsc::channel(64);
+            let mut rounds = 0;
+            while !matches!(timeout(Duration::from_millis(500), announced.recv()).await, Ok(Some(_))) {
+                nodes[2].find(hash, Some(stranger.port()), found.clone()).await;
+                nodes[7].find(hash, None, found.clone()).await;
+                rounds += 1;
+                assert!(rounds < 30, "the nodes do not know each other");
+            }
+            // Is known to the tracker, but does not answer.
+            let member: SocketAddr = ([127, 0, 0, 1], 1).into();
+            let tracker = Tracker::start().await;
+            let link = Magnet::parse(&tracker.magnet(&torrent, &[member])).unwrap();
+            let folder = tempfile::tempdir().unwrap();
+            let network = network(folder.path(), bootstrap.clone());
+            let search = resolve(network.clone(), link);
+            let resolved = timeout(Duration::from_secs(20), search).await.expect("the stranger has it");
+            let is_private = Metainfo::parse(&resolved.content).unwrap().is_private;
+            assert_eq!(resolved.peers.contains(&stranger), !is_private);
+            assert!(resolved.peers.contains(&member));
+            // Nobody else may hear of us before that is clear.
+            nodes[7].find(hash, None, found).await;
+            while let Ok(Some(peers)) = timeout(Duration::from_secs(1), announced.recv()).await {
+                assert!(peers.iter().all(|peer| *peer == stranger), "{peers:?}");
+            }
+        }
     }
 }

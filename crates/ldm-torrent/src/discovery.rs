@@ -31,6 +31,14 @@ pub struct Account {
     pub left: AtomicU64,
 }
 
+/// Where users go that were found. Those of trackers are apart, as only they may be asked for
+/// private torrents.
+#[derive(Clone)]
+pub struct Found {
+    pub by_trackers: mpsc::Sender<Vec<SocketAddr>>,
+    pub by_others: mpsc::Sender<Vec<SocketAddr>>,
+}
+
 pub struct Discovery {
     shared: Arc<Shared>,
     is_complete: watch::Sender<bool>,
@@ -42,11 +50,12 @@ struct Shared {
     hash: InfoHash,
     account: Arc<Account>,
     key: u32,
+    is_quiet: bool,
     /// Trackers that know about us.
     working: Mutex<Vec<String>>,
     /// Why trackers do not help, if none of them does.
     problem: Mutex<Option<String>>,
-    found: mpsc::Sender<Vec<SocketAddr>>,
+    found: Found,
 }
 
 pub struct Request {
@@ -56,10 +65,12 @@ pub struct Request {
     pub is_private: bool,
     pub account: Arc<Account>,
     pub is_complete: bool,
+    /// Only trackers hear of us, since it may still turn out to be private.
+    pub is_quiet: bool,
 }
 
 impl Discovery {
-    pub fn start(network: Arc<Network>, request: Request, found: mpsc::Sender<Vec<SocketAddr>>) -> Self {
+    pub fn start(network: Arc<Network>, request: Request, found: Found) -> Self {
         let (is_complete, completion) = watch::channel(request.is_complete);
         let shared = Arc::new(Shared {
             network,
@@ -69,6 +80,7 @@ impl Discovery {
             working: Mutex::default(),
             problem: Mutex::default(),
             found,
+            is_quiet: request.is_quiet,
         });
         let mut tasks = JoinSet::new();
         for tier in request.trackers {
@@ -146,7 +158,7 @@ impl Shared {
                             working.push(tier[0].clone());
                         }
                     }
-                    if !answer.peers.is_empty() && self.found.send(answer.peers).await.is_err() {
+                    if !answer.peers.is_empty() && self.found.by_trackers.send(answer.peers).await.is_err() {
                         return;
                     }
                     answer.interval.unwrap_or(DEFAULT_INTERVAL).clamp(MIN_INTERVAL, MAX_INTERVAL)
@@ -177,7 +189,8 @@ impl Shared {
         let mut pause = DHT_FIRST_INTERVAL;
         while !instances.is_empty() {
             for dht in instances {
-                dht.find(self.hash, Some(port).filter(|port| *port != 0), self.found.clone()).await;
+                let port = Some(port).filter(|port| *port != 0 && !self.is_quiet);
+                dht.find(self.hash, port, self.found.by_others.clone()).await;
             }
             sleep(pause).await;
             pause = DHT_INTERVAL;
@@ -187,8 +200,8 @@ impl Shared {
     async fn follow_neighbours(self: Arc<Self>) {
         let port = self.network.wait_for_port().await;
         let Some(local) = self.network.local_peers().await else { return };
-        local.follow(self.hash, self.found.clone());
-        if port == 0 {
+        local.follow(self.hash, self.found.by_others.clone());
+        if port == 0 || self.is_quiet {
             return;
         }
         loop {
