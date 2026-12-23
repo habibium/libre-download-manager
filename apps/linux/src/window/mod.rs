@@ -80,6 +80,8 @@ mod imp {
         pub statistics: OnceCell<StatisticsPage>,
         pub stats: RefCell<Stats>,
         pub is_asking_for_stats: Cell<bool>,
+        /// Not drawn yet.
+        pub has_new_stats: Cell<bool>,
         pub space_checked: Cell<Option<std::time::Instant>>,
 
         pub toasts: adw::ToastOverlay,

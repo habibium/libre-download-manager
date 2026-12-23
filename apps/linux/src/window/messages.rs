@@ -14,8 +14,9 @@ use super::Window;
 use super::pane::Pane;
 use crate::engine::Message;
 
-/// Progress of all downloads is drawn together, at the rate the engine reports it.
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+/// GTK draws the whole window whenever something in it changes, so everything that moves by itself is
+/// drawn together: progress, the total speed and the charts.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 /// Starting the engine usually takes less, and then a spinner would only flash.
 const SPINNER_DELAY: Duration = Duration::from_millis(500);
 
@@ -131,7 +132,8 @@ impl Window {
         }
     }
 
-    fn schedule_progress(&self) {
+    /// Has [`Self::draw_progress`] called soon, but not more often than necessary.
+    pub fn schedule_progress(&self) {
         if self.imp().progress_scheduled.replace(true) {
             return;
         }
@@ -153,8 +155,15 @@ impl Window {
         if self.is_suspended() {
             return;
         }
-        for (_, info) in self.imp().progress.take() {
-            self.imp().downloads.upsert(info);
+        let imp = self.imp();
+        for (_, info) in imp.progress.take() {
+            imp.downloads.upsert(info);
+        }
+        if imp.has_new_stats.replace(false) {
+            self.show_stats();
+        }
+        if let Some(details) = imp.details.get() {
+            details.draw();
         }
     }
 
@@ -190,7 +199,8 @@ impl Window {
                 window.imp().is_asking_for_stats.set(false);
                 if let Ok(stats) = answer {
                     window.imp().stats.replace(stats);
-                    window.show_stats();
+                    window.imp().has_new_stats.set(true);
+                    window.schedule_progress();
                 }
             }
         ));

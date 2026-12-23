@@ -23,6 +23,7 @@ use crate::menus;
 use crate::model::Download;
 use crate::ticker::every_second;
 use crate::widgets::scrolling;
+use crate::window::Window;
 use about::AboutSection;
 use hero::Hero;
 use parts::PartsSection;
@@ -43,6 +44,8 @@ mod imp {
         pub engine: OnceCell<Rc<Engine>>,
         pub download: RefCell<Option<(Download, glib::SignalHandlerId)>>,
         pub details: RefCell<Option<DownloadDetails>>,
+        /// Not drawn yet.
+        pub newest: RefCell<Option<DownloadDetails>>,
         /// State of the download when the details were asked for.
         pub asked_in: Cell<Option<DownloadState>>,
         pub is_asking: Cell<bool>,
@@ -199,6 +202,7 @@ impl DetailsPage {
             download.disconnect(handler);
         }
         imp.details.take();
+        imp.newest.take();
     }
 
     fn refresh(&self) {
@@ -234,12 +238,28 @@ impl DetailsPage {
                     return page.ask_if_needed();
                 }
                 // Without an answer, the page still shows what the list knows.
-                page.imp().asked_in.set(Some(info.state));
                 if let Ok(details) = answer {
-                    page.show_details(details);
+                    page.received(details, info.state);
                 }
             }
         ));
+    }
+
+    fn received(&self, details: DownloadDetails, state: DownloadState) {
+        let imp = self.imp();
+        imp.newest.replace(Some(details));
+        let is_news = imp.asked_in.replace(Some(state)) != Some(state);
+        match self.root().and_downcast::<Window>().filter(|_| !is_news) {
+            Some(window) => window.schedule_progress(),
+            None => self.draw(),
+        }
+    }
+
+    /// Shows the latest answer.
+    pub fn draw(&self) {
+        if let Some(details) = self.imp().newest.take() {
+            self.show_details(details);
+        }
     }
 
     fn show_details(&self, details: DownloadDetails) {
