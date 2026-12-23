@@ -1,0 +1,64 @@
+package io.github.habibium.libredownloadmanager
+
+import io.github.habibium.libredownloadmanager.engine.DownloadState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class HelpTest {
+    /** Texts of the engine, from `ldm-engine/src/{source,http,transfer,worker}.rs`. */
+    @Test
+    fun everyErrorHasAWayOut() {
+        for ((error, step) in listOf(
+            "the disk is full" to Step.FreeSpace,
+            "no permission to write to the download folder" to Step.Retry,
+            "the server answered 404 Not Found" to Step.OpenWebsite,
+            "the server answered 403 Forbidden" to Step.OpenLink,
+            "the server returned a web page instead of the file" to Step.OpenLink,
+            "the server answered 503 Service Unavailable" to Step.Retry,
+            "the server now offers a different file" to Step.StartOver,
+            "the file keeps changing on the server" to Step.StartOver,
+            "the file does not match its checksum" to Step.StartOver,
+            "the server redirects in circles" to Step.OpenWebsite,
+            "the certificate of example.com has expired" to Step.Retry,
+            "cannot find the server example.com" to Step.Retry,
+        )) {
+            assertEquals(error, step, Help.of(error).steps.first())
+            assertNotEquals(error, R.string.help_unknown, Help.of(error).text)
+        }
+        assertEquals(Help(R.string.help_unknown, Step.Retry), Help.of("something new"))
+    }
+
+    @Test
+    fun aServerAtHomeNeedsPermissionOnlyIfNobodyAnswers() {
+        assertEquals(Step.AllowLocalNetwork, Help.of("10.0.0.2 does not answer", localNetworkBlocked = true).steps.first())
+        assertEquals(Step.OpenWebsite, Help.of("the server answered 404 Not Found", localNetworkBlocked = true).steps.first())
+    }
+
+    @Test
+    fun checksumsAreRecognisedByTheirLength() {
+        val sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        for (text in listOf(sha256, " ${sha256.uppercase()} ", "sha256:$sha256", "SHA-256:$sha256", "$sha256  file.iso", "SHA256 (file.iso) = $sha256")) {
+            assertEquals(text, "sha256:$sha256", Checksum.parse(text))
+        }
+        assertEquals("md5:00112233445566778899aabbccddeeff", Checksum.parse("00112233445566778899aabbccddeeff"))
+        for (text in listOf("", "file.iso", sha256.drop(1), "sha1:$sha256", "g".repeat(64))) assertNull(text, Checksum.parse(text))
+    }
+
+    @Test
+    fun spaceCountsOnlyWhatIsStillToCome() {
+        val needed = Space.neededBy(
+            listOf(
+                download(1, downloaded = 40, total = 100),
+                download(2, state = DownloadState.PAUSED, downloaded = 0, total = 50),
+                download(3, state = DownloadState.COMPLETED, downloaded = 100),
+                download(4, state = DownloadState.FAILED, downloaded = 1),
+                download(5, total = null, downloaded = 9),
+            ),
+        )
+        assertEquals(110, needed)
+        assertEquals(0, Space(free = 200, needed).lacking)
+        assertEquals(10, Space(free = 100, needed).lacking)
+    }
+}
