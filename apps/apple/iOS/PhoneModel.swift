@@ -2,19 +2,38 @@ import LdmKit
 import LdmPhone
 import Network
 import Observation
+import SwiftUI
 import UIKit
 
 /// The engine, the list, and what keeps downloads going while the app is suspended.
 @MainActor
 @Observable
 final class PhoneModel {
+    /// What stands beside the list, or takes its place where there is only room for one.
+    enum Page: Hashable {
+        case download(DownloadID)
+        case statistics
+    }
+
     private static let session = "io.github.habibium.LibreDownloadManager.downloads"
 
     let folders = AppFolders()
     let engine: EmbeddedEngine
     let downloads: DownloadsModel
+    var page: Page? {
+        didSet { if let page { lastPage = page } }
+    }
+    /// Stays on screen while it moves out of it.
+    private(set) var lastPage: Page?
+    /// Which of the two is visible where there is only room for one.
+    var column = NavigationSplitViewColumn.sidebar
+    /// Several downloads are being chosen by hand.
+    var chosen: Set<DownloadID>?
     /// The add dialog on screen.
     var form: AddForm?
+    /// The downloads whose speed limit is being edited.
+    var limited: SpeedLimitForm?
+    var preview: URL?
     private(set) var isOnline = true
 
     @ObservationIgnored private let handOver: HandOverCoordinator
@@ -68,7 +87,7 @@ final class PhoneModel {
         updateIdleTimer()
         Task {
             await handOver.comeBack()
-            await add(SharedLinks()?.take() ?? [])
+            await add(SharedOffers()?.take() ?? Offer())
         }
     }
 
@@ -77,6 +96,8 @@ final class PhoneModel {
         isActive = false
         hasDeliveredEarly = false
         downloads.isOnScreen = false
+        // Nobody can undo it any more, and the app may never come back.
+        downloads.commitRemoval()
         let time = BackgroundTime(name: "Hand over downloads")
         Task {
             await handOver.leave()
@@ -134,34 +155,106 @@ final class PhoneModel {
         Task { await handOver.networkChanged(isOnline: isOnline) }
     }
 
+    // MARK: Pages
+
+    func show(_ page: Page) {
+        self.page = page
+        column = .detail
+    }
+
+    func leavePage() {
+        page = nil
+        column = .sidebar
+    }
+
+    func toggleChosen(_ id: DownloadID) {
+        if chosen?.remove(id) == nil { chosen?.insert(id) }
+    }
+
     // MARK: Adding
 
     func showOffer() {
-        guard let settings = downloads.settings, let links = downloads.takeOfferedLinks() else { return }
+        guard let settings = downloads.settings, let offer = downloads.takeOffer() else { return }
         if let form {
-            form.add(links)
+            form.add(offer)
         } else {
-            form = AddForm(engine: engine, settings: settings, links: links)
+            form = AddForm(engine: engine, settings: settings, offer: offer)
         }
     }
 
-    func added(_ newest: DownloadID?) {
-        if let newest { downloads.reveal(newest) }
+    func added(_ ids: [DownloadID]) {
+        ids.forEach(downloads.added)
+        if let newest = ids.last { downloads.reveal(newest) }
         Task { await Notifications.askForPermission() }
     }
 
     /// Adds links that the user has already confirmed elsewhere, so only failures need the dialog.
-    func add(_ links: [String]) async {
-        guard !links.isEmpty else { return }
+    /// Torrents do in any case, to choose their files.
+    func add(_ offer: Offer) async {
+        if offer.isEmpty { return }
         while downloads.settings == nil {
-            guard isActive else { return downloads.offer(links) }
+            guard isActive else { return downloads.open(offer) }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        let form = AddForm(engine: engine, settings: downloads.settings!, links: links)
+        guard offer.torrents.isEmpty, !offer.links.contains(where: { Links.isTorrent($0) }) else {
+            return downloads.open(offer)
+        }
+        let form = AddForm(engine: engine, settings: downloads.settings!, offer: offer)
         let result = await form.submit()
-        added(result.newest)
+        added(result.added)
         if !result.isDone, self.form == nil { self.form = form }
     }
+}
+
+extension PhoneModel: DownloadHost {
+    /// All folders are on the same drive.
+    var canChooseFolder: Bool { false }
+
+    func chooseFolder(for id: DownloadID) {}
+
+    func open(_ ids: Set<DownloadID>) {
+        guard let download = downloads.targets(of: .removeWithFile, in: ids).first?.download else { return }
+        if FileManager.default.fileExists(atPath: download.file.path) {
+            preview = download.file
+        } else {
+            downloads.notice = "“\(download.filename)” has been moved or deleted"
+        }
+    }
+
+    func showFiles(of ids: Set<DownloadID>) { open(ids) }
+
+    func limitSpeed(of ids: Set<DownloadID>) {
+        limited = SpeedLimitForm(downloads.targets(of: .limitSpeed, in: ids))
+    }
+
+    func freeUpSpace() {
+        // There is no link to that page.
+        downloads.notice = """
+            Remove finished files here, or open the Settings app and choose General, \
+            \(UIDevice.current.model) Storage, to see what takes up the space
+            """
+    }
+
+    func openPage(_ link: String) {
+        if let url = URL(string: link) { UIApplication.shared.open(url) }
+    }
+
+    func copy(_ text: String) {
+        UIPasteboard.general.string = text
+    }
+
+    func note(on download: Download) -> String? {
+        if !isOnline, download.state == .queued { return "Waiting for a network" }
+        return download.continuesInBackground == false ? "Continues only while this app is open" : nil
+    }
+
+    func folderName(_ path: String) -> String {
+        let below = path.replacing(folders.documents.path, with: "", maxReplacements: 1).drop { $0 == "/" }
+        return below.isEmpty ? Self.appName : "\(Self.appName)/\(below)"
+    }
+
+    /// The name of the app's folder in the Files app.
+    static let appName = Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "Files"
 }
 
 /// Keeps the app running for a while after it has left the screen.

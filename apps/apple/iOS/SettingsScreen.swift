@@ -13,7 +13,7 @@ struct SettingsScreen: View {
                         editor: SettingsEditor(engine: phone.engine, settings: settings), downloads: phone.downloads)
                 } else {
                     // The engine could not be opened; the list says why.
-                    Form { GeneralSections() }
+                    Form { GeneralSections() }.plainHeaders()
                 }
             }
             .navigationTitle("Settings")
@@ -33,16 +33,18 @@ private struct SettingsForm: View {
 
     var body: some View {
         Form {
+            Section { QueueRows(editor: editor) }
+            SpeedSettings(editor: editor)
+            MirrorSettings(editor: editor)
             Section {
-                EngineNumberRows(editor: editor)
+                Text("Torrents run while this app is open. The system does not let them go on in the background")
+            } header: {
+                Text("Torrents")
             }
-            Section {
-                SpeedLimitRows(limit: $editor.limit, commit: editor.applyLimit)
-            } footer: {
-                Text("Applies to all downloads together")
-            }
+            TorrentSettings(editor: editor)
             GeneralSections()
         }
+        .plainHeaders()
         .followsSettings(of: downloads, in: editor)
     }
 }
@@ -56,8 +58,8 @@ private struct GeneralSections: View {
             Text(
                 """
                 When you leave the app, the system goes on with your downloads. It decides itself how fast, and speed \
-                limits do not apply. Downloads that a server cannot continue, and links with a password, only run \
-                while the app is open. If you swipe the app away, everything waits until you open it again.
+                limits do not apply. Torrents, downloads that a server cannot continue, and links with a password only \
+                run while the app is open. If you swipe the app away, everything waits until you open it again.
                 """)
         }
         Section {

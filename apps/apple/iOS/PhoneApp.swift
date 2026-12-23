@@ -9,6 +9,7 @@ struct PhoneApp: App {
         WindowGroup {
             DownloadsScreen(phone: delegate.phone)
         }
+        .commands { PhoneCommands(phone: delegate.phone) }
         .onChange(of: phase, initial: true) { _, phase in
             switch phase {
             case .active: delegate.phone.becameActive()

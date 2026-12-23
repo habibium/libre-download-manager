@@ -1,9 +1,10 @@
 import AppIntents
+import LdmKit
 
 /// Lets shortcuts start downloads.
 struct DownloadLinkIntent: AppIntent {
     static let title: LocalizedStringResource = "Download Link"
-    static let description = IntentDescription("Downloads a file from a web link.")
+    static let description = IntentDescription("Downloads what a web or magnet link leads to.")
     static let openAppWhenRun = true
 
     @Parameter(title: "Link") var link: URL
@@ -11,7 +12,7 @@ struct DownloadLinkIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await phone.add([link.absoluteString])
+        await phone.add(Offer(links: [link.absoluteString]))
         return .result()
     }
 }

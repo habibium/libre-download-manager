@@ -5,13 +5,12 @@ import SwiftUI
 struct AddScreen: View {
     @Bindable var form: AddForm
     let folders: AppFolders
-    /// Receives the newest download, if there is one.
-    let done: @MainActor (DownloadID?) -> Void
-
-    private static let appName = Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? ""
+    /// Receives what was added, the newest last.
+    let done: @MainActor ([DownloadID]) -> Void
 
     @State private var folder = ""
     @State private var showsOptions = false
+    @State private var isChoosingTorrents = false
     @FocusState private var isEditingLinks: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -19,50 +18,37 @@ struct AddScreen: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Links", text: $form.text, prompt: Text("https://"), axis: .vertical)
+                    TextField("Links", text: $form.text, prompt: Text(verbatim: "https:// or magnet:"), axis: .vertical)
                         .lineLimit(2...8)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($isEditingLinks)
                         .accessibilityIdentifier("links")
-                    if let error = form.error {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .symbolRenderingMode(.multicolor)
-                            .accessibilityIdentifier("error")
-                    }
-                    PasteButton(payloadType: LinkText.self) { items in
-                        form.add(Links.find(in: items.joined))
+                    FormErrorRow(form: form)
+                    ViewThatFits(in: .horizontal) {
+                        HStack { sources }
+                        VStack(alignment: .leading) { sources }
                     }
                 } footer: {
-                    Text("Put each link on its own line")
+                    Text("Web and magnet links, each on its own line")
                 }
 
+                TorrentSections(form: form)
+
                 Section {
-                    if form.takesFilename {
-                        LabeledContent("File name") {
-                            TextField("File name", text: $form.filename, prompt: Text("Optional"))
-                                .multilineTextAlignment(.trailing)
-                                .autocorrectionDisabled()
-                        }
-                    }
+                    PriorityRow(form: form)
                     LabeledContent("Folder") {
                         TextField("Folder", text: $folder, prompt: Text("Optional"))
                             .multilineTextAlignment(.trailing)
                             .autocorrectionDisabled()
                     }
                 } footer: {
-                    Text("You find it in the Files app under On My \(UIDevice.current.model), \(Self.appName)")
+                    Text("You find it in the Files app under On My \(UIDevice.current.model), \(PhoneModel.appName)")
                 }
 
                 Section {
-                    DisclosureGroup("More options", isExpanded: $showsOptions) {
-                        NumberRow(value: $form.connections, range: EngineSettings.connectionRange) {
-                            Text("Connections")
-                        }
-                        SpeedLimitRows(limit: $form.limit)
-                        Toggle("Start paused", isOn: $form.startsPaused)
-                    }
+                    DisclosureGroup("More options", isExpanded: $showsOptions) { MoreOptions(form: form) }
                 }
             }
             .disabled(form.isBusy)
@@ -83,8 +69,28 @@ struct AddScreen: View {
                     }
                 }
             }
-            .onAppear { isEditingLinks = form.links.isEmpty }
+            .onAppear { isEditingLinks = form.links.isEmpty && form.torrents.isEmpty }
+            .onChange(of: form.hasWrongOption) { if form.hasWrongOption { showsOptions = true } }
             .interactiveDismissDisabled(form.isBusy)
+        }
+    }
+
+    @ViewBuilder private var sources: some View {
+        PasteButton(payloadType: OfferedItem.self, onPaste: paste)
+        Button("Torrent File…", systemImage: "folder") { isChoosingTorrents = true }
+            .buttonStyle(.bordered)
+            .fileImporter(
+                isPresented: $isChoosingTorrents, allowedContentTypes: [.torrent], allowsMultipleSelection: true
+            ) { result in
+                if case .success(let files) = result { form.add(files: files) }
+            }
+    }
+
+    private func paste(_ items: [OfferedItem]) {
+        do throws(EngineError) {
+            form.add(try Offer(items))
+        } catch {
+            form.complain(error.message)
         }
     }
 
@@ -92,7 +98,7 @@ struct AddScreen: View {
         form.directory = folders.directory(named: folder)
         Task {
             let result = await form.submit()
-            if result.isDone || result.newest != nil { done(result.newest) }
+            if result.isDone || !result.added.isEmpty { done(result.added) }
             if result.isDone { dismiss() }
         }
     }
