@@ -34,11 +34,12 @@ struct DetailsView: View {
 private struct Hero: View {
     let item: DownloadItem
     let host: any DownloadHost
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                FileIcon(item: item, size: 40)
+                if !typeSize.isAccessibilitySize { FileIcon(item: item, size: 40) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.filename)
                         .font(.title3.weight(.semibold))
