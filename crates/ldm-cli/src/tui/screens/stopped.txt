@@ -1,0 +1,24 @@
+  Downloads   Statistics
+ ▲ The download engine was stopped. Downloads wait.               r Start again
+  All 8   Active 6   Finished 2
+    Name                              Progress              Speed    Time left
+  ○ notes.pdf                         Queued
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%
+  ↓ debian-13.2.0-amd64-DVD-1.iso ▼   ━━╸───────  28%
+  ↑ Alpine Images 3.23                Seeding · 1.1 MB/s
+  ↓ live-stream.ts                            35.0 MB
+  ‖ lecture-07.mkv                    ━━━━╸─────  45%  Paused
+  ✗ missing-file.tar.gz               Failed: server returned 404 Not Found
+  ✓ holiday-2026.zip                  Completed · 800.0 MB · Verified
+
+
+
+
+
+
+
+
+
+
+
+ r Start again  ? Help  q Quit

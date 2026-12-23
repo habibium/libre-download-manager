@@ -5,11 +5,10 @@ use std::time::{Duration, Instant};
 
 use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState, EngineEvent};
 use ldm_ipc::{Client, Error as IpcError, Notification};
-use unicode_width::UnicodeWidthStr;
 
-use crate::Error;
-use crate::output::{clean, cut, describe, fit, percent};
+use crate::output::{clean, cut, describe, fit, percent, width};
 use crate::platform;
+use crate::{Error, no_download};
 
 const REDRAW_INTERVAL: Duration = Duration::from_millis(100);
 const FALLBACK_SIZE: (usize, usize) = (80, 24);
@@ -44,7 +43,7 @@ pub fn follow(client: Client, ids: &[DownloadId]) -> Result<bool, Error> {
         let done = tracker.items.iter().all(Item::is_done);
         view.show(&tracker.items, done)?;
         if done {
-            return Ok(tracker.items.iter().all(|item| item.info.state == DownloadState::Completed));
+            return Ok(tracker.items.iter().all(|item| item.info.state.has_file()));
         }
     }
 }
@@ -56,7 +55,7 @@ struct Item {
 
 impl Item {
     fn is_done(&self) -> bool {
-        self.removed || self.info.state.is_finished()
+        self.removed || self.info.state.is_finished() || self.info.state.has_file()
     }
 
     fn describe(&self) -> String {
@@ -71,10 +70,14 @@ struct Tracker {
 impl Tracker {
     fn new(downloads: Vec<DownloadInfo>, ids: &[DownloadId]) -> Result<Self, Error> {
         if let Some(id) = ids.iter().find(|id| !downloads.iter().any(|info| info.id == **id)) {
-            return Err(Error::Failed(format!("there is no download {id}")));
+            return Err(no_download(*id));
         }
         let wanted = |info: &DownloadInfo| {
-            if ids.is_empty() { info.state.can_pause() } else { ids.contains(&info.id) }
+            if ids.is_empty() {
+                info.state.can_pause() && !info.state.has_file()
+            } else {
+                ids.contains(&info.id)
+            }
         };
         let items = downloads.into_iter().filter(wanted).map(|info| Item { info, removed: false }).collect();
         Ok(Self { items })
@@ -194,7 +197,7 @@ fn lines(items: &[Item], columns: usize, max: usize) -> Vec<String> {
         order.truncate(max.saturating_sub(1));
     }
     let names: Vec<String> = order.iter().map(|item| clean(&item.info.filename)).collect();
-    let longest = names.iter().map(|name| name.width()).max().unwrap_or(0);
+    let longest = names.iter().map(|name| width(name)).max().unwrap_or(0);
     let name_width = longest.min(columns * 2 / 5);
     let bar_width = if columns >= 90 { 20 } else { 0 };
     let mut lines: Vec<String> = order
@@ -239,6 +242,7 @@ mod tests {
             info(1, "a", DownloadState::Completed, 1, Some(1)),
             info(2, "b", DownloadState::Queued, 0, None),
             info(3, "c", DownloadState::Paused, 0, None),
+            info(4, "d", DownloadState::Seeding, 1, Some(1)),
         ];
         let tracker = Tracker::new(downloads.clone(), &[]).unwrap();
         assert_eq!(tracker.items.iter().map(|item| item.info.id).collect::<Vec<_>>(), [2]);
@@ -262,7 +266,7 @@ mod tests {
         for columns in [10, 40, 80, 200] {
             let lines = lines(&items, columns, 3);
             assert_eq!(lines.len(), 3);
-            assert!(lines.iter().all(|line| line.width() < columns), "{lines:?}");
+            assert!(lines.iter().all(|line| width(line) < columns), "{lines:?}");
         }
         assert_eq!(lines(&items, 80, 3)[2], "… and 3 more");
         assert_eq!(lines(&items, 80, usize::MAX).len(), 5);

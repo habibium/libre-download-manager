@@ -1,26 +1,32 @@
+mod add;
 mod args;
+mod calendar;
+mod chart;
 mod follow;
+mod look;
 mod output;
 mod platform;
+mod report;
+mod show;
+mod torrent;
+mod tui;
 
-use std::io::{self, BufWriter, ErrorKind, Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, BufWriter, ErrorKind, Write};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
-use std::{env, fmt, fs, thread};
+use std::{env, fmt, thread};
 
 use ldm_ipc::protocol::*;
-use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Settings, SettingsPatch, format};
+use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState, Settings, SettingsPatch};
 use ldm_ipc::{Client, Error as IpcError, Paths};
 
-use args::{Command, Key, Targets, Text};
-use output::clean;
+use args::{Command, Key, Targets};
+use output::{clean, priority_name};
 use platform::Process;
+use report::limit_text;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
-/// Far above any real header, far below what could fill the memory.
-const MAX_TEXT_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug)]
 pub enum Error {
@@ -40,6 +46,7 @@ impl fmt::Display for Error {
             {
                 f.write_str("the download engine does not answer")
             }
+            Self::Engine(IpcError::Rpc(error)) => f.write_str(&explain(error)),
             Self::Engine(error) => f.write_str(&clean(&error.to_string())),
             Self::Output(error) => write!(f, "cannot write the output: {error}"),
         }
@@ -64,6 +71,20 @@ impl From<lexopt::Error> for Error {
     }
 }
 
+/// What the engine says, or more where that does not help.
+pub fn explain(error: &RpcError) -> String {
+    if error.code == error_code::METHOD_NOT_FOUND {
+        return "the download engine cannot do this. If it still runs from before an update, \
+                'ldm stop' ends it, and the next command starts the new one"
+            .into();
+    }
+    clean(&error.message)
+}
+
+pub fn no_download(id: DownloadId) -> Error {
+    Error::Failed(format!("no download {id}; 'ldm list' shows them"))
+}
+
 fn main() -> ExitCode {
     let result = args::parse(env::args_os().skip(1)).map_err(Error::from).and_then(run);
     match result {
@@ -84,10 +105,19 @@ fn run(command: Command) -> Result<bool, Error> {
     match command {
         Command::Help(text) => out.write_all(text.as_bytes())?,
         Command::Version => writeln!(out, "ldm {}", env!("CARGO_PKG_VERSION"))?,
+        Command::Start if !tui::is_possible() => out.write_all(args::HELP.as_bytes())?,
+        Command::Start => {
+            drop(out);
+            return tui::run(Vec::new()).map(|()| true);
+        }
+        Command::Tui(links) => {
+            drop(out);
+            return tui::run(links).map(|()| true);
+        }
         Command::Add(options) => {
             // `follow` writes to standard output itself.
             drop(out);
-            return add(options);
+            return add::add(*options);
         }
         Command::Follow(ids) => {
             drop(out);
@@ -96,12 +126,21 @@ fn run(command: Command) -> Result<bool, Error> {
         Command::List { json } => {
             let downloads = connect()?.call::<List>(Empty {})?;
             if json {
-                serde_json::to_writer_pretty(&mut out, &downloads).map_err(io::Error::from)?;
-                writeln!(out)?;
+                print_json(&mut out, &downloads)?;
             } else {
                 output::table(&downloads, &mut out)?;
             }
         }
+        Command::Info { id, json } => show::info(id, json, &mut out)?,
+        Command::Files { target, select, json } => show::files(target, select, json, &mut out)?,
+        Command::Stats { days, json } => show::stats(days, json, &mut out)?,
+        Command::Priority(ids, priority) => {
+            let done = format!("{} priority for", priority_name(priority));
+            ok = for_each(&ids, &mut out, &done, |client, id| {
+                client.call::<SetPriority>(SetPriorityParams { id, priority })
+            })?;
+        }
+        Command::CompleteIds => show::complete_ids(&mut out)?,
         Command::Pause(Targets::All) => {
             connect()?.call::<PauseAll>(Empty {})?;
             writeln!(out, "Paused all downloads.")?;
@@ -135,17 +174,19 @@ fn run(command: Command) -> Result<bool, Error> {
             })?;
         }
         Command::Limit { id, speed } => {
-            let info = connect()?.call::<SetSpeedLimit>(SpeedLimit { id, speed_limit: speed })?;
+            let limited = connect()?.call::<SetSpeedLimit>(SpeedLimit { id, speed_limit: speed });
+            let info = limited.map_err(|error| about(id, error))?;
             writeln!(out, "{}: {}", clean(&info.filename), limit_text(info.speed_limit))?;
         }
         Command::Clear => {
             connect()?.call::<ClearFinished>(Empty {})?;
             writeln!(out, "Cleared the finished downloads. The files stay on disk.")?;
         }
-        Command::ShowSettings(key) => {
+        Command::ShowSettings { key, json } => {
             let settings = connect()?.call::<GetSettings>(Empty {})?;
             match key {
                 Some(key) => writeln!(out, "{}", setting_text(&settings, key))?,
+                None if json => print_json(&mut out, &settings)?,
                 None => {
                     for key in Key::ALL {
                         writeln!(out, "{:<14}  {}", key.name(), setting_text(&settings, key))?;
@@ -156,7 +197,7 @@ fn run(command: Command) -> Result<bool, Error> {
         Command::ChangeSetting(key, value) => {
             let mut patch = key.patch(&value)?;
             if let Some(directory) = &mut patch.download_dir {
-                *directory = absolute(directory)?;
+                *directory = add::absolute(directory)?;
             }
             let settings = connect()?.call::<UpdateSettings>(patch.clone())?;
             writeln!(out, "{}  {}", key.name(), setting_text(&settings, key))?;
@@ -170,7 +211,20 @@ fn run(command: Command) -> Result<bool, Error> {
     Ok(ok)
 }
 
-fn connect() -> Result<Client, Error> {
+pub fn print_json(out: &mut impl Write, value: &impl serde::Serialize) -> io::Result<()> {
+    serde_json::to_writer_pretty(&mut *out, value).map_err(io::Error::from)?;
+    writeln!(out)
+}
+
+/// An error of a call about a single download.
+pub fn about(id: DownloadId, error: IpcError) -> Error {
+    match error {
+        IpcError::Rpc(error) if error.code == error_code::NOT_FOUND => no_download(id),
+        error => error.into(),
+    }
+}
+
+pub fn connect() -> Result<Client, Error> {
     let mut client = Client::connect_or_start(&Paths::from_env())?;
     client.set_timeout(Some(CALL_TIMEOUT)).map_err(IpcError::from)?;
     let info = client.call::<Info>(Empty {})?;
@@ -196,7 +250,10 @@ fn for_each(
         match action(&mut client, id) {
             Ok(info) => writeln!(out, "{done} {id}: {}", clean(&info.filename))?,
             Err(IpcError::Rpc(error)) => {
-                eprintln!("ldm: {id}: {}", clean(&error.message));
+                match error.code {
+                    error_code::NOT_FOUND => eprintln!("ldm: {}", no_download(id)),
+                    _ => eprintln!("ldm: {id}: {}", explain(&error)),
+                }
                 ok = false;
             }
             Err(error) => return Err(error.into()),
@@ -211,114 +268,6 @@ fn unfinished(client: &mut Client) -> Result<Vec<DownloadId>, Error> {
     Ok(downloads.iter().filter(wanted).map(|info| info.id).collect())
 }
 
-fn add(options: args::Add) -> Result<bool, Error> {
-    let request = request_template(&options)?;
-    let mut client = connect()?;
-    let mut ids = Vec::new();
-    for url in &options.urls {
-        match client.call::<Add>(AddRequest { url: url.clone(), ..request.clone() }) {
-            Ok(info) => {
-                let mut out = io::stdout().lock();
-                writeln!(out, "Added {}: {}", info.id, clean(&info.path().to_string_lossy()))?;
-                ids.push(info.id);
-            }
-            Err(IpcError::Rpc(error)) => eprintln!("ldm: {}: {}", clean(url), clean(&error.message)),
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let all_added = ids.len() == options.urls.len();
-    let all_completed = !options.follow || ids.is_empty() || follow::follow(client, &ids)?;
-    Ok(all_added && all_completed)
-}
-
-fn request_template(options: &args::Add) -> Result<AddRequest, Error> {
-    let mut request = AddRequest {
-        referrer: options.referer.clone(),
-        user_agent: options.user_agent.clone(),
-        connections: options.connections,
-        speed_limit: options.limit,
-        start_paused: options.paused,
-        ..AddRequest::default()
-    };
-
-    let mut directory = options.directory.clone();
-    if let Some(output) = &options.output {
-        let is_directory = output.to_string_lossy().ends_with(std::path::is_separator);
-        let name = output.file_name().filter(|_| !is_directory);
-        let name =
-            name.ok_or_else(|| Error::Usage("--output needs a file name; use --dir for a directory".into()))?;
-        let name = name.to_str().ok_or_else(|| Error::Usage("the file name is not valid UTF-8".into()))?;
-        request.filename = Some(name.to_owned());
-        if let Some(parent) = output.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            directory = Some(directory.unwrap_or_default().join(parent));
-        }
-    }
-    request.directory = directory.as_deref().map(absolute).transpose()?;
-
-    for text in &options.headers {
-        for line in read(text)?.lines().filter(|line| !line.trim().is_empty()) {
-            let (name, value) = split_header(line)?;
-            // The engine sends these only where they belong, unlike an extra header.
-            match name.to_ascii_lowercase().as_str() {
-                "cookie" => request.cookies = Some(value),
-                "referer" => request.referrer = Some(value),
-                "user-agent" => request.user_agent = Some(value),
-                _ => request.headers.push((name, value)),
-            }
-        }
-    }
-    if let Some(cookie) = &options.cookie {
-        request.cookies = Some(cookie_value(&read(cookie)?)?);
-    }
-    Ok(request)
-}
-
-fn split_header(line: &str) -> Result<(String, String), Error> {
-    match line.split_once(':') {
-        Some((name, value)) if !name.trim().is_empty() => Ok((name.trim().into(), value.trim().into())),
-        // Does not repeat the text, which may be secret.
-        _ => Err(Error::Usage("headers must look like 'Name: value'".into())),
-    }
-}
-
-fn cookie_value(text: &str) -> Result<String, Error> {
-    let text = text.trim();
-    let is_header = text.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("cookie:"));
-    let value = if is_header { text[7..].trim() } else { text };
-    if value.is_empty() || value.contains(['\n', '\r', '\t']) {
-        return Err(Error::Usage("cookies must be a single line such as 'name=value; name2=value2'".into()));
-    }
-    Ok(value.to_owned())
-}
-
-fn read(text: &Text) -> Result<String, Error> {
-    let (name, source): (String, Box<dyn Read>) = match text {
-        Text::Inline(value) => return Ok(value.clone()),
-        Text::Stdin => ("standard input".into(), Box::new(io::stdin())),
-        Text::File(path) => {
-            let name = path.display().to_string();
-            let file = fs::File::open(path).map_err(|error| Error::Failed(format!("{name}: {error}")))?;
-            (name, Box::new(file))
-        }
-    };
-    let mut value = String::new();
-    let size = source
-        .take(MAX_TEXT_BYTES + 1)
-        .read_to_string(&mut value)
-        .map_err(|error| Error::Failed(format!("{name}: {error}")))?;
-    if size as u64 > MAX_TEXT_BYTES {
-        return Err(Error::Failed(format!("{name}: too large for a header")));
-    }
-    Ok(value)
-}
-
-fn absolute(path: &Path) -> Result<PathBuf, Error> {
-    if path.to_str().is_none() {
-        return Err(Error::Usage("the directory name is not valid UTF-8".into()));
-    }
-    std::path::absolute(path).map_err(|error| Error::Failed(format!("{}: {error}", path.display())))
-}
-
 fn setting_text(settings: &Settings, key: Key) -> String {
     match key {
         Key::DownloadDir => clean(&settings.download_dir.to_string_lossy()),
@@ -326,7 +275,19 @@ fn setting_text(settings: &Settings, key: Key) -> String {
         Key::MaxConcurrent => settings.max_concurrent.to_string(),
         Key::SpeedLimit => limit_text(settings.speed_limit),
         Key::MaxRetries => settings.max_retries.to_string(),
+        Key::Mirrors => switch_text(settings.use_mirrors).into(),
+        Key::GithubProxies if settings.github_proxies.is_empty() => "none".into(),
+        Key::GithubProxies => clean(&settings.github_proxies.join(",")),
+        Key::UploadLimit => limit_text(settings.upload_limit),
+        Key::SeedRatio => format!("{}%", settings.seed_ratio),
+        Key::TorrentPort if settings.torrent_port == 0 => "any".into(),
+        Key::TorrentPort => settings.torrent_port.to_string(),
+        Key::TorrentUpnp => switch_text(settings.torrent_upnp).into(),
     }
+}
+
+fn switch_text(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
 
 /// The engine clamps numbers to what it supports.
@@ -334,10 +295,7 @@ fn applied(patch: &SettingsPatch, settings: &Settings) -> bool {
     patch.connections.is_none_or(|value| value == settings.connections)
         && patch.max_concurrent.is_none_or(|value| value == settings.max_concurrent)
         && patch.max_retries.is_none_or(|value| value == settings.max_retries)
-}
-
-fn limit_text(limit: u64) -> String {
-    if limit == 0 { "unlimited".into() } else { format::speed(limit) }
+        && patch.seed_ratio.is_none_or(|value| value == settings.seed_ratio)
 }
 
 /// Returns once the engine process is gone, so that it can be replaced or started again.
@@ -367,63 +325,4 @@ fn stop() -> Result<&'static str, Error> {
         thread::sleep(Duration::from_millis(20));
     }
     Ok("Stopped the download engine.")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn template(options: args::Add) -> AddRequest {
-        request_template(&options).unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    #[test]
-    fn output_may_contain_a_directory() {
-        let cwd = env::current_dir().unwrap();
-        let request = template(args::Add { output: Some("sub/a.iso".into()), ..args::Add::default() });
-        assert_eq!(request.filename.as_deref(), Some("a.iso"));
-        assert_eq!(request.directory, Some(cwd.join("sub")));
-
-        let request = template(args::Add {
-            directory: Some("/data".into()),
-            output: Some("a.iso".into()),
-            ..args::Add::default()
-        });
-        assert_eq!(request.directory, Some(std::path::absolute("/data").unwrap()));
-
-        let request = template(args::Add { output: Some("a.iso".into()), ..args::Add::default() });
-        assert_eq!(request.directory, None);
-
-        let directory = args::Add { output: Some("sub/".into()), ..args::Add::default() };
-        assert!(matches!(request_template(&directory), Err(Error::Usage(_))));
-    }
-
-    #[test]
-    fn credentials_go_to_their_own_fields() {
-        let inline = |text: &str| Text::Inline(text.into());
-        let request = template(args::Add {
-            headers: vec![inline("Cookie: a=1"), inline("X-Token: b: c"), inline("user-agent: UA")],
-            ..args::Add::default()
-        });
-        assert_eq!(request.cookies.as_deref(), Some("a=1"));
-        assert_eq!(request.user_agent.as_deref(), Some("UA"));
-        assert_eq!(request.headers, [("X-Token".to_owned(), "b: c".to_owned())]);
-    }
-
-    #[test]
-    fn cookies_are_one_line() {
-        let value = |text| cookie_value(text).map_err(|error| error.to_string());
-        assert_eq!(value("a=1; b=2\n").unwrap(), "a=1; b=2");
-        assert_eq!(value("Cookie: a=1").unwrap(), "a=1");
-        assert_eq!(value("é=1").unwrap(), "é=1");
-        assert!(value("").is_err());
-        assert!(
-            value(".example.com\tTRUE\t/\tTRUE\t0\ta\tsecret").is_err_and(|error| !error.contains("secret"))
-        );
-    }
-
-    #[test]
-    fn malformed_headers_are_not_repeated() {
-        assert!(split_header("topsecret").is_err_and(|error| !error.to_string().contains("topsecret")));
-    }
 }

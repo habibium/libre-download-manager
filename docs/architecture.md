@@ -26,6 +26,28 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-windows` | What the Windows programs need from the system; empty elsewhere |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request |
 
+## Terminal
+
+`ldm` holds the commands and, in `src/tui`, the full screen.
+
+| Module | Role |
+|---|---|
+| `look`, `chart`, `report` | Text with a meaning instead of a colour, charts and descriptions. Commands and full screen use the same |
+| `tui/app` | State and what keys do to it. Knows neither the terminal nor the engine, so tests drive it directly |
+| `tui/view`, `form`, `files` | Drawing into the buffer of `ratatui-core`. `tui/screens` holds what tests expect to see |
+| `tui/engine` | Connections to the engine, on threads of their own |
+| `tui/session`, `events`, `keys`, `screen` | The terminal: modes, signals, input and output |
+
+- **Names come from strangers.** `output::clean` drops control characters and invisible ones; everything drawn
+  goes through it. Terminals disagree about the width of many characters, so after each foreign one the cursor
+  is set again, and text with combining marks gets the most columns that any terminal may use for it.
+- **The terminal is given back** in every case, also after a panic, a signal, or Ctrl+Z. If the terminal itself
+  is gone or takes nothing any more, the program ends.
+- **Nothing is drawn without a reason.** The main thread sleeps until something arrives. Progress is drawn at
+  most four times a second, and only cells that have changed are sent.
+- On Unix, keys are read by `tui/keys` instead of `crossterm`, which loses keys that arrive together with a new
+  window size and never ends when the terminal is gone.
+
 ## Mac
 
 The Mac app works like the Linux one. Its bundle holds all programs in `Contents/MacOS` and the browser

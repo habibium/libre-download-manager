@@ -1,0 +1,24 @@
+  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  All 8   Active 6   Finished 2
+    Name                              Progress              Speed    Time left
+  ○ notes.pdf                         Queued
+▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲  ━━━━━━────  62%   12.4 MB/s   1 min 53 s
+  ↓ debian-13.2.0-amd64-DVD-1.iso ▼   ━━╸───────  28%    9.1 MB/s    5 min 2 s
+  ↑ Alpine Images 3.23                Seeding · 1.1 MB/s
+  ↓ live-stream.ts                            35.0 MB  900.0 kB/s
+  ‖ lect╭─ Remove download? ───────────────────────────────────────────╮
+  ✗ miss│                                                              │und
+  ✓ holi│ “ubuntu-26.04-desktop-amd64.iso” is not finished. The part   │
+        │ downloaded so far will be deleted.                           │
+        │                                                              │
+        │ [ Remove ]  [ Keep ]                                         │
+        ╰──────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+ y Remove  n Keep
