@@ -24,6 +24,8 @@ pub enum Job {
         data: Vec<u8>,
         permit: OwnedSemaphorePermit,
     },
+    /// Everything that is there of an unfinished piece, since somebody else sends all of it again.
+    Drop(u32),
     Select(Vec<u32>),
 }
 
@@ -77,6 +79,9 @@ impl Disk {
     }
 }
 
+/// When it has begun, and what will come of it.
+type Saving = (Instant, JoinHandle<io::Result<()>>);
+
 struct Writer {
     meta: Arc<Metainfo>,
     storage: Arc<Storage>,
@@ -88,43 +93,14 @@ struct Writer {
 
 impl Writer {
     async fn run(self, mut jobs: mpsc::UnboundedReceiver<Job>) -> io::Result<()> {
-        let mut saving: Option<(Instant, JoinHandle<io::Result<()>>)> = None;
-        // Empty files need nobody to send them.
-        let mut next_save = Some(Instant::now());
-        let mut earliest = Instant::now();
-        let result = loop {
-            tokio::select! {
-                job = jobs.recv() => {
-                    let Some(job) = job else { break Ok(()) };
-                    let mut batch = vec![job];
-                    while batch.len() < MAX_BATCH && let Ok(job) = jobs.try_recv() {
-                        batch.push(job);
-                    }
-                    if let Err(error) = self.process(batch).await {
-                        break Err(error);
-                    }
-                    let is_urgent = self.storage.has_finished_files();
-                    next_save.get_or_insert(earliest);
-                    if is_urgent {
-                        next_save = Some(Instant::now());
-                    }
-                }
-                () = sleep_until(next_save.unwrap_or(earliest)), if saving.is_none() && next_save.is_some() => {
-                    next_save = None;
-                    let (storage, host) = (self.storage.clone(), self.host.clone());
-                    let task = tokio::task::spawn_blocking(move || storage.save(&*host));
-                    saving = Some((Instant::now(), task));
-                }
-                (started, result) = saved(&mut saving), if saving.is_some() => {
-                    saving = None;
-                    // Do not keep a slow disk busy with syncing.
-                    earliest = Instant::now() + SAVE_INTERVAL.max(started.elapsed() * 5);
-                    if let Err(error) = result {
-                        break Err(error);
-                    }
-                    let _ = self.done.send(Done::Saved);
-                }
-            }
+        // Finished files may have been found missing. If the state did not know before their partial
+        // ones are created, nobody would ever delete those after a crash.
+        let (storage, host) = (self.storage.clone(), self.host.clone());
+        let begun = blocking(move || storage.save(&*host)).await;
+        let mut saving = None;
+        let result = match begun {
+            Ok(()) => self.work(&mut jobs, &mut saving).await,
+            error => error,
         };
         let result = match saving {
             Some((_, task)) => result
@@ -147,6 +123,47 @@ impl Writer {
         result.and(closed)
     }
 
+    /// Until there are no more jobs.
+    async fn work(
+        &self,
+        jobs: &mut mpsc::UnboundedReceiver<Job>,
+        saving: &mut Option<Saving>,
+    ) -> io::Result<()> {
+        let _ = self.done.send(Done::Saved);
+        let mut next_save = None;
+        let mut earliest = Instant::now();
+        loop {
+            tokio::select! {
+                job = jobs.recv() => {
+                    let Some(job) = job else { return Ok(()) };
+                    let mut batch = vec![job];
+                    while batch.len() < MAX_BATCH && let Ok(job) = jobs.try_recv() {
+                        batch.push(job);
+                    }
+                    self.process(batch).await?;
+                    let is_urgent = self.storage.has_finished_files();
+                    next_save.get_or_insert(earliest);
+                    if is_urgent {
+                        next_save = Some(Instant::now());
+                    }
+                }
+                () = sleep_until(next_save.unwrap_or(earliest)), if saving.is_none() && next_save.is_some() => {
+                    next_save = None;
+                    let (storage, host) = (self.storage.clone(), self.host.clone());
+                    let task = tokio::task::spawn_blocking(move || storage.save(&*host));
+                    *saving = Some((Instant::now(), task));
+                }
+                (started, result) = saved(saving), if saving.is_some() => {
+                    *saving = None;
+                    // Do not keep a slow disk busy with syncing.
+                    earliest = Instant::now() + SAVE_INTERVAL.max(started.elapsed() * 5);
+                    result?;
+                    let _ = self.done.send(Done::Saved);
+                }
+            }
+        }
+    }
+
     async fn process(&self, batch: Vec<Job>) -> io::Result<()> {
         let (meta, storage, done) = (self.meta.clone(), self.storage.clone(), self.done.clone());
         let (host, wrong) = (self.host.clone(), self.wrong.clone());
@@ -158,6 +175,7 @@ impl Writer {
                         let written = storage.write_block(block.piece, block.index, &data)?;
                         drop(permit);
                         if written == Written::Spoiled {
+                            storage.save(&*host)?;
                             let _ = done.send(Done::Changed);
                         } else if written != Written::More {
                             let (piece, is_good) = (block.piece, written == Written::Good);
@@ -168,6 +186,7 @@ impl Writer {
                             let _ = done.send(Done::Piece { piece, is_good, digests });
                         }
                     }
+                    Job::Drop(piece) => storage.drop_unfinished(piece),
                     Job::Select(files) => {
                         storage.select(&files, &*host)?;
                         let _ = done.send(Done::Changed);
@@ -180,7 +199,7 @@ impl Writer {
     }
 }
 
-async fn saved(saving: &mut Option<(Instant, JoinHandle<io::Result<()>>)>) -> (Instant, io::Result<()>) {
+async fn saved(saving: &mut Option<Saving>) -> (Instant, io::Result<()>) {
     match saving {
         Some((started, task)) => {
             let result = task.await.unwrap_or_else(|_| Err(io::Error::other("internal error while saving")));
@@ -195,4 +214,56 @@ pub async fn blocking<T: Send + 'static>(
 ) -> io::Result<T> {
     let result = tokio::task::spawn_blocking(work).await;
     result.unwrap_or_else(|_| Err(io::Error::other("internal error while writing")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use ldm_engine::{TorrentPhase, TorrentPlace};
+    use ldm_testserver::Content;
+    use ldm_testserver::torrent::TestTorrent;
+    use tokio::sync::Semaphore;
+
+    use super::*;
+
+    /// Counts the times when the state was saved while there was no partial file.
+    struct Host(PathBuf, AtomicU32);
+
+    impl TorrentHost for Host {
+        fn enter(&self, _: TorrentPhase) {}
+
+        fn save(&self, _: Vec<u8>) -> io::Result<()> {
+            self.1.fetch_add(u32::from(!self.0.exists()), Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn rename(&self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn the_state_is_saved_before_anything_is_created() {
+        let torrent = TestTorrent::file("a.bin", Content::new(1, 200 * 1024));
+        let folder = tempfile::tempdir().unwrap();
+        let meta = Arc::new(Metainfo::parse(&torrent.content()).unwrap());
+        let host = Arc::new(Host(folder.path().join("a.bin.part"), AtomicU32::new(0)));
+        let place = TorrentPlace {
+            content: torrent.content().into(),
+            directory: folder.path().to_owned(),
+            name: "a.bin".into(),
+            selected: None,
+            resume: None,
+        };
+        let (storage, _) = Storage::open(meta.clone(), &place, &*host).unwrap();
+        let (disk, _done) = Disk::start(meta, Arc::new(storage), host.clone());
+        let permit = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+        let data = torrent.piece(0)[..16 * 1024].to_vec();
+        disk.send(Job::Write { block: Block { piece: 0, index: 0 }, data, permit });
+        disk.finish().await.unwrap();
+        assert!(host.0.exists());
+        assert_eq!(host.1.load(Ordering::Relaxed), 1);
+    }
 }

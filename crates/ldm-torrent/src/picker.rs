@@ -8,6 +8,7 @@ use tokio::time::Instant;
 use crate::bitfield::Bitfield;
 use crate::metainfo::{BLOCK, Metainfo};
 use crate::random;
+use crate::turn::{Turn, Volunteer};
 
 /// Rare pieces are looked for among this many, which keeps huge torrents cheap.
 const CANDIDATES: usize = 4096;
@@ -15,14 +16,6 @@ const CANDIDATES: usize = 4096;
 const MAX_DUPLICATES: u8 = 3;
 /// Those who were asked so long ago no longer count as duplicates.
 const LATE: Duration = Duration::from_secs(10);
-/// Whoever has a piece alone and sends nothing of it loses it to somebody else.
-const TURN_SILENCE: Duration = Duration::from_secs(10);
-/// The same if it takes too long as a whole, for every block.
-const TURN_PER_BLOCK: Duration = Duration::from_millis(500);
-/// Before the same user may try that piece again.
-const TURN_PAUSE: Duration = Duration::from_secs(60);
-/// Users who have sent something good get such a piece first.
-const HEAD_START: Duration = Duration::from_secs(3);
 
 pub type PeerId = u64;
 /// Sent something before the last start.
@@ -53,18 +46,17 @@ struct Active {
     blocks: Vec<BlockState>,
     free: u32,
     here: u32,
-    /// Was wrong once, so a single user has to send all of it. Then it is clear who lies.
+    /// Was wrong once, so a single user has to send all of it.
     turn: Option<Turn>,
 }
 
-#[derive(Debug)]
-struct Turn {
-    holder: Option<PeerId>,
-    /// When the holder got it, or when it became free.
-    since: Instant,
-    last_data: Instant,
-    /// Had it without finishing it, and when they may try again.
-    passed: Vec<(PeerId, Instant)>,
+/// Who has to send a wrong piece from now on.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Passed {
+    pub from: Option<PeerId>,
+    pub to: PeerId,
+    /// Something was there already, and must not be mixed with what comes now.
+    pub has_data: bool,
 }
 
 /// Somebody to be asked for blocks.
@@ -72,8 +64,6 @@ struct Turn {
 pub struct Candidate<'a> {
     pub id: PeerId,
     pub pieces: &'a Bitfield,
-    /// Has sent a part of a good piece.
-    pub is_proven: bool,
     /// Has none of the pieces that are not begun yet, as found out before.
     pub is_dry: bool,
 }
@@ -84,7 +74,7 @@ pub struct Picker {
     wanted: Vec<u32>,
     position: HashMap<u32, usize>,
     active: BTreeMap<u32, Active>,
-    /// Those of the active ones that have free blocks.
+    /// Those of the active ones that have free blocks for everybody.
     open: BTreeSet<u32>,
     suspicious: BTreeSet<u32>,
 }
@@ -101,19 +91,21 @@ impl Picker {
         }
     }
 
-    /// Starts over with what is missing. Forgets who was asked for what.
-    pub fn want(&mut self, meta: &Metainfo, wanted: &Bitfield, partial: &[(u32, Bitfield)], now: Instant) {
-        self.active.clear();
+    /// Starts over with what is missing. Forgets who was asked for what, and what is there of
+    /// [`Self::suspicious`] pieces.
+    pub fn want(&mut self, meta: &Metainfo, wanted: &Bitfield, partial: &[(u32, Bitfield)]) {
         self.open.clear();
         self.suspicious.retain(|piece| wanted.get(*piece));
-        for &piece in &self.suspicious {
-            self.active.insert(piece, Active::suspicious(meta.blocks(piece), now));
-        }
+        self.active.retain(|piece, _| self.suspicious.contains(piece));
+        self.active.values_mut().for_each(Active::start_over);
         for (piece, blocks) in partial.iter().filter(|(piece, _)| wanted.get(*piece)) {
-            let active = self.active.entry(*piece).or_insert_with(|| Active::new(meta.blocks(*piece)));
-            blocks.ones().for_each(|block| active.arrived(block, UNKNOWN));
+            if !self.suspicious.contains(piece) {
+                let mut active = Active::new(meta.blocks(*piece));
+                blocks.ones().for_each(|block| active.arrived(block, UNKNOWN));
+                self.active.insert(*piece, active);
+                self.open.insert(*piece);
+            }
         }
-        self.open.extend(self.active.iter().filter(|(_, active)| active.free > 0).map(|(&piece, _)| piece));
         self.wanted = wanted.ones().filter(|piece| !self.active.contains_key(piece)).collect();
         self.position = self.wanted.iter().enumerate().map(|(index, &piece)| (piece, index)).collect();
     }
@@ -138,14 +130,59 @@ impl Picker {
         *count = count.saturating_add(1);
     }
 
-    pub fn peer_gone(&mut self, id: PeerId, pieces: &Bitfield, now: Instant) {
+    pub fn peer_gone(&mut self, id: PeerId, pieces: &Bitfield) {
         self.forget_pieces(pieces);
-        for piece in &self.suspicious {
-            let turn = self.active.get_mut(piece).and_then(|active| active.turn.as_mut());
-            if let Some(turn) = turn.filter(|turn| turn.holder == Some(id)) {
-                (turn.holder, turn.since) = (None, now);
-            }
+        self.turns().for_each(|turn| turn.leave(id));
+    }
+
+    /// Our own limits held up what they have sent.
+    pub fn excuse(&mut self, id: PeerId, time: Duration) {
+        self.turns().filter(|turn| turn.is_of(id)).for_each(|turn| turn.excuse(time));
+    }
+
+    fn turns(&mut self) -> impl Iterator<Item = &mut Turn> {
+        // Nearly always, none of a thousand pieces was wrong.
+        let active = (!self.suspicious.is_empty()).then_some(&mut self.active);
+        active.into_iter().flatten().filter_map(|(_, active)| active.turn.as_mut())
+    }
+
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn turns_of(&self, id: PeerId) -> u32 {
+        let turns = self.suspicious.iter().filter_map(|piece| self.active.get(piece)?.turn.as_ref());
+        turns.map(|turn| turn.turns(id) + u32::from(turn.is_of(id))).max().unwrap_or(0)
+    }
+
+    /// Pieces that were wrong and are not right yet.
+    pub fn suspicious(&self) -> &BTreeSet<u32> {
+        &self.suspicious
+    }
+
+    /// Whether they have not sent all of a piece yet that they have to send alone. The time for a
+    /// second one would run while they are busy with the first.
+    pub fn owes_a_piece(&self, id: PeerId) -> bool {
+        let actives = self.suspicious.iter().filter_map(|piece| self.active.get(piece));
+        actives.filter(|active| !active.is_full()).any(|active| active.is_turn_of(id))
+    }
+
+    /// Finds somebody else for a piece that was wrong, if it is time for that. Whoever had it before
+    /// is not asked for it any more.
+    pub fn pass_on<'a>(
+        &mut self,
+        piece: u32,
+        volunteers: impl Iterator<Item = &'a Volunteer>,
+        now: Instant,
+    ) -> Option<Passed> {
+        let active = self.active.get_mut(&piece)?;
+        if active.is_full() {
+            // It is being compared.
+            return None;
         }
+        let (here, blocks) = (active.here, active.blocks.len() as u32);
+        let turn = active.turn.as_mut()?;
+        let (from, to) = (turn.holder(), turn.next(volunteers, (here, blocks), now)?);
+        turn.pass(to, here, now);
+        active.clear();
+        Some(Passed { from, to, has_data: here > 0 })
     }
 
     /// Somebody does not have these after all.
@@ -167,14 +204,19 @@ impl Picker {
         now: Instant,
     ) -> (Vec<Block>, bool) {
         let (mut picked, mut is_dry) = (Vec::new(), peer.is_dry);
+        for &piece in self.suspicious.iter().filter(|piece| peer.pieces.get(**piece)) {
+            if let Some(active) = self.active.get_mut(&piece).filter(|active| active.is_turn_of(peer.id)) {
+                active.take(piece, count, now, &mut picked);
+            }
+        }
         let mut full = Vec::new();
         for &piece in &self.open {
             if picked.len() >= count {
                 break;
             }
             let Some(active) = self.active.get_mut(&piece) else { continue };
-            if peer.pieces.get(piece) && active.may_ask(peer, now) {
-                active.take(piece, peer.id, count, now, &mut picked);
+            if peer.pieces.get(piece) {
+                active.take(piece, count, now, &mut picked);
                 if active.free == 0 {
                     full.push(piece);
                 }
@@ -187,7 +229,7 @@ impl Picker {
             };
             self.remove_wanted(piece);
             let mut active = Active::new(meta.blocks(piece));
-            active.take(piece, peer.id, count, now, &mut picked);
+            active.take(piece, count, now, &mut picked);
             if active.free > 0 {
                 self.open.insert(piece);
             }
@@ -249,10 +291,10 @@ impl Picker {
     }
 
     /// Somebody will not send this after all.
-    pub fn release(&mut self, block: Block, peer: PeerId, now: Instant) {
+    pub fn release(&mut self, block: Block, peer: PeerId) {
         let Some(active) = self.active.get_mut(&block.piece) else { return };
         // The turn is somebody else's by now, and so is the request.
-        if active.turn.as_ref().is_some_and(|turn| turn.holder != Some(peer)) {
+        if active.turn.is_some() && !active.is_turn_of(peer) {
             return;
         }
         let state = &mut active.blocks[block.index as usize];
@@ -261,58 +303,26 @@ impl Picker {
             BlockState::Asked(..) => {
                 *state = BlockState::Free;
                 active.free += 1;
-                self.open.insert(block.piece);
+                if active.turn.is_none() {
+                    self.open.insert(block.piece);
+                }
             }
             BlockState::Free | BlockState::Here(_) => {}
-        }
-        if active.is_idle()
-            && let Some(turn) = &mut active.turn
-        {
-            (turn.holder, turn.since) = (None, now);
-        }
-    }
-
-    /// Whose turn takes too long, and for which piece.
-    pub fn stalled(&self, now: Instant) -> Vec<(PeerId, u32)> {
-        let stalled = self.suspicious.iter().filter_map(|&piece| {
-            let active = self.active.get(&piece)?;
-            let turn = active.turn.as_ref()?;
-            let most = TURN_SILENCE + TURN_PER_BLOCK * active.blocks.len() as u32;
-            let is_late = now.saturating_duration_since(turn.last_data) >= TURN_SILENCE
-                || now.saturating_duration_since(turn.since) >= most;
-            turn.holder.filter(|_| is_late).map(|holder| (holder, piece))
-        });
-        stalled.collect()
-    }
-
-    /// Ends the turn of whoever has this piece alone. Their requests for it no longer count.
-    pub fn pass_on(&mut self, piece: u32, now: Instant) {
-        let Some(active) = self.active.get_mut(&piece) else { return };
-        let Some(turn) = &mut active.turn else { return };
-        turn.passed.retain(|(_, until)| *until > now);
-        turn.passed.extend(turn.holder.take().map(|holder| (holder, now + TURN_PAUSE)));
-        turn.since = now;
-        for state in active.blocks.iter_mut().filter(|state| matches!(state, BlockState::Asked(..))) {
-            *state = BlockState::Free;
-            active.free += 1;
-        }
-        if active.free > 0 {
-            self.open.insert(piece);
         }
     }
 
     /// Whether the block is of any use.
     pub fn arrived(&mut self, block: Block, peer: PeerId, now: Instant) -> bool {
         let Some(active) = self.active.get_mut(&block.piece) else { return false };
-        if let Some(turn) = &mut active.turn {
-            // Somebody else could spoil it, and nobody would know who it was.
-            if turn.holder != Some(peer) {
-                return false;
-            }
-            turn.last_data = now;
+        // Somebody else could spoil it, and nobody would know who it was.
+        if active.turn.is_some() && !active.is_turn_of(peer) {
+            return false;
         }
         if matches!(active.blocks[block.index as usize], BlockState::Here(_)) {
             return false;
+        }
+        if let Some(turn) = &mut active.turn {
+            turn.delivers(now);
         }
         active.arrived(block.index, peer);
         if active.free == 0 {
@@ -332,9 +342,10 @@ impl Picker {
     pub fn was_wrong(&mut self, piece: u32, now: Instant) -> Vec<PeerId> {
         let Some(active) = self.active.get_mut(&piece) else { return Vec::new() };
         let senders = active.senders();
-        *active = Active::suspicious(senders.len() as u32, now);
+        active.turn.get_or_insert_with(|| Turn::new(now));
+        active.start_over();
         self.suspicious.insert(piece);
-        self.open.insert(piece);
+        self.open.remove(&piece);
         senders
     }
 }
@@ -344,25 +355,23 @@ impl Active {
         Self { blocks: vec![BlockState::Free; blocks as usize], free: blocks, here: 0, turn: None }
     }
 
-    fn suspicious(blocks: u32, now: Instant) -> Self {
-        let turn = Turn { holder: None, since: now, last_data: now, passed: Vec::new() };
-        Self { turn: Some(turn), ..Self::new(blocks) }
+    /// With nothing of it.
+    fn clear(&mut self) {
+        self.blocks.fill(BlockState::Free);
+        (self.free, self.here) = (self.blocks.len() as u32, 0);
     }
 
-    fn may_ask(&self, peer: Candidate<'_>, now: Instant) -> bool {
-        let Some(turn) = &self.turn else { return true };
-        match turn.holder {
-            Some(holder) => holder == peer.id,
-            None => {
-                let has_passed = turn.passed.iter().any(|(id, until)| *id == peer.id && *until > now);
-                !has_passed && (peer.is_proven || now >= turn.since + HEAD_START)
-            }
-        }
+    fn start_over(&mut self) {
+        self.clear();
+        self.turn.iter_mut().for_each(Turn::end);
     }
 
-    /// Nobody is about to send anything.
-    fn is_idle(&self) -> bool {
-        self.free + self.here == self.blocks.len() as u32
+    fn is_full(&self) -> bool {
+        self.here == self.blocks.len() as u32
+    }
+
+    fn is_turn_of(&self, id: PeerId) -> bool {
+        self.turn.as_ref().is_some_and(|turn| turn.is_of(id))
     }
 
     fn senders(&self) -> Vec<PeerId> {
@@ -380,10 +389,7 @@ impl Active {
         *state = BlockState::Here(peer);
     }
 
-    fn take(&mut self, piece: u32, peer: PeerId, count: usize, now: Instant, picked: &mut Vec<Block>) {
-        if let Some(turn) = self.turn.as_mut().filter(|turn| turn.holder.is_none()) {
-            (turn.holder, turn.since, turn.last_data) = (Some(peer), now, now);
-        }
+    fn take(&mut self, piece: u32, count: usize, now: Instant, picked: &mut Vec<Block>) {
         for (index, state) in self.blocks.iter_mut().enumerate() {
             if picked.len() >= count || self.free == 0 {
                 return;
@@ -417,17 +423,17 @@ mod tests {
         let meta = Metainfo::parse(&TestTorrent::file("a", content).content()).unwrap();
         let mut picker = Picker::new(&meta);
         let now = Instant::now();
-        picker.want(&meta, &Bitfield::full(pieces), &[], now);
+        picker.want(&meta, &Bitfield::full(pieces), &[]);
         Bench { meta, picker, pieces: Bitfield::full(pieces), now }
     }
 
     impl Bench {
         fn pick(&mut self, id: PeerId, count: usize) -> Vec<Block> {
-            self.pick_as(id, true, &[], count)
+            self.pick_again(id, &[], count)
         }
 
-        fn pick_as(&mut self, id: PeerId, is_proven: bool, asked: &[Block], count: usize) -> Vec<Block> {
-            let peer = Candidate { id, pieces: &self.pieces, is_proven, is_dry: false };
+        fn pick_again(&mut self, id: PeerId, asked: &[Block], count: usize) -> Vec<Block> {
+            let peer = Candidate { id, pieces: &self.pieces, is_dry: false };
             self.picker.pick(&self.meta, peer, |block| asked.contains(&block), count, self.now).0
         }
 
@@ -436,7 +442,7 @@ mod tests {
         }
 
         fn release(&mut self, blocks: &[Block], id: PeerId) {
-            blocks.iter().for_each(|&block| self.picker.release(block, id, self.now));
+            blocks.iter().for_each(|&block| self.picker.release(block, id));
         }
 
         /// Everything of the first piece.
@@ -445,6 +451,15 @@ mod tests {
                 assert!(self.arrive(block, id));
             }
             assert_eq!(self.picker.was_wrong(0, self.now), [id; 4]);
+        }
+
+        /// Of the first piece, if one of these may have it. Also returns whether something was there.
+        fn pass_on(&mut self, ids: &[PeerId]) -> Option<(PeerId, bool)> {
+            let rank = |id| (false, 0, std::cmp::Reverse(100 - id));
+            let volunteer = |&id: &PeerId| Volunteer { id, rank: rank(id), since: self.now };
+            let volunteers: Vec<_> = ids.iter().map(volunteer).collect();
+            let passed = self.picker.pass_on(0, volunteers.iter(), self.now)?;
+            Some((passed.to, passed.has_data))
         }
 
         fn wait(&mut self, seconds: u64) {
@@ -496,7 +511,7 @@ mod tests {
         assert_eq!(blocks.len(), 8);
         let again = b.pick(2, 3);
         assert_eq!(again.len(), 3);
-        assert!(b.pick_as(1, true, &blocks, 8).is_empty());
+        assert!(b.pick_again(1, &blocks, 8).is_empty());
         b.release(&again[..1], 2);
         assert!(b.arrive(again[0], 1), "the other request still counts");
     }
@@ -518,56 +533,68 @@ mod tests {
             b.pick(id, count).into_iter().for_each(|block| assert!(b.arrive(block, id)));
         }
         assert_eq!(b.picker.was_wrong(0, b.now), [1, 1, 2, 2]);
-        assert!(b.picker.is_wanted(0));
+        assert!(b.picker.is_wanted(0) && b.pick(3, 4).is_empty(), "it is nobody's turn yet");
+        assert_eq!(b.pass_on(&[3, 4]), Some((3, false)));
         let blocks = b.pick(3, 2);
         assert_eq!(blocks.len(), 2);
+        assert!(b.picker.owes_a_piece(3) && !b.picker.owes_a_piece(4));
         assert!(b.pick(4, 2).is_empty() && !b.arrive(blocks[0], 4), "nobody can spoil it");
-        b.release(&blocks, 3);
-        b.pick(4, 4).into_iter().for_each(|block| assert!(b.arrive(block, 4)));
-        assert_eq!(b.picker.was_wrong(0, b.now), [4; 4]);
+        assert!(b.arrive(blocks[0], 3));
+        b.release(&blocks[1..], 3);
+        assert_eq!(b.pick(3, 4), (1..4).map(|index| Block { piece: 0, index }).collect::<Vec<_>>());
+        assert!(b.picker.owes_a_piece(3));
+        (1..4).for_each(|index| assert!(b.arrive(Block { piece: 0, index }, 3)));
+        assert!(!b.picker.owes_a_piece(3));
+        assert_eq!(b.pass_on(&[4]), None, "it is being compared");
+        assert_eq!(b.picker.was_wrong(0, b.now), [3; 4]);
     }
 
     #[test]
-    fn a_wrong_piece_does_not_wait_for_somebody_who_has_left() {
+    fn a_wrong_piece_is_never_put_together() {
         let mut b = bench(1);
         b.send_wrong(1);
+        assert_eq!(b.pass_on(&[2]), Some((2, false)));
         let blocks = b.pick(2, 4);
-        assert!(b.arrive(blocks[0], 2) && b.pick(3, 4).is_empty());
-        b.release(&blocks[1..], 2);
-        let rest = b.pick(3, 4);
-        assert_eq!(rest, blocks[1..]);
-        assert!(b.pick(4, 4).is_empty(), "still one at a time");
-        rest.iter().for_each(|&block| assert!(b.arrive(block, 3)));
-        assert_eq!(b.picker.was_wrong(0, b.now), [2, 3, 3, 3], "either of them may have been wrong");
+        assert!(b.arrive(blocks[0], 2) && b.arrive(blocks[1], 2));
+        b.wait(9);
+        assert_eq!(b.pass_on(&[2, 3]), None);
+        b.wait(6);
+        assert_eq!(b.pass_on(&[2]), None, "nobody else is there");
+        assert_eq!(b.pass_on(&[2, 3]), Some((3, true)));
+        b.release(&blocks[2..], 2);
+        assert!(!b.arrive(blocks[2], 2), "it is not theirs any more");
+        assert_eq!(b.pick(3, 4), blocks);
         // Leaves without owing anything.
-        let first = b.pick(4, 1);
-        assert!(b.arrive(first[0], 4) && b.pick(5, 4).is_empty());
-        b.picker.peer_gone(4, &Bitfield::new(1), b.now);
-        assert_eq!(b.pick(5, 4).len(), 3);
+        blocks[..3].iter().for_each(|&block| assert!(b.arrive(block, 3)));
+        b.release(&blocks[3..], 3);
+        b.picker.peer_gone(3, &Bitfield::new(1));
+        assert!(b.pick(4, 4).is_empty());
+        assert_eq!(b.pass_on(&[4]), Some((4, true)));
+        for block in b.pick(4, 4) {
+            assert!(b.arrive(block, 4));
+        }
+        assert_eq!(b.picker.finished(0), [4; 4]);
+        assert!(b.picker.suspicious().is_empty());
     }
 
     #[test]
-    fn a_wrong_piece_does_not_wait_for_somebody_who_is_silent() {
-        let mut b = bench(1);
+    fn another_choice_does_not_make_a_wrong_piece_good() {
+        let mut b = bench(2);
+        b.picker.peer_has(1);
         b.send_wrong(1);
-        assert!(b.pick_as(2, false, &[], 4).is_empty(), "others have shown that they are good");
-        b.wait(3);
-        let kept = b.pick_as(2, false, &[], 4);
-        assert_eq!((kept.len(), b.picker.stalled(b.now)), (4, vec![]));
-        b.wait(10);
-        assert_eq!(b.picker.stalled(b.now), [(2, 0)]);
-        b.picker.pass_on(0, b.now);
-        b.wait(5);
-        assert!(b.pick(2, 4).is_empty(), "not the same one at once");
-        let blocks = b.pick(3, 4);
-        assert_eq!(blocks.len(), 4);
-        b.release(&kept, 2);
-        assert!(!b.arrive(kept[0], 2) && b.pick(4, 4).is_empty(), "it is not theirs any more");
-        // One block every nine seconds is no silence, but too slow.
-        b.wait(9);
-        assert!(b.arrive(blocks[0], 3) && b.picker.stalled(b.now).is_empty());
-        b.wait(9);
-        assert_eq!(b.picker.stalled(b.now), [(3, 0)]);
+        assert_eq!(b.pass_on(&[2]), Some((2, false)));
+        let blocks = b.pick(2, 2);
+        assert!(b.arrive(blocks[0], 2));
+        let mut there = Bitfield::new(4);
+        there.set(0);
+        b.picker.want(&b.meta, &Bitfield::full(2), &[(0, there.clone()), (1, there)]);
+        assert!(!b.arrive(blocks[1], 2), "that was before");
+        assert_eq!(b.pick(3, 9), (1..4).map(|index| Block { piece: 1, index }).collect::<Vec<_>>());
+        assert_eq!(b.pass_on(&[3]), Some((3, false)));
+        assert_eq!(b.pick(3, 9).len(), 4);
+        // Not wanted for a while, so nobody has to send it alone any more.
+        b.picker.want(&b.meta, &having(&[1], 2), &[]);
+        assert!(b.picker.suspicious().is_empty());
     }
 
     #[test]

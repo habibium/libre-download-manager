@@ -64,7 +64,7 @@ impl Fixture {
     /// With everything compared that has to be. Also returns the pieces that were wrong.
     fn reopen(&self) -> (Storage, Vec<u32>) {
         let (storage, doubts) = self.open();
-        let wrong = doubts.into_iter().filter(|&piece| !storage.check(piece)).collect();
+        let wrong = doubts.into_iter().filter(|&piece| !storage.check(piece).unwrap()).collect();
         storage.accept();
         (storage, wrong)
     }
@@ -302,7 +302,7 @@ fn a_crash_loses_only_what_was_not_saved() {
     drop(storage);
     let (storage, doubts) = f.open();
     assert_eq!(doubts, [1, 2], "a.bin was not touched since then");
-    doubts.iter().for_each(|&piece| assert!(storage.check(piece)));
+    doubts.iter().for_each(|&piece| assert!(storage.check(piece).unwrap()));
     assert_eq!(storage.wanted().ones().collect::<Vec<_>>(), [3, 4, 5]);
 }
 
@@ -346,7 +346,7 @@ fn files_that_others_have_changed_are_checked_again() {
     f.edit("Things/sub/b.bin.part", |bytes| bytes[50 * KB as usize] ^= 1);
     let (storage, doubts) = f.open();
     assert_eq!(doubts, [1, 2, 3]);
-    let good: Vec<_> = doubts.iter().map(|&piece| storage.check(piece)).collect();
+    let good: Vec<_> = doubts.iter().map(|&piece| storage.check(piece).unwrap()).collect();
     assert_eq!(good, [true, false, true]);
     assert_eq!(storage.wanted().ones().collect::<Vec<_>>(), [2, 4, 5]);
     f.fetch_all(&storage);
@@ -406,7 +406,7 @@ fn unknown_data_is_checked() {
     // The state was lost, the data was not.
     let (storage, doubts) = f.open();
     assert_eq!(doubts, [0, 1, 2, 3, 4, 5]);
-    assert!(doubts.iter().all(|&piece| storage.check(piece)));
+    assert!(doubts.iter().all(|&piece| storage.check(piece).unwrap()));
     storage.accept();
     storage.save(&f.host).unwrap();
     assert!(storage.is_complete());
@@ -565,10 +565,10 @@ fn a_copy_that_lacks_the_latest_data_does_not_get_the_name() {
     let (storage, _) = f.open();
     f.fetch(&storage, 0..2);
     let copy = fs::read(f.path("a.bin.part")).unwrap();
-    fs::remove_file(f.path("a.bin.part")).unwrap();
+    fs::rename(f.path("a.bin.part"), f.path("away")).unwrap();
     fs::write(f.path("a.bin.part"), copy).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
-    // Goes to the file that has no name any more.
+    // Goes to the file that has another name now.
     f.fetch(&storage, 2..4);
     assert_eq!(storage.save(&f.host).unwrap_err().kind(), io::ErrorKind::NotFound);
     let _ = storage.close_all(&f.host, false);
@@ -619,6 +619,7 @@ fn a_file_that_is_dropped_and_wanted_again_survives_a_crash() {
     storage.select(&[1], &f.host).unwrap_err();
     assert!(f.path("Things/a.bin.part").exists(), "without a new state, the old one still counts");
     f.host.is_broken.store(false, Ordering::Relaxed);
+    drop(storage);
     let (storage, _) = f.reopen();
     storage.select(&[1], &f.host).unwrap();
     assert!(!is_claimed(5) && !f.path("Things/a.bin.part").exists());
@@ -643,6 +644,7 @@ fn an_empty_file_of_somebody_else_is_not_ours() {
     storage.save(&f.host).unwrap_err();
     f.host.is_broken.store(false, Ordering::Relaxed);
     *f.host.resume.lock().unwrap() = Some(State::load(&f.meta, &f.place()).encode());
+    drop(storage);
     fs::remove_file(f.path("Things/empty.part")).unwrap();
     fs::write(f.path("Things/empty"), "").unwrap();
     let (storage, _) = f.reopen();
@@ -918,4 +920,168 @@ fn an_empty_file_that_is_chosen_later_is_finished() {
     storage.save(&f.host).unwrap();
     assert!(storage.is_complete());
     assert_eq!(f.files(), ["Things/a.bin", "Things/empty"]);
+}
+
+/// Compares what is in doubt. Nothing is saved after an error, as in a real run.
+fn compare(storage: &Storage, doubts: &[u32]) -> io::Result<()> {
+    doubts.iter().try_for_each(|&piece| storage.check(piece).map(|_| ()))
+}
+
+/// A finished file and an unfinished one that both have to be compared at the next start.
+fn doubtful() -> Fixture {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch(&storage, 0..4);
+    storage.save(&f.host).unwrap();
+    drop(storage);
+    f.edit("Things/a.bin", |_| {});
+    f.edit("Things/sub/b.bin.part", |_| {});
+    f
+}
+
+/// Everything is still there and right, once it can be read again.
+fn assert_nothing_is_lost(f: &Fixture) {
+    let (storage, wrong) = f.reopen();
+    assert!(wrong.is_empty());
+    assert_eq!(storage.have().ones().collect::<Vec<_>>(), [0, 1, 2, 3]);
+    assert_eq!(storage.lock().files[0].status, Status::Done);
+}
+
+#[test]
+fn a_drive_that_vanishes_while_files_are_compared_costs_nothing() {
+    let f = doubtful();
+    let (storage, doubts) = f.open();
+    assert_eq!(doubts, [0, 1, 2, 3]);
+    #[cfg(windows)]
+    storage.handles.lock().unwrap().clear();
+    fs::rename(f.path("Things"), f.path("away")).unwrap();
+    assert!(compare(&storage, &doubts).is_err());
+    fs::rename(f.path("away"), f.path("Things")).unwrap();
+    assert_nothing_is_lost(&f);
+}
+
+/// What cannot be read right now is not gone.
+#[cfg(unix)]
+#[test]
+fn files_that_cannot_be_read_cost_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = doubtful();
+    let folder = f.path("Things");
+    let lock = |mode: u32| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    let is_denied = |result: io::Result<()>| result.unwrap_err().kind() == io::ErrorKind::PermissionDenied;
+    let (storage, doubts) = f.open();
+    lock(0);
+    if fs::read_dir(&folder).is_ok() {
+        return eprintln!("nothing is locked for this user");
+    }
+    // While they are compared, before that, and when they are to be deleted.
+    assert!(is_denied(compare(&storage, &doubts)));
+    assert!(is_denied(Storage::open(f.meta.clone(), &f.place(), &f.host).map(|_| ())));
+    assert!(is_denied(Storage::delete(f.meta.clone(), &f.place(), true)));
+    lock(0o755);
+    assert_nothing_is_lost(&f);
+
+    // While the neighbour of a finished file is loading.
+    let (storage, _) = f.reopen();
+    storage.lock().forget_piece(&f.meta, 1);
+    let data = f.torrent.piece(1);
+    let blocks: Vec<&[u8]> = data.chunks(BLOCK as usize).collect();
+    (0..3).for_each(|block| assert!(storage.write_block(1, block, blocks[block as usize]).is_ok()));
+    storage.close(Home::File(0));
+    lock(0);
+    assert!(is_denied(storage.write_block(1, 3, blocks[3]).map(|_| ())));
+    lock(0o755);
+    assert_eq!(storage.lock().files[0].status, Status::Done);
+    storage.close_all(&f.host, false).unwrap();
+    f.fetch(&f.reopen().0, 1..2);
+}
+
+/// As from a backup that keeps the times.
+#[test]
+fn an_older_copy_with_the_right_time_is_noticed_after_an_error() {
+    let mut files = vec![("big.bin".to_owned(), Content::new(1, 512 * KB))];
+    files.extend((0..40).map(|n| (format!("s{n:02}.bin"), Content::new(n + 2, 64 * KB))));
+    let files: Vec<_> = files.iter().map(|(name, content)| (name.as_str(), *content)).collect();
+    let f = Fixture::new(TestTorrent::folder("Things", &files));
+    let (storage, _) = f.open();
+    f.fetch(&storage, 0..1);
+    storage.save(&f.host).unwrap();
+    let (part, copy) = (f.path("Things/big.bin.part"), f.path("copy"));
+    fs::copy(&part, &copy).unwrap();
+    let time = fs::metadata(&part).unwrap().modified().unwrap();
+    File::options().write(true).open(&copy).unwrap().set_modified(time).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    f.fetch(&storage, 1..4);
+    // More files than may be open, so that this one has to be opened again.
+    f.fetch(&storage, 8..42);
+    fs::rename(&copy, &part).unwrap();
+    assert!(storage.write_block(4, 0, &f.torrent.piece(4)[..BLOCK as usize]).is_err());
+    storage.close_all(&f.host, false).unwrap();
+    let (storage, wrong) = f.reopen();
+    assert_eq!(wrong, [1, 2, 3]);
+    f.fetch_all(&storage);
+    storage.save(&f.host).unwrap();
+    f.torrent.assert_files(f.folder.path());
+}
+
+/// The state only knows of the new name once that is safely on disk.
+#[test]
+fn a_file_can_be_read_while_it_gets_its_name() {
+    let f = Fixture::new(TestTorrent::file("a.bin", Content::new(1, 100 * KB)));
+    let (storage, _) = f.open();
+    f.fetch_all(&storage);
+    let mut data = vec![0; 100];
+    storage.close(Home::File(0));
+    fs::rename(f.path("a.bin.part"), f.path("a.bin")).unwrap();
+    storage.read(1, 5, &mut data).unwrap();
+    assert_eq!(data, f.torrent.piece(1)[5..105]);
+    // What somebody else has put there is not sent.
+    fs::rename(f.path("a.bin"), f.path("away")).unwrap();
+    fs::write(f.path("a.bin"), vec![1; 100 * KB as usize]).unwrap();
+    assert!(storage.read(1, 5, &mut data).is_err());
+}
+
+/// As in a real run, where others ask for what is there all the time.
+#[test]
+fn files_can_be_read_while_they_get_their_names_and_places() {
+    let files: Vec<_> =
+        (0..12).map(|n| (format!("{n}.bin"), Content::new(n + 1, 37 * KB + n * 29 * KB))).collect();
+    let files: Vec<_> = files.iter().map(|(name, content)| (name.as_str(), *content)).collect();
+    let f = Fixture::new(TestTorrent::folder("Things", &files).piece_length(32 * 1024));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    for _ in 0..8 {
+        *f.host.resume.lock().unwrap() = None;
+        let _ = fs::remove_dir_all(f.path("Things"));
+        let (storage, _) = f.open();
+        let is_over = AtomicBool::new(false);
+        let goes_on = || !is_over.load(Ordering::Relaxed) && std::time::Instant::now() < end;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while goes_on() {
+                    storage.save(&f.host).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                while goes_on() {
+                    for piece in storage.have().ones() {
+                        let mut data = vec![0; f.meta.block_size(piece, 0) as usize];
+                        if storage.read_for_others(piece, 0, &mut data).unwrap() {
+                            assert!(data == f.torrent.piece(piece)[..data.len()]);
+                        }
+                    }
+                }
+            });
+            for turn in 0..8 {
+                f.fetch(&storage, storage.wanted().ones().take(8));
+                let is_chosen = |file: &u32| !(file + turn).is_multiple_of(3);
+                storage.select(&(0..12).filter(is_chosen).collect::<Vec<_>>(), &f.host).unwrap();
+            }
+            storage.select(&(0..12).collect::<Vec<_>>(), &f.host).unwrap();
+            f.fetch_all(&storage);
+            is_over.store(true, Ordering::Relaxed);
+        });
+        storage.close_all(&f.host, true).unwrap();
+        f.torrent.assert_files(f.folder.path());
+    }
 }
