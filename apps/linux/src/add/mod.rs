@@ -260,7 +260,12 @@ impl AddDialog {
             self,
             move |_| dialog.checksum_changed()
         ));
-        imp.mirrors.set_title("Mirrors, With Spaces Between Them (Optional)");
+        imp.mirrors.set_title(MIRRORS);
+        imp.mirrors.connect_changed(glib::clone!(
+            #[weak(rename_to = dialog)]
+            self,
+            move |_| dialog.mirrors_changed()
+        ));
         imp.paused.set_title("Start Paused");
         imp.paused.set_subtitle("Waits in the list until you resume it");
 
@@ -546,14 +551,20 @@ impl AddDialog {
             Ok(Some(checksum)) => (format!("Checksum: {}", checksum.kind), Some("success")),
             Err(problem) => (format!("Checksum: {problem}"), Some("error")),
         };
-        row.set_title(&title);
-        for known in ["success", "error"] {
-            if class == Some(known) {
-                row.add_css_class(known);
-            } else {
-                row.remove_css_class(known);
-            }
-        }
+        describe(row, &title, class);
+    }
+
+    fn mirrors_changed(&self) {
+        let row = &self.imp().mirrors;
+        let (title, class) = match read_mirrors(&row.text()) {
+            Ok(mirrors) => match mirrors.len() {
+                0 => (MIRRORS.to_owned(), None),
+                1 => ("Mirrors: 1. Add more after a space".into(), None),
+                count => (format!("Mirrors: {count}"), None),
+            },
+            Err(_) => ("Mirrors: only web links are possible".into(), Some("error")),
+        };
+        describe(row, &title, class);
     }
 
     /// Enter submits a single link, but starts a new line once there are several.
@@ -722,6 +733,19 @@ impl AddDialog {
 }
 
 const CHECKSUM: &str = "Checksum (Optional)";
+const MIRRORS: &str = "Mirrors (Optional)";
+
+/// Says in the row itself how its text was understood.
+fn describe(row: &adw::EntryRow, title: &str, class: Option<&str>) {
+    row.set_title(title);
+    for known in ["success", "error"] {
+        if class == Some(known) {
+            row.add_css_class(known);
+        } else {
+            row.remove_css_class(known);
+        }
+    }
+}
 
 struct Failure {
     name: String,

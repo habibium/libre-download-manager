@@ -85,6 +85,9 @@ impl Fact {
             .subtitle_selectable(true)
             .css_classes(["property"])
             .build();
+        if let Some(subtitle) = find_label(row.upcast_ref(), "subtitle") {
+            without_hyphens(&subtitle);
+        }
         Self { row }
     }
 
@@ -126,6 +129,27 @@ impl Fact {
     }
 }
 
+fn find_label(widget: &gtk::Widget, class: &str) -> Option<gtk::Label> {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>().filter(|label| label.has_css_class(class)) {
+        return Some(label.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        if let Some(label) = find_label(&widget, class) {
+            return Some(label);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+/// An address or a name must not look as if there was a hyphen in it.
+pub fn without_hyphens(label: &gtk::Label) {
+    let attributes = pango::AttrList::new();
+    attributes.insert(pango::AttrInt::new_insert_hyphens(false));
+    label.set_attributes(Some(&attributes));
+}
+
 pub fn dim_label(text: &str) -> gtk::Label {
     gtk::Label::builder()
         .label(text)
@@ -134,6 +158,21 @@ pub fn dim_label(text: &str) -> gtk::Label {
         .wrap_mode(pango::WrapMode::WordChar)
         .css_classes(["caption", "dimmed"])
         .build()
+}
+
+/// Keeps numbers and their units on one line: "220.0 MB", "26 %", "2 min 10 s".
+pub fn unbreakable(text: &str) -> String {
+    const UNITS: [&str; 11] = ["%", "B", "kB", "MB", "GB", "TB", "PB", "s", "min", "h", "d"];
+    let mut result = String::with_capacity(text.len() + 8);
+    for (index, word) in text.split(' ').enumerate() {
+        if index > 0 {
+            let unit = word.trim_end_matches(|c: char| !c.is_alphabetic() && c != '%').trim_end_matches("/s");
+            let is_unit = UNITS.contains(&unit) && result.ends_with(|c: char| c.is_ascii_digit());
+            result.push(if is_unit { '\u{a0}' } else { ' ' });
+        }
+        result.push_str(word);
+    }
+    result
 }
 
 /// Changes a label only if that changes anything, because GTK lays out again in any case.
@@ -196,4 +235,23 @@ pub fn give_natural_height(scroller: &gtk::ScrolledWindow) {
 
 pub fn is_enter(key: gdk::Key) -> bool {
     matches!(key, gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_stay_with_their_units() {
+        assert_eq!(
+            unbreakable("41.0 MB of 220.0 MB · 5.0 MB/s · 2 min 10 s left"),
+            "41.0\u{a0}MB of 220.0\u{a0}MB · 5.0\u{a0}MB/s · 2\u{a0}min 10\u{a0}s left"
+        );
+        assert_eq!(
+            unbreakable("Failed: the server answered 403 Forbidden"),
+            "Failed: the server answered 403 Forbidden"
+        );
+        assert_eq!(unbreakable("26 %, then a big d"), "26\u{a0}%, then a big d");
+        assert_eq!(unbreakable(""), "");
+    }
 }

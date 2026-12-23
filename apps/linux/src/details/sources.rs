@@ -107,7 +107,7 @@ impl SourceRow {
         let is_active = source.state == SourceState::Active;
         set_text(&self.speed, &if is_active { format::speed(source.speed) } else { String::new() });
         self.bar.set_visible(share.is_some());
-        let percent = share.map(|share| format!("{:.0} %", share * 100.0));
+        let percent = share.map(percent);
         set_text(&self.share, percent.as_deref().unwrap_or_default());
         set_fraction(&self.bar, share.unwrap_or(0.0));
         let spoken = [
@@ -121,6 +121,14 @@ impl SourceRow {
         self.root
             .upcast_ref::<gtk::Widget>()
             .update_property(&[gtk::accessible::Property::Label(&spoken.join(", "))]);
+    }
+}
+
+/// Never "0 %" for something or "100 %" for less than everything.
+fn percent(share: f64) -> String {
+    match share * 100.0 {
+        percent if percent > 0.0 && percent < 1.0 => "under 1\u{a0}%".into(),
+        percent => format!("{:.0}\u{a0}%", percent.floor()),
     }
 }
 
@@ -147,6 +155,14 @@ fn describe(source: &Source) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_shares_are_not_nothing() {
+        assert_eq!(
+            [0.0, 0.004, 0.5, 0.999, 1.0].map(percent).join(" "),
+            "0\u{a0}% under 1\u{a0}% 50\u{a0}% 99\u{a0}% 100\u{a0}%"
+        );
+    }
 
     #[test]
     fn a_source_says_why_it_is_not_used() {

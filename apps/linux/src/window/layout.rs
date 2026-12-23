@@ -205,6 +205,9 @@ impl Window {
         list_and_hint.append(&hint);
         let _ = imp.browser_hint.set(hint);
 
+        // Pages that are not shown must not make the window wider.
+        imp.pages.set_hhomogeneous(false);
+        imp.pages.set_vhomogeneous(false);
         imp.pages.add_named(&adw::Bin::new(), Some("blank"));
         imp.pages.add_named(&starting_page, Some("starting"));
         imp.pages.add_named(&imp.failed_page, Some("failed"));
@@ -226,6 +229,7 @@ impl Window {
         let add = button("_Add Download", "win.add");
         add.add_css_class("suggested-action");
         let browser = button("Take Over _Browser Downloads", "win.browser-help");
+        browser.set_can_shrink(true);
         let buttons = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         buttons.append(&add);
         buttons.append(&browser);
@@ -263,17 +267,24 @@ impl Window {
             .valign(gtk::Align::Center)
             .css_classes(["flat", "circular"])
             .build();
-        let content = gtk::Box::builder()
-            .spacing(12)
+        let message = gtk::Box::builder().spacing(12).hexpand(true).build();
+        message.append(&icon);
+        message.append(&text);
+        let buttons = gtk::Box::builder().spacing(6).build();
+        buttons.append(&show);
+        buttons.append(&close);
+        let content = adw::WrapBox::builder()
+            .child_spacing(12)
+            .line_spacing(6)
+            .justify(adw::JustifyMode::Fill)
+            .justify_last_line(true)
             .margin_top(6)
             .margin_bottom(6)
             .margin_start(12)
             .margin_end(6)
             .build();
-        content.append(&icon);
-        content.append(&text);
-        content.append(&show);
-        content.append(&close);
+        content.append(&message);
+        content.append(&buttons);
         let card = adw::Clamp::builder().maximum_size(836).child(&content).build();
         let bar = adw::Bin::builder().child(&card).css_classes(["toolbar", "hint-bar"]).build();
         bar.upcast()

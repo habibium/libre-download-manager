@@ -81,11 +81,18 @@ pub fn browser_dialog() -> adw::Dialog {
         .build();
 
     let place = adw::PreferencesGroup::builder().title("The Extension").build();
-    let folder = Fact::with_copy("Folder");
-    match extension_folder() {
-        Some(path) => folder.set(Some(&path.display().to_string())),
-        None => folder.row.set_subtitle("Not installed. The website explains where to get it."),
-    }
+    let folder = match extension_folder() {
+        Some(path) => {
+            let folder = Fact::with_copy("Folder");
+            folder.set(Some(&path.display().to_string()));
+            folder
+        }
+        None => {
+            let folder = Fact::new("Folder");
+            folder.set(Some("Not installed. The website explains where to get it."));
+            folder
+        }
+    };
     place.add(&folder.row);
     page.add(&place);
 

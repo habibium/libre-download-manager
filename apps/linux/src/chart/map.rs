@@ -144,8 +144,11 @@ impl Figure for MapFigure {
 
     fn readout(&self, cell: usize) -> Readout {
         let (start, end) = self.stretch(cell);
-        let mut rows =
-            vec![ReadoutRow { value: format!("{} %", self.cells[cell]), label: "there".into(), color: None }];
+        let mut rows = vec![ReadoutRow {
+            value: format!("{}\u{a0}%", self.cells[cell]),
+            label: "there".into(),
+            color: None,
+        }];
         let here = self.connections.iter().filter(|connection| self.cell_of(connection.position) == cell);
         rows.extend(here.map(|connection| ReadoutRow {
             value: format::speed(connection.speed),
@@ -158,7 +161,7 @@ impl Figure for MapFigure {
     fn description(&self) -> String {
         let cells = self.cells.len().max(1);
         let percent = self.cells.iter().map(|&percent| usize::from(percent)).sum::<usize>() / cells;
-        let mut parts = vec![format!("{percent} % there")];
+        let mut parts = vec![format!("{percent}\u{a0}% there")];
         match self.gaps() {
             0 => {}
             1 => parts.push("1 gap".into()),
@@ -247,16 +250,16 @@ mod tests {
     #[test]
     fn the_description_counts_gaps_and_connections() {
         let mut cells = vec![100; 4];
-        assert_eq!(map(cells.clone(), 100, &[]).description(), "Map of the file: 100 % there");
+        assert_eq!(map(cells.clone(), 100, &[]).description(), "Map of the file: 100\u{a0}% there");
         cells[1] = 0;
         assert_eq!(
             map(cells.clone(), 100, &[30]).description(),
-            "Map of the file: 75 % there, 1 gap, 1 connection"
+            "Map of the file: 75\u{a0}% there, 1 gap, 1 connection"
         );
         cells[3] = 20;
         assert_eq!(
             map(cells, 100, &[30, 80]).description(),
-            "Map of the file: 55 % there, 2 gaps, 2 connections"
+            "Map of the file: 55\u{a0}% there, 2 gaps, 2 connections"
         );
     }
 
@@ -264,7 +267,7 @@ mod tests {
     fn a_readout_names_the_stretch_and_the_connections_in_it() {
         let mut map = map(vec![50; 4], 4_000_000, &[1_200_000]);
         map.connections[0].speed = 3_000_000;
-        assert_eq!(map.readout(1).spoken(), "1.0 MB to 2.0 MB, 50 % there, 3.0 MB/s connection");
+        assert_eq!(map.readout(1).spoken(), "1.0 MB to 2.0 MB, 50\u{a0}% there, 3.0 MB/s connection");
         assert_eq!(map.readout(0).rows.len(), 1);
     }
 }

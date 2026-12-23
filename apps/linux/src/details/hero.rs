@@ -9,7 +9,7 @@ use ldm_ipc::types::{DownloadInfo, DownloadState, Priority};
 use crate::advice::{self, Step};
 use crate::menus::{self, MainAction};
 use crate::row::file_icon;
-use crate::widgets::{set_fraction, set_running, set_text};
+use crate::widgets::{set_fraction, set_running, set_text, unbreakable, without_hyphens};
 
 pub struct Hero {
     pub root: gtk::Box,
@@ -58,6 +58,7 @@ impl Default for Hero {
             .css_classes(["title-3"])
             .accessible_role(gtk::AccessibleRole::Heading)
             .build();
+        without_hyphens(&name);
         // A selectable label is the first to get the focus and then selects all of its text.
         name.set_can_focus(false);
         let status = line(&["dimmed"]);
@@ -128,8 +129,8 @@ impl Hero {
         self.progress.set_visible(!is_over && info.fraction().is_some());
         set_fraction(&self.progress, info.fraction().unwrap_or(0.0));
         set_running(&self.progress, info.state.is_active());
-        set_text(&self.amount, &amount(info));
-        set_text(&self.time_left, &info.text.eta);
+        set_text(&self.amount, &unbreakable(&amount(info)));
+        set_text(&self.time_left, &unbreakable(&info.text.eta));
         self.numbers.set_visible(!self.amount.text().is_empty());
         self.show_buttons(info);
     }
@@ -203,7 +204,7 @@ fn amount(info: &DownloadInfo) -> String {
     let is_over = info.state.has_file() || info.state == DownloadState::Cancelled;
     if let Some(fraction) = info.fraction().filter(|_| !is_over && !text.is_empty()) {
         // Never 100 % before it really is complete.
-        text.push_str(&format!(" · {:.0} %", (fraction * 100.0).floor()));
+        text.push_str(&format!(" · {:.0}\u{a0}%", (fraction * 100.0).floor()));
     }
     text
 }
@@ -263,7 +264,7 @@ fn is_possible(step: Step, info: &DownloadInfo) -> bool {
 
 /// The engine writes reasons for the middle of a sentence.
 fn sentence(reason: &str) -> String {
-    let reason = reason.split(" (os error").next().unwrap_or(reason);
+    let reason = advice::plain(reason);
     let mut chars = reason.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
@@ -285,7 +286,7 @@ mod tests {
         let mut info =
             DownloadInfo { total: Some(1000), downloaded: 999, ..info(1, DownloadState::Downloading) };
         info.text.size = "999 B of 1.0 kB".into();
-        assert_eq!(amount(&info), "999 B of 1.0 kB · 99 %");
+        assert_eq!(amount(&info), "999 B of 1.0 kB · 99\u{a0}%");
         info.state = DownloadState::Completed;
         assert_eq!(amount(&info), "999 B of 1.0 kB");
     }

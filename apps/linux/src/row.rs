@@ -8,9 +8,10 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use ldm_ipc::types::{DownloadInfo, DownloadState, Kind, Priority};
 
+use crate::advice;
 use crate::menus;
 use crate::model::Download;
-use crate::widgets::set_running;
+use crate::widgets::{set_running, set_text, unbreakable, without_hyphens};
 
 mod imp {
     use super::*;
@@ -65,6 +66,7 @@ mod imp {
             self.selecting.set(selecting);
             self.check.set_visible(selecting);
             self.buttons.set_visible(!selecting);
+            self.obj().set_margin_end(if selecting { 12 } else { 0 });
         }
     }
 }
@@ -84,7 +86,7 @@ impl Look {
         Self {
             name: info.filename.clone(),
             state: info.state,
-            status: info.text.status.clone(),
+            status: advice::plain(&info.text.status),
             priority: info.priority,
             is_verified: info.verified,
         }
@@ -154,6 +156,7 @@ impl DownloadRow {
         imp.summary.set_wrap(true);
         imp.summary.set_wrap_mode(pango::WrapMode::WordChar);
         imp.summary.set_lines(3);
+        without_hyphens(&imp.summary);
         imp.summary.set_ellipsize(pango::EllipsizeMode::End);
         imp.summary.set_css_classes(&["caption", "numeric"]);
 
@@ -294,7 +297,7 @@ impl DownloadRow {
             self.show_look(info, &look);
             imp.shown.replace(Some(look));
         }
-        imp.summary.set_text(&info.text.summary);
+        set_text(&imp.summary, &unbreakable(&advice::plain(&info.text.summary)));
         // No bar for an unknown length: a pulsing one redraws at the full frame rate and
         // says less than the size and speed below it.
         let is_over = info.state.is_finished() || info.state.has_file();

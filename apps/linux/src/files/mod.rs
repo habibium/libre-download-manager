@@ -346,7 +346,7 @@ impl FileRow {
         let size = format::size(node.size);
         let text = match (shows_progress, (node.fraction() * 100.0) as u32) {
             (false, _) | (true, 100..) => size,
-            (true, percent) => format!("{percent} % of {size}"),
+            (true, percent) => format!("{percent}\u{a0}% of {size}"),
         };
         set_text(&imp.size, &text);
         imp.bar.set_visible(shows_progress && node.fraction() < 1.0);

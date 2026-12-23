@@ -102,7 +102,7 @@ class VirtualInput:
 
     def move(self, x, y):
         self.position = (x, y)
-        body = struct.pack("IIIII", self._time(), int(x), int(y), *self.size)
+        body = struct.pack("IIIII", self._time(), max(0, int(x)), max(0, int(y)), *self.size)
         self._send(self.pointer, 1, body)
         self._send(self.pointer, 4)
 

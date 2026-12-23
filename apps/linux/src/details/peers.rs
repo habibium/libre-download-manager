@@ -97,7 +97,8 @@ impl PeerRow {
     fn show(&self, peer: &Peer) {
         self.root.set_title(&peer.address);
         let client = if peer.client.is_empty() { "Unknown program" } else { &peer.client };
-        self.root.set_subtitle(&format!("{client} · has {:.0} %", peer.progress.clamp(0.0, 1.0) * 100.0));
+        self.root
+            .set_subtitle(&format!("{client} · has {:.0}\u{a0}%", peer.progress.clamp(0.0, 1.0) * 100.0));
         set_text(&self.speeds, &speeds(peer));
     }
 }

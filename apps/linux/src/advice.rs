@@ -125,6 +125,15 @@ pub fn on(error: &str) -> Advice {
     }
 }
 
+/// Without the number that the system gives its errors.
+pub fn plain(text: &str) -> String {
+    let Some((before, after)) = text.split_once(" (os error ") else { return text.to_owned() };
+    match after.split_once(')') {
+        Some((number, rest)) if number.chars().all(|c| c.is_ascii_digit()) => format!("{before}{rest}"),
+        _ => text.to_owned(),
+    }
+}
+
 /// From "the server answered 403 Forbidden".
 fn status(error: &str) -> Option<u32> {
     let (_, answer) = error.split_once("server answered ")?;
@@ -158,6 +167,16 @@ mod tests {
         ] {
             assert_eq!(first(error), step, "{error}");
         }
+    }
+
+    #[test]
+    fn numbers_of_the_system_are_left_out() {
+        assert_eq!(
+            plain("Failed: Permission denied (os error 13) · 5 MB"),
+            "Failed: Permission denied · 5 MB"
+        );
+        assert_eq!(plain("a file (os error log).txt"), "a file (os error log).txt");
+        assert_eq!(plain("Paused"), "Paused");
     }
 
     #[test]

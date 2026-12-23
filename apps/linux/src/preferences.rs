@@ -171,14 +171,14 @@ impl PreferencesDialog {
         );
         let ratio = self.number_row(
             "Send Back",
-            "Part of its size that a torrent sends to others before it stops. 0 % stops at once",
+            "Part of its size that a torrent sends to others before it stops. With 0\u{a0}% it stops at once",
             0..=Settings::MAX_SEED_RATIO,
             |patch, value| patch.seed_ratio = Some(value),
         );
         ratio.adjustment().set_step_increment(10.0);
         with_text(
             &ratio,
-            |value| format!("{value} %"),
+            |value| format!("{value}\u{a0}%"),
             |text| text.trim_end_matches(['%', ' ']).parse().ok(),
         );
         self.switch(
@@ -355,6 +355,7 @@ fn group(title: &str, description: &str, rows: &[&gtk::Widget]) -> adw::Preferen
 /// Shows and reads a number together with its unit.
 fn with_text(row: &adw::SpinRow, show: fn(u32) -> String, read: fn(&str) -> Option<u32>) {
     row.connect_input(move |row| Some(read(row.text().trim()).map(f64::from).ok_or(())));
+    row.set_text(&show(row.value() as u32));
     row.connect_output(move |row| {
         let text = show(row.value() as u32);
         if row.text() != text {
