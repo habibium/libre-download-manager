@@ -57,6 +57,8 @@ pub enum Written {
     Good,
     /// It was complete but wrong, and is gone again.
     Bad,
+    /// Somebody has changed a finished file that holds a part of it. Other pieces may be gone as well.
+    Spoiled,
 }
 
 impl Storage {
@@ -218,15 +220,42 @@ impl Storage {
         if !is_full {
             return Ok(Written::More);
         }
-        let is_good = self.matches(piece)?;
-        let mut state = self.lock();
-        if is_good {
-            state.finish_piece(&self.meta, piece);
-            Ok(Written::Good)
-        } else {
-            state.forget_piece(&self.meta, piece);
-            Ok(Written::Bad)
+        let matches = self.matches(piece);
+        if let Ok(true) = matches {
+            self.lock().finish_piece(&self.meta, piece);
+            return Ok(Written::Good);
         }
+        // Whoever has sent the rest is not to blame then.
+        if self.disown_changed(piece) {
+            return Ok(Written::Spoiled);
+        }
+        matches?;
+        self.lock().forget_piece(&self.meta, piece);
+        Ok(Written::Bad)
+    }
+
+    /// Finished files with a part of this piece that somebody has changed or deleted.
+    fn disown_changed(&self, piece: u32) -> bool {
+        let mut has_changed = false;
+        for (index, file) in self.meta.files_in(self.meta.piece_start(piece), self.piece_end(piece)) {
+            let mut state = self.lock();
+            if state.files[index].status != Status::Done {
+                continue;
+            }
+            let path = self.root.join(&state.files[index].name);
+            if modified_at(&path, file.length).is_none_or(|found| Some(found) != state.files[index].modified)
+            {
+                let status = if exists(&path) { Status::Foreign } else { Status::Open };
+                state.disown(&self.meta, index, status);
+                drop(state);
+                self.close(Home::File(index));
+                has_changed = true;
+            }
+        }
+        if has_changed {
+            self.lock().forget_piece(&self.meta, piece);
+        }
+        has_changed
     }
 
     pub fn read(&self, piece: u32, offset: u32, buffer: &mut [u8]) -> io::Result<()> {

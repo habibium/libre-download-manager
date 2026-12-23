@@ -157,7 +157,9 @@ impl Writer {
                         debug_assert_eq!(data.len(), meta.block_size(block.piece, block.index) as usize);
                         let written = storage.write_block(block.piece, block.index, &data)?;
                         drop(permit);
-                        if written != Written::More {
+                        if written == Written::Spoiled {
+                            let _ = done.send(Done::Changed);
+                        } else if written != Written::More {
                             let (piece, is_good) = (block.piece, written == Written::Good);
                             let mut wrong = wrong.lock().unwrap();
                             let was_wrong = if is_good { wrong.remove(&piece) } else { !wrong.insert(piece) };

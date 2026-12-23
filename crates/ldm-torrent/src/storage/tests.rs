@@ -685,6 +685,31 @@ fn a_finished_file_may_change_its_length() {
     f.torrent.assert_files(f.folder.path());
 }
 
+/// The piece at the border can never be right with it, and that is nobody's fault.
+#[test]
+fn a_finished_file_may_change_while_its_neighbour_is_loading() {
+    let f = Fixture::new(three_files());
+    let (storage, _) = f.open();
+    f.fetch(&storage, [0, 1, 4, 5].into_iter());
+    storage.save(&f.host).unwrap();
+    // Its part of piece 1 is fetched again.
+    storage.lock().forget_piece(&f.meta, 1);
+    let mine = f.edit("Things/a.bin", |bytes| bytes[99 * KB as usize] ^= 0xff);
+    fs::remove_file(f.path("Things/c.bin")).unwrap();
+    let write = |piece: u32| {
+        let data = f.torrent.piece(piece);
+        let blocks = data.chunks(BLOCK as usize).zip(0..);
+        blocks.map(|(data, block)| storage.write_block(piece, block, data).unwrap()).last()
+    };
+    assert_eq!(write(1), Some(Written::Spoiled));
+    assert!(!storage.have().get(0) && !storage.wanted().get(0));
+    assert_eq!(write(1), Some(Written::Good));
+    f.fetch_all(&storage);
+    storage.close_all(&f.host, true).unwrap();
+    assert_eq!(fs::read(f.path("Things/a.bin")).unwrap(), mine);
+    f.torrent.files[1].content.assert_file(&f.path("Things/sub/b.bin"));
+}
+
 #[test]
 fn an_innocent_neighbour_stays_ours() {
     let f = Fixture::new(three_files());

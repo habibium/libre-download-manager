@@ -133,7 +133,9 @@ impl Stage {
                 Job::Write { block: Block { piece, index }, data, .. } => {
                     let written =
                         self.swarm.storage.write_block(piece, index, &data).expect("a disk that works");
-                    if written != Written::More {
+                    if written == Written::Spoiled {
+                        self.swarm.start_over();
+                    } else if written != Written::More {
                         let digests = self.swarm.storage.digests(piece).expect("was just written");
                         self.swarm.judge(piece, written == Written::Good, digests);
                     }
