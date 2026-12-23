@@ -21,7 +21,7 @@ use crate::wire::{
     HANDSHAKE, Handshake, Introduction, METADATA, Message, Metadata, PEX, Request, client_from_id, pex_peers,
 };
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Others say something every two minutes at least.
 const SILENCE: Duration = Duration::from_secs(150);

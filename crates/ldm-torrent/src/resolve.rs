@@ -21,7 +21,7 @@ use crate::network::Network;
 use crate::peer::call;
 use crate::wire::{Handshake, Introduction, MAX_METADATA, METADATA, Message, Metadata};
 
-const MAX_PARALLEL: usize = 20;
+const MAX_PARALLEL: usize = 40;
 const MAX_KNOWN: usize = 1000;
 /// Somebody without the content may have it a little later.
 const RETRY: Duration = Duration::from_secs(45);
@@ -63,7 +63,9 @@ pub async fn resolve(network: Arc<Network>, magnet: Magnet) -> Resolved {
                     }
                 }
             }
-            Some(Ok((address, Ok(info)))) = calls.join_next(), if !calls.is_empty() => {
+            // Every end counts, not only the good ones: a failure makes room for the next call.
+            Some(ended) = calls.join_next(), if !calls.is_empty() => {
+                let Ok((address, Ok(info))) = ended else { continue };
                 let mut peers = vec![address];
                 peers.extend(known.into_keys().filter(|peer| *peer != address));
                 return Resolved { content: wrap(&info, &magnet.trackers).into(), peers };

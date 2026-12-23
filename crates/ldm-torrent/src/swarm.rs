@@ -28,8 +28,10 @@ use crate::storage::{Doubts, Storage};
 use crate::wire::{Handshake, Introduction, METADATA, Message, PEX, Request, pex_message};
 use crate::{CLIENT, random};
 
-const MAX_PEERS: usize = if cfg!(any(target_os = "android", target_os = "ios")) { 30 } else { 50 };
-const MAX_CONNECTING: usize = 12;
+const IS_PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+const MAX_PEERS: usize = if IS_PHONE { 40 } else { 80 };
+/// Most addresses that go around are of users who have left or cannot be called.
+const MAX_CONNECTING: usize = if IS_PHONE { 20 } else { 60 };
 const MAX_KNOWN: usize = 2000;
 const MAX_BANNED: usize = 1000;
 const MAX_FAILURES: u32 = 5;
@@ -410,9 +412,8 @@ impl Swarm {
     }
 
     fn call_more(&mut self) {
-        let room = MAX_PEERS.saturating_sub(self.peers.len() + self.calls.len());
-        let room = room.min(MAX_CONNECTING.saturating_sub(self.calls.len()));
-        if room == 0 {
+        let room = MAX_CONNECTING.saturating_sub(self.calls.len());
+        if room == 0 || self.peers.len() >= MAX_PEERS {
             return;
         }
         let now = Instant::now();

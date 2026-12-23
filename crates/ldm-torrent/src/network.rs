@@ -24,7 +24,7 @@ use crate::wire::{HANDSHAKE, Handshake, compact, compact_v4, compact_v6};
 use crate::{Options, tracker, upnp};
 
 /// Of all torrents together.
-const MAX_CONNECTIONS: usize = if cfg!(any(target_os = "android", target_os = "ios")) { 80 } else { 200 };
+const MAX_CONNECTIONS: usize = if cfg!(any(target_os = "android", target_os = "ios")) { 80 } else { 250 };
 /// Blocks of 16 KiB that wait to be written.
 const MAX_BUFFERED: usize = 512;
 /// Callers that have not said yet what they want.
