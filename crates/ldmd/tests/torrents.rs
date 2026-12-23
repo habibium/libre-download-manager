@@ -139,8 +139,44 @@ fn hanging_up_ends_the_search() {
     assert!(start.elapsed() < Duration::from_secs(8));
 }
 
+/// A browser that asks for the torrent behind `url`.
+fn ask_like_a_browser(daemon: &Daemon, url: &str) -> support::Raw {
+    let mut raw = daemon.raw();
+    let request = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "download.add", "params": { "url": url, "verify": true }
+    });
+    raw.send(format!("{request}\n").as_bytes()).unwrap();
+    raw
+}
+
 #[test]
 fn a_browser_that_gives_up_leaves_a_known_torrent_alone() {
+    let offer = Offer::new(TestTorrent::file("a.bin", Content::new(1, MB)));
+    let server = TestServer::start_blocking();
+    let mut resource = Resource::new(Content::new(1, 1)).delay(Duration::from_millis(700));
+    resource.body = Body::Bytes(offer.torrent.content().into());
+    let file = server.mount("/a.torrent", resource);
+    for is_known_before in [true, false] {
+        let home = Home::new();
+        let daemon = start(&home, &[]);
+        if is_known_before {
+            let id = add(&mut daemon.client(), &offer.torrent);
+            seeding(&mut daemon.client(), id);
+        }
+        let asked = file.hits().len();
+        let browser = ask_like_a_browser(&daemon, &file.url());
+        support::eventually("the request", || file.hits().len() > asked);
+        let id = add(&mut daemon.client(), &offer.torrent);
+        drop(browser);
+        thread::sleep(Duration::from_millis(1400));
+        assert_eq!(call::<List>(&mut daemon.client(), Empty {}).len(), 1);
+        seeding(&mut daemon.client(), id);
+        offer.torrent.assert_files(&home.downloads());
+    }
+}
+
+#[test]
+fn a_browser_that_gives_up_leaves_no_new_torrent() {
     let offer = Offer::new(TestTorrent::file("a.bin", Content::new(1, MB)));
     let server = TestServer::start_blocking();
     let mut resource = Resource::new(Content::new(1, 1)).delay(Duration::from_millis(500));
@@ -148,18 +184,12 @@ fn a_browser_that_gives_up_leaves_a_known_torrent_alone() {
     let file = server.mount("/a.torrent", resource);
     let home = Home::new();
     let daemon = start(&home, &[]);
-    let id = add(&mut daemon.client(), &offer.torrent);
-    seeding(&mut daemon.client(), id);
-    let mut raw = daemon.raw();
-    let request = serde_json::json!({
-        "jsonrpc": "2.0", "id": 1, "method": "download.add", "params": { "url": file.url(), "verify": true }
-    });
-    raw.send(format!("{request}\n").as_bytes()).unwrap();
+    let browser = ask_like_a_browser(&daemon, &file.url());
     support::eventually("the request", || !file.hits().is_empty());
-    drop(raw);
+    drop(browser);
     thread::sleep(Duration::from_millis(1200));
-    assert_eq!(call::<List>(&mut daemon.client(), Empty {}).len(), 1);
-    offer.torrent.assert_files(&home.downloads());
+    assert!(call::<List>(&mut daemon.client(), Empty {}).is_empty());
+    assert!(support::files_in(&home.downloads()).is_empty());
 }
 
 #[test]

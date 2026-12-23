@@ -172,16 +172,19 @@ impl<'a> Connection<'a> {
     /// The browser goes on with its own copy unless it hears that the engine
     /// has accepted, so a download it did not hear about must not stay.
     async fn add_verified(&mut self, id: Value, request: Request) -> io::Result<()> {
-        let newest = self.server.engine.list().last().map(|download| download.id);
-        let mut adding = pin!(dispatch(self.server, request));
+        let request = match parse::<Add>(request.params) {
+            Ok(request) => request,
+            Err(error) => return self.respond(id, Err(error)).await,
+        };
+        let mut adding = pin!(self.server.engine.add_or_find(request));
         let (result, gone) = tokio::select! {
             result = &mut adding => (result, false),
             // Interrupting it could leave the download behind.
             () = hung_up(&mut self.reader) => (adding.await, true),
         };
-        let added = result.as_ref().ok().and_then(|download| download["id"].as_u64());
         // A torrent that was in the list before is none of this client's business.
-        let added = added.filter(|added| newest.is_none_or(|newest| *added > newest));
+        let added = result.as_ref().ok().filter(|(_, is_new)| *is_new).map(|(download, _)| download.id);
+        let result = answer::<Add>(result.map(|(download, _)| download));
         let answered = match gone {
             true => Err(io::ErrorKind::ConnectionAborted.into()),
             false => self.respond(id, result).await,
