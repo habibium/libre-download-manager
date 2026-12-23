@@ -126,25 +126,33 @@ fn a_killed_engine_continues() {
 #[test]
 fn progress_adds_up_over_several_kills() {
     let (home, server) = (Home::new(), TestServer::start_blocking());
-    let content = content_for("/a.bin", 24 * MB);
+    let content = content_for("/a.bin", 60 * MB);
     let file = server.mount("/a.bin", Resource::new(content).throttle(500 * KB));
     let mut daemon = home.start();
     set_connections(&mut daemon.client(), 6);
     let id = add(&mut daemon.client(), file.url());
-    let mut saved = 0;
-    // The state is saved every two seconds, so the short runs may add nothing. Slow disks need longer.
-    let long = if cfg!(windows) { 4500 } else { 2400 };
-    for milliseconds in [long, 20, long, 200, long] {
-        thread::sleep(Duration::from_millis(milliseconds));
+    let state = home.path().join(format!("state/downloads/{id}.json"));
+    let saved_at = || state.metadata().and_then(|file| file.modified()).ok();
+    let mut survived = 0;
+    for is_long in [true, false, true, false, true] {
+        let mut expected = survived;
+        if is_long {
+            let goal = survived + 3 * MB;
+            expected = wait(&mut daemon.client(), id, "progress", |info| info.downloaded > goal).downloaded;
+            // The next save may have begun before, but not the one after it.
+            for _ in 0..2 {
+                let before = saved_at();
+                eventually("a save", || saved_at().is_some_and(|now| Some(now) != before));
+            }
+        } else {
+            thread::sleep(Duration::from_millis(100));
+        }
         daemon.kill();
         daemon = home.start();
-        // Already includes a little of what the new engine has fetched.
         let now = call::<Get>(&mut daemon.client(), Id { id }).downloaded;
-        assert!(now + MB >= saved, "went back from {saved} to {now}");
-        saved = now;
+        assert!(now + MB >= expected, "went back from {expected} to {now}");
+        survived = now;
     }
-    // Three long runs at 3 MB/s.
-    assert!(saved > 10 * MB, "only {saved} bytes survived");
     file.update(|resource| resource.throttle = FAST);
     let info = completed(&mut daemon.client(), id);
     content.assert_file(&info.path());
