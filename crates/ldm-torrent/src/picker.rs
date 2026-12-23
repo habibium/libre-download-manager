@@ -115,6 +115,9 @@ impl Picker {
                 break;
             }
             if active.free > 0 && pieces.get(piece) && active.may_ask(peer) {
+                if active.is_suspicious && !active.senders.contains(&peer) {
+                    active.senders.push(peer);
+                }
                 active.take(piece, count, &mut picked);
             }
         }
@@ -194,9 +197,11 @@ impl Picker {
             *times -= 1;
             active.free += u32::from(*times == 0);
         }
-        // Its chosen sender gave up, so somebody else may try.
-        if active.is_suspicious && active.is_untouched() {
-            active.senders.clear();
+        // Its chosen sender gave up or has left, so somebody else may finish it. Whoever that is
+        // cannot be blamed for what is there already.
+        if active.is_suspicious && active.is_idle() {
+            let is_begun = active.blocks.contains(&BlockState::Here);
+            active.senders = if is_begun { vec![UNKNOWN] } else { Vec::new() };
         }
     }
 
@@ -244,11 +249,12 @@ impl Active {
     }
 
     fn may_ask(&self, peer: PeerId) -> bool {
-        !self.is_suspicious || self.senders.is_empty() || self.senders == [peer]
+        !self.is_suspicious || self.senders.iter().all(|sender| [UNKNOWN, peer].contains(sender))
     }
 
-    fn is_untouched(&self) -> bool {
-        self.blocks.iter().all(|state| *state == BlockState::Asked(0))
+    /// Nobody is about to send anything.
+    fn is_idle(&self) -> bool {
+        self.blocks.iter().all(|state| matches!(state, BlockState::Asked(0) | BlockState::Here))
     }
 
     fn arrived(&mut self, block: u32) {
@@ -355,6 +361,25 @@ mod tests {
         assert_eq!(picker.pick(&meta, 4, &all, |_| false, 4).len(), 4);
         (0..4).for_each(|index| assert!(picker.arrived(Block { piece: 0, index }, 4)));
         assert_eq!(picker.was_wrong(0), [4]);
+    }
+
+    #[test]
+    fn a_wrong_piece_does_not_wait_for_somebody_who_has_left() {
+        let (meta, mut picker) = picker(1);
+        let all = Bitfield::full(1);
+        for block in picker.pick(&meta, 1, &all, |_| false, 4) {
+            picker.arrived(block, 1);
+        }
+        assert_eq!(picker.was_wrong(0), [1]);
+        let blocks = picker.pick(&meta, 2, &all, |_| false, 4);
+        assert!(picker.arrived(blocks[0], 2));
+        assert!(picker.pick(&meta, 3, &all, |_| false, 4).is_empty());
+        blocks[1..].iter().for_each(|&block| picker.release(block));
+        let rest = picker.pick(&meta, 3, &all, |_| false, 4);
+        assert_eq!(rest, blocks[1..]);
+        assert!(picker.pick(&meta, 4, &all, |_| false, 4).is_empty(), "still one at a time");
+        rest.iter().for_each(|&block| assert!(picker.arrived(block, 3)));
+        assert_eq!(picker.was_wrong(0), [UNKNOWN, 3], "either of them may have been wrong");
     }
 
     #[test]

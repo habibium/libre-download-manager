@@ -142,7 +142,8 @@ fn a_liar_is_found_out_and_avoided() {
         user.start();
         user.complete().await;
         torrent.assert_files(user.folder.path());
-        assert!(user.traffic.received() < 9 * MB, "{} bytes for 6 MB", user.traffic.received());
+        // What was on its way when the first wrong piece came to light is lost, but no more is asked for.
+        assert!(user.traffic.received() < 18 * MB, "{} bytes for 6 MB", user.traffic.received());
         assert!(liar.connections.load(Ordering::Relaxed) <= 3);
     });
 }
