@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.R
+import io.github.habibium.libredownloadmanager.engine.DownloadState
 import io.github.habibium.libredownloadmanager.SpeedLimit
 
 @Composable
@@ -140,10 +141,14 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
     }
 }
 
-/** Keeps "5.0 GB" on one line. */
-fun String.keepUnits() = replace(numberBeforeUnit, "\u00a0")
+/** Keeps "5.0 GB/s" on one line. */
+fun String.keepUnits() = replace(numberBeforeUnit, "\u00a0").replace("B/s", "B/\u2060s")
 
 private val numberBeforeUnit = Regex("(?<=[0-9]) (?=[A-Za-z])")
+
+/** Colour is for what moves. */
+@Composable
+fun progressColor(state: DownloadState) = MaterialTheme.colorScheme.run { if (state.isRunning) primary else outline }
 
 /** An icon that only illustrates the text beside or below it. */
 @Composable

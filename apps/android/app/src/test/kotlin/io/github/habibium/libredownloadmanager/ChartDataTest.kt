@@ -31,6 +31,13 @@ class ChartDataTest {
     }
 
     @Test
+    fun theCellsCoverTheWholeFile() {
+        assertEquals(0L to 25L, ChartData.stretchOf(0, 100, 4))
+        assertEquals(75L to 100L, ChartData.stretchOf(3, 100, 4))
+        assertEquals(5_000_000_000_000, ChartData.stretchOf(255, 5_000_000_000_000, 256).second)
+    }
+
+    @Test
     fun theWindowGrowsWithTheHistory() {
         assertEquals(listOf(60, 60, 120, 300, 300), listOf(0, 60, 61, 121, 400).map(ChartData::window))
     }

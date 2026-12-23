@@ -20,5 +20,8 @@ object Moments {
     /** "Wed, 25 Nov" */
     fun day(date: LocalDate): String = DateTimeFormatter.ofPattern(pattern("EEEdMMM"), locale).format(date)
 
+    /** "25 Nov" */
+    fun shortDay(date: LocalDate): String = DateTimeFormatter.ofPattern(pattern("dMMM"), locale).format(date)
+
     private fun pattern(skeleton: String) = DateFormat.getBestDateTimePattern(locale, skeleton)
 }

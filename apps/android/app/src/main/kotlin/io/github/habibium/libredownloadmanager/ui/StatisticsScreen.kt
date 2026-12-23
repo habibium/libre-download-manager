@@ -176,7 +176,8 @@ private fun DaysCard(days: List<Day>) = Card {
         null
     }
     val shown = days[index ?: days.lastIndex]
-    val name = if (shown.date == days.last().date) stringResource(R.string.today) else Moments.day(shown.date)
+    val today = stringResource(R.string.today)
+    val name = if (shown.date == days.last().date) today else Moments.day(shown.date)
     val text = listOf(name, Format.size(shown.downloaded), filesText(shown.files)).joinToString(" · ")
     Heading(stringResource(R.string.last_days, DAYS), figures = if (index == null) best else text)
     DayChart(
@@ -187,6 +188,7 @@ private fun DaysCard(days: List<Day>) = Card {
         cardColor,
         description = stringResource(R.string.days_description, DAYS, best ?: stringResource(R.string.nothing_downloaded)),
         selectedDescription = text,
+        dayLabel = { if (it.date == days.last().date) today else Moments.shortDay(it.date) },
     )
 }
 

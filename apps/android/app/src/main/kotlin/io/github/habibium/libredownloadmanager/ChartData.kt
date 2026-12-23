@@ -44,6 +44,12 @@ object ChartData {
         return (position * cells).toInt().coerceIn(0, cells - 1)
     }
 
+    /** The first byte of a cell and the one after its last. */
+    fun stretchOf(cell: Int, total: Long, cells: Int): Pair<Long, Long> {
+        fun edge(index: Int) = (total.toDouble() / cells * index).toLong()
+        return edge(cell) to edge(cell + 1)
+    }
+
     fun rowsOf(cells: Int, columns: Int): Int = if (columns <= 0) 0 else ceil(cells / columns.toDouble()).toInt()
 
     /**

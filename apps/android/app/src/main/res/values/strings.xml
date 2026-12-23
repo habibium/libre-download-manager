@@ -71,6 +71,7 @@
     <string name="resume">Resume</string>
     <string name="retry">Retry</string>
     <string name="start_over">Start over</string>
+    <string name="choose_folder">Choose another folder</string>
     <string name="open_in_browser">Open in browser</string>
     <string name="open_website">Open website</string>
     <string name="allow_access">Allow access</string>
@@ -109,7 +110,7 @@
 
     <!-- What helps after a failure -->
     <string name="help_disk_full">Delete something you no longer need. The download then goes on where it stopped.</string>
-    <string name="help_folder">The folder may have been moved or may belong to another app. Create it again, or add the download with another folder.</string>
+    <string name="help_folder">The folder may be gone or may belong to another app. In another one, the download starts from the beginning.</string>
     <string name="help_checksum">The file is damaged or is not the one the checksum belongs to. Starting over gets a new copy.</string>
     <string name="help_changed">There is a newer version on the server, so the part you have is of no use. Starting over gets the new one.</string>
     <string name="help_login">The website may want you to log in, or only hands out files to its own visitors. Open the link in the browser and start the download there.</string>
@@ -127,20 +128,10 @@
     <string name="cancel_title">Cancel download?</string>
     <string name="cancel_text">The part of “%1$s” downloaded so far will be deleted.</string>
     <string name="cancel_confirm">Cancel download</string>
-    <plurals name="remove_title">
-        <item quantity="one">Remove download?</item>
-        <item quantity="other">Remove %1$d downloads?</item>
-    </plurals>
-    <string name="remove_partial_text">“%1$s” is not finished. The part downloaded so far will be deleted.</string>
-    <string name="remove_partial_many">Some are not finished. The parts downloaded so far will be deleted.</string>
-    <string name="remove_files">Also delete the finished files</string>
-    <string name="remove_confirm">Remove</string>
+    <string name="start_over_title">Start over?</string>
     <string name="delete_title">Delete file?</string>
     <string name="delete_text">“%1$s” will be permanently deleted from “%2$s”.</string>
     <string name="delete">Delete</string>
-    <string name="clear_title">Clear failed downloads too?</string>
-    <string name="clear_text_partial">Some failed downloads could still be continued. The parts downloaded so far will be deleted.</string>
-    <string name="clear_confirm">Clear</string>
 
     <!-- Details -->
     <string name="close_details">Close details</string>
@@ -161,8 +152,11 @@
     <string name="share_ratio">Of its size</string>
     <string name="parts_title">Parts</string>
     <string name="parts_description">Parts of the file: %1$s</string>
-    <string name="parts_legend">The file from its beginning to its end. The stronger the colour, the more is there.</string>
-    <string name="parts_legend_connections">The file from its beginning to its end. The stronger the colour, the more is there. Dots are connections.</string>
+    <string name="parts_there">There</string>
+    <string name="parts_partly">In part</string>
+    <string name="parts_missing">Missing</string>
+    <string name="parts_connection">Connection</string>
+    <string name="stretch">%1$s to %2$s · %3$d %% there</string>
     <plurals name="connections_count">
         <item quantity="one">%1$d connection</item>
         <item quantity="other">%1$d connections</item>
@@ -190,6 +184,7 @@
     <string name="added_at">Added</string>
     <string name="finished_at">Finished</string>
     <string name="took">Took</string>
+    <string name="active_time">Running time</string>
     <string name="resumable">Can resume</string>
     <string name="resumable_yes">Yes</string>
     <string name="resumable_no">No, it starts over after a pause</string>

@@ -5,18 +5,25 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -30,11 +37,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -52,10 +64,11 @@ import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.ChartData
 import io.github.habibium.libredownloadmanager.Day
 import io.github.habibium.libredownloadmanager.Format
+import io.github.habibium.libredownloadmanager.R
 import kotlin.math.roundToInt
 
 // All charts of the app. They redraw when a new sample arrives, once a second at most, and never in between.
-// Time runs to the right in every language.
+// They are worked out from left to right; where one reads the other way, [plotted] and [label] mirror them.
 
 /** The colours every chart shares. Text never has the colour of the data. */
 @Immutable
@@ -70,14 +83,28 @@ private fun chartColors(background: Color) = MaterialTheme.colorScheme.run {
 private val ground: Color
     @Composable get() = lerp(cardColor, MaterialTheme.colorScheme.onSurface, 0.12f)
 
-/**
- * For what is sent. The theme's own third colour is often as bright as its first one, which is that of
- * downloads, and some people could not tell them apart.
- */
+/** For what is sent. */
 val uploadColor: Color
-    @Composable get() = MaterialTheme.colorScheme.run {
-        if (surface.luminance() > 0.5f) lerp(tertiary, onSurface, 0.4f) else lerp(tertiary, surface, 0.35f)
-    }
+    @Composable get() = MaterialTheme.colorScheme.run { partnerOf(primary, dark = surface.luminance() < 0.5f) }
+
+/** Stays apart from every accent colour of the system, also with colour blindness. The theme's own third colour does not. */
+private fun partnerOf(accent: Color, dark: Boolean): Color {
+    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(accent.toArgb(), it) }
+    val cool = hsv[0] in 170f..315f
+    return Color(
+        when {
+            cool -> if (dark) 0xFFFFA348 else 0xFFC64600
+            else -> if (dark) 0xFF78AEED else 0xFF1A5FB4
+        },
+    )
+}
+
+/** Whatever [draw] draws, mirrored where one reads from right to left. Not for text. */
+private inline fun DrawScope.plotted(draw: DrawScope.() -> Unit) =
+    if (layoutDirection == LayoutDirection.Rtl) scale(-1f, 1f) { draw() } else draw()
+
+private fun DrawScope.label(text: TextLayoutResult, color: Color, at: Offset) =
+    drawText(text, color, if (layoutDirection == LayoutDirection.Rtl) Offset(size.width - at.x - text.size.width, at.y) else at)
 
 /** The plot without its labels. */
 private class Plot(val left: Float, val top: Float, val right: Float, val bottom: Float) {
@@ -111,12 +138,12 @@ private class Axis(scope: CacheDrawScope, measurer: TextMeasurer, style: TextSty
     }
 
     fun draw(scope: DrawScope, colors: ChartColors) = with(scope) {
-        for (y in labels.map { it.y } + plot.bottom) {
-            drawLine(colors.grid, Offset(plot.left, y), Offset(size.width, y), 1.dp.toPx())
+        plotted {
+            for (y in labels.map { it.y } + plot.bottom) drawLine(colors.grid, Offset(plot.left, y), Offset(size.width, y), 1.dp.toPx())
         }
         for (label in labels) {
             val y = if (inside) label.y - label.text.size.height else label.y - label.text.size.height / 2
-            drawText(label.text, colors.text, Offset(0f, y))
+            label(label.text, colors.text, Offset(0f, y))
         }
     }
 }
@@ -141,6 +168,7 @@ fun SpeedChart(
     height: Dp = 148.dp,
 ) {
     val measurer = rememberTextMeasurer()
+    val direction = LocalLayoutDirection.current
     val style = MaterialTheme.typography.labelSmall
     val colors = chartColors(background)
     val window = ChartData.window(samples.size)
@@ -154,23 +182,12 @@ fun SpeedChart(
             .fillMaxWidth()
             .height(height * LocalDensity.current.fontScale.coerceIn(1f, 1.4f))
             .semantics { contentDescription = description }
-            .pointerInput(Unit) {
+            .pointerInput(direction) {
                 fun ageAt(x: Float): Int? {
                     val age = ((drawn[1] - x) / (drawn[1] - drawn[0]) * (seconds - 1)).roundToInt()
                     return if (count == 0) null else age.coerceIn(0, count - 1)
                 }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    scrub(ageAt(down.position.x))
-                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
-                    if (drag != null) {
-                        horizontalDrag(drag.id) { change ->
-                            scrub(ageAt(change.position.x))
-                            change.consume()
-                        }
-                    }
-                    scrub(null)
-                }
+                trackFinger(direction) { at -> scrub(at?.let { ageAt(it.x) }) }
             }
             .drawWithCache {
                 val peak = samples.maxOrNull() ?: 0
@@ -189,28 +206,48 @@ fun SpeedChart(
                 val dashes = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
                 onDrawBehind {
                     axis.draw(this, colors)
-                    drawPath(area, color, alpha = 0.16f)
+                    plotted { drawPath(area, color, alpha = 0.16f) }
                     if (ChartData.showsLimit(peak, limit)) {
                         val y = y(limit)
-                        drawLine(colors.text, Offset(plot.left, y), Offset(size.width, y), 1.5.dp.toPx(), pathEffect = dashes)
+                        plotted { drawLine(colors.text, Offset(plot.left, y), Offset(size.width, y), 1.5.dp.toPx(), pathEffect = dashes) }
                         val above = y - limitText.size.height - 2.dp.toPx()
                         val place = if (above >= 0) above else y + 2.dp.toPx()
-                        drawText(limitText, colors.text, Offset(size.width - limitText.size.width, place))
+                        label(limitText, colors.text, Offset(size.width - limitText.size.width, place))
                     }
-                    drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    val age = scrubbedAge?.coerceAtMost(samples.size - 1)
-                    if (age != null && age >= 0) {
-                        drawLine(colors.text, Offset(x(age), plot.top), Offset(x(age), plot.bottom), 1.dp.toPx())
+                    plotted {
+                        drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        val age = scrubbedAge?.coerceAtMost(samples.size - 1)
+                        if (age != null && age >= 0) {
+                            drawLine(colors.text, Offset(x(age), plot.top), Offset(x(age), plot.bottom), 1.dp.toPx())
+                        }
+                        if (samples.isNotEmpty()) {
+                            val marked = age?.coerceAtLeast(0) ?: 0
+                            dot(Offset(x(marked), y(samples[samples.size - 1 - marked])), color, colors.background)
+                        }
                     }
-                    if (samples.isNotEmpty()) {
-                        val marked = age?.coerceAtLeast(0) ?: 0
-                        dot(Offset(x(marked), y(samples[samples.size - 1 - marked])), color, colors.background)
-                    }
-                    drawText(start, colors.text, Offset(plot.left, size.height - start.size.height))
-                    drawText(now, colors.text, Offset(size.width - now.size.width, size.height - now.size.height))
+                    label(start, colors.text, Offset(plot.left, size.height - start.size.height))
+                    label(now, colors.text, Offset(size.width - now.size.width, size.height - now.size.height))
                 }
             },
     )
+}
+
+/** Where the finger would be if nothing was mirrored. */
+private fun PointerInputScope.plotted(at: Offset, direction: LayoutDirection) =
+    if (direction == LayoutDirection.Rtl) Offset(size.width - at.x, at.y) else at
+
+/** Follows a finger that rests or moves sideways, so that the page still scrolls. Null once it is lifted. */
+private suspend fun PointerInputScope.trackFinger(direction: LayoutDirection, onMove: (Offset?) -> Unit) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    onMove(plotted(down.position, direction))
+    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+    if (drag != null) {
+        horizontalDrag(drag.id) { change ->
+            onMove(plotted(change.position, direction))
+            change.consume()
+        }
+    }
+    onMove(null)
 }
 
 /** The last minute without axes, for the figure next to it. */
@@ -226,8 +263,10 @@ fun Sparkline(samples: LongArray, color: Color, modifier: Modifier = Modifier) {
             val line = linePath(recent, ::x, ::y)
             val area = areaPath(line, recent.size, ::x, size.height)
             onDrawBehind {
-                drawPath(area, color, alpha = 0.16f)
-                drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                plotted {
+                    drawPath(area, color, alpha = 0.16f)
+                    drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
             }
         },
     )
@@ -266,9 +305,11 @@ fun DayChart(
     background: Color,
     description: String,
     selectedDescription: String,
+    dayLabel: (Day) -> String,
     modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer()
+    val direction = LocalLayoutDirection.current
     val style = MaterialTheme.typography.labelSmall
     val colors = chartColors(background)
     val select by rememberUpdatedState(onSelect)
@@ -292,15 +333,16 @@ fun DayChart(
                     true
                 }
             }
-            .pointerInput(days.size) {
+            .pointerInput(days.size, direction) {
                 detectTapGestures { at ->
-                    val index = ((at.x - drawn[0]) / drawn[1]).toInt()
+                    val index = ((plotted(at, direction).x - drawn[0]) / drawn[1]).toInt()
                     select(index.takeIf { it in days.indices && it != current })
                 }
             }
             .drawWithCache {
                 val top = ChartData.roundTop((days.maxOfOrNull { it.downloaded } ?: 0).coerceAtLeast(1000))
-                val sample = measurer.measure("30", style)
+                val texts = days.map { measurer.measure(dayLabel(it), style, maxLines = 1) }
+                val sample = texts.maxBy { it.size.width }
                 val axis = Axis(this, measurer, style, top, "", below = sample.size.height + 4.dp.toPx())
                 val plot = axis.plot
                 val slot = (size.width - plot.left) / days.size.coerceAtLeast(1)
@@ -317,58 +359,110 @@ fun DayChart(
                         addRoundRect(RoundRect(rect, topLeft = radius, topRight = radius))
                     }
                 }
-                val step = ChartData.labelStep(slot, sample.size.width + 8.dp.toPx())
+                val step = ChartData.labelStep(slot, sample.size.width + 12.dp.toPx())
                 val labels = days.indices.filter { (days.lastIndex - it) % step == 0 }
-                    .map { it to measurer.measure(days[it].date.dayOfMonth.toString(), style) }
+                    .map { it to texts[it] }
                 onDrawBehind {
                     axis.draw(this, colors)
-                    bars.forEachIndexed { index, bar ->
-                        if (bar != null) drawPath(bar, color, alpha = if (selected == null || selected == index) 1f else 0.4f)
+                    plotted {
+                        bars.forEachIndexed { index, bar ->
+                            if (bar != null) drawPath(bar, color, alpha = if (selected == null || selected == index) 1f else 0.4f)
+                        }
                     }
-                    for ((index, label) in labels) {
+                    for ((index, text) in labels) {
                         val center = plot.left + slot * (index + 0.5f)
-                        val x = (center - label.size.width / 2).coerceIn(0f, size.width - label.size.width)
-                        drawText(label, colors.text, Offset(x, size.height - label.size.height))
+                        val x = (center - text.size.width / 2).coerceIn(0f, size.width - text.size.width)
+                        label(text, colors.text, Offset(x, size.height - text.size.height))
                     }
                 }
             },
     )
 }
 
+/** Something must look different from nothing. */
+private fun ChartColors.shade(color: Color, percent: Int) =
+    if (percent <= 0) ground else lerp(ground, color, 0.2f + 0.8f * percent.coerceAtMost(100) / 100)
+
+private fun DrawScope.frame(at: Offset, side: Float, color: Color) {
+    val width = 2.dp.toPx()
+    val around = Offset(at.x - width / 2, at.y - width / 2)
+    drawRoundRect(color, around, Size(side + width, side + width), CornerRadius(3.dp.toPx()), Stroke(width))
+}
+
 /**
  * The file from its beginning at the top left to its end: the fuller a cell, the more of its stretch is there.
- * A dot marks each cell in which a connection works.
+ * A frame marks each cell in which a connection works. [onTouch] gets the cell under the finger, or null.
  */
 @Composable
-fun PartsMap(map: ByteArray, connections: List<Int>, color: Color, background: Color, description: String, modifier: Modifier = Modifier) {
+fun PartsMap(
+    map: ByteArray,
+    connections: List<Int>,
+    color: Color,
+    background: Color,
+    description: String,
+    touched: Int?,
+    onTouch: (Int?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = chartColors(background)
     val marker = MaterialTheme.colorScheme.onSurface
+    val touch by rememberUpdatedState(onTouch)
+    val direction = LocalLayoutDirection.current
     BoxWithConstraints(modifier.fillMaxWidth().semantics { contentDescription = description }) {
         // The map has 256 cells, so that a power of two makes full rows.
-        val columns = generateSequence(16) { it * 2 }.takeWhile { maxWidth / it >= 8.dp && it <= map.size }.lastOrNull() ?: 16
+        val columns = generateSequence(16) { it * 2 }.takeWhile { maxWidth / it >= 9.dp && it <= map.size }.lastOrNull() ?: 16
         val slot = maxWidth / columns
+        val cells by rememberUpdatedState(map.size)
         Spacer(
-            Modifier.fillMaxWidth().height(slot * ChartData.rowsOf(map.size, columns)).drawWithCache {
-                val pitch = size.width / columns
-                val gap = 2.dp.toPx().coerceAtMost(pitch / 4)
-                val cell = Size(pitch - gap, pitch - gap)
-                val radius = CornerRadius(2.dp.toPx())
-                fun place(index: Int) = Offset(index % columns * pitch, index / columns * pitch)
-                onDrawBehind {
-                    map.forEachIndexed { index, percent ->
-                        val filled = percent.toInt().coerceIn(0, 100)
-                        // Something must look different from nothing.
-                        val amount = if (filled == 0) 0f else 0.2f + 0.8f * filled / 100
-                        drawRoundRect(lerp(colors.ground, color, amount), place(index), cell, radius)
-                    }
-                    for (index in connections) {
-                        val center = place(index) + Offset(cell.width / 2, cell.height / 2)
-                        drawCircle(colors.background, pitch * 0.48f, center)
-                        drawCircle(marker, pitch * 0.28f, center)
+            Modifier.fillMaxWidth().height(slot * ChartData.rowsOf(map.size, columns))
+                .pointerInput(columns, direction) {
+                    val pitch = size.width / columns.toFloat()
+                    trackFinger(direction) { at ->
+                        val cell = at?.let {
+                            val column = (it.x / pitch).toInt().coerceIn(0, columns - 1)
+                            (it.y / pitch).toInt().coerceAtLeast(0) * columns + column
+                        }
+                        touch(cell?.coerceAtMost(cells - 1))
                     }
                 }
-            },
+                .drawWithCache {
+                    val pitch = size.width / columns
+                    val side = pitch - 2.dp.toPx().coerceAtMost(pitch / 4)
+                    val cell = Size(side, side)
+                    val radius = CornerRadius(2.dp.toPx())
+                    fun place(index: Int) = Offset(index % columns * pitch, index / columns * pitch)
+                    onDrawBehind {
+                        plotted {
+                            map.forEachIndexed { index, percent ->
+                                drawRoundRect(colors.shade(color, percent.toInt()), place(index), cell, radius)
+                            }
+                            for (index in connections) frame(place(index), side, marker)
+                            touched?.let { frame(place(it), side, colors.text) }
+                        }
+                    }
+                },
         )
+    }
+}
+
+/** What the cells of a [PartsMap] mean. */
+@Composable
+fun PartsLegend(color: Color, connected: Boolean) {
+    val colors = chartColors(cardColor)
+    val marker = MaterialTheme.colorScheme.onSurface
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((label, percent) in listOf(R.string.parts_there to 100, R.string.parts_partly to 40, R.string.parts_missing to 0)) {
+            LegendEntry(stringResource(label)) { drawRoundRect(colors.shade(color, percent), cornerRadius = CornerRadius(2.dp.toPx())) }
+        }
+        if (connected) LegendEntry(stringResource(R.string.parts_connection)) { frame(Offset.Zero, size.width, marker) }
+    }
+}
+
+@Composable
+private fun LegendEntry(label: String, draw: DrawScope.() -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.size(10.dp).drawBehind(draw))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
