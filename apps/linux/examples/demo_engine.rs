@@ -313,6 +313,7 @@ impl World {
                 Ok(json!(info))
             }
             "engine.shutdown" => Ok(json!({})),
+            "download.list" => Ok(json!(self.items.values().map(|item| &item.info).collect::<Vec<_>>())),
             "download.add" => {
                 let request: AddRequest = read(params)?;
                 let name = request.filename.clone().unwrap_or_else(|| "new download.iso".into());
@@ -324,7 +325,12 @@ impl World {
                 item.info.speed_limit = request.speed_limit;
                 item.details.checksum = request.checksum;
                 if is_torrent {
-                    item.make_torrent(preview().files, 3);
+                    let mut files = preview().files;
+                    for file in &mut files {
+                        file.selected =
+                            request.files.as_ref().is_none_or(|files| files.contains(&file.index));
+                    }
+                    item.make_torrent(files, 3);
                 }
                 if request.start_paused {
                     item.info.state = DownloadState::Paused;
@@ -792,8 +798,8 @@ fn failed(world: &mut World) {
     for (name, error) in [
         ("report.pdf", "the server answered 404 Not Found"),
         ("course videos.zip", "the server answered 403 Forbidden"),
-        ("backup.img", "No space left on device (os error 28)"),
-        ("photos.zip", "Permission denied (os error 13)"),
+        ("backup.img", "the disk is full"),
+        ("photos.zip", "no permission to write to the download folder"),
         ("nightly.tar.gz", "the server now offers a different file"),
         ("release.iso", "the checksum does not match: the file is damaged or was changed"),
         ("map.osm.pbf", "cannot connect to maps.example.org: Connection timed out"),
