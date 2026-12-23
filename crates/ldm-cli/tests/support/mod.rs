@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use ldm_ipc::protocol::{Empty, Info, Method, PROTOCOL_VERSION, Shutdown};
 use ldm_ipc::{Client, Paths};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Termios, Winsize, tcgetattr, tcsetwinsize};
 use serde_json::{Value, json};
@@ -153,7 +154,12 @@ impl Pty {
 
     /// Without `controls`, nobody tells the program when its terminal goes away.
     pub fn start_with(mut command: Command, columns: u16, rows: u16, controls: bool) -> Self {
-        let main = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
+        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+        #[cfg(target_os = "linux")]
+        let flags = flags | OpenptFlags::CLOEXEC;
+        let main = openpt(flags).unwrap();
+        // The Mac cannot do this while opening.
+        fcntl_setfd(&main, FdFlags::CLOEXEC).unwrap();
         grantpt(&main).unwrap();
         unlockpt(&main).unwrap();
         let name = ptsname(&main, Vec::new()).unwrap();
