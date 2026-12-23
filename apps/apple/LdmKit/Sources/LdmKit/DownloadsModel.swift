@@ -243,6 +243,15 @@ public final class DownloadsModel {
         changePriority(of: ids) { _ in priority }
     }
 
+    /// For one switch per priority, as in a menu. On if all of `ids` have it.
+    public subscript(priority: DownloadPriority, of ids: Set<DownloadID>) -> Bool {
+        get {
+            let items = targets(of: .limitSpeed, in: ids)
+            return !items.isEmpty && items.allSatisfy { $0.priority == priority }
+        }
+        set { setPriority(priority, for: ids) }
+    }
+
     public func raisePriority(of ids: Set<DownloadID>) {
         changePriority(of: ids, to: \.higher)
     }
