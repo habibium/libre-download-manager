@@ -81,10 +81,13 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
     if let Some(directory) = socket.parent() {
         create_private_dir(directory)?;
     }
-    // Left behind by a killed engine; a live one would hold the lock.
-    let _ = fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+    // Under another name until only the user may use it.
+    let new = socket.with_extension("new");
+    let _ = fs::remove_file(&new);
+    let listener = UnixListener::bind(&new)?;
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o600))?;
+    // Also replaces what a killed engine has left behind; a live one would hold the lock.
+    fs::rename(&new, socket)?;
     Ok(listener)
 }
 
