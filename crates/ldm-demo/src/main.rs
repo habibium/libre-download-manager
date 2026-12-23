@@ -3,10 +3,11 @@
 //!
 //! Everything in it is made up and moves the same way every time.
 
+mod listener;
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -25,6 +26,8 @@ use ldm_ipc::types::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+use listener::Client;
 
 const TICKS_PER_SECOND: u64 = 4;
 const KB: u64 = 1_000;
@@ -79,8 +82,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     std::fs::create_dir_all(&paths.state_dir)?;
-    let _ = std::fs::remove_file(&paths.socket);
-    let listener = UnixListener::bind(&paths.socket)?;
     let world = Arc::new(Mutex::new(World::new(&scene)?));
     println!("Showing “{scene}” on {}", paths.socket.display());
 
@@ -91,22 +92,26 @@ fn main() -> Result<(), Box<dyn Error>> {
             ticking.lock().unwrap().tick();
         }
     });
-    for stream in listener.incoming() {
-        let (stream, world) = (stream?, world.clone());
-        thread::spawn(move || serve(&stream, &world));
-    }
+    listener::accept(&paths.socket, |client| {
+        let world = world.clone();
+        thread::spawn(move || serve(client, &world));
+    })?;
     Ok(())
 }
 
-fn serve(stream: &UnixStream, world: &Mutex<World>) {
-    let mut writer = stream;
-    let mut say = move |message: Value| writeln!(writer, "{message}").is_ok();
-    for line in BufReader::new(stream).lines() {
-        let Ok(request) =
-            line.map_err(drop).and_then(|line| serde_json::from_str::<Request>(&line).map_err(drop))
-        else {
+fn serve(client: Box<dyn Client>, world: &Mutex<World>) {
+    let mut client = BufReader::new(client);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let Ok(1..) = client.read_line(&mut line) else {
             return;
         };
+        let Ok(request) = serde_json::from_str::<Request>(&line) else {
+            return;
+        };
+        // In one piece, because every write to a pipe wakes the other end.
+        let mut say = |message: Value| client.get_mut().write_all(format!("{message}\n").as_bytes()).is_ok();
         let id = request.id.clone().unwrap_or_default();
         if request.method == "events.subscribe" {
             let (sender, events) = channel();

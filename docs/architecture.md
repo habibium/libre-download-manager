@@ -25,6 +25,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-windows` | What the Windows programs need from the system; empty elsewhere |
 | `crates/ldm-testserver` | HTTP server that misbehaves on request, also as a set of mirrors |
+| `crates/ldm-demo` | Engine that only pretends, with torrents, mirrors and errors for trying views |
 
 ## Terminal
 
