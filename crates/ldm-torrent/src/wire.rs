@@ -332,19 +332,18 @@ pub fn compact(peers: &[SocketAddr]) -> Vec<u8> {
 }
 
 pub fn compact_v4(bytes: &[u8]) -> Vec<SocketAddr> {
-    let peer = |bytes: &[u8]| {
-        let ip = Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]);
-        SocketAddr::from((ip, u16::from_be_bytes([bytes[4], bytes[5]])))
+    let peer = |&[a, b, c, d, high, low]: &[u8; 6]| {
+        SocketAddr::from((Ipv4Addr::new(a, b, c, d), u16::from_be_bytes([high, low])))
     };
-    bytes.chunks_exact(6).map(peer).collect()
+    bytes.as_chunks().0.iter().map(peer).collect()
 }
 
 pub fn compact_v6(bytes: &[u8]) -> Vec<SocketAddr> {
-    let peer = |bytes: &[u8]| {
-        let ip = Ipv6Addr::from(<[u8; 16]>::try_from(&bytes[..16]).expect("the length fits"));
+    let peer = |bytes: &[u8; 18]| {
+        let ip = Ipv6Addr::from(*bytes.first_chunk::<16>().expect("the length fits"));
         SocketAddr::from((ip, u16::from_be_bytes([bytes[16], bytes[17]])))
     };
-    bytes.chunks_exact(18).map(peer).collect()
+    bytes.as_chunks().0.iter().map(peer).collect()
 }
 
 #[cfg(test)]

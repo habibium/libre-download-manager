@@ -41,7 +41,7 @@ pub struct Storage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Home {
+pub enum Home {
     File(usize),
     Spill,
 }

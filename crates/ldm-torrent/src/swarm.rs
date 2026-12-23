@@ -169,6 +169,9 @@ struct Known {
     is_seed: bool,
 }
 
+/// Of somebody whom we have called.
+type Answer = (TcpStream, Handshake, OwnedSemaphorePermit);
+
 pub struct Swarm {
     meta: Arc<Metainfo>,
     storage: Arc<Storage>,
@@ -190,7 +193,7 @@ pub struct Swarm {
     next_id: PeerId,
     known: HashMap<SocketAddr, Known>,
     banned: HashSet<IpAddr>,
-    calls: JoinSet<(SocketAddr, Option<(TcpStream, Handshake, OwnedSemaphorePermit)>)>,
+    calls: JoinSet<(SocketAddr, Option<Answer>)>,
     conversations: JoinSet<()>,
     events: Events,
     /// Pieces that others have not heard of yet.
@@ -450,7 +453,7 @@ impl Swarm {
         }
     }
 
-    fn called(&mut self, address: SocketAddr, answer: Option<(TcpStream, Handshake, OwnedSemaphorePermit)>) {
+    fn called(&mut self, address: SocketAddr, answer: Option<Answer>) {
         let is_met = answer.is_some_and(|(stream, handshake, permit)| {
             self.meet(Caller { stream, address, handshake, permit }, false)
         });
@@ -566,8 +569,8 @@ impl Swarm {
         let pieces = self.meta.pieces();
         let Some(peer) = self.peers.get_mut(&id) else { return };
         match event {
-            Event::Gone => return self.part(id),
-            Event::Data { block, data, permit } => return self.take(id, block, data, permit),
+            Event::Gone => self.part(id),
+            Event::Data { block, data, permit } => self.take(id, block, data, permit),
             Event::Introduced(introduction) => {
                 if let Some(port) = introduction.port {
                     let door = SocketAddr::new(peer.link.address.ip(), port);

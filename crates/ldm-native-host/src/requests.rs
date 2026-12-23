@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use ldm_ipc::protocol::{Add, Empty, EngineInfo, Info, PROTOCOL_VERSION, Remove, RemoveDownload};
+use ldm_ipc::protocol::{Add, Empty, EngineInfo, Info, List, PROTOCOL_VERSION, Remove, RemoveDownload};
 use ldm_ipc::types::{AddRequest, DownloadId};
 use ldm_ipc::{Client, Error, Paths};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,9 @@ pub struct Response {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<DownloadId>,
+    /// It was in the list before, so nobody may take it back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    known: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<&'static str>,
     /// Fit for the user.
@@ -93,16 +96,21 @@ fn connect() -> Result<Client, String> {
 
 fn add(download: Download) -> Result<Response, String> {
     let request = add_request(download)?;
-    let info = connect()?.call::<Add>(request).map_err(|error| error.to_string())?;
-    Ok(Response { id: Some(info.id), ..Response::ok() })
+    let mut client = connect()?;
+    let before = client.call::<List>(Empty {}).map_err(|error| error.to_string())?;
+    let info = client.call::<Add>(request).map_err(|error| error.to_string())?;
+    let known = before.iter().any(|other| other.id == info.id);
+    Ok(Response { id: Some(info.id), known, ..Response::ok() })
 }
 
 fn add_request(download: Download) -> Result<AddRequest, String> {
-    let is_http = ["http://", "https://"].iter().any(|scheme| {
-        download.url.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme))
-    });
-    if !is_http {
-        return Err("only http and https links can be downloaded".into());
+    let has_scheme =
+        |scheme: &str| download.url.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme));
+    if has_scheme("magnet:?") {
+        return Ok(AddRequest::new(download.url));
+    }
+    if !has_scheme("http://") && !has_scheme("https://") {
+        return Err("only http, https and magnet links can be downloaded".into());
     }
     let text = |value: Option<String>| value.filter(|value| !value.is_empty());
     Ok(AddRequest {
@@ -167,8 +175,19 @@ mod tests {
     }
 
     #[test]
+    fn magnet_links_carry_nothing_else() {
+        let download = Download {
+            url: "Magnet:?xt=urn:btih:1".into(),
+            cookies: Some("a=1".into()),
+            referrer: Some("https://e.com".into()),
+            ..Download::default()
+        };
+        assert_eq!(add_request(download).unwrap(), AddRequest::new("Magnet:?xt=urn:btih:1"));
+    }
+
+    #[test]
     fn only_web_links_are_accepted() {
-        for url in ["blob:https://e.com/1", "file:///etc/passwd", "data:,x", "http:/", "ä://é"] {
+        for url in ["blob:https://e.com/1", "file:///etc/passwd", "data:,x", "http:/", "ä://é", "magnet:"] {
             assert!(add_request(Download { url: url.into(), ..Download::default() }).is_err(), "{url}");
         }
     }

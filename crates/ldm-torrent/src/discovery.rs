@@ -188,7 +188,10 @@ impl Shared {
         let port = self.network.wait_for_port().await;
         let Some(local) = self.network.local_peers().await else { return };
         local.follow(self.hash, self.found.clone());
-        while port != 0 {
+        if port == 0 {
+            return;
+        }
+        loop {
             local.call(self.hash, port).await;
             sleep(lsd::INTERVAL).await;
         }

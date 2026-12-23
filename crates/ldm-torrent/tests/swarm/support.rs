@@ -174,13 +174,6 @@ impl User {
         let _ = session.task.await;
     }
 
-    pub async fn failure(&mut self) -> String {
-        match self.session.take().unwrap().task.await.unwrap() {
-            TorrentOutcome::Failed(message) => message,
-            TorrentOutcome::Stopped => panic!("it was only stopped"),
-        }
-    }
-
     pub fn phases(&self) -> Vec<TorrentPhase> {
         self.host.phases.lock().unwrap().clone()
     }

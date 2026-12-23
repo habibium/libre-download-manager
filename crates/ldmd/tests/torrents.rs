@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use ldm_ipc::protocol::*;
 use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Kind, SettingsPatch};
 use ldm_ipc::{Client, Error};
-use ldm_testserver::Content;
+use ldm_testserver::{Body, Content, Resource, TestServer};
 use ldm_testserver::torrent::{TestTorrent, Tracker};
 use support::{Daemon, Home, call, wait};
 use swarm::User;
@@ -137,6 +137,29 @@ fn hanging_up_ends_the_search() {
     let start = Instant::now();
     assert!(daemon.wait().success());
     assert!(start.elapsed() < Duration::from_secs(8));
+}
+
+#[test]
+fn a_browser_that_gives_up_leaves_a_known_torrent_alone() {
+    let offer = Offer::new(TestTorrent::file("a.bin", Content::new(1, MB)));
+    let server = TestServer::start_blocking();
+    let mut resource = Resource::new(Content::new(1, 1)).delay(Duration::from_millis(500));
+    resource.body = Body::Bytes(offer.torrent.content().into());
+    let file = server.mount("/a.torrent", resource);
+    let home = Home::new();
+    let daemon = start(&home, &[]);
+    let id = add(&mut daemon.client(), &offer.torrent);
+    seeding(&mut daemon.client(), id);
+    let mut raw = daemon.raw();
+    let request = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "download.add", "params": { "url": file.url(), "verify": true }
+    });
+    raw.send(format!("{request}\n").as_bytes()).unwrap();
+    support::eventually("the request", || !file.hits().is_empty());
+    drop(raw);
+    thread::sleep(Duration::from_millis(1200));
+    assert_eq!(call::<List>(&mut daemon.client(), Empty {}).len(), 1);
+    offer.torrent.assert_files(&home.downloads());
 }
 
 #[test]
