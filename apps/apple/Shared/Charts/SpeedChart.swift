@@ -26,6 +26,7 @@ struct SpeedChart: View {
         .chartYAxis { speedAxis }
         .chartLegend(.hidden)
         .pointing($pointed)
+        .stepping { step in pointed = Double(min(max((second ?? 0) + step, 1 - graph.seconds), 0)) }
         .frame(height: height)
         .transaction { $0.animation = nil }
         .accessibilityElement(children: .ignore)
@@ -152,6 +153,23 @@ extension View {
         #else
             chartXSelection(value: value)
         #endif
+    }
+}
+
+extension View {
+    /// The exact values without a pointer, for those who use the keyboard to reach everything.
+    func stepping(row: Int = 0, _ step: @escaping @MainActor (Int) -> Void) -> some View {
+        focusable(interactions: .activate)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+                switch press.key {
+                case .leftArrow: step(-1)
+                case .rightArrow: step(1)
+                case .upArrow where row > 0: step(-row)
+                case .downArrow where row > 0: step(row)
+                default: return .ignored
+                }
+                return .handled
+            }
     }
 }
 

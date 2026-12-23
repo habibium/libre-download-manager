@@ -30,6 +30,9 @@ struct PartMapView: View {
                     let cell = cell(at: location)
                     pointed = cell == pointed ? nil : cell
                 }
+                .stepping(row: PartMap.columns(for: width)) { step in
+                    pointed = min(max((pointed ?? -1) + step, 0), map.cells.count - 1)
+                }
                 .accessibilityElement()
                 .accessibilityLabel("Map of the file")
                 .accessibilityValue(map.description)

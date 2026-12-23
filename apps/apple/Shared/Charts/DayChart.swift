@@ -29,6 +29,11 @@ struct DayChart: View {
         .chartYAxis { sizeAxis }
         .chartLegend(.hidden)
         .pointing($pointed)
+        .stepping { step in
+            let index = graph.days.firstIndex { $0.id == day?.id } ?? graph.days.count - 1 - min(step, 0)
+            let next = min(max(index + step, 0), graph.days.count - 1)
+            pointed = graph.days[next].date
+        }
         .frame(height: height)
         .transaction { $0.animation = nil }
         .accessibilityElement(children: .ignore)
@@ -51,9 +56,10 @@ struct DayChart: View {
     }
 
     private var dayAxis: some AxisContent {
-        AxisMarks(values: graph.labelledDates) { value in
-            AxisValueLabel(centered: true) {
-                if let date = value.as(Date.self) { Text(graph.shortName(of: date)) }
+        // At noon, which is the middle of a bar.
+        AxisMarks(values: graph.labelledDates.map { $0 + 43_200 }) { value in
+            AxisValueLabel(anchor: .top) {
+                if let day = value.as(Date.self).flatMap(graph.day) { Text(graph.shortName(of: day.date)) }
             }
         }
     }
