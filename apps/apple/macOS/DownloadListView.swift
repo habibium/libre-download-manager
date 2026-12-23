@@ -4,16 +4,17 @@ import SwiftUI
 
 struct DownloadListView: View {
     @Bindable var app: AppModel
+    @Environment(\.openSettings) private var openSettings
 
     private var downloads: DownloadsModel { app.downloads }
 
     var body: some View {
         ScrollViewReader { scroller in
             List(downloads.list.visible, selection: $app.selection) { item in
-                DownloadRow(item: item, app: app)
+                DownloadRow(item: item, host: app)
             }
             .contextMenu(forSelectionType: DownloadID.self) { ids in
-                DownloadMenu(app: app, ids: ids)
+                if !ids.isEmpty { DownloadMenu(host: app, ids: ids) }
             } primaryAction: { ids in
                 app.activate(ids)
             }
@@ -27,55 +28,39 @@ struct DownloadListView: View {
                 downloads.hasRevealed()
             }
         }
-        .overlay { ListPlaceholder(app: app) }
-        .accessibilityIdentifier("downloads")
-    }
-}
-
-/// Shown instead of an empty list.
-private struct ListPlaceholder: View {
-    let app: AppModel
-    /// Starting the engine usually takes less, and then a spinner would only flash.
-    @State private var isSlow = false
-
-    var body: some View {
-        let list = app.downloads.list
-        if !list.isEmpty {
-            if list.visible.isEmpty {
-                if list.search.isEmpty {
-                    ContentUnavailableView(list.filter.nothingFound, systemImage: "arrow.down.circle")
-                } else {
-                    ContentUnavailableView.search(text: list.search)
-                }
+        .overlay {
+            ListPlaceholder(
+                downloads: downloads,
+                hint: "Copy a link and press ⌘V here, or drop links and torrent files onto the window",
+                connect: app.engine.retryNow
+            ) {
+                Button("Set Up Browsers…", action: setUpBrowsers).buttonStyle(.link)
             }
-        } else {
-            switch app.downloads.connection {
-            case .starting:
-                ProgressView("Starting…")
-                    .opacity(isSlow ? 1 : 0)
-                    .task {
-                        try? await Task.sleep(for: .milliseconds(500))
-                        isSlow = true
-                    }
-            case .lost(let title, let details, let action):
-                ContentUnavailableView {
-                    Label(title, systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(details)
-                } actions: {
-                    Button(action, action: app.engine.retryNow)
-                }
-            case .connected:
-                ContentUnavailableView {
-                    Label("No Downloads", systemImage: "arrow.down.circle")
-                } description: {
-                    Text("Paste a link or drop it here")
-                } actions: {
-                    Button("Add Download…") { app.downloads.offer([]) }
-                    SettingsLink { Text("Set Up Browsers…") }
-                        .buttonStyle(.link)
+        }
+        .accessibilityIdentifier("downloads")
+        .offersUndo(of: downloads)
+        .topBar {
+            ListHeader(host: app, connect: app.engine.retryNow) { app.panel = .statistics }
+        }
+        .bottomBar {
+            if app.browserHint.isNeeded, !downloads.list.isEmpty {
+                Notice(
+                    text: "Take over downloads from your browser", symbol: "globe",
+                    dismiss: app.browserHint.dismiss
+                ) {
+                    Button("Show How", action: setUpBrowsers)
                 }
             }
         }
+        .onChange(of: downloads.list.isEmpty) { _, isEmpty in
+            if !isEmpty, app.selection.isEmpty, let newest = downloads.list.visible.first {
+                app.selection = [newest.id]
+            }
+        }
+    }
+
+    private func setUpBrowsers() {
+        app.settingsTab = .browsers
+        openSettings()
     }
 }

@@ -6,7 +6,10 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) { FileItems(downloads: app.downloads, app: app) }
-        CommandGroup(before: .toolbar) { FilterItems(list: app.downloads.list) }
+        CommandGroup(before: .toolbar) {
+            FilterItems(list: app.downloads.list)
+            PanelItems(app: app)
+        }
         CommandMenu("Downloads") {
             SelectionItems(app: app)
             Divider()
@@ -33,10 +36,10 @@ private struct FileItems: View {
     let app: AppModel
 
     var body: some View {
-        Button("Add Download…") { downloads.offer([]) }
+        Button("Add Download…") { downloads.open() }
             .keyboardShortcut("n")
             .disabled(downloads.connection != .connected)
-        Button("Add Links From Clipboard", action: app.addLinksFromClipboard)
+        Button("Add Links From Clipboard", action: app.addFromClipboard)
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(downloads.connection != .connected)
     }
@@ -55,11 +58,21 @@ private struct FilterItems: View {
     }
 }
 
+private struct PanelItems: View {
+    @Bindable var app: AppModel
+
+    var body: some View {
+        Toggle("Details", isOn: $app.showsDetails).keyboardShortcut("i")
+        Toggle("Statistics", isOn: $app.showsStatistics).keyboardShortcut("i", modifiers: [.command, .shift])
+        Divider()
+    }
+}
+
 private struct SelectionItems: View {
     let app: AppModel
 
     var body: some View {
-        DownloadMenu(app: app, ids: app.selection, isInMenuBar: true)
+        DownloadMenu(host: app, ids: app.selection, isInMenuBar: true)
     }
 }
 

@@ -3,13 +3,17 @@ import SwiftUI
 
 struct AddView: View {
     @Bindable var form: AddForm
-    /// Receives the newest download, if there is one.
-    let done: (DownloadID?) -> Void
+    /// Receives what was added, the newest last.
+    let done: ([DownloadID]) -> Void
 
     @State private var isChoosingFolder = false
+    @State private var isChoosingTorrents = false
     @State private var showsOptions = false
     @FocusState private var isEditingLinks: Bool
     @Environment(\.dismiss) private var dismiss
+
+    /// Scrolls instead of growing out of the screen.
+    private var height: CGFloat? { showsOptions || !form.torrents.isEmpty ? 600 : nil }
 
     var body: some View {
         Form {
@@ -22,49 +26,46 @@ struct AddView: View {
                     .onKeyPress(keys: [.return], phases: .down, action: pressedReturn)
                     .accessibilityLabel("Links")
                     .accessibilityIdentifier("links")
-                if let error = form.error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .symbolRenderingMode(.multicolor)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("error")
-                }
+                FormErrorRow(form: form)
             } header: {
                 HStack {
                     Text("Links")
                     Spacer()
-                    PasteButton(payloadType: LinkText.self) { items in
-                        form.add(Links.find(in: items.joined))
-                    }
-                    .controlSize(.small)
+                    PasteButton(payloadType: OfferedItem.self, onPaste: paste)
+                    Button("Torrent File…") { isChoosingTorrents = true }
+                        .fileImporter(
+                            isPresented: $isChoosingTorrents, allowedContentTypes: [.torrent],
+                            allowsMultipleSelection: true
+                        ) { result in
+                            if case .success(let files) = result { form.add(files: files) }
+                        }
                 }
+                .controlSize(.small)
             } footer: {
-                Text("Put each link on its own line")
+                Text("Web and magnet links, each on its own line")
             }
 
+            TorrentSections(form: form)
+
             Section {
-                if form.takesFilename {
-                    TextField("File name", text: $form.filename, prompt: Text("Optional"))
-                        .onSubmit(submit)
-                }
                 LabeledContent("Folder") {
                     FolderButton(path: form.shownDirectory, isChoosing: $isChoosingFolder)
                 }
+                PriorityRow(form: form)
             }
 
             Section {
-                DisclosureGroup("More options", isExpanded: $showsOptions) {
-                    NumberRow(value: $form.connections, range: EngineSettings.connectionRange) {
-                        Text("Connections")
-                    }
-                    SpeedLimitRows(limit: $form.limit)
-                    Toggle("Start paused", isOn: $form.startsPaused)
-                }
+                DisclosureGroup("More options", isExpanded: $showsOptions) { MoreOptions(form: form) }
             }
         }
         .formStyle(.grouped)
         .disabled(form.isBusy)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 520, height: height)
+        .fixedSize(horizontal: false, vertical: height == nil)
+        .dropDestination(for: OfferedItem.self) { items, _ in
+            paste(items)
+            return true
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) {
@@ -79,6 +80,8 @@ struct AddView: View {
         }
         .folderPicker(isPresented: $isChoosingFolder, current: form.shownDirectory) { form.directory = $0 }
         .defaultFocus($isEditingLinks, true)
+        .onChange(of: form.hasWrongOption) { if form.hasWrongOption { showsOptions = true } }
+        .followsAppearanceOfTests()
     }
 
     /// Return adds a single link, but starts a new line once there are several.
@@ -89,10 +92,18 @@ struct AddView: View {
         return .handled
     }
 
+    private func paste(_ items: [OfferedItem]) {
+        do throws(EngineError) {
+            form.add(try Offer(items))
+        } catch {
+            form.complain(error.message)
+        }
+    }
+
     private func submit() {
         Task {
             let result = await form.submit()
-            if result.isDone || result.newest != nil { done(result.newest) }
+            if result.isDone || !result.added.isEmpty { done(result.added) }
             if result.isDone { dismiss() }
         }
     }

@@ -18,10 +18,10 @@ struct LibreDownloadManagerApp: App {
 
     var body: some Scene {
         // The app quits with its only window; the engine goes on.
-        Window("Libre Download Manager", id: "main") {
+        Window("Downloads", id: "main") {
             MainView(app: delegate.app)
         }
-        .defaultSize(width: 720, height: 520)
+        .defaultSize(width: 980, height: 640)
         .commands { AppCommands(app: delegate.app) }
 
         Settings {
