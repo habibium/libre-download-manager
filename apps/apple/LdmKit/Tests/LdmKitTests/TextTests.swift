@@ -200,6 +200,8 @@ struct AdviceTests {
             ("cannot connect to 404.test: Connection refused", .retry), ("something new", .retry),
         ]
         for (error, step) in cases { #expect(Advice.on(error).steps.first == step, "\(error)") }
+        #expect(Advice.on("nobody who has this file is online right now") == .nobodyOnline)
+        #expect(Advice.on("the torrent file is gone, add it once more") == .torrentGone)
     }
 
     @Test func onlyPossibleStepsAreOffered() {
@@ -207,6 +209,9 @@ struct AdviceTests {
         #expect(failed.advice(canChooseFolder: true).steps == [.chooseFolder, .retry])
         #expect(failed.advice(canChooseFolder: false).steps == [.retry])
         #expect(failed.reason == "Permission denied")
+        failed.kind = .torrent
+        #expect(failed.advice(canChooseFolder: true).steps == [.retry])
+        failed.kind = .http
         failed.error = "File too large (os error 27)"
         #expect(failed.advice(canChooseFolder: false).steps == [.retry])
         failed.error = "the server answered 404 Not Found"

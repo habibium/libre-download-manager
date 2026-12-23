@@ -313,7 +313,7 @@ public final class DownloadsModel {
                 let new = try await engine.add(request)
                 added(new)
                 reveal(new)
-                try await engine.remove(id, deleteFile: false)
+                if new != id { try await engine.remove(id, deleteFile: false) }
             } catch {
                 notice = error.message
             }

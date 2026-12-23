@@ -62,6 +62,12 @@ public struct Advice: Sendable, Equatable {
         .openPage, .retry)
     static let noConnection = Advice(
         "Check your internet connection. What has arrived so far is kept.", .retry, .openPage)
+    static let nobodyOnline = Advice(
+        """
+        Torrents come from other people who have the file. Leave it in the list and try again at another time of day.
+        """, .retry)
+    static let torrentGone = Advice(
+        "Remove it from the list, then open the torrent file or magnet link again.", .retry)
     static let unknown = Advice("", .retry)
 
     public static func on(_ error: String) -> Advice {
@@ -73,7 +79,11 @@ public struct Advice: Sendable, Equatable {
         case 429, 500...599: return busy
         default: break
         }
-        return if has("checksum", "does not match", "damaged") {
+        return if has("nobody who") {
+            nobodyOnline
+        } else if has("torrent file is gone") {
+            torrentGone
+        } else if has("checksum", "does not match", "damaged") {
             damaged
         } else if has("no space left", "disk is full", "quota exceeded", "not enough space") {
             noSpace
@@ -116,9 +126,9 @@ extension Download {
     /// What to do about a failed download, as far as it is possible for this one.
     public func advice(canChooseFolder: Bool) -> Advice {
         var advice = Advice.on(error ?? "")
-        advice.steps.removeAll { step in
-            step == .openPage && !Links.isWebLink(url) || step == .chooseFolder && (!canChooseFolder || url.isEmpty)
-        }
+        // The same torrent is never in the list twice, so it cannot be added again for another folder.
+        let canMove = canChooseFolder && kind == .http && !url.isEmpty
+        advice.steps.removeAll { $0 == .openPage && !Links.isWebLink(url) || $0 == .chooseFolder && !canMove }
         if advice.steps.isEmpty { advice.steps = [.retry] }
         return advice
     }

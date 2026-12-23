@@ -206,6 +206,15 @@ struct DownloadsModelTests {
         #expect(engine.calls.count == 3)
     }
 
+    /// As with a torrent, of which the engine keeps only one.
+    @Test func movingNeverRemovesTheOnlyOne() async throws {
+        show(download(1, .failed))
+        model.move(1, to: "/other")
+        #expect(await eventually { model.revealed == 1 })
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(engine.calls == ["add https://example.com/1"])
+    }
+
     @Test func aDownloadMovesByStartingAgainElsewhere() async {
         show(download(7, .failed, downloaded: 5, name: "a.iso", priority: .high))
         model.move(7, to: "/other")
