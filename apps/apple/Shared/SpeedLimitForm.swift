@@ -8,10 +8,12 @@ struct SpeedLimitForm: Identifiable {
     let title: String
     var limit: SpeedLimitField
 
-    init(ids: Set<DownloadID>, title: String, limit: UInt64) {
-        self.ids = ids
-        self.title = title
-        self.limit = SpeedLimitField(limit)
+    @MainActor
+    init?(_ items: [DownloadItem]) {
+        guard let first = items.first else { return nil }
+        ids = Set(items.map(\.id))
+        title = items.count == 1 ? first.filename : "\(items.count) downloads"
+        limit = SpeedLimitField(first.download.speedLimit)
         // Opening this dialog means to set one.
         self.limit.isOn = true
     }
@@ -49,11 +51,12 @@ struct SpeedLimitView: View {
 
 /// The pair of rows that sets a speed limit, used wherever one can be set.
 struct SpeedLimitRows: View {
+    var title: LocalizedStringKey = "Limit speed"
     @Binding var limit: SpeedLimitField
     var commit: @MainActor () -> Void = {}
 
     var body: some View {
-        Toggle("Limit speed", isOn: $limit.isOn)
+        Toggle(title, isOn: $limit.isOn)
             .onChange(of: limit.isOn, commit)
         LabeledContent("Maximum") {
             TextField("Maximum", text: $limit.text)
