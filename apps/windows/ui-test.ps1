@@ -143,7 +143,8 @@ function Set-Text($Element, [string] $Text) {
 }
 
 function Get-Text($Element) {
-    $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    # A number and its unit are joined by a space that does not break.
+    $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace([char]0xA0, ' ')
 }
 
 function Find-Like([string] $Pattern, $Type) {
