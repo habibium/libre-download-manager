@@ -3,6 +3,7 @@
     x:Class="LibreDownloadManager.AddDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:LibreDownloadManager.Core"
     xmlns:local="using:LibreDownloadManager"
     Title="Add download"
     CloseButtonText="Cancel"
@@ -11,7 +12,7 @@
     Opened="Dialog_Opened"
     PrimaryButtonClick="Dialog_PrimaryButtonClick"
     PrimaryButtonText="Add">
-    <Grid MinWidth="300">
+    <Grid MinWidth="300" MinHeight="280">
         <ProgressBar
             VerticalAlignment="Top"
             AutomationProperties.Name="Adding"
@@ -22,10 +23,11 @@
             <StackPanel Spacing="16">
                 <TextBox
                     x:Name="LinksBox"
+                    MinHeight="96"
                     MaxHeight="180"
                     AcceptsReturn="True"
                     AutomationProperties.AutomationId="Links"
-                    Description="Put each link on its own line"
+                    Description="Web or magnet links, each on its own line"
                     FlowDirection="LeftToRight"
                     Header="Links"
                     InputScope="Url"
@@ -36,19 +38,79 @@
                     ScrollViewer.VerticalScrollBarVisibility="Auto"
                     Text="{x:Bind ViewModel.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                     TextWrapping="Wrap" />
+
+                <StackPanel Spacing="4">
+                    <ItemsControl
+                        x:Name="Torrents"
+                        IsTabStop="False"
+                        Visibility="{x:Bind ViewModel.HasTorrents, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="core:TorrentSource">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Image
+                                        Width="20"
+                                        Height="20"
+                                        AutomationProperties.AccessibilityView="Raw"
+                                        Source="{x:Bind local:FileIcons.Of(Name, x:False)}" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Text="{x:Bind Name}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <Button
+                                        Grid.Column="2"
+                                        AutomationProperties.Name="{x:Bind local:AddDialog.DropLabel(Name)}"
+                                        Click="Drop_Click"
+                                        Style="{StaticResource IconButtonStyle}"
+                                        Tag="{x:Bind}"
+                                        ToolTipService.ToolTip="Leave out">
+                                        <FontIcon FontSize="12" Glyph="&#xE711;" />
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button
+                        AutomationProperties.AutomationId="TorrentFile"
+                        Click="TorrentFile_Click"
+                        Content="Torrent file…"
+                        IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                </StackPanel>
+
                 <InfoBar
                     AutomationProperties.AutomationId="AddError"
                     IsClosable="False"
                     IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
                     Message="{x:Bind ViewModel.Error, Mode=OneWay}"
                     Severity="Error" />
-                <TextBox
-                    AutomationProperties.AutomationId="FileName"
-                    Header="File name (optional)"
-                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                    IsSpellCheckEnabled="False"
-                    Text="{x:Bind ViewModel.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                    Visibility="{x:Bind ViewModel.CanName, Mode=OneWay}" />
+
+                <StackPanel Orientation="Horizontal" Spacing="12" Visibility="{x:Bind ViewModel.IsInspecting, Mode=OneWay}">
+                    <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsInspecting, Mode=OneWay}" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Text="Looking for the files. You can add the torrent without waiting."
+                        TextWrapping="Wrap" />
+                </StackPanel>
+                <TextBlock
+                    AutomationProperties.AutomationId="InspectionProblem"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.InspectionProblem, Mode=OneWay}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind ViewModel.HasInspectionProblem, Mode=OneWay}" />
+                <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.Files.HasFiles, Mode=OneWay}">
+                    <TextBlock Text="Files in the torrent" />
+                    <Border Padding="8" Style="{StaticResource CardStyle}">
+                        <ScrollViewer MaxHeight="280">
+                            <local:FilesView Files="{x:Bind ViewModel.Files}" />
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -57,10 +119,15 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="Folder" />
                         <TextBlock
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Style="{StaticResource SecondaryTextStyle}"
                             Text="{x:Bind ViewModel.Folder, Mode=OneWay}"
                             TextWrapping="Wrap" />
+                        <TextBlock
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind ViewModel.SpaceNote, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.HasSpaceNote, Mode=OneWay}" />
                     </StackPanel>
                     <Button
                         Grid.Column="1"
@@ -70,6 +137,32 @@
                         Content="Change…"
                         IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
                 </Grid>
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Priority" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryTextStyle}"
+                            Text="High ones start first and get most of a limited speed"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ComboBox
+                        Grid.Column="1"
+                        MinWidth="110"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="Priority"
+                        AutomationProperties.Name="Priority"
+                        IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                        SelectedIndex="{x:Bind ViewModel.PriorityIndex, Mode=TwoWay}">
+                        <x:String>High</x:String>
+                        <x:String>Normal</x:String>
+                        <x:String>Low</x:String>
+                    </ComboBox>
+                </Grid>
+
                 <Expander
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"
@@ -77,6 +170,30 @@
                     Header="More options"
                     IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
                     <StackPanel Spacing="16">
+                        <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.IsSingleFile, Mode=OneWay}">
+                            <TextBox
+                                AutomationProperties.AutomationId="FileName"
+                                Header="File name (optional)"
+                                IsSpellCheckEnabled="False"
+                                Text="{x:Bind ViewModel.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBox
+                                AutomationProperties.AutomationId="Checksum"
+                                Description="{x:Bind ViewModel.ChecksumNote, Mode=OneWay}"
+                                FlowDirection="LeftToRight"
+                                Header="Checksum (optional)"
+                                IsSpellCheckEnabled="False"
+                                Text="{x:Bind ViewModel.ChecksumText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                TextWrapping="Wrap" />
+                            <TextBox
+                                AcceptsReturn="True"
+                                AutomationProperties.AutomationId="Mirrors"
+                                Description="{x:Bind ViewModel.MirrorsNote, Mode=OneWay}"
+                                FlowDirection="LeftToRight"
+                                Header="Mirrors (optional)"
+                                IsSpellCheckEnabled="False"
+                                Text="{x:Bind ViewModel.MirrorsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
                         <NumberBox
                             AutomationProperties.AutomationId="Connections"
                             Header="Connections"
@@ -88,7 +205,8 @@
                         <CheckBox
                             AutomationProperties.AutomationId="StartPaused"
                             Content="Start paused"
-                            IsChecked="{x:Bind local:AddDialog.Checked(ViewModel.StartPaused), Mode=TwoWay, BindBack=SetStartPaused}" />
+                            IsChecked="{x:Bind local:AddDialog.Checked(ViewModel.StartPaused), Mode=TwoWay, BindBack=SetStartPaused}"
+                            ToolTipService.ToolTip="Waits in the list until you resume it" />
                     </StackPanel>
                 </Expander>
             </StackPanel>
