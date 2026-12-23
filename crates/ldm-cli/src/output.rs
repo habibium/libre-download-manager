@@ -60,6 +60,14 @@ pub fn is_mark(c: char) -> bool {
     c.width() == Some(0)
 }
 
+/// Terminals disagree about marks such as the vowels of Bengali: some give them a column of their
+/// own. This is the most that any of them uses.
+pub fn widest(text: &str) -> usize {
+    text.chars()
+        .map(|c| if matches!(c, '\u{200c}'..='\u{200e}') { 0 } else { c.width().unwrap_or(0).max(1) })
+        .sum()
+}
+
 /// Character by character, as terminals count.
 pub fn width(text: &str) -> usize {
     text.chars().filter_map(UnicodeWidthChar::width).sum()

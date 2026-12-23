@@ -96,7 +96,7 @@ pub enum Command {
     Start,
     Help(&'static str),
     Version,
-    Add(Add),
+    Add(Box<Add>),
     List {
         json: bool,
     },
@@ -375,7 +375,7 @@ fn parse_add(mut parser: Parser) -> Result<Command, Error> {
     if from_stdin > 1 {
         return Err("only one option can read standard input".into());
     }
-    Ok(Command::Add(add))
+    Ok(Command::Add(Box::new(add)))
 }
 
 fn parse_files(mut parser: Parser) -> Result<Command, Error> {
@@ -545,7 +545,7 @@ mod tests {
 
     fn add(line: &str) -> Add {
         match parsed(line) {
-            Ok(Command::Add(add)) => add,
+            Ok(Command::Add(add)) => *add,
             other => panic!("{line}: {other:?}"),
         }
     }

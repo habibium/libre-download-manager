@@ -24,11 +24,11 @@ fn block(filled: f64, look: Look) -> Option<&'static str> {
     level.checked_sub(1).map(|index| blocks[index])
 }
 
-/// The next round number: 1, 2 or 5 with zeros.
+/// The next round number whose half is one, too.
 fn ceiling(value: u64) -> u64 {
     let mut step = 1_u64;
     loop {
-        for factor in [1, 2, 5] {
+        for factor in [1, 2, 3, 4, 5, 6, 8] {
             match step.checked_mul(factor) {
                 Some(round) if round >= value => return round,
                 Some(_) => {}
@@ -90,7 +90,7 @@ pub fn graph(graph: &Graph<'_>, width: usize, height: usize, look: Look) -> Vec<
             _ => " ".repeat(GUTTER),
         };
         let mut cells = vec![span(text, Ink::Faint)];
-        for value in &values {
+        for (column, value) in values.iter().enumerate() {
             let value = value.unwrap_or(0.0);
             let filled = value / top as f64 * height as f64 - row as f64;
             // However slow, it is more than nothing.
@@ -98,7 +98,9 @@ pub fn graph(graph: &Graph<'_>, width: usize, height: usize, look: Look) -> Vec<
             match block(filled.max(0.0), look) {
                 Some(block) => push(&mut cells, block, graph.ink),
                 None if limit_row == Some(row) => push(&mut cells, line, Ink::Warn),
-                None if row + 1 == height || is_middle => push(&mut cells, grid, Ink::Faint),
+                None if (row + 1 == height || is_middle) && column % 2 == 0 => {
+                    push(&mut cells, grid, Ink::Faint);
+                }
                 None => push(&mut cells, " ", Ink::Plain),
             }
         }
@@ -106,7 +108,7 @@ pub fn graph(graph: &Graph<'_>, width: usize, height: usize, look: Look) -> Vec<
     }
     let start = format!("{} ago", format::duration(plot as u64 * seconds));
     let gap = plot.saturating_sub(start.len() + 3);
-    lines.push(vec![span(format!("{}{start}{}now", label("0"), " ".repeat(gap)), Ink::Faint)]);
+    lines.push(vec![span(format!("{}{start}{}now", " ".repeat(GUTTER), " ".repeat(gap)), Ink::Faint)]);
     lines
 }
 
@@ -213,15 +215,18 @@ pub fn days(days: &[Day], width: usize, height: usize, look: Look) -> Vec<Line> 
             _ => " ".repeat(GUTTER),
         };
         let mut line = vec![span(text, Ink::Faint)];
-        for day in days {
+        for (index, day) in days.iter().enumerate() {
             let filled = day.downloaded as f64 / top as f64 * height as f64 - row as f64;
             let filled = if row == 0 && day.downloaded > 0 { filled.max(0.125) } else { filled };
-            let (empty, faint) = if is_grid { (grid, Ink::Faint) } else { (" ", Ink::Plain) };
+            let dashes = |from: usize, to: usize| -> String {
+                (from..to).map(|column| if is_grid && column % 2 == 0 { grid } else { " " }).collect()
+            };
+            let start = index * step;
             match block(filled.max(0.0), look) {
                 Some(block) => push(&mut line, &block.repeat(bar), Ink::Accent),
-                None => push(&mut line, &empty.repeat(bar), faint),
+                None => push(&mut line, &dashes(start, start + bar), Ink::Faint),
             }
-            push(&mut line, &empty.repeat(step - bar), faint);
+            push(&mut line, &dashes(start + bar, start + step), Ink::Faint);
         }
         lines.push(line);
     }
@@ -241,7 +246,7 @@ pub fn days(days: &[Day], width: usize, height: usize, look: Look) -> Vec<Line> 
         }
     }
     dates.push_str(&" ".repeat(used.saturating_sub(dates.len())));
-    lines.push(vec![span(format!("{}{dates}", label("0")), Ink::Faint)]);
+    lines.push(vec![span(format!("{}{dates}", " ".repeat(GUTTER)), Ink::Faint)]);
     lines
 }
 
@@ -256,7 +261,9 @@ mod tests {
 
     #[test]
     fn axes_end_at_round_numbers() {
-        for (value, round) in [(0, 1), (1, 1), (3, 5), (1000, 1000), (1001, 2000), (4_300_000, 5_000_000)] {
+        for (value, round) in
+            [(0, 1), (3, 3), (7, 8), (9, 10), (1000, 1000), (1001, 2000), (22_500_000, 30_000_000)]
+        {
             assert_eq!(ceiling(value), round);
         }
         assert_eq!(ceiling(u64::MAX), u64::MAX);
@@ -269,11 +276,11 @@ mod tests {
         assert_eq!(
             text(&graph(&shape, 30, 4, UNICODE)),
             [
-                " 10 MB/s ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▂",
-                "                           ▃▆█",
-                "  5 MB/s ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▂▅████",
-                "                      ▃▆██████",
-                "       0 21 s ago          now",
+                "  8 MB/s ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔▄█",
+                "                          ▄███",
+                "  4 MB/s ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔▄█████",
+                "                      ▄███████",
+                "         21 s ago          now",
             ]
         );
     }
@@ -343,9 +350,9 @@ mod tests {
         assert_eq!(
             text(&days(&week, 38, 2, ASCII)),
             [
-                "   10 GB ------------------------...-",
-                "             ... ... ::: ::: ### ### ",
-                "       0 Thu Fri Sat Sun Mon Tue Wed ",
+                "    6 GB - - - - - - - - ... ::: ### ",
+                "             ... ::: ### ### ### ### ",
+                "         Thu Fri Sat Sun Mon Tue Wed ",
             ]
         );
         assert_eq!((days_that_fit(60), days_that_fit(80), days_that_fit(30)), (14, 31, 7));

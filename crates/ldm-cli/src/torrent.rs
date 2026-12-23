@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use ldm_ipc::protocol::MAX_MESSAGE_BYTES;
+use ldm_ipc::protocol::{InspectParams, MAX_MESSAGE_BYTES};
 use ldm_ipc::types::TorrentFile;
 
 /// A request holds the file in Base64, next to a little else.
@@ -19,6 +19,15 @@ pub enum Source {
     Link(String),
     /// Content in Base64.
     Torrent(String),
+}
+
+impl From<Source> for InspectParams {
+    fn from(source: Source) -> Self {
+        match source {
+            Source::Link(url) => Self { url: Some(url), torrent: None },
+            Source::Torrent(content) => Self { url: None, torrent: Some(content) },
+        }
+    }
 }
 
 pub fn is_magnet(text: &str) -> bool {

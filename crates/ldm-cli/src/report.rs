@@ -32,11 +32,18 @@ pub fn heading(title: &str, figures: &str) -> Line {
     line
 }
 
+/// As many of the figures as fit, the most important first.
+pub fn figures(title: &str, figures: &[String], columns: usize) -> Line {
+    let fits = |count: &usize| width(title) + 2 + width(&figures[..*count].join(", ")) <= columns;
+    let count = (0..=figures.len()).rev().find(fits).unwrap_or(0);
+    heading(title, &figures[..count].join(", "))
+}
+
 /// State and progress in a few lines.
 pub fn status(info: &DownloadInfo, page: Page) -> Vec<Line> {
     let ink = if info.state == DownloadState::Failed { Ink::Bad } else { Ink::Plain };
     let (symbol, symbol_ink) = page.look.state(info.state);
-    let mut lines: Vec<Line> = wrap(&describe(info), page.width.saturating_sub(2))
+    let mut lines: Vec<Line> = wrap_parts(&describe(info), page.width.saturating_sub(2))
         .into_iter()
         .map(|line| vec![span("  ", Ink::Plain), span(line, ink)])
         .collect();
@@ -47,6 +54,23 @@ pub fn status(info: &DownloadInfo, page: Page) -> Vec<Line> {
         lines.push(line);
     }
     lines
+}
+
+/// Keeps what stands between two dots on one line, if it fits.
+fn wrap_parts(text: &str, columns: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for part in text.split(" · ") {
+        let line = lines.last_mut().expect("starts with one");
+        if line.is_empty() {
+            line.push_str(part);
+        } else if width(line) + 3 + width(part) <= columns {
+            line.push_str(" · ");
+            line.push_str(part);
+        } else {
+            lines.push(part.to_owned());
+        }
+    }
+    lines.iter().flat_map(|line| wrap(line, columns)).collect()
 }
 
 pub fn shows_progress(info: &DownloadInfo) -> bool {
@@ -88,16 +112,18 @@ fn is_moving(state: DownloadState) -> bool {
 
 fn speed(info: &DownloadInfo, details: &DownloadDetails, page: Page, height: usize) -> Vec<Line> {
     let mut figures = Vec::new();
-    if details.average_speed > 0 {
-        figures.push(format!("{} on average", format::speed(details.average_speed)));
+    if details.average_speed > 0 && details.peak_speed > 0 {
+        // Within the first second, the engine knows better how much arrived than how long it took.
+        let average = details.average_speed.min(details.peak_speed);
+        figures.push(format!("average {}", format::speed(average)));
     }
     if details.peak_speed > 0 {
-        figures.push(format!("{} at most", format::speed(details.peak_speed)));
+        figures.push(format!("highest {}", format::speed(details.peak_speed)));
     }
     if info.speed_limit > 0 && !info.state.has_file() {
-        figures.push(format!("limited to {}", format::speed(info.speed_limit)));
+        figures.push(format!("limit {}", format::speed(info.speed_limit)));
     }
-    let mut lines = vec![heading("Speed", &figures.join(", "))];
+    let mut lines = vec![self::figures("Speed", &figures, page.width)];
     if info.state.is_active() && !details.speed_history.is_empty() {
         let graph = Graph {
             samples: &details.speed_history,
@@ -118,7 +144,7 @@ fn sent(info: &DownloadInfo, details: &DownloadDetails, page: Page, height: usiz
     }
     let mut figures = vec![format::size(info.uploaded)];
     if info.upload_speed > 0 {
-        figures.push(format!("{} now", format::speed(info.upload_speed)));
+        figures.push(format!("now {}", format::speed(info.upload_speed)));
     }
     let mut lines = vec![heading("Sent", &figures.join(", "))];
     if is_moving(info.state) && !details.upload_history.is_empty() {
@@ -154,14 +180,15 @@ fn sources(info: &DownloadInfo, details: &DownloadDetails, page: Page) -> Vec<Li
         return Vec::new();
     }
     let received: u64 = details.sources.iter().map(|source| source.downloaded).sum();
+    let has_roles = details.sources.iter().any(|source| source.role != SourceRole::Origin);
     let mut lines = vec![heading("Sources", "")];
     for source in &details.sources {
-        lines.extend(self::source(source, received, page));
+        lines.extend(self::source(source, received, has_roles, page));
     }
     lines
 }
 
-fn source(source: &Source, received: u64, page: Page) -> Vec<Line> {
+fn source(source: &Source, received: u64, has_roles: bool, page: Page) -> Vec<Line> {
     let look = page.look;
     let (symbol, ink) = match source.state {
         SourceState::Active => (look.pick("●", "•", "*"), Ink::Accent),
@@ -185,7 +212,10 @@ fn source(source: &Source, received: u64, page: Page) -> Vec<Line> {
         Some(share) if source.downloaded > 0 => format!("{share}%"),
         _ => String::new(),
     };
-    let figures = format!("{role:<6}  {doing:<14}  {speed:>10}  {share:>4}");
+    let mut figures = format!("{doing:<14}  {speed:>10}  {share:>4}");
+    if has_roles {
+        figures = format!("{role:<6}  {figures}");
+    }
     let room = page.width.saturating_sub(2);
     let host = clean(&source.host);
     let mut lines = Vec::new();

@@ -95,18 +95,13 @@ pub fn files(
 }
 
 fn inspect(client: &mut Client, name: &str) -> Result<TorrentPreview, Error> {
-    let params = match torrent::source(name).map_err(|message| Error::Failed(clean(&message)))? {
-        Source::Torrent(content) => InspectParams { torrent: Some(content), ..InspectParams::default() },
-        Source::Link(url) if is_torrent_link(&url) => {
-            InspectParams { url: Some(url), ..InspectParams::default() }
-        }
-        Source::Link(_) => {
-            let message = "is neither the ID of a download nor a magnet link or .torrent file";
-            return Err(Error::Usage(format!("'{}' {message}", clean(name))));
-        }
-    };
+    let source = torrent::source(name).map_err(|message| Error::Failed(clean(&message)))?;
+    if matches!(&source, Source::Link(url) if !is_torrent_link(url)) {
+        let message = "is neither the ID of a download nor a magnet link or .torrent file";
+        return Err(Error::Usage(format!("'{}' {message}", clean(name))));
+    }
     client.set_timeout(Some(INSPECT_TIMEOUT)).map_err(ldm_ipc::Error::from)?;
-    Ok(client.call::<InspectTorrent>(params)?)
+    Ok(client.call::<InspectTorrent>(source.into())?)
 }
 
 fn list_files(

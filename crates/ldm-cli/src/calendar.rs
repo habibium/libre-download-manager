@@ -15,6 +15,11 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
 }
 
+/// Tests get the same dates wherever they run.
+fn utc_offset(time: u64) -> i64 {
+    if cfg!(test) { 0 } else { platform::utc_offset(time) }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Day {
     /// Days since 1970-01-01.
@@ -44,7 +49,7 @@ impl Day {
 
 /// The last `count` days, today last.
 pub fn days(stats: &Stats, count: usize, now: u64) -> Vec<Day> {
-    days_with(&stats.hours, count, now, platform::utc_offset)
+    days_with(&stats.hours, count, now, utc_offset)
 }
 
 fn days_with(hours: &[Traffic], count: usize, now: u64, offset: impl Fn(u64) -> i64) -> Vec<Day> {
@@ -65,7 +70,7 @@ fn days_with(hours: &[Traffic], count: usize, now: u64, offset: impl Fn(u64) -> 
 
 /// "23 Dec 2026, 14:05"
 pub fn moment(time: u64) -> String {
-    let local = time as i64 + platform::utc_offset(time);
+    let local = time as i64 + utc_offset(time);
     let (year, month, day) = civil(local.div_euclid(DAY));
     let minutes = local.rem_euclid(DAY) / 60;
     format!("{day} {} {year}, {:02}:{:02}", MONTHS[month as usize - 1], minutes / 60, minutes % 60)
