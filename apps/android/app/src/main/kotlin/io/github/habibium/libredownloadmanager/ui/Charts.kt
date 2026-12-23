@@ -63,8 +63,12 @@ private data class ChartColors(val grid: Color, val text: Color, val ground: Col
 
 @Composable
 private fun chartColors(background: Color) = MaterialTheme.colorScheme.run {
-    ChartColors(grid = outlineVariant, text = onSurfaceVariant, ground = surfaceContainerHighest, background = background)
+    ChartColors(grid = outlineVariant, text = onSurfaceVariant, ground = ground, background = background)
 }
+
+/** For what is empty. The theme has no colour that stands out from a card just a little in light and dark alike. */
+private val ground: Color
+    @Composable get() = lerp(cardColor, MaterialTheme.colorScheme.onSurface, 0.12f)
 
 /**
  * For what is sent. The theme's own third colour is often as bright as its first one, which is that of
@@ -371,7 +375,7 @@ fun PartsMap(map: ByteArray, connections: List<Int>, color: Color, background: C
 /** How much of a whole, as a flat bar without any end mark. */
 @Composable
 fun ShareBar(fraction: Float, color: Color, modifier: Modifier = Modifier, height: Dp = 6.dp) {
-    val ground = MaterialTheme.colorScheme.surfaceContainerHighest
+    val ground = ground
     Spacer(
         modifier.fillMaxWidth().height(height).drawWithCache {
             val radius = CornerRadius(size.height / 2)
