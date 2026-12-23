@@ -1,0 +1,72 @@
+/* The colour of what has arrived, as in progress bars. Charts read it from here, so that themes can
+   change it. */
+chart {
+  color: var(--accent-bg-color);
+}
+
+/* Thin lines in purple or red would hardly be visible. */
+chart.dark {
+  color: color-mix(in srgb, var(--accent-bg-color) 70%, var(--accent-color));
+}
+
+chart.high-contrast {
+  color: var(--accent-color);
+}
+
+chart:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+/* The space around a download belongs to it, so that every click counts. */
+listview.downloads > row {
+  padding: 0;
+}
+
+.download {
+  padding: 9px 6px 9px 14px;
+}
+
+.download:dir(rtl) {
+  padding: 9px 14px 9px 6px;
+}
+
+.total-speed {
+  padding: 6px 12px;
+}
+
+.chart-card {
+  padding: 15px;
+}
+
+.error-card {
+  padding: 15px;
+  background-color: color-mix(in srgb, var(--error-bg-color) 14%, transparent);
+  box-shadow: none;
+}
+
+.stat-value {
+  font-weight: bold;
+}
+
+.file-tile {
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 12px;
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+progressbar.share > trough,
+progressbar.share > trough > progress {
+  min-height: 4px;
+}
+
+/* Only what is moving has a colour. */
+progressbar.resting > trough > progress {
+  background-color: color-mix(in srgb, var(--window-fg-color) 40%, transparent);
+}
+
+progressbar.over > trough > progress {
+  background-color: var(--error-bg-color);
+}

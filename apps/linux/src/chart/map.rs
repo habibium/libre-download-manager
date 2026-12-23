@@ -101,7 +101,7 @@ impl Figure for MapFigure {
             let color = match shown {
                 0 => palette.track(),
                 SHADES => palette.received,
-                _ => palette.received.with_alpha(0.25 + 0.55 * shown as f32 / SHADES as f32),
+                _ => palette.partly(shown as f32 / SHADES as f32),
             };
             if let Some(path) = canvas.blocks(areas(shown), radius, false) {
                 canvas.fill(&path, &color);

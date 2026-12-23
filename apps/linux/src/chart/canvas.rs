@@ -28,7 +28,7 @@ impl Palette {
         let received = chart.color();
         Self {
             received,
-            sent: partner(received),
+            sent: partner(received, style.is_dark()),
             text: chart.parent().map_or(received, |parent| parent.color()),
             surface: if style.is_dark() { rgb(0x36363a) } else { rgb(0xffffff) },
             is_high_contrast: style.is_high_contrast(),
@@ -48,15 +48,26 @@ impl Palette {
         self.text.with_alpha(if self.is_high_contrast { 0.25 } else { 0.1 })
     }
 
+    /// A stretch that has arrived in part, from 0 to 1. Clearly less than a complete one.
+    pub fn partly(&self, fraction: f32) -> gdk::RGBA {
+        self.received.with_alpha(0.25 + 0.5 * fraction)
+    }
+
     pub fn wash(&self) -> gdk::RGBA {
         self.received.with_alpha(if self.is_high_contrast { 0.25 } else { 0.14 })
     }
 }
 
-/// Tells sent from received for every accent colour of the system, also with colour blindness.
-fn partner(accent: gdk::RGBA) -> gdk::RGBA {
+/// Tells sent from received for every accent colour of the system, also with colour blindness: another
+/// hue, and darker on light ground or lighter on dark ground.
+fn partner(accent: gdk::RGBA, is_dark: bool) -> gdk::RGBA {
     let is_cool = (170.0..=315.0).contains(&hue(accent));
-    if is_cool { rgb(0xed5b00) } else { rgb(0x3584e4) }
+    rgb(match (is_cool, is_dark) {
+        (true, false) => 0xc64600,
+        (true, true) => 0xffa348,
+        (false, false) => 0x1a5fb4,
+        (false, true) => 0x99c1f1,
+    })
 }
 
 /// For the dark ground of a bubble.
@@ -339,19 +350,25 @@ mod tests {
 
     #[test]
     fn sent_never_has_the_colour_family_of_received() {
-        let (orange, blue) = (rgb(0xed5b00), rgb(0x3584e4));
-        // The accent colours of libadwaita on light and on dark ground.
-        for cool in [0x0461be, 0x81d0ff, 0x007184, 0x7bdff4, 0x8939a4, 0xfba7ff, 0x526678, 0xbbd1e5].map(rgb)
-        {
-            assert_eq!(partner(cool), orange, "{}", cool.to_str());
+        // The accent colours of libadwaita: background, on light and on dark ground.
+        let cool = [
+            [0x3584e4, 0x0461be, 0x81d0ff],
+            [0x2190a4, 0x007184, 0x7bdff4],
+            [0x9141ac, 0x8939a4, 0xfba7ff],
+            [0x6f8396, 0x526678, 0xbbd1e5],
+        ];
+        let warm = [
+            [0x3a944a, 0x15772e, 0x8de698],
+            [0xc88800, 0x905300, 0xffc057],
+            [0xed5b00, 0xb62200, 0xff9c5b],
+            [0xe62d42, 0xc00023, 0xff888c],
+            [0xd56199, 0xa2326c, 0xffa0d8],
+        ];
+        for color in cool.as_flattened() {
+            assert_eq!(partner(rgb(*color), false), rgb(0xc64600), "{color:06x}");
         }
-        for warm in [
-            0x15772e, 0x8de698, 0x905300, 0xffc057, 0xb62200, 0xff9c5b, 0xc00023, 0xff888c, 0xa2326c,
-            0xffa0d8,
-        ]
-        .map(rgb)
-        {
-            assert_eq!(partner(warm), blue, "{}", warm.to_str());
+        for color in warm.as_flattened() {
+            assert_eq!(partner(rgb(*color), true), rgb(0x99c1f1), "{color:06x}");
         }
     }
 

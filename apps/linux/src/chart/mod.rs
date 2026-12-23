@@ -3,6 +3,7 @@
 
 mod canvas;
 mod days;
+mod key;
 mod map;
 mod scale;
 mod speed;
@@ -16,6 +17,7 @@ use gtk::{gdk, glib};
 
 pub use canvas::{Area, Canvas};
 pub use days::{Day, DaysFigure};
+pub use key::KeyFigure;
 pub use map::MapFigure;
 pub use speed::SpeedFigure;
 
@@ -49,6 +51,9 @@ impl Readout {
 }
 
 pub trait Figure: 'static {
+    fn minimum_width(&self) -> f32 {
+        60.0
+    }
     fn height(&self, metrics: Metrics, width: f32) -> f32;
     /// Returns where the points are, which `point_at` gets back.
     fn draw(&self, canvas: &Canvas, marked: Option<usize>) -> Area;
@@ -105,13 +110,13 @@ mod imp {
         }
 
         fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
-            const MINIMUM_WIDTH: i32 = 60;
+            let figure = self.figure.borrow();
+            let minimum = figure.as_ref().map_or(0.0, |figure| figure.minimum_width());
             if orientation == gtk::Orientation::Horizontal {
-                return (MINIMUM_WIDTH, MINIMUM_WIDTH, -1, -1);
+                return (minimum as i32, minimum as i32, -1, -1);
             }
             let line_height = canvas::caption(self.obj().upcast_ref(), "0").pixel_size().1 as f32;
-            let width = if for_size < 0 { MINIMUM_WIDTH } else { for_size } as f32;
-            let figure = self.figure.borrow();
+            let width = if for_size < 0 { minimum } else { for_size as f32 };
             let height = figure.as_ref().map_or(0.0, |figure| figure.height(Metrics { line_height }, width));
             self.height.set(height);
             let height = height.ceil() as i32;
@@ -141,14 +146,26 @@ impl Default for Chart {
 }
 
 impl Chart {
+    pub fn new(figure: impl Figure) -> Self {
+        let chart = Self::default();
+        chart.show(figure);
+        chart
+    }
+
     fn set_up(&self) {
         self.set_overflow(gtk::Overflow::Visible);
         let style = adw::StyleManager::for_display(&self.display());
-        style.connect_high_contrast_notify(glib::clone!(
-            #[weak(rename_to = chart)]
-            self,
-            move |_| chart.queue_draw()
-        ));
+        self.follow_style(&style);
+        for property in ["dark", "high-contrast"] {
+            style.connect_notify_local(
+                Some(property),
+                glib::clone!(
+                    #[weak(rename_to = chart)]
+                    self,
+                    move |style, _| chart.follow_style(style)
+                ),
+            );
+        }
 
         let motion = gtk::EventControllerMotion::new();
         let point = glib::clone!(
@@ -194,6 +211,17 @@ impl Chart {
             }
         ));
         self.add_controller(focus);
+    }
+
+    fn follow_style(&self, style: &adw::StyleManager) {
+        for (class, active) in [("dark", style.is_dark()), ("high-contrast", style.is_high_contrast())] {
+            if active {
+                self.add_css_class(class);
+            } else {
+                self.remove_css_class(class);
+            }
+        }
+        self.queue_draw();
     }
 
     /// Draws only if something is different.
