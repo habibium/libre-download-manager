@@ -91,7 +91,11 @@ class View:
         # Until it has come to rest.
         time.sleep(0.3)
         self.scroll_to(node)
-        self.input.click(*self.middle(node), button)
+        if node.get_role_name() == "button" and button == "left":
+            # As screen readers do: GTK tells positions of buttons that are off by their padding.
+            node.do_action(0)
+        else:
+            self.input.click(*self.middle(node), button)
         time.sleep(0.4)
 
     def open_page(self, name):

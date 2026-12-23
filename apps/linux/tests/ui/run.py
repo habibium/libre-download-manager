@@ -206,6 +206,63 @@ def removing_becomes_final(case):
 
 
 @test
+def files_go_to_the_trash_and_come_back(case):
+    case.real_engine()
+    case.add("/small.bin")
+    wait_for(lambda: case.engine.state("small.bin") == "completed", "the download")
+    view, file = case.view, case.session.downloads / "small.bin"
+
+    def trash():
+        view.click("small.bin", "list item", "right")
+        view.click("Move File to Trash")
+        view.find("“small.bin” moved to the trash")
+        view.is_gone("small.bin", "list item")
+
+    trash()
+    view.click("Undo", "button")
+    case.row("small.bin")
+    assert file.exists()
+    trash()
+    view.click("Dismiss", "button")
+    wait_for(lambda: not file.exists(), "the move to the trash")
+    assert (case.session.home / ".local/share/Trash/files/small.bin").exists()
+    wait_for(lambda: case.engine.state("small.bin") is None, "the removal")
+
+
+@test
+def another_folder_helps_against_a_locked_one(case):
+    case.real_engine(max_retries=0)
+    view = case.view
+    locked, other = case.session.home / "locked", case.session.home / "other"
+    locked.mkdir()
+    other.mkdir()
+    locked.chmod(0o500)
+    case.add("/small.bin", directory=str(locked), priority="high")
+    wait_for(lambda: case.engine.state("small.bin") == "failed", "the error")
+    view.click("small.bin", "list item")
+    view.click("Choose Another Folder…", "button")
+    view.find("Choose a Folder")
+    time.sleep(0.5)
+    view.type(str(other) + "/")
+    time.sleep(0.5)
+    view.click("Select", "button")
+    wait_for((other / "small.bin").exists, "the file in the other folder")
+    assert len(case.engine.call("download.list")) == 1
+    assert case.engine.downloads()["small.bin"]["priority"] == "high"
+    locked.chmod(0o700)
+
+
+@test
+def the_window_keeps_its_size(case):
+    case.real_engine()
+    case.session.resize(870, 610)
+    case.session.close_app()
+    case.session.start_app()
+    size = case.session.window()["rect"]
+    assert (size["width"], size["height"]) == (870, 610), size
+
+
+@test
 def errors_offer_what_helps(case):
     case.real_engine(max_retries=0)
     view = case.view
@@ -264,6 +321,14 @@ def torrent_files_come_from_the_command_line(case):
     )
     assert second.returncode == 0
     wait_for(lambda: MAGNET in text_of(view), "the magnet link")
+    # As file managers and browsers do.
+    subprocess.run(
+        ["gdbus", "call", "--session", "--dest", "io.github.habibium.LibreDownloadManager",
+         "--object-path", "/io/github/habibium/LibreDownloadManager",
+         "--method", "org.freedesktop.Application.Open", "['https://a.test/opened.iso']", "{}"],
+        env=case.session.environment, check=True, capture_output=True,
+    )
+    wait_for(lambda: "https://a.test/opened.iso" in text_of(view), "the opened link")
     wrong = subprocess.run(
         [case.session.programs / "ldm-gtk", "ftp://a.test"],
         env=case.session.environment, timeout=10, capture_output=True, text=True,

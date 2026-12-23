@@ -187,7 +187,7 @@ fn buttons(info: &DownloadInfo) -> Vec<Button> {
 fn status(info: &DownloadInfo) -> String {
     let mut parts = vec![match info.state {
         DownloadState::Failed => "Failed".to_owned(),
-        _ => info.text.status.clone(),
+        _ => advice::plain(&info.text.status),
     }];
     match info.priority {
         _ if info.state.has_file() || info.state.is_finished() => {}
