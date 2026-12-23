@@ -73,8 +73,12 @@ public final class AddForm: Identifiable {
         do throws(EngineError) {
             add(try Offer(urls: files))
         } catch {
-            self.error = error.message
+            complain(error.message)
         }
+    }
+
+    public func complain(_ error: String) {
+        self.error = error
     }
 
     public func remove(_ torrent: TorrentDraft) {

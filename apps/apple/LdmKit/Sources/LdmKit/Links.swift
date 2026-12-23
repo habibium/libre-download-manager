@@ -101,7 +101,7 @@ public struct Offer: Sendable, Equatable, Codable {
         }
     }
 
-    mutating func append(_ other: Offer) {
+    public mutating func append(_ other: Offer) {
         links = Links.unique(links + other.links)
         torrents += other.torrents.filter { !torrents.contains($0) }
     }

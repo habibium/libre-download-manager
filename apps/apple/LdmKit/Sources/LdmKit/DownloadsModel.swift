@@ -50,8 +50,10 @@ public final class DownloadsModel {
     @ObservationIgnored public var timeToUndo = Duration.seconds(7)
     /// Where there is a trash. Otherwise the engine deletes files.
     @ObservationIgnored public var moveToTrash: ((URL) throws -> Void)?
-    /// Hears about downloads that something else than this app has added.
-    @ObservationIgnored public var addedElsewhere: ((DownloadID) -> Void)?
+    /// Hears about new downloads, and whether this app has added them.
+    @ObservationIgnored public var appeared: ((DownloadID, _ isOwn: Bool) -> Void)?
+    /// The event about a download can overtake the answer to adding it.
+    @ObservationIgnored var timeToAnswer = Duration.seconds(5)
 
     @ObservationIgnored private var undrawn: [DownloadID: Download] = [:]
     @ObservationIgnored private var isDrawingScheduled = false
@@ -72,7 +74,7 @@ public final class DownloadsModel {
             list.replaceAll(downloads)
             self.settings = settings
             connection = .connected
-            if let newest = downloads.last?.id { addedElsewhere?(newest) }
+            if let newest = downloads.last?.id, !addedHere.contains(newest) { appeared?(newest, false) }
             revealAwaited()
         case .added(let download), .updated(let download):
             if list.isMereProgress(download) {
@@ -82,7 +84,7 @@ public final class DownloadsModel {
                 undrawn[download.id] = nil
                 let isNew = list[download.id] == nil
                 list.upsert(download)
-                if isNew, !addedHere.contains(download.id) { addedElsewhere?(download.id) }
+                if isNew { findOrigin(of: download.id) }
                 revealAwaited()
             }
         case .removed(let id):
@@ -95,6 +97,15 @@ public final class DownloadsModel {
         case .stopped:
             connection = .lost(
                 title: "Download Engine Stopped", details: "The download engine was stopped", action: "Start Again")
+        }
+    }
+
+    private func findOrigin(of id: DownloadID) {
+        guard appeared != nil, !addedHere.contains(id) else { return }
+        Task { [weak self, timeToAnswer] in
+            try? await Task.sleep(for: timeToAnswer)
+            guard let self, !addedHere.contains(id) else { return }
+            appeared?(id, false)
         }
     }
 
@@ -176,6 +187,7 @@ public final class DownloadsModel {
     /// Call for every download that this app adds.
     public func added(_ id: DownloadID) {
         addedHere.insert(id)
+        appeared?(id, true)
     }
 
     /// Brings a download on screen. Its event comes over another connection than the answer to

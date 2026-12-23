@@ -224,15 +224,19 @@ struct DownloadsModelTests {
         #expect(await eventually { model.shortage == nil })
     }
 
-    @Test func knowsWhatOthersHaveAdded() {
+    @Test func knowsWhatOthersHaveAdded() async {
+        var own: [DownloadID] = []
         var elsewhere: [DownloadID] = []
-        model.addedElsewhere = { elsewhere.append($0) }
+        model.appeared = { id, isOwn in if isOwn { own.append(id) } else { elsewhere.append(id) } }
+        model.timeToAnswer = .milliseconds(50)
         show(download(1, .paused), download(3, .paused))
-        model.added(4)
+        // The event is quicker than the answer.
         model.receive(.added(download(4, .queued)))
+        model.added(4)
         model.receive(.updated(download(4, .downloading)))
         model.receive(.added(download(5, .queued)))
-        #expect(elsewhere == [3, 5])
+        #expect(await eventually { elsewhere == [3, 5] })
+        #expect(own == [4])
     }
 
     @Test func oneFailureDoesNotStopTheOthers() async {
