@@ -46,8 +46,9 @@ impl Request {
         if start.next().is_some() || !version.starts_with("HTTP/1.") {
             return None;
         }
-        // Proxies and some clients send the absolute form.
-        let target = match target.split_once("://") {
+        // Proxies and some clients send the absolute form. Elsewhere it is part of the path.
+        let absolute = target.split_once("://").filter(|_| !target.starts_with('/'));
+        let target = match absolute {
             Some((_, rest)) => rest.find('/').map_or("/", |slash| &rest[slash..]),
             None => target,
         };
@@ -189,6 +190,15 @@ mod tests {
         assert_eq!(http_date(784_111_777), "Sun, 06 Nov 1994 08:49:37 GMT");
         assert_eq!(http_date(1_709_164_800), "Thu, 29 Feb 2024 00:00:00 GMT");
         assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+
+    #[test]
+    fn targets() {
+        let path = |target: &str| Request::parse(&format!("GET {target} HTTP/1.1")).unwrap().path;
+        assert_eq!(path("/a?b"), "/a");
+        assert_eq!(path("http://example.com/a"), "/a");
+        assert_eq!(path("http://example.com"), "/");
+        assert_eq!(path("/https://example.com/a"), "/https://example.com/a");
     }
 
     #[test]

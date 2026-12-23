@@ -107,6 +107,17 @@ lower priority, provided that this one can be resumed. While it runs, lower ones
 A limit for all downloads is divided 16 : 4 : 1 between `high`, `normal` and `low`; what one of them cannot
 use goes to the others.
 
+## Checksums and mirrors
+
+`download.add` takes a `checksum`, such as `sha256:` and the hash in hexadecimal or Base64, and rejects what
+cannot be one. The finished file is compared with it, or with one that the server publishes. The state is
+`checking` meanwhile; `downloaded` then counts the bytes of a large file that are compared. `verified` tells that
+the file matched. If it does not, the download fails and its data is gone.
+
+`mirrors` holds up to 32 other addresses of the same file. `download.details` lists every source with its state and
+a `note`, which says why one is not used. [architecture.md](architecture.md#several-sources-for-one-file)
+explains whom the engine asks and trusts.
+
 ## Verified adds
 
 With `verify: true` the engine requests the file before it answers. The call fails if the server

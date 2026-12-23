@@ -292,6 +292,37 @@ fn throttle_applies_at_once() {
 }
 
 #[test]
+fn all_connections_share_the_bandwidth() {
+    let server = TestServer::start_blocking();
+    let content = content_for("/a", 200_000);
+    server.mount("/a", Resource::new(content).bandwidth(1_000_000));
+    let start = Instant::now();
+    let readers = [0; 4].map(|_| {
+        let mut stream = connect(&server);
+        send(&mut stream, "GET", "/a", &[]);
+        std::thread::spawn(move || read_reply(&mut stream).unwrap().body)
+    });
+    let whole = content.bytes(0, content.size);
+    assert!(readers.into_iter().all(|reader| reader.join().unwrap() == whole));
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!((0.6..1.2).contains(&elapsed), "{elapsed}");
+}
+
+#[test]
+fn damaged_bytes_and_their_checksum() {
+    let server = TestServer::start_blocking();
+    let content = content_for("/a", 200_000);
+    server.mount("/a", Resource::new(content).damage(70_000..70_010).digest());
+    let mut expected = content.bytes(0, content.size);
+    expected[70_000..70_010].iter_mut().for_each(|byte| *byte = !*byte);
+    let reply = get(&server, "/a", &[]);
+    assert!(reply.body == expected);
+    assert_eq!(reply.header("Digest"), Some(format!("SHA-256={}", content.sha256_base64()).as_str()));
+    let part = get(&server, "/a", &[("Range", "bytes=70005-80000")]);
+    assert!(part.body == expected[70_005..=80_000]);
+}
+
+#[test]
 fn delay_and_hook() {
     let server = TestServer::start_blocking();
     server.mount("/a", Resource::new(content_for("/a", 10)).delay(Duration::from_millis(300)));

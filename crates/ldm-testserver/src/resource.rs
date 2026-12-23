@@ -1,6 +1,7 @@
 //! What a URL serves and how it misbehaves.
 
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -141,6 +142,10 @@ pub struct Resource {
     pub last_modified: Option<u64>,
     /// Bytes per second and connection; `0` means unlimited.
     pub throttle: u64,
+    /// Bytes per second over all connections; `0` means unlimited.
+    pub bandwidth: u64,
+    /// These bytes of the file arrive wrong, with everything else as it should be.
+    pub damage: Option<Range<u64>>,
     /// Time before the response headers.
     pub delay: Duration,
     /// Closes the connection in the middle of the body.
@@ -183,6 +188,22 @@ impl Resource {
         resource
     }
 
+    /// Describes a file of this name and where else to find it, as in RFC 5854.
+    pub fn metalink(name: &str, content: Content, urls: &[String]) -> Self {
+        let urls = urls.iter().enumerate().map(|(index, url)| {
+            format!("    <url priority=\"{}\">{}</url>\n", index + 1, url.replace('&', "&amp;"))
+        });
+        let text = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">\n  <file name=\"{name}\">\n    \
+             <size>{}</size>\n    <hash type=\"sha-256\">{}</hash>\n{}  </file>\n</metalink>\n",
+            content.size,
+            content.sha256(),
+            urls.collect::<String>(),
+        );
+        Self::html(text).content_type("application/metalink4+xml")
+    }
+
     pub fn redirect(status: u16, location: impl Into<String>) -> Self {
         let mut resource = Self::html("moved\n");
         resource.redirect = Some((status, location.into()));
@@ -198,6 +219,8 @@ impl Resource {
             etag: Etag::Strong,
             last_modified: Some(LAST_MODIFIED),
             throttle: 0,
+            bandwidth: 0,
+            damage: None,
             delay: Duration::ZERO,
             drop_after: None,
             drop_with_reset: false,
@@ -242,6 +265,22 @@ impl Resource {
     pub fn throttle(mut self, bytes_per_second: u64) -> Self {
         self.throttle = bytes_per_second;
         self
+    }
+
+    pub fn bandwidth(mut self, bytes_per_second: u64) -> Self {
+        self.bandwidth = bytes_per_second;
+        self
+    }
+
+    pub fn damage(mut self, bytes: Range<u64>) -> Self {
+        self.damage = Some(bytes);
+        self
+    }
+
+    /// Announces the checksum of the content. Panics for a fixed body.
+    pub fn digest(self) -> Self {
+        let Body::Generated(content) = self.body else { panic!("a fixed body has no checksum") };
+        self.header("Digest", &format!("SHA-256={}", content.sha256_base64()))
     }
 
     pub fn delay(mut self, delay: Duration) -> Self {

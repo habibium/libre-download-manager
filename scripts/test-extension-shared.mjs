@@ -267,6 +267,25 @@ process.on("SIGTERM", () => abort("interrupted"));
 process.on("uncaughtException", (error) => abort(error.stack));
 setTimeout(() => abort("the checks take too long"), 120_000).unref();
 
+/** Checks that need the internet run only with LDM_ONLINE=1. `click` follows a link on a page. */
+export const onlineChecks = (click) =>
+  process.env.LDM_ONLINE
+    ? {
+        async "hands over the permanent address of a GitHub release file"() {
+          const url =
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_arm64.tar.gz";
+          await click(url);
+          const done = await until(
+            "the file from GitHub",
+            () => engineList().find(({ state }) => state === "completed"),
+            40_000,
+          );
+          assert.equal(done.url, url);
+          assert.ok(done.verified, "compared with the checksum from GitHub");
+        },
+      }
+    : {};
+
 export async function until(description, check, timeout = 8_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
