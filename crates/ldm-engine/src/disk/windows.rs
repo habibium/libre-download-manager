@@ -124,8 +124,7 @@ fn write_mark(path: &Path, mark: &str) -> io::Result<()> {
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     let mut stream = File::create(stream)?;
-    stream.write_all(mark.as_bytes())?;
-    stream.sync_all()
+    stream.write_all(mark.as_bytes())
 }
 
 /// Tells Windows that the file comes from the internet, as a browser would. SmartScreen and

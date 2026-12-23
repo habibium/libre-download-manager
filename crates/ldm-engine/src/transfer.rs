@@ -171,7 +171,8 @@ impl Transfer {
             let _ = checkpoints.await;
         }
         self.shared.connections.store(0, Ordering::Relaxed);
-        if session.remote.ranges {
+        // `finish` syncs and saves a complete file by itself.
+        if session.remote.ranges && result.is_err() {
             checkpoint(&self.handle, &session).await?;
         }
         result
@@ -484,7 +485,7 @@ impl Transfer {
             record.remote = Some(remote);
             record.spans = spans;
         });
-        let _ = self.handle.save().await;
+        // Not worth saving before anything has arrived: the next start would ask again.
         Ok(())
     }
 
