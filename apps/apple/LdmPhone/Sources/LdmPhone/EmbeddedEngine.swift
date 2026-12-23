@@ -57,9 +57,9 @@ public final class EmbeddedEngine: LdmKit.Engine {
             try await engine.add(
                 request: LDMEngine.AddRequest(
                     url: request.url, directory: request.directory, filename: request.filename,
-                    connections: request.connections.map(UInt32.init), speedLimit: request.speedLimit,
+                    connections: request.connections.map { UInt32($0) }, speedLimit: request.speedLimit,
                     startPaused: request.startPaused, priority: .init(request.priority), checksum: request.checksum,
-                    mirrors: request.mirrors, torrent: request.torrent, files: request.files?.map(UInt32.init))
+                    mirrors: request.mirrors, torrent: request.torrent, files: request.files?.map { UInt32($0) })
             ).id
         }
     }
@@ -90,7 +90,7 @@ public final class EmbeddedEngine: LdmKit.Engine {
     }
 
     public func selectFiles(_ id: DownloadID, _ files: [Int]) async throws(LdmKit.EngineError) {
-        try await run { engine in _ = try await engine.selectFiles(id: id, files: files.map(UInt32.init)) }
+        try await run { engine in _ = try await engine.selectFiles(id: id, files: files.map { UInt32($0) }) }
     }
 
     public func details(of id: DownloadID) async throws(LdmKit.EngineError) -> LdmKit.DownloadDetails {
@@ -127,11 +127,11 @@ public final class EmbeddedEngine: LdmKit.Engine {
             EngineSettings(
                 try await engine.updateSettings(
                     change: LDMEngine.SettingsChange(
-                        downloadDir: change.downloadDirectory, connections: change.connections.map(UInt32.init),
-                        maxConcurrent: change.maxConcurrent.map(UInt32.init), speedLimit: change.speedLimit,
-                        maxRetries: change.maxRetries.map(UInt32.init), useMirrors: change.usesMirrors,
+                        downloadDir: change.downloadDirectory, connections: change.connections.map { UInt32($0) },
+                        maxConcurrent: change.maxConcurrent.map { UInt32($0) }, speedLimit: change.speedLimit,
+                        maxRetries: change.maxRetries.map { UInt32($0) }, useMirrors: change.usesMirrors,
                         githubProxies: change.githubProxies, uploadLimit: change.uploadLimit,
-                        seedRatio: change.seedRatio.map(UInt32.init), torrentPort: change.torrentPort.map(UInt16.init),
+                        seedRatio: change.seedRatio.map { UInt32($0) }, torrentPort: change.torrentPort.map { UInt16($0) },
                         torrentUpnp: change.usesUPnP)))
         }
     }
