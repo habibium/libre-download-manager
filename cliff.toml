@@ -1,0 +1,54 @@
+# How git-cliff turns commits into CHANGELOG.md. scripts/prepare-release.sh runs it.
+# https://git-cliff.org/docs/configuration
+
+[changelog]
+header = """
+# Changelog
+
+<!-- git-cliff: end of header -->
+"""
+header_marker = "<!-- git-cliff: end of header -->"
+body = """
+## {{ version | default(value="Unreleased") | trim_start_matches(pat="v") }}\
+{% if version %} ({{ timestamp | date(format="%Y-%m-%d") }}){% endif %}
+{% for entry in commits | commit_groups(groups=commit_parsers_groups) %}
+    ### {{ entry.group }}
+
+    {% for commit in entry.commits | filter(attribute="scope") | sort(attribute="scope") %}\
+        - **{{ commit.scope }}:** {% if commit.breaking %}(breaking) {% endif %}{{ commit.message | upper_first }}
+    {% endfor %}\
+    {% for commit in entry.commits %}{% if not commit.scope %}\
+        - {% if commit.breaking %}(breaking) {% endif %}{{ commit.message | upper_first }}
+    {% endif %}{% endfor %}\
+{% endfor %}
+"""
+trim = true
+# The scopes of the commits, as users know these parts.
+postprocessors = [
+    { pattern = '\*\*(engine|daemon|ldmd|ipc):\*\*', replace = "**Engine:**" },
+    { pattern = '\*\*torrent:\*\*', replace = "**Torrents:**" },
+    { pattern = '\*\*cli:\*\*', replace = "**Terminal:**" },
+    { pattern = '\*\*(extension|native-host):\*\*', replace = "**Browsers:**" },
+    { pattern = '\*\*(linux|install):\*\*', replace = "**Linux:**" },
+    { pattern = '\*\*windows:\*\*', replace = "**Windows:**" },
+    { pattern = '\*\*android:\*\*', replace = "**Android:**" },
+    { pattern = '\*\*apple:\*\*', replace = "**Mac, iPhone and iPad:**" },
+    { pattern = '\*\*macos:\*\*', replace = "**Mac:**" },
+    { pattern = '\*\*ios:\*\*', replace = "**iPhone and iPad:**" },
+]
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+protect_breaking_commits = true
+# Only what users notice.
+filter_commits = true
+commit_parsers = [
+    { message = '^\w+\((testserver|demo|ffi)\)', skip = true },
+    { message = "^feat", group = "New" },
+    { message = "^perf", group = "Faster" },
+    { message = "^fix", group = "Fixed" },
+    { message = "^revert", group = "Taken back" },
+]
+tag_pattern = "^v[0-9]"
+sort_commits = "oldest"
