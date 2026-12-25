@@ -5,14 +5,15 @@ import Testing
 
 struct LinksTests {
     @Test(arguments: [
-        "https://example.com", "http://example.com/a.iso?x=1#f", "HTTPS://EXAMPLE.COM/a", "http://[::1]:80/",
+        "https://example.com", "http://example.com/a.iso?x=1#f", "HTTPS://EXAMPLE.COM/a", "http://[::1]:80/", "ftp://example.com/a", "FTPS://example.com/a",
+        "https://example.com/[001-120].jpg",
     ])
     func webLinks(_ link: String) {
         #expect(Links.isLink(link))
     }
 
     @Test(arguments: [
-        "", "example.com/a", "ftp://example.com/a", "https://", "https:///a", "https://a b", "https://?a",
+        "", "example.com/a", "gopher://example.com/a", "https://", "https:///a", "https://a b", "https://?a",
         "file:///etc",
     ])
     func otherText(_ text: String) {
@@ -61,7 +62,7 @@ struct LinksTests {
 
     @Test func linesKeepWhatWasTyped() {
         #expect(
-            Links.lines(of: " ftp://a.test/1\r\n\r\nhello world \nftp://a.test/1") == ["ftp://a.test/1", "hello world"])
+            Links.lines(of: " sftp://a.test/1\r\n\r\nhello world \nsftp://a.test/1") == ["sftp://a.test/1", "hello world"])
     }
 }
 
@@ -113,6 +114,19 @@ struct SpeedTextTests {
 }
 
 struct FormatTests {
+    @Test func playingTimesLookLikeThoseOfPlayers() {
+        #expect([0, 59, 635, 3_727].map(Format.playingTime) == ["0:00", "0:59", "10:35", "1:02:07"])
+    }
+
+    @Test func momentsNameTheDayOnlyIfItMatters() {
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 22))!
+        let time = now.addingTimeInterval(3 * 3600).formatted(date: .omitted, time: .shortened)
+        #expect(Format.moment(now.addingTimeInterval(3 * 3600), now: now) == time)
+        let later = Format.moment(now.addingTimeInterval(51 * 3600), now: now)
+        #expect(later.hasSuffix(time) && later.count > time.count)
+        #expect(Format.moment(now.addingTimeInterval(20 * 86_400), now: now).contains("2027"))
+    }
+
     /// Spaces that do not break as "_".
     private func shown(_ text: String) -> String { text.replacing("\u{a0}", with: "_") }
 
@@ -206,17 +220,40 @@ struct AdviceTests {
 
     @Test func onlyPossibleStepsAreOffered() {
         var failed = download(1, .failed, error: "Permission denied (os error 13)")
-        #expect(failed.advice(canChooseFolder: true).steps == [.chooseFolder, .retry])
-        #expect(failed.advice(canChooseFolder: false).steps == [.retry])
+        #expect(failed.advice(.computer).steps == [.chooseFolder, .retry])
+        #expect(failed.advice(.phone).steps == [.retry])
         #expect(failed.reason == "Permission denied")
-        failed.kind = .torrent
-        #expect(failed.advice(canChooseFolder: true).steps == [.retry])
-        failed.kind = .http
         failed.error = "File too large (os error 27)"
-        #expect(failed.advice(canChooseFolder: false).steps == [.retry])
+        #expect(failed.advice(.phone).steps == [.retry])
         failed.error = "the server answered 404 Not Found"
         failed.url = "magnet:?xt=urn:btih:abc"
-        #expect(failed.advice(canChooseFolder: true).steps == [.retry])
+        #expect(failed.advice(.computer).steps == [.retry])
         #expect(failed.reason == "The server answered 404 Not Found")
+    }
+
+    @Test func anExpiredLinkIsRenewedWhereItCameFrom() {
+        var failed = download(1, .failed, error: "the server answered 403 Forbidden")
+        failed.needsNewLink = true
+        #expect(failed.advice(.computer).steps == [.enterLink, .retry])
+        #expect(failed.advice(.phone).steps == [.enterLink, .openPage, .retry])
+        failed.page = "https://a.test/page"
+        #expect(failed.pageToOpen == "https://a.test/page")
+        #expect(failed.advice(.computer).steps == [.newLink, .enterLink, .retry])
+        #expect(failed.advice(.phone).steps == [.enterLink, .openPage, .retry])
+        failed.awaitsLink = true
+        #expect(failed.request == "Click the download in the browser")
+        #expect(failed.advice(.computer).steps == [.stopWaiting, .enterLink])
+        failed.page = "file:///etc/passwd"
+        #expect(failed.pageToOpen == failed.url)
+    }
+
+    @Test func videosAndLoginsHaveStepsOfTheirOwn() {
+        var failed = download(1, .failed, error: "the server answered 401 Unauthorized")
+        #expect(failed.advice(.phone).steps == [.addLogin, .openPage, .retry])
+        failed.error = "the programs for videos are missing"
+        #expect(failed.advice(.computer).steps == [.getPrograms, .retry])
+        #expect(failed.advice(.phone).steps == [.retry])
+        failed.error = "the site wants you to log in for this video"
+        #expect(failed.advice(.computer).steps == [.openPage, .retry])
     }
 }

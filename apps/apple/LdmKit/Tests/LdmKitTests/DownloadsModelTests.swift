@@ -206,28 +206,16 @@ struct DownloadsModelTests {
         #expect(engine.calls.count == 3)
     }
 
-    /// As with a torrent, of which the engine keeps only one.
-    @Test func movingNeverRemovesTheOnlyOne() async throws {
-        show(download(1, .failed))
-        model.move(1, to: "/other")
-        #expect(await eventually { model.revealed == 1 })
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(engine.calls == ["add https://example.com/1"])
-    }
-
-    @Test func aDownloadMovesByStartingAgainElsewhere() async {
-        show(download(7, .failed, downloaded: 5, name: "a.iso", priority: .high))
-        model.move(7, to: "/other")
-        #expect(await eventually { engine.calls.count == 2 })
-        let expected = AddRequest(
-            url: "https://example.com/7", directory: "/other", filename: "a.iso", priority: .high)
-        #expect(engine.requests == [expected])
-        #expect(engine.calls.last == "remove 7")
-
-        engine.refusals = ["add https://example.com/7": "no"]
-        model.move(7, to: "/other")
-        #expect(await eventually { model.notice == "no" })
-        #expect(engine.calls.last != "remove 7")
+    @Test func filesMoveAndFailedOnesGoOnThere() async {
+        show(download(1, .completed), download(2, .failed), download(3, .queued, folder: "/other"))
+        model.move([1, 3], to: "/other")
+        #expect(await eventually { engine.calls == ["relocate 1 /other"] })
+        model.move([2], to: "/other", retries: true)
+        #expect(await eventually { engine.calls.suffix(2) == ["relocate 2 /other", "resume 2"] })
+        engine.refusals = ["relocate 2 /full": "The drive is full"]
+        model.move([2], to: "/full", retries: true)
+        #expect(await eventually { model.notice == "The drive is full" })
+        #expect(engine.calls.last == "relocate 2 /full")
     }
 
     @Test func statisticsAreAskedForOnlyIfSomebodyNeedsThem() async throws {

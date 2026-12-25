@@ -22,6 +22,7 @@ public final class DownloadsModel {
     public private(set) var connection = EngineConnection.starting
     /// Known once the engine has answered.
     public private(set) var settings: EngineSettings?
+    public private(set) var status = EngineStatus()
     /// Shown above everything else until it is answered.
     public var confirmation: Confirmation?
     /// Something went wrong; a sentence for the user.
@@ -66,10 +67,11 @@ public final class DownloadsModel {
 
     public func receive(_ message: EngineMessage) {
         switch message {
-        case .snapshot(let downloads, let settings):
+        case .snapshot(let downloads, let settings, let status):
             undrawn = [:]
             list.replaceAll(downloads)
             self.settings = settings
+            self.status = status
             connection = .connected
             if let newest = downloads.last?.id, !addedHere.contains(newest) { appeared?(newest, false) }
             revealAwaited()
@@ -89,6 +91,8 @@ public final class DownloadsModel {
             list.remove([id])
         case .settings(let settings):
             self.settings = settings
+        case .status(let status):
+            self.status = status
         case .lost(let details):
             connection = .lost(title: "Cannot Reach the Download Engine", details: details, action: "Try Again")
         case .stopped:
@@ -198,6 +202,7 @@ public final class DownloadsModel {
         guard let id = awaited, let item = list[id] else { return }
         awaited = nil
         list.search = ""
+        list.category = nil
         if !list.filter.accepts(item.state) { list.filter = .all }
         revealed = id
     }
@@ -210,7 +215,7 @@ public final class DownloadsModel {
 
     /// Those of `ids` for which `action` makes sense now, the newest first. None that were just removed.
     public func targets(of action: DownloadAction, in ids: Set<DownloadID>) -> [DownloadItem] {
-        list.items.filter { ids.contains($0.id) && action.isPossible(in: $0.state) }
+        list.items.filter { ids.contains($0.id) && action.isPossible(for: $0.base) }
     }
 
     /// Asks first if something would be lost that cannot come back.
@@ -224,7 +229,12 @@ public final class DownloadsModel {
         case .resume:
             // In the order in which they were added.
             send(targets.reversed()) { engine, id throws(EngineError) in try await engine.resume(id) }
-        case .limitSpeed:
+        case .startNow:
+            send(targets.reversed()) { engine, id throws(EngineError) in try await engine.resume(id) }
+        case .unpack:
+            send(targets) { engine, id throws(EngineError) in try await engine.unpack(id) }
+        case .startLater, .moveInQueue, .limitSpeed, .rename, .openUnpacked, .renewLink, .lookForVideo:
+            // They need an answer, a file or another program first.
             break
         case .cancel:
             let run: @MainActor () -> Void = { [self] in
@@ -302,22 +312,90 @@ public final class DownloadsModel {
         if download.downloaded > 0 { confirmation = .startingOver(download, run: run) } else { run() }
     }
 
-    /// The engine cannot move a download, so this adds it again and drops the old one.
-    public func move(_ id: DownloadID, to directory: String) {
-        guard let download = list[id]?.download else { return }
-        let request = AddRequest(
-            url: download.url, directory: directory, filename: download.filename, speedLimit: download.speedLimit,
-            priority: download.priority)
-        Task {
-            do throws(EngineError) {
-                let new = try await engine.add(request)
-                added(new)
-                reveal(new)
-                if new != id { try await engine.remove(id, deleteFile: false) }
-            } catch {
-                notice = error.message
+    // MARK: Plans
+
+    /// The one that counts right now for everything together; `0` for none.
+    public var currentLimit: UInt64 {
+        guard let settings else { return 0 }
+        return status.isSlow ? settings.slowLimit : settings.speedLimit
+    }
+
+    public var banners: [PlanBanner] {
+        connection == .connected
+            ? PlanBanner.all(status, settings, hasWaiting: list.hasWaiting, isBusy: list.isBusy) : []
+    }
+
+    public var isSlowNow: Bool {
+        get { settings?.slowNow ?? false }
+        set {
+            send { engine throws(EngineError) in
+                _ = try await engine.updateSettings(SettingsChange { $0.slowNow = newValue })
             }
         }
+    }
+
+    public var whenDone: WhenDone {
+        get { status.whenDone }
+        set { send { engine throws(EngineError) in try await engine.setWhenDone(newValue) } }
+    }
+
+    /// For one switch per action, as in a menu.
+    public subscript(whenDone action: WhenDone) -> Bool {
+        get { whenDone == action }
+        set { whenDone = newValue ? action : .nothing }
+    }
+
+    /// Everything that waits only for the hours for downloads.
+    public func startWaiting() {
+        perform(.startNow, on: Set(list.items.filter { $0.base.startAt == nil }.map(\.id)))
+    }
+
+    /// As soon as possible without a time.
+    public func setStart(of ids: Set<DownloadID>, at time: Date?) {
+        send(targets(of: .startLater, in: ids).map(\.id).reversed()) { engine, id throws(EngineError) in
+            try await engine.setStart(id, at: time)
+        }
+    }
+
+    /// Several of them keep their order.
+    public func move(_ ids: Set<DownloadID>, to place: QueueMove) {
+        // The list has the newest on top, the queue the oldest.
+        let targets = targets(of: .moveInQueue, in: ids).map(\.id)
+        let startsWithNewest = place == .later || place == .first
+        send(startsWithNewest ? targets : targets.reversed()) { engine, id throws(EngineError) in
+            try await engine.move(id, to: place)
+        }
+    }
+
+    // MARK: Names, folders and links
+
+    /// Throws why it did not work, so that a dialog can stay open.
+    public func rename(_ id: DownloadID, to name: String) async throws(EngineError) {
+        try await engine.relocate(id, filename: name, directory: nil)
+    }
+
+    /// Failed ones start again there if `retries`.
+    public func move(_ ids: Set<DownloadID>, to directory: String, retries: Bool = false) {
+        send(targets(of: .rename, in: ids).filter { $0.base.directory != directory }.map(\.id)) {
+            engine, id throws(EngineError) in
+            try await engine.relocate(id, filename: nil, directory: directory)
+            if retries { try await engine.resume(id) }
+        }
+    }
+
+    public func renew(_ id: DownloadID, with link: String) async throws(EngineError) {
+        try await engine.renew(id, with: link)
+    }
+
+    /// Whether the next matching download from the browser belongs to this one.
+    public func awaitLink(_ id: DownloadID, _ awaits: Bool) {
+        send { engine throws(EngineError) in try await engine.awaitLink(id, awaits) }
+    }
+
+    /// Opens the add dialog with the page that came instead of a file.
+    public func lookForVideo(_ id: DownloadID) {
+        guard let link = list[id]?.base.pageLink else { return }
+        open(Offer(links: [link], areVideos: true))
     }
 
     // MARK: Removing

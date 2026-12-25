@@ -21,6 +21,7 @@ public final class DetailsModel {
     public private(set) var activeSeconds: UInt64 = 0
     public private(set) var infoHash: String?
     public private(set) var trackers: [String] = []
+    public private(set) var media: MediaDetails?
 
     @ObservationIgnored private let downloads: DownloadsModel
     @ObservationIgnored private var selecting: Task<Void, Never>?
@@ -38,7 +39,7 @@ public final class DetailsModel {
             if downloads.isOnScreen, let download = downloads.list[id]?.download,
                 let details = try? await downloads.engine.details(of: id), !Task.isCancelled
             {
-                show(details, of: download, limitOfAll: downloads.settings?.speedLimit ?? 0)
+                show(details, of: download, limitOfAll: downloads.currentLimit)
             }
             await Beat.next(after: Beat.interval)
         }
@@ -64,6 +65,7 @@ public final class DetailsModel {
         set(\.sources, SourceSummary.all(details.sources))
         set(\.checksum, details.checksum)
         set(\.activeSeconds, details.activeSeconds)
+        set(\.media, details.media)
 
         let torrent = details.torrent
         set(\.peers, torrent?.peers ?? [])

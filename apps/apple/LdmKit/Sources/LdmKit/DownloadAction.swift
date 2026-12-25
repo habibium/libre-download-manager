@@ -2,17 +2,38 @@
 public enum DownloadAction: Sendable, CaseIterable {
     case pause
     case resume
+    /// Starts a waiting one now, whatever its plan or the hours for downloads say.
+    case startNow
+    /// Plans the start, or changes the plan.
+    case startLater
+    case moveInQueue
     /// Also the priority.
     case limitSpeed
+    /// Also into another folder.
+    case rename
+    case unpack
+    case openUnpacked
+    /// Lets the browser or the user give it a new address.
+    case renewLink
+    case lookForVideo
     case cancel
     case remove
     case removeWithFile
 
-    public func isPossible(in state: DownloadState) -> Bool {
-        switch self {
+    public func isPossible(for download: Download) -> Bool {
+        let state = download.state
+        return switch self {
         case .pause: state.canPause
         case .resume: state.canResume
+        case .startNow: state == .queued
+        case .startLater: state == .queued || state.canResume
+        case .moveInQueue: state == .queued && download.startAt == nil
         case .limitSpeed: !state.isFinished && !state.hasFile
+        case .rename: state != .checking && state != .processing && state != .cancelled
+        case .unpack: download.canBeUnpacked
+        case .openUnpacked: download.unpacked != nil
+        case .renewLink: download.kind == .http && (state == .failed || state == .paused)
+        case .lookForVideo: download.isPage && state == .completed
         case .cancel: state.canCancel
         case .remove: true
         case .removeWithFile: state.hasFile
