@@ -1,0 +1,178 @@
+name: Release
+
+# docs/releasing.md explains it. Every push to main runs the tests, so this only builds.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag, such as v1.2.3
+        required: true
+      only:
+        description: Build and replace just this part
+        type: choice
+        options: [all, linux, android, windows, mac]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  linux:
+    if: ${{ contains(fromJSON('["", "all", "linux"]'), inputs.only || '') }}
+    # The programs need a glibc at least as new as here, and libadwaita 1.8 needs a new system anyway.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Install GTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libadwaita-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: make dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: target/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  android:
+    if: ${{ contains(fromJSON('["", "all", "android"]'), inputs.only || '') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Build with the key of the releases
+        env:
+          KEYSTORE: ${{ secrets.LDM_KEYSTORE_BASE64 }}
+          LDM_KEYSTORE: ${{ runner.temp }}/ldm.jks
+          LDM_KEYSTORE_PASSWORD: ${{ secrets.LDM_KEYSTORE_PASSWORD }}
+          LDM_KEY_ALIAS: ${{ secrets.LDM_KEY_ALIAS }}
+        run: |
+          # With any other key, Android would refuse the update.
+          test -n "$KEYSTORE" || { echo "::error::The secret LDM_KEYSTORE_BASE64 is missing"; exit 1; }
+          echo "$KEYSTORE" | base64 --decode > "$LDM_KEYSTORE"
+          make dist-android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: target/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    if: ${{ contains(fromJSON('["", "all", "windows"]'), inputs.only || '') }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    # RUSTFLAGS must stay unset here, see .cargo/config.toml.
+    env:
+      # On the drive of the project: the resource compiler cannot refer to files on another one.
+      NUGET_PACKAGES: ${{ github.workspace }}\..\nuget
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: apps/windows/global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build for x64
+        run: |
+          cargo build --release --locked -p ldm-cli -p ldmd -p ldm-native-host
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./apps/windows/build.ps1 -SkipTests
+          node scripts/windows/package.mjs
+      - name: Build for ARM64
+        run: |
+          cargo build --release --locked --target aarch64-pc-windows-msvc -p ldm-cli -p ldmd -p ldm-native-host
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./apps/windows/build.ps1 -Architecture arm64 -SkipTests
+          node scripts/windows/package.mjs --arch arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: target/installer/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  mac:
+    if: ${{ contains(fromJSON('["", "all", "mac"]'), inputs.only || '') }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install --quiet xcodegen
+      - run: apps/apple/scripts/build.sh macos
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: apps/apple/build/dist/*.dmg
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [linux, android, windows, mac]
+    # Parts that were not asked for are skipped, which must not skip this too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          # With all tags, because the script reads from the tag.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - run: scripts/publish-release.sh "$TAG" files/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -15,6 +15,12 @@ EXTENSION := $(patsubst extension/%,%,$(wildcard extension/*.* extension/icons/*
 VERSION := $(shell sed -n 's/^  "version": "\(.*\)",$$/\1/p' extension/manifest.json)
 XPI := target/libre-download-manager-$(VERSION).xpi
 
+# With -beta.1 and the like, which browsers do not take.
+RELEASE := $(shell sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+DIST := target/dist
+PACKAGE := libre-download-manager-$(RELEASE)
+LINUX_PACKAGE := $(PACKAGE)-linux-$(shell uname -m)
+
 # A Firefox binary; an archive from mozilla.org will do.
 FIREFOX ?= firefox
 
@@ -40,7 +46,7 @@ if [ -f "$(DATADIR)/applications/mimeinfo.cache" ]; then \
 	update-desktop-database -q "$(DATADIR)/applications" || true; fi
 endef
 
-.PHONY: all build xpi install uninstall test test-rust test-extension test-extension-firefox test-install test-torrents test-linux-ui
+.PHONY: all build xpi dist dist-android install uninstall test test-rust test-extension test-extension-firefox test-install test-torrents test-linux-ui
 
 all: build
 
@@ -55,6 +61,28 @@ $(XPI): $(addprefix extension/,$(EXTENSION))
 	rm -f "$@"
 	cd extension && zip -qX "../$@" $(EXTENSION)
 	@echo "Built $@"
+
+# What a release offers for Linux and browsers.
+dist: build xpi
+	rm -rf target/stage
+	$(MAKE) --no-print-directory install DESTDIR="$(CURDIR)/target/stage/$(LINUX_PACKAGE)" PREFIX= > /dev/null
+	install -m755 packaging/linux/install.sh "target/stage/$(LINUX_PACKAGE)"
+	install -m644 LICENSE "target/stage/$(LINUX_PACKAGE)"
+	mkdir -p $(DIST) target/stage/$(PACKAGE)-extension
+	tar -C target/stage --sort=name --owner=0 --group=0 --numeric-owner -czf $(DIST)/$(LINUX_PACKAGE).tar.gz $(LINUX_PACKAGE)
+	cp -r "target/stage/$(LINUX_PACKAGE)/share/libre-download-manager/extension/." target/stage/$(PACKAGE)-extension
+	rm -f $(DIST)/$(PACKAGE)-chromium.zip
+	cd target/stage && zip -qrX "$(CURDIR)/$(DIST)/$(PACKAGE)-chromium.zip" $(PACKAGE)-extension
+	cp $(XPI) $(DIST)/$(PACKAGE)-firefox.xpi
+
+# For Android; docs/android.md says what that needs and how to sign.
+dist-android:
+	cd apps/android && ./gradlew assembleRelease
+	mkdir -p $(DIST)
+	for abi in arm64-v8a armeabi-v7a x86_64 universal; do \
+		cp "apps/android/app/build/outputs/apk/release/app-$$abi-release.apk" \
+			"$(DIST)/$(PACKAGE)-android-$$abi.apk" || exit 1; \
+	done
 
 install: build
 	for program in $(PROGRAMS); do \

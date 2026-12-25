@@ -22,7 +22,16 @@ fun lineOf(file: String, pattern: String) =
     providers.fileContents(workspace.file(file)).asText
         .map { Regex(pattern).find(it)?.groupValues?.get(1) ?: error("$file: nothing matches $pattern") }
 
-val appVersion = lineOf("Cargo.toml", "(?m)^version = \"([0-9.]+)\"").get()
+val appVersion = lineOf("Cargo.toml", "(?m)^version = \"([^\"]+)\"").get()
+
+/** Grows from each beta to the next and on to the final version: 0.1.0-beta.2 is 100032, and 0.1.0 is 100099. */
+fun codeOf(version: String): Int {
+    val parts = Regex("""(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?""").matchEntire(version)?.groupValues
+        ?: error("$version is not like 1.2.3 or 1.2.3-beta.4")
+    val (major, minor, patch) = parts.slice(1..3).map(String::toInt)
+    val stage = if (parts[4].isEmpty()) 99 else listOf("alpha", "beta", "rc").indexOf(parts[4]) * 30 + parts[5].toInt()
+    return ((major * 1_000 + minor) * 1_000 + patch) * 100 + stage
+}
 
 val signing = signingKey()
 
@@ -36,9 +45,7 @@ android {
         minSdk { version = release(lowestAndroid) }
         targetSdk { version = release(37) }
         versionName = appVersion
-        versionCode = appVersion.split('.').map(String::toInt).let { (major, minor, patch) ->
-            major * 1_000_000 + minor * 1_000 + patch
-        }
+        versionCode = codeOf(appVersion)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

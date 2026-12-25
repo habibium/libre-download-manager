@@ -96,3 +96,27 @@ grep -q '^Exec=/usr/bin/ldm-gtk' "$temp"/package/usr/share/applications/*.deskto
 run_make uninstall DESTDIR="$temp/package" PREFIX=/usr
 [ -z "$(find "$temp/package" -type f)" ] || fail "files are left in DESTDIR"
 echo "ok    supports DESTDIR"
+
+make dist CARGO=true >"$temp/make.log" 2>&1 || { cat "$temp/make.log"; fail "make dist"; }
+version=$(target/release/ldm --version | cut -d' ' -f2)
+mkdir "$temp/unpacked"
+tar -xzf "target/dist/libre-download-manager-$version-linux-$(uname -m).tar.gz" -C "$temp/unpacked" --strip-components=1
+rm -rf "$HOME/.local"
+"$temp/unpacked/install.sh" >"$temp/package.log" 2>&1 || { cat "$temp/package.log"; fail "install.sh"; }
+[ "$("$ldm" --version)" = "ldm $version" ] || fail "the package has another version"
+grep -q "^Exec=$HOME/.local/bin/ldm-gtk %U" "$HOME"/.local/share/applications/*.desktop || fail "wrong Exec line in the package"
+grep -q "\"$HOME/.local/bin/ldm-native-host\"" "$HOME"/.config/chromium/NativeMessagingHosts/*.json ||
+    fail "the package does not register with browsers"
+"$ldm" add "$site/plain.bin" --limit 8M >/dev/null
+sleep 1.5
+old=$(engine_pid)
+"$temp/unpacked/install.sh" >"$temp/package.log" 2>&1 || { cat "$temp/package.log"; fail "install.sh for an upgrade"; }
+new=$(engine_pid)
+[ -n "$old" ] && [ -n "$new" ] && [ "$old" != "$new" ] || fail "the package did not replace the engine ($old, $new)"
+"$ldm" list | grep -q 'Downloading\|Connecting' || fail "the download did not continue: $("$ldm" list)"
+"$temp/unpacked/install.sh" uninstall >"$temp/package.log" 2>&1 || { cat "$temp/package.log"; fail "install.sh uninstall"; }
+[ -z "$(engine_pid)" ] || fail "the engine still runs"
+left=$(cd "$HOME" && find . -type f | grep -v '^./.local/state/libre-download-manager/\|^./Downloads/' || true)
+[ -z "$left" ] || fail "the package leaves files: $left"
+rm -f "$HOME"/Downloads/plain.bin*
+echo "ok    installs, upgrades and uninstalls the package"
