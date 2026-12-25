@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::checksum::{Checksum, announced};
 use crate::disk;
-use crate::engine::TorrentRecord;
+use crate::engine::{Plan, TorrentRecord, TrackerLists};
 use crate::mirrors::Mirror;
 use crate::segments::{Span, Stretch};
 use crate::source::content_range;
@@ -194,6 +194,8 @@ pub(crate) struct Record {
     pub verified: bool,
     #[serde(default)]
     pub torrent: Option<TorrentRecord>,
+    #[serde(default)]
+    pub plan: Plan,
 }
 
 /// What belongs to a torrent, next to its record.
@@ -256,11 +258,18 @@ impl Record {
             peak_speed: 0,
             verified: false,
             torrent: None,
+            plan: Plan::default(),
         }
     }
 
     pub fn part_path(&self) -> Option<PathBuf> {
         self.part.as_ref().map(|part| self.directory.join(part))
+    }
+
+    /// The name of the file, or `None` if a torrent makes a folder.
+    pub fn content_name(&self) -> Option<&str> {
+        let is_folder = self.torrent.as_ref().is_some_and(|torrent| torrent.is_folder);
+        (!is_folder).then_some(self.filename.as_str())
     }
 
     /// To delete with the download. The client of torrents deletes theirs, as only it knows which
@@ -407,6 +416,15 @@ impl Store {
         write_json(&self.dir.join("statistics.json"), statistics)
     }
 
+    pub fn load_trackers(&self) -> TrackerLists {
+        read_json(&self.dir.join("trackers.json")).unwrap_or_default()
+    }
+
+    pub fn save_trackers(&self, lists: &TrackerLists) -> io::Result<()> {
+        self.check_open()?;
+        write_json(&self.dir.join("trackers.json"), lists)
+    }
+
     pub fn load_downloads(&self) -> io::Result<Vec<Record>> {
         let mut records = Vec::new();
         let mut attachments = Vec::new();
@@ -419,6 +437,7 @@ impl Store {
             if path.extension().is_some_and(|extension| extension == "json") {
                 records.extend(read_json::<Record>(&path).map(|mut record| {
                     self.make_absolute(&mut record.directory);
+                    record.plan.places().for_each(|place| self.make_absolute(place));
                     record
                 }));
             }
@@ -457,6 +476,7 @@ impl Store {
     pub fn save_download(&self, mut record: Record) -> io::Result<()> {
         self.check_open()?;
         self.make_portable(&mut record.directory);
+        record.plan.places().for_each(|place| self.make_portable(place));
         write_json(&self.download_path(record.id), &record)
     }
 

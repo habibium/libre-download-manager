@@ -27,7 +27,7 @@ mod transport;
 mod worker;
 
 pub use clock::{Clock, SystemClock};
-pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, Timing, TorrentPatience};
+pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, PlanTiming, Timing, TorrentPatience};
 pub use error::Error;
 pub use http::{HttpTransport, is_public};
 pub use ldm_types as types;

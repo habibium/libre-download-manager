@@ -48,6 +48,8 @@ impl Clock for SystemClock {
     #[cfg(unix)]
     fn offset(&self, at: u64) -> i64 {
         let Ok(at) = libc::time_t::try_from(at) else { return 0 };
+        // Shorter on 32-bit systems.
+        #[allow(clippy::useless_conversion)]
         // SAFETY: both pointers are valid, and nothing changes the environment.
         unsafe {
             let mut local: libc::tm = std::mem::zeroed();
@@ -78,7 +80,8 @@ fn moment(clock: &dyn Clock, day: i64, minutes: u16) -> u64 {
     // The real moment is less than a day away from the one that UTC would have.
     let (before, after) = (offset(local - DAY), offset(local + DAY));
     let candidates = [before, after].map(|offset| (local - offset, offset));
-    let right = candidates.into_iter().filter(|&(at, expected)| offset(at) == expected).map(|(at, _)| at).min();
+    let right =
+        candidates.into_iter().filter(|&(at, expected)| offset(at) == expected).map(|(at, _)| at).min();
     let at = right.unwrap_or_else(|| {
         let mut early = local - before.max(after);
         let mut late = local - before.min(after);
@@ -126,19 +129,20 @@ pub fn opens_at(window: &TimeWindow, clock: &dyn Clock, now: u64) -> Option<u64>
         .map(|(start, _)| start)
 }
 
-/// "at 02:00", "on Monday at 02:00" or "on 3 March at 02:00", whatever is clear.
-pub fn describe(clock: &dyn Clock, now: u64, at: u64) -> String {
+/// The time, such as "02:00", after a day such as "Monday" or "3 March" if it is not clear without one.
+pub fn in_words(clock: &dyn Clock, now: u64, at: u64) -> (Option<String>, String) {
     let local = at as i64 + clock.offset(at);
     let (day, minutes) = (local.div_euclid(DAY), local.rem_euclid(DAY) / 60);
-    let time = format!("at {:02}:{:02}", minutes / 60, minutes % 60);
-    if at.saturating_sub(now) < DAY as u64 {
-        time
+    let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
+    let name = if at.saturating_sub(now) < DAY as u64 {
+        None
     } else if day - day_of(clock, now) < 7 {
-        format!("on {} {time}", WEEKDAYS[weekday(day)])
+        Some(WEEKDAYS[weekday(day)].to_owned())
     } else {
         let (month, day) = month_and_day(day);
-        format!("on {day} {} {time}", MONTHS[month - 1])
-    }
+        Some(format!("{day} {}", MONTHS[month - 1]))
+    };
+    (name, time)
 }
 
 /// From 1 on. Years are counted from March, so that the leap day is at their end.
@@ -273,13 +277,16 @@ mod tests {
     fn times_in_words() {
         let clock = Fixed(HOUR as i64);
         let midnight = MONDAY - HOUR;
-        let say = |hours: u64| describe(&clock, midnight + 12 * HOUR, midnight + hours * HOUR);
-        assert_eq!(say(26), "at 02:00");
-        assert_eq!(say(35), "at 11:00");
-        assert_eq!(say(36), "on Tuesday at 12:00");
-        assert_eq!(say(6 * 24 + 23), "on Sunday at 23:00");
-        assert_eq!(say(7 * 24), "on 12 January at 00:00");
-        assert_eq!(say(52 * 24), "on 26 February at 00:00");
+        let say = |hours: u64| {
+            let (day, time) = in_words(&clock, midnight + 12 * HOUR, midnight + hours * HOUR);
+            day.map_or(time.clone(), |day| format!("{day} {time}"))
+        };
+        assert_eq!(say(26), "02:00");
+        assert_eq!(say(35), "11:00");
+        assert_eq!(say(36), "Tuesday 12:00");
+        assert_eq!(say(6 * 24 + 23), "Sunday 23:00");
+        assert_eq!(say(7 * 24), "12 January 00:00");
+        assert_eq!(say(52 * 24), "26 February 00:00");
         assert_eq!(month_and_day(0), (1, 1));
         assert_eq!(month_and_day(19_782), (2, 29));
         assert_eq!(month_and_day(20_819), (1, 1));
