@@ -39,7 +39,6 @@ pub struct Links {
     links: Vec<Link>,
     /// Name of a folder below the download folder. The engine makes it harmless.
     folder: Option<String>,
-    referrer: Option<String>,
     user_agent: Option<String>,
     /// Of the videos among them.
     #[serde(default)]
@@ -51,6 +50,8 @@ pub struct Links {
 #[serde(rename_all = "camelCase")]
 struct Link {
     url: String,
+    /// As the browser would send it, so it depends on the address.
+    referrer: Option<String>,
     /// Value of the header, for a file.
     cookies: Option<String>,
     /// The address is that of a page with a video, whose cookies these are.
@@ -92,8 +93,7 @@ impl Links {
         if has_scheme(&link.url, "magnet:?") {
             return Ok(AddRequest { url: link.url, ..common });
         }
-        let common =
-            AddRequest { url: web_address(link.url)?, referrer: not_empty(self.referrer.clone()), ..common };
+        let common = AddRequest { url: web_address(link.url)?, referrer: not_empty(link.referrer), ..common };
         Ok(match link.video {
             Some(cookies) => {
                 AddRequest { media: Some(self.format.request(self.height, cookies, settings)), ..common }
@@ -114,12 +114,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn links_share_folder_and_page_but_not_cookies() {
+    fn links_share_a_folder_but_not_cookies() {
         let Some(Request::AddLinks(mut links)) = parse(
-            r#"{"type":"add-links","folder":"Course","referrer":"https://e.com/","userAgent":"UA","links":[
-                {"url":"https://e.com/a.pdf","cookies":"a=1"},
+            r#"{"type":"add-links","folder":"Course","userAgent":"UA","links":[
+                {"url":"https://e.com/a.pdf","cookies":"a=1","referrer":"https://e.com/"},
                 {"url":"https://e.com/watch","video":[{"name":"b"}]},
-                {"url":"magnet:?xt=1","cookies":"a=1"},
+                {"url":"magnet:?xt=1","cookies":"a=1","referrer":"https://e.com/"},
                 {"url":"file:///etc/passwd"}]}"#,
         ) else {
             panic!("not parsed")

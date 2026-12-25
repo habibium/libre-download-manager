@@ -31,8 +31,8 @@ const LINKS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The browser may finish a download by itself before it hears of the engine, but not much later.
 const DISCARD_WITHIN: Duration = Duration::from_secs(120);
-/// In the popup, which has room for a handful.
-const SHOWN_DOWNLOADS: usize = 5;
+/// In the popup, which browsers keep below 600 pixels.
+const SHOWN_DOWNLOADS: usize = 3;
 /// Above what a system passes on as an argument or a site uses.
 const LONGEST_ADDRESS: usize = 16_384;
 
