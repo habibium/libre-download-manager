@@ -140,7 +140,7 @@ fn extension_for(content_type: &str) -> Option<&'static str> {
     })
 }
 
-fn from_disposition(header: &str) -> Option<String> {
+pub(crate) fn from_disposition(header: &str) -> Option<String> {
     let mut plain = None;
     for (name, value) in Parameters(header.split_once(';')?.1) {
         if name.eq_ignore_ascii_case("filename*") {
@@ -206,7 +206,7 @@ pub(crate) fn percent_decode(text: &str) -> String {
     }
 }
 
-fn percent_decode_bytes(text: &str) -> Vec<u8> {
+pub(crate) fn percent_decode_bytes(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
