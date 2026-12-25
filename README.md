@@ -12,20 +12,26 @@ browser. It also loads torrents, from magnet links and `.torrent` files. On a co
 
 On phones and tablets it is a single app.
 
+**Download it** from the [releases](https://github.com/habibium/libre-download-manager/releases), for everything but
+iPhone and iPad. [CHANGELOG.md](CHANGELOG.md) tells what is new.
+
 ## Linux
 
-Needs GTK 4, libadwaita 1.8 or newer, and Rust 1.96 or newer to build it. Taking over downloads works with
-Chromium, Chrome, Brave, Vivaldi, Edge and Firefox. A browser from Flatpak or Snap usually cannot start
-programs outside its sandbox, so it does not work there.
+Needs GTK 4 and libadwaita 1.8 or newer, on Arch Linux `sudo pacman -S --needed gtk4 libadwaita`. Unpack the
+`.tar.gz` of a release and run `./install.sh` in it. This installs to `~/.local`, without root;
+`./install.sh uninstall` removes it again.
 
-On Arch Linux: `sudo pacman -S --needed base-devel rust gtk4 libadwaita`
+To build it yourself, you need Rust 1.96 or newer, and on Arch Linux also `base-devel`:
 
 ```sh
 make install
 ```
 
-This builds everything and installs it to `~/.local`, without root. Use `make install PREFIX=/usr/local`
-for another place. Run it again to upgrade; running downloads continue with the new version.
+Use `make install PREFIX=/usr/local` for another place. Either way, install again to upgrade; running downloads
+continue with the new version.
+
+Taking over downloads works with Chromium, Chrome, Brave, Vivaldi, Edge and Firefox. A browser from Flatpak or Snap
+usually cannot start programs outside its sandbox, so it does not work there.
 
 If `ldm` is not found afterwards, add `~/.local/bin` to your `PATH`.
 
@@ -35,9 +41,10 @@ have downloaded each day. Removing can be undone with Ctrl+Z, and Ctrl+? lists a
 
 ## Windows
 
-Windows 10 version 2004 or newer, on x64 or ARM64. There is no download yet:
-[docs/windows-installer.md](docs/windows-installer.md) explains how to build the installer. It needs no
-administrator rights, and running a newer one upgrades; running downloads continue with the new version.
+Windows 10 version 2004 or newer, on x64 or ARM64. Run the installer of a release. Windows warns about it because it
+is not signed: choose **More info**, then **Run anyway**. It needs no administrator rights, and running a newer one
+upgrades; running downloads continue with the new version.
+[docs/windows-installer.md](docs/windows-installer.md) explains how to build it.
 
 **Browsers.** The installer registers with Chrome, Chromium, Edge, Brave, Vivaldi and Firefox, also with those
 that you install later. Load the extension as described below. Its folder is
@@ -111,7 +118,9 @@ There is no ready-made package: iOS only installs apps that are signed with an A
 
 ## Android
 
-The app needs Android 11 or newer. To build it, install Rust, a JDK from 17 to 27 and the Android SDK, then:
+The app needs Android 11 or newer. Open the APK of a release on the device; `arm64-v8a` fits nearly all.
+
+To build it yourself, install Rust, a JDK from 17 to 27 and the Android SDK, then:
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
@@ -438,7 +447,8 @@ open apps/apple/LibreDownloadManager.xcodeproj
 Their logic is in two Swift packages that also build and run their tests on Linux.
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,
-[docs/protocol.md](docs/protocol.md) the local API, [docs/design.md](docs/design.md) how all apps should look. The
+[docs/protocol.md](docs/protocol.md) the local API, [docs/design.md](docs/design.md) how all apps should look,
+[docs/releasing.md](docs/releasing.md) how to make a release. The
 [Linux app](apps/linux/README.md) and the [Windows app](apps/windows/README.md) have a README of their own.
 
 ## License
