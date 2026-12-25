@@ -72,7 +72,7 @@ fn truncate(name: &str) -> String {
 }
 
 /// Splits "a.tar.gz" into "a" and ".tar.gz". The extension includes its dot.
-fn split_extension(name: &str) -> (&str, &str) {
+pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     let Some(dot) = name.rfind('.').filter(|&dot| dot > 0 && name.len() - dot <= 16) else {
         return (name, "");
     };

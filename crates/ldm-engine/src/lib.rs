@@ -8,11 +8,15 @@ mod disk;
 mod engine;
 mod error;
 mod filename;
+mod ftp;
 mod history;
 mod http;
 mod limiter;
 mod links;
+mod logins;
 mod mirrors;
+mod moving;
+mod net;
 #[cfg(target_os = "macos")]
 mod quarantine;
 mod segments;
@@ -28,14 +32,17 @@ mod worker;
 
 pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, Timing, TorrentPatience};
 pub use error::Error;
-pub use http::{HttpTransport, is_public};
+pub use http::HttpTransport;
 pub use ldm_types as types;
+pub use net::{is_public, proxy_for};
 pub use torrent::{
     MagnetFacts, Resolved, RunningTorrent, TorrentClient, TorrentFacts, TorrentHost, TorrentInsight,
     TorrentJob, TorrentNetwork, TorrentNumbers, TorrentOutcome, TorrentPhase, TorrentPlace, TorrentSettings,
     TorrentTraffic,
 };
-pub use transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transport, TransportError};
+pub use transport::{
+    Body, BoxFuture, Credentials, MESSAGE, Redirect, Request, Response, Route, Transport, TransportError,
+};
 
 /// Lets a [`TorrentClient`] treat files as the engine does.
 pub mod files {

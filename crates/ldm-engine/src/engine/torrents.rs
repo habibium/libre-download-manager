@@ -9,8 +9,8 @@ use std::{fs, io};
 
 use ldm_types::format::{TextInput, display_text};
 use ldm_types::{
-    AddRequest, DownloadDetails, DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind, Settings,
-    TorrentDetails, TorrentPreview,
+    AddRequest, DownloadDetails, DownloadId, DownloadInfo, DownloadState, EngineEvent, IfKnown, Kind,
+    Settings, TorrentDetails, TorrentPreview,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -129,7 +129,7 @@ impl Engine {
             (Some(torrent), _) => decode(&torrent)?.into(),
             (None, Some(url)) if is_magnet(&url) => self.content_of_magnet(&client, &url).await?,
             (None, Some(url)) => {
-                let url = super::parse_url(&url)?;
+                let url = crate::links::parse(&url)?;
                 let known = self.inner.lock().preview(|preview| preview.url.as_ref() == Some(&url));
                 match known {
                     Some((content, _)) => content,
@@ -188,7 +188,7 @@ impl Engine {
         } else if is_magnet(&request.url) {
             Source::Magnet
         } else {
-            let url = super::parse_url(&request.url).ok()?;
+            let url = crate::links::parse(&request.url).ok()?;
             let (content, peers) = self.inner.lock().preview(|preview| preview.url.as_ref() == Some(&url))?;
             Source::Content(content, peers)
         };
@@ -242,6 +242,9 @@ impl Engine {
             let adding = self.inner.adding.lock().await;
             let existing = self.inner.lock().find_torrent(&info_hash);
             let Some(id) = existing else { break adding };
+            if request.if_known == IfKnown::Refuse {
+                return Err(Error::Known(id));
+            }
             // That one may have to wait for its drive, which is no reason to keep others from adding.
             drop(adding);
             match self.add_again(id, request).await {
@@ -429,7 +432,7 @@ enum Source {
 }
 
 /// Ends the task when nobody waits for it any more.
-struct Ending<T>(JoinHandle<T>);
+pub(super) struct Ending<T>(pub JoinHandle<T>);
 
 impl<T> Drop for Ending<T> {
     fn drop(&mut self) {
@@ -486,8 +489,12 @@ impl Entry {
         let is_loading = record.state == DownloadState::Downloading && speed > 0;
         let eta_seconds =
             total.filter(|_| is_loading).map(|total| total.saturating_sub(downloaded).div_ceil(speed));
+        let (state, total, downloaded, note) = match self.copy_progress() {
+            Some((copied, total)) => (DownloadState::Processing, Some(total), copied, Some(super::MOVING)),
+            None => (record.state, total, downloaded, None),
+        };
         let text = display_text(&TextInput {
-            state: record.state,
+            state,
             total,
             downloaded,
             speed,
@@ -495,14 +502,14 @@ impl Entry {
             error: record.error.as_deref(),
             uploaded,
             upload_speed,
-            note: None,
+            note,
         });
         DownloadInfo {
             id: record.id,
             url: record.url.clone(),
             filename: record.filename.clone(),
             directory: record.directory.clone(),
-            state: record.state,
+            state,
             total,
             downloaded,
             speed,
@@ -610,7 +617,7 @@ impl Inner {
         run_blocking(&self.runtime, move || Ok(inner.store.read().unwrap().attachment(id, kind))).await
     }
 
-    fn load_facts(&self, id: DownloadId) -> Option<Arc<TorrentFacts>> {
+    pub(super) fn load_facts(&self, id: DownloadId) -> Option<Arc<TorrentFacts>> {
         let content = self.store.read().unwrap().attachment(id, Attachment::Content)?;
         self.torrents.client.as_ref()?.read(&content).ok().map(Arc::new)
     }
@@ -871,10 +878,7 @@ impl Inner {
             }
             {
                 let mut state = self.lock();
-                let is_taken = state.downloads.values().map(|entry| &entry.record).any(|other| {
-                    other.id != id && other.part.as_ref() == Some(&part) && other.directory == directory
-                });
-                if is_taken {
+                if state.is_claimed(id, &directory, &part) {
                     continue;
                 }
                 let record = &mut state.entry(id)?.record;

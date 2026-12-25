@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::checksum::{Checksum, announced};
 use crate::disk;
 use crate::engine::TorrentRecord;
+use crate::logins::SavedLogin;
 use crate::mirrors::Mirror;
 use crate::segments::{Span, Stretch};
 use crate::source::content_range;
@@ -80,6 +81,11 @@ impl Remote {
         new != self.media_type
             && new.is_some_and(|new| MESSAGE_TYPES.contains(&new.as_str()))
             && self.same_validator(response) != Some(true)
+    }
+
+    /// The server says itself that this is the same version of the file.
+    pub fn is_confirmed_by(&self, response: &Response) -> bool {
+        self.same_validator(response) == Some(true)
     }
 
     /// `None` if there is nothing to compare.
@@ -194,6 +200,32 @@ pub(crate) struct Record {
     pub verified: bool,
     #[serde(default)]
     pub torrent: Option<TorrentRecord>,
+    #[serde(default)]
+    pub link: LinkRecord,
+}
+
+/// What there is to know about an address besides the file.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct LinkRecord {
+    /// The page on which it was.
+    pub page: Option<String>,
+    /// The server refuses it, although it has worked before.
+    pub needs_new: bool,
+    /// The finished file is a web page, and the address did not look like one.
+    pub is_page: bool,
+    /// The folder for the finished file, if it cannot get there before that.
+    pub move_later: Option<PathBuf>,
+    /// The file is on its way there. Known before that begins, so that a crash in between loses nothing.
+    pub moving_to: Option<Home>,
+}
+
+/// Where a file is, or will be.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Home {
+    pub directory: PathBuf,
+    pub filename: String,
+    pub part: Option<String>,
 }
 
 /// What belongs to a torrent, next to its record.
@@ -256,6 +288,7 @@ impl Record {
             peak_speed: 0,
             verified: false,
             torrent: None,
+            link: LinkRecord::default(),
         }
     }
 
@@ -272,6 +305,15 @@ impl Record {
     pub fn referrer(&self) -> Option<&str> {
         let is_referrer = |(name, _): &&(String, String)| name.eq_ignore_ascii_case("referer");
         self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
+    }
+
+    /// The page on which the link was, without what is only for its server.
+    pub fn page_of_link(&self) -> Option<String> {
+        let (mut page, _) = crate::links::read(self.referrer()?)?;
+        page.set_fragment(None);
+        page.set_username("").ok()?;
+        page.set_password(None).ok()?;
+        matches!(page.scheme(), "http" | "https").then(|| page.into())
     }
 
     /// All that the finished file has to match. A strong one from the user settles it.
@@ -313,6 +355,7 @@ impl Record {
         self.remote = None;
         self.expected_size = None;
         self.finalizing = false;
+        (self.link.needs_new, self.link.is_page) = (false, false);
         if let Some(torrent) = &mut self.torrent {
             (torrent.is_claimed, torrent.is_complete, torrent.downloaded) = (false, false, 0);
         }
@@ -405,6 +448,15 @@ impl Store {
     pub fn save_statistics(&self, statistics: &Statistics) -> io::Result<()> {
         self.check_open()?;
         write_json(&self.dir.join("statistics.json"), statistics)
+    }
+
+    pub fn load_logins(&self) -> Vec<SavedLogin> {
+        read_json(&self.dir.join("logins.json")).unwrap_or_default()
+    }
+
+    pub fn save_logins(&self, logins: &[SavedLogin]) -> io::Result<()> {
+        self.check_open()?;
+        write_json(&self.dir.join("logins.json"), &logins)
     }
 
     pub fn load_downloads(&self) -> io::Result<Vec<Record>> {

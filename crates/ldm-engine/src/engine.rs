@@ -3,6 +3,8 @@ mod insight;
 mod links;
 mod media;
 mod planning;
+mod relocate;
+mod renew;
 mod torrents;
 
 use std::cmp::Reverse;
@@ -15,8 +17,8 @@ use std::{fs, io};
 
 use ldm_types::format::{TextInput, display_text};
 use ldm_types::{
-    AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, EngineStatus, Kind, Priority, Settings,
-    SettingsPatch, Snapshot, SourceRole,
+    AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, EngineStatus, IfKnown, Kind, Priority,
+    Settings, SettingsPatch, Snapshot, SourceRole,
 };
 use tokio::runtime;
 use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, broadcast, watch};
@@ -28,6 +30,7 @@ use crate::error::Error;
 use crate::history::History;
 use crate::http::{HttpTransport, has_credentials};
 use crate::limiter::Limiter;
+use crate::logins::Logins;
 use crate::mirrors::{Fetcher, GitHub, Mirror};
 use crate::segments::UNKNOWN_END;
 use crate::source::{Source, announced_length};
@@ -38,7 +41,7 @@ use crate::torrent::TorrentClient;
 use crate::transfer::{Outcome, Transfer, suggested_name};
 use crate::transport::{Response, Transport};
 use crate::worker::Shared;
-use crate::{Result, filename};
+use crate::{Result, filename, links as addresses, net};
 
 pub use handover::{FetchedPiece, HandOver, Piece};
 pub use torrents::TorrentPatience;
@@ -49,6 +52,8 @@ const MAX_MIRRORS: usize = 32;
 /// Of a download while one with a higher priority is running.
 const OUTRANKED_CONNECTIONS: u32 = 2;
 const SAVE_LANES: usize = 16;
+/// Shown while a file is copied to another drive.
+const MOVING: &str = "Moving to another drive";
 
 /// Set by the engine itself, because a wrong value would break the transfer.
 const RESERVED_HEADERS: [&str; 12] = [
@@ -157,6 +162,7 @@ struct Inner {
     github: Arc<GitHub>,
     timing: Timing,
     limiter: Arc<Limiter>,
+    logins: Arc<Logins>,
     events: broadcast::Sender<EngineEvent>,
     /// Callers may poll our futures outside of Tokio, for example from Swift or Kotlin.
     runtime: runtime::Handle,
@@ -208,6 +214,10 @@ struct Entry {
     dry_spells: u32,
     /// It gave its place to others for that reason, and waits behind all of them.
     has_yielded: bool,
+    /// See [`Engine::await_link`].
+    awaits_until: Option<Instant>,
+    /// Its file is being copied to another drive.
+    copied: Option<Arc<relocate::Copied>>,
 }
 
 struct Live {
@@ -277,14 +287,15 @@ impl Engine {
             patience: config.torrent_patience,
             cache: config.state_dir,
         };
-        let (store, settings, mut records, statistics) =
+        let (store, settings, mut records, statistics, logins) =
             run_blocking(&runtime::Handle::current(), move || {
                 let store = Store::open(&state_dir, home)?;
                 let settings = store.load_settings();
                 let mut records = store.load_downloads()?;
                 records.iter_mut().for_each(recover);
                 let statistics = store.load_statistics();
-                Ok((store, settings, records, statistics))
+                let logins = store.load_logins();
+                Ok((store, settings, records, statistics, logins))
             })
             .await?;
 
@@ -294,6 +305,7 @@ impl Engine {
         }
         clamp(&mut settings);
         torrents.follow(&settings);
+        transport.set_proxy(&settings.proxy);
         records.sort_by_key(|record| record.queue_position);
         let next_id = records.iter().map(|record| record.id).max().unwrap_or(0) + 1;
         let next_queue_position = records.iter().map(|record| record.queue_position).max().unwrap_or(0) + 1;
@@ -321,6 +333,7 @@ impl Engine {
             transport,
             github: Arc::default(),
             timing: config.timing,
+            logins: Arc::new(Logins::new(logins)),
             events: broadcast::Sender::new(EVENT_BACKLOG),
             runtime: runtime::Handle::current(),
             torrents,
@@ -335,13 +348,18 @@ impl Engine {
         self.add_or_find(request).await.map(|(info, _)| info)
     }
 
-    /// Also tells whether the download is new. A torrent that is in the list already is not.
+    /// Also tells whether the download is new. A torrent that is in the list already is not, nor is one that
+    /// has waited for this link.
     pub async fn add_or_find(&self, request: AddRequest) -> Result<(DownloadInfo, bool)> {
         if let Some(added) = self.add_if_torrent(&request).await {
             return added;
         }
         let headers = request_headers(&request)?;
-        let url = parse_url(&request.url)?;
+        let url = addresses::parse(&request.url)?;
+        if request.if_known == IfKnown::Refuse {
+            let known = self.inner.lock().find_known(&url, request.media.is_some(), !request.verify);
+            known.map_or(Ok(()), |id| Err(Error::Known(id)))?;
+        }
         let checksum = request.checksum.as_deref().map(str::trim).filter(|text| !text.is_empty());
         let checksum = checksum.map(Checksum::parse).transpose().map_err(Error::Invalid)?;
         let mirrors = checked_mirrors(&request.mirrors, &url)?;
@@ -353,7 +371,13 @@ impl Engine {
             Some((response, _)) if self.inner.is_torrent(&response) => {
                 return self.add_fetched_torrent(&request, response).await;
             }
-            other => other,
+            Some((response, length)) => {
+                match self.renew_awaiting(&request, &url, &headers, response, length).await? {
+                    renew::Match::Renewed(id) => return self.get(id).map(|info| (info, false)),
+                    renew::Match::New(response) => Some((response, length)),
+                }
+            }
+            None => None,
         };
 
         let mut events = self.inner.events.subscribe();
@@ -368,8 +392,7 @@ impl Engine {
             let remote = initial.as_ref().map(|(response, length)| Remote::new(response, *length, false));
             let queue_position = state.take_queue_position();
             let suggestion = request.filename.as_deref().and_then(filename::sanitize);
-            let record = Record {
-                id,
+            let mut record = Record {
                 filename_fixed: suggestion.is_some(),
                 filename: match (&suggestion, &initial) {
                     (None, Some((response, _))) => suggested_name(response),
@@ -378,30 +401,17 @@ impl Engine {
                 url,
                 headers,
                 directory: request.directory.unwrap_or_else(|| state.settings.download_dir.clone()),
-                part: None,
                 expected_size: initial.as_ref().and_then(|(_, length)| *length),
                 remote,
-                spans: Vec::new(),
-                foreign: Vec::new(),
                 connections: request.connections.map(|count| count.clamp(1, Settings::MAX_CONNECTIONS)),
                 speed_limit: request.speed_limit,
                 state: if request.start_paused { DownloadState::Paused } else { DownloadState::Queued },
-                error: None,
-                created_at: now(),
-                finished_at: None,
-                queue_position,
-                finalizing: false,
-                handed_over: false,
                 priority: request.priority,
                 checksum,
-                published: None,
                 mirrors,
-                distrusts_mirrors: false,
-                active_seconds: 0,
-                peak_speed: 0,
-                verified: false,
-                torrent: None,
+                ..Record::new(id, queue_position)
             };
+            record.link.page = record.page_of_link();
             let entry = Entry::new(record, initial.map(|(response, _)| response));
             self.inner.send(EngineEvent::Added(entry.info()));
             let entry = state.downloads.entry(id).insert_entry(entry).into_mut();
@@ -621,6 +631,9 @@ impl Engine {
                 .map_err(|error| Error::Invalid(format!("cannot use this download folder: {error}")))?;
         }
         let proxies = patch.github_proxies.map(checked_proxies).transpose()?;
+        if let Some(proxy) = &patch.proxy {
+            net::check_settings(proxy).map_err(Error::Invalid)?;
+        }
         let settings = {
             let mut state = self.inner.lock();
             let settings = &mut state.settings;
@@ -664,6 +677,7 @@ impl Engine {
             let settings = settings.clone();
             self.inner.limiter.set_rate(settings.speed_limit);
             self.inner.torrents.follow(&settings);
+            self.inner.transport.set_proxy(&settings.proxy);
             self.inner.send(EngineEvent::Settings(settings.clone()));
             self.inner.start_queued(&mut state);
             settings
@@ -693,7 +707,11 @@ impl Engine {
 
     /// Whether anything is running or queued.
     pub fn is_busy(&self) -> bool {
-        self.inner.lock().downloads.values().any(|entry| entry.record.state.can_pause())
+        let state = self.inner.lock();
+        state
+            .downloads
+            .values()
+            .any(|entry| entry.record.state.can_pause() || entry.awaits_link() || entry.is_moving())
     }
 
     /// For devices that lose their network. All transfers stop, and none starts
@@ -745,6 +763,7 @@ impl Inner {
 
     fn source(&self, url: String, headers: Vec<(String, String)>) -> Source {
         Source::new(self.transport.clone(), url, headers, self.timing.clone())
+            .with_logins(self.logins.clone())
     }
 
     /// The mirrors are not used before they have been tested.
@@ -785,6 +804,7 @@ impl Inner {
                 .downloads
                 .values()
                 .filter(|entry| entry.record.state == DownloadState::Queued && entry.live.is_none())
+                .filter(|entry| !entry.is_moving())
                 .min_by_key(|entry| {
                     // Among those that have yielded, the priority would always bring back the same one.
                     let priority = (!entry.has_yielded).then_some(entry.record.priority);
@@ -837,6 +857,7 @@ impl Inner {
         entry.live = Some(Live::new(shared.clone(), stop, ended, entry.record.active_seconds));
         entry.record.state = DownloadState::Connecting;
         entry.record.error = None;
+        entry.record.link.needs_new = false;
         entry.record.finished_at = None;
         self.send(EngineEvent::Updated(entry.info()));
 
@@ -882,11 +903,25 @@ impl Inner {
                         record.error = Some(message);
                     }
                 }
+                let later = record.link.move_later.take();
+                if let Some(directory) = later.filter(|_| record.state == DownloadState::Completed) {
+                    self.move_now(id, directory);
+                }
                 self.send(EngineEvent::Updated(entry.info()));
             }
             self.start_queued(&mut state);
         }
         let _ = self.save(id).await;
+    }
+
+    /// Of a finished download that could not be interrupted before.
+    fn move_now(self: &Arc<Self>, id: DownloadId, directory: PathBuf) {
+        let inner = self.clone();
+        self.runtime.spawn(async move {
+            if let Err(error) = inner.relocate(id, None, Some(directory)).await {
+                eprintln!("cannot move download {id}: {error}");
+            }
+        });
     }
 
     /// It goes on as something else, at the same place in the queue.
@@ -986,6 +1021,7 @@ impl Inner {
     fn begin_shutdown(&self) -> Vec<watch::Receiver<()>> {
         let mut state = self.lock();
         state.shutting_down = true;
+        state.downloads.values().for_each(Entry::cancel_copy);
         state.requeue_running()
     }
 
@@ -1039,6 +1075,9 @@ impl Inner {
                     other => io::Error::other(other),
                 });
             }
+        }
+        if self.logins.has_changed() {
+            let _ = self.save_logins().await;
         }
         outcome
     }
@@ -1118,6 +1157,8 @@ impl Entry {
             insight: None,
             dry_spells: 0,
             has_yielded: false,
+            awaits_until: None,
+            copied: None,
         }
     }
 
@@ -1140,8 +1181,12 @@ impl Entry {
         let sources = self.live.as_ref().map_or(0, |live| live.shared.sources.lock().unwrap().active());
         let eta_seconds =
             total.filter(|_| speed > 0).map(|total| total.saturating_sub(downloaded).div_ceil(speed));
+        let (state, total, downloaded, note) = match self.copy_progress() {
+            Some((copied, total)) => (DownloadState::Processing, Some(total), copied, Some(MOVING)),
+            None => (record.state, total, downloaded, None),
+        };
         let text = display_text(&TextInput {
-            state: record.state,
+            state,
             total,
             downloaded,
             speed,
@@ -1149,14 +1194,14 @@ impl Entry {
             error: record.error.as_deref(),
             uploaded: 0,
             upload_speed: 0,
-            note: None,
+            note,
         });
         DownloadInfo {
             id: record.id,
             url: record.url.clone(),
             filename: record.filename.clone(),
-            directory: record.directory.clone(),
-            state: record.state,
+            directory: record.link.move_later.clone().unwrap_or_else(|| record.directory.clone()),
+            state,
             total,
             downloaded,
             speed,
@@ -1175,10 +1220,10 @@ impl Entry {
             verified: record.verified,
             category: None,
             start_at: None,
-            page: None,
-            needs_new_link: false,
-            awaits_link: false,
-            is_page: false,
+            page: record.link.page.clone(),
+            needs_new_link: record.link.needs_new,
+            awaits_link: self.awaits_link(),
+            is_page: record.link.is_page,
             unpacked: None,
             text,
         }
@@ -1207,9 +1252,7 @@ impl Handle {
         else {
             return false;
         };
-        let taken = state.downloads.values().map(|entry| &entry.record).any(|other| {
-            other.id != self.id && other.part.as_ref() == Some(&part) && other.directory == directory
-        });
+        let taken = state.is_claimed(self.id, &directory, &part);
         if !taken && let Some(entry) = state.downloads.get_mut(&self.id) {
             entry.record.filename = name;
             entry.record.filename_fixed = true;
@@ -1275,6 +1318,7 @@ impl Handle {
 
 /// Brings a record from a previous run into a state to continue from.
 fn recover(record: &mut Record) {
+    record.finish_move();
     if record.state.is_active() && !record.handed_over {
         record.state = DownloadState::Queued;
     }
@@ -1318,21 +1362,14 @@ fn checked_proxies(proxies: Vec<String>) -> Result<Vec<String>> {
     proxies.into_iter().map(checked).collect()
 }
 
-fn parse_url(text: &str) -> Result<String> {
-    let url = url::Url::parse(text.trim()).map_err(|_| Error::Invalid("this is not a valid URL".into()))?;
-    match url.scheme() {
-        "http" | "https" => Ok(url.into()),
-        scheme => Err(Error::Invalid(format!("only http and https URLs are supported, not {scheme}"))),
-    }
-}
-
 fn checked_mirrors(urls: &[String], url: &str) -> Result<Vec<Mirror>> {
     if urls.len() > MAX_MIRRORS {
         return Err(Error::Invalid(format!("at most {MAX_MIRRORS} mirrors are possible")));
     }
     let mut mirrors: Vec<Mirror> = Vec::new();
     for text in urls.iter().filter(|text| !text.trim().is_empty()) {
-        let mirror = parse_url(text).map_err(|error| Error::Invalid(format!("{}: {error}", text.trim())))?;
+        let mirror =
+            addresses::parse(text).map_err(|error| Error::Invalid(format!("{}: {error}", text.trim())))?;
         if has_credentials(&mirror) {
             return Err(Error::Invalid("the address of a mirror must not contain a password".into()));
         }

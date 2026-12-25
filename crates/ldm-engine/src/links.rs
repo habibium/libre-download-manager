@@ -6,13 +6,14 @@ mod page;
 mod pattern;
 mod text;
 
+use ldm_types::LinkKind;
 use url::Url;
 
 use crate::Result;
 use crate::error::Error;
 
-pub(crate) use kind::{describe, is_page_name};
-pub(crate) use page::{Page, looks_like_page, read_page};
+pub(crate) use kind::describe;
+pub(crate) use page::{looks_like_page, read_page};
 pub(crate) use text::find;
 
 /// Of one text or page.
@@ -125,6 +126,11 @@ pub(crate) fn is_signed(address: &str) -> bool {
     let Some((url, _)) = read(address) else { return false };
     url.query_pairs()
         .any(|(name, value)| !value.is_empty() && SIGNATURES.contains(&name.to_ascii_lowercase().as_str()))
+}
+
+/// The address or the name are those of a file, so a web page in its place is not what somebody wanted.
+pub(crate) fn promises_file(address: &str, filename: &str) -> bool {
+    describe(address, String::new(), &[]).kind != LinkKind::Page || !kind::is_page_name(filename)
 }
 
 /// Host and port as a login names them. Takes whole addresses, too.

@@ -8,8 +8,9 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 use crate::Timing;
+use crate::logins::Logins;
 use crate::segments::UNKNOWN_END;
-use crate::transport::{Request, Response, Route, Transport, TransportError};
+use crate::transport::{MESSAGE, Request, Response, Route, Transport, TransportError};
 use crate::worker::Fault;
 
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(600);
@@ -25,6 +26,7 @@ pub(crate) struct Source {
     pub timing: Timing,
     /// See [`Route::public_only`].
     public_only: bool,
+    logins: Option<Arc<Logins>>,
     target: Mutex<Option<Target>>,
     addresses: Mutex<Addresses>,
 }
@@ -44,7 +46,7 @@ impl Source {
         timing: Timing,
     ) -> Self {
         let (target, addresses) = Default::default();
-        Self { transport, url, headers, timing, public_only: false, target, addresses }
+        Self { transport, url, headers, timing, public_only: false, logins: None, target, addresses }
     }
 
     /// For an address that did not come from the user, or not together with this download.
@@ -60,6 +62,11 @@ impl Source {
         let stall = timing.stall.min(STRANGER_STALL);
         let timing = Timing { response, stall, ..timing };
         Self { public_only, ..Self::new(transport, url, headers, timing) }
+    }
+
+    /// Uses saved names and passwords if the server asks for them.
+    pub fn with_logins(self, logins: Arc<Logins>) -> Self {
+        Self { logins: Some(logins), ..self }
     }
 
     /// Asks at the address of the file. `range` is `start..end`; an open end asks for the rest.
@@ -114,11 +121,20 @@ impl Source {
         range: Option<(u64, u64)>,
         if_range: Option<&str>,
     ) -> Result<Response, TransportError> {
-        let route = Route { public_only: self.public_only, ..self.addresses.lock().unwrap().route() };
+        // Redirects do not lead to a login, so that nobody can send the user's name around.
+        let logins = self.logins.as_ref().filter(|_| url == self.url);
+        let credentials = logins.and_then(|logins| logins.for_address(&url)).map(Arc::new);
+        let route = Route {
+            public_only: self.public_only,
+            credentials: credentials.clone(),
+            ..self.addresses.lock().unwrap().route()
+        };
         let request = Request { url, headers: complete(headers, range, if_range), route };
-        timeout(self.timing.response, self.transport.get(request))
-            .await
-            .unwrap_or_else(|_| Err(transient("the server does not respond")))
+        let answer = timeout(self.timing.response, self.transport.get(request)).await;
+        if let (Some(logins), Some(credentials)) = (logins, credentials) {
+            logins.learn(&self.url, &credentials);
+        }
+        answer.unwrap_or_else(|_| Err(transient("the server does not respond")))
     }
 
     pub fn request_headers(
@@ -284,12 +300,21 @@ pub(crate) fn status_error(response: &Response) -> (TransportError, bool) {
         .header("retry-after")
         .and_then(|value| value.trim().parse().ok())
         .map(|seconds| Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
+    let message = response.header(MESSAGE).map(str::to_owned);
     let error = TransportError {
-        message: format!("the server answered {status} {}", reason.unwrap_or_default()).trim_end().to_owned(),
+        message: message.unwrap_or_else(|| {
+            format!("the server answered {status} {}", reason.unwrap_or_default()).trim_end().to_owned()
+        }),
         transient,
         retry_after: retry_after.filter(|_| transient),
     };
     (error, matches!(status, 403 | 429 | 503 | 509))
+}
+
+/// The server does not hand out the file at this address, or not any more. The last two are not in any
+/// standard, but some servers have them for links that have expired.
+pub(crate) fn is_refusal(response: &Response) -> bool {
+    matches!(response.status, 400 | 401 | 403 | 404 | 410 | 419 | 498)
 }
 
 pub(crate) fn status_fault(response: &Response) -> Fault {
