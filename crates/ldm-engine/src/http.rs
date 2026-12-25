@@ -436,7 +436,7 @@ fn basic_authorization(url: &Url) -> Result<HeaderValue, TransportError> {
     Ok(value)
 }
 
-fn base64(input: &[u8]) -> String {
+pub(crate) fn base64(input: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut output = String::new();
     for chunk in input.chunks(3) {

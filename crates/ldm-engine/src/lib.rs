@@ -11,6 +11,7 @@ mod filename;
 mod history;
 mod http;
 mod limiter;
+mod media;
 mod mirrors;
 #[cfg(target_os = "macos")]
 mod quarantine;
@@ -29,6 +30,10 @@ pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, Timing, To
 pub use error::Error;
 pub use http::{HttpTransport, is_public};
 pub use ldm_types as types;
+pub use media::{
+    MediaClient, MediaContext, MediaError, MediaErrorKind, MediaFacts, MediaFound, MediaHost, MediaJob,
+    MediaOutcome, MediaPhase, MediaProgress,
+};
 pub use torrent::{
     MagnetFacts, Resolved, RunningTorrent, TorrentClient, TorrentFacts, TorrentHost, TorrentInsight,
     TorrentJob, TorrentNetwork, TorrentNumbers, TorrentOutcome, TorrentPhase, TorrentPlace, TorrentSettings,
@@ -36,7 +41,7 @@ pub use torrent::{
 };
 pub use transport::{Body, BoxFuture, Redirect, Request, Response, Route, Transport, TransportError};
 
-/// Lets a [`TorrentClient`] treat files as the engine does.
+/// Lets clients treat files as the engine does.
 pub mod files {
     pub use crate::disk::{
         Identity, complete, identity, identity_at, open_or_create, part_name, read_at, rename_new, sync,

@@ -429,7 +429,7 @@ enum Source {
 }
 
 /// Ends the task when nobody waits for it any more.
-struct Ending<T>(JoinHandle<T>);
+pub(super) struct Ending<T>(pub JoinHandle<T>);
 
 impl<T> Drop for Ending<T> {
     fn drop(&mut self) {

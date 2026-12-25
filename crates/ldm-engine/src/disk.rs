@@ -98,6 +98,14 @@ pub(crate) fn open_part(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(READ).write(true).open(path)
 }
 
+/// Fails if something with this name exists. Of no interest to the user, so out of sight.
+pub(crate) fn create_hidden_folder(path: &Path) -> io::Result<()> {
+    fs::create_dir(path)?;
+    #[cfg(windows)]
+    windows::hide(path);
+    Ok(())
+}
+
 /// Renames without ever replacing an existing file.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]

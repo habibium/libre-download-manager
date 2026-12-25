@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::checksum::{Checksum, announced};
 use crate::disk;
-use crate::engine::TorrentRecord;
+use crate::engine::{MediaRecord, TorrentRecord};
 use crate::mirrors::Mirror;
 use crate::segments::{Span, Stretch};
 use crate::source::content_range;
@@ -194,6 +194,24 @@ pub(crate) struct Record {
     pub verified: bool,
     #[serde(default)]
     pub torrent: Option<TorrentRecord>,
+    #[serde(default)]
+    pub media: Option<MediaRecord>,
+}
+
+/// What an unfinished download has on disk.
+pub(crate) enum Leftover {
+    File(PathBuf),
+    /// With everything in it.
+    Folder(PathBuf),
+}
+
+impl Leftover {
+    pub fn delete(&self) -> io::Result<()> {
+        ignore_missing(match self {
+            Self::File(path) => fs::remove_file(path),
+            Self::Folder(path) => fs::remove_dir_all(path),
+        })
+    }
 }
 
 /// What belongs to a torrent, next to its record.
@@ -256,6 +274,7 @@ impl Record {
             peak_speed: 0,
             verified: false,
             torrent: None,
+            media: None,
         }
     }
 
@@ -265,8 +284,15 @@ impl Record {
 
     /// To delete with the download. The client of torrents deletes theirs, as only it knows which
     /// files are not somebody else's.
-    pub fn own_part_path(&self) -> Option<PathBuf> {
-        self.part_path().filter(|_| self.torrent.is_none())
+    pub fn own_part(&self) -> Option<Leftover> {
+        let part = self.part_path().filter(|_| self.torrent.is_none())?;
+        Some(if self.media.is_some() { Leftover::Folder(part) } else { Leftover::File(part) })
+    }
+
+    /// Cookies are not needed any more once the file is there.
+    pub fn forget_secrets(&mut self) {
+        self.headers.clear();
+        self.media.iter_mut().for_each(|media| media.request.cookies.clear());
     }
 
     pub fn referrer(&self) -> Option<&str> {
@@ -316,6 +342,7 @@ impl Record {
         if let Some(torrent) = &mut self.torrent {
             (torrent.is_claimed, torrent.is_complete, torrent.downloaded) = (false, false, 0);
         }
+        self.media.iter_mut().for_each(MediaRecord::forget_progress);
     }
 
     /// Unfinished without a transfer of our own.
