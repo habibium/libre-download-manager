@@ -125,7 +125,7 @@ function native(path) {
 }
 
 function build(stage, out, args) {
-  const version = readFileSync(join(root, "Cargo.toml"), "utf8").match(/^version = "([\d.]+)"/m)[1];
+  const version = readFileSync(join(root, "Cargo.toml"), "utf8").match(/^version = "([^"]+)"/m)[1];
   const parameters = [
     "/Qp",
     `/DVersion=${version}`,

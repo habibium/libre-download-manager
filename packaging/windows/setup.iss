@@ -1,5 +1,5 @@
 ; Built by scripts/windows/package.mjs, which passes in:
-;   Version  such as 1.2.3
+;   Version  such as 1.2.3 or 1.2.3-beta.4
 ;   Arch     x64 or arm64
 ;   Stage    absolute path of the staging folder, see docs/windows-installer.md
 ;   Output   absolute path of the folder for the installer
@@ -26,7 +26,7 @@ AppVerName={#Name}
 AppPublisher={#Name}
 AppPublisherURL={#Homepage}
 AppSupportURL={#Homepage}/issues
-VersionInfoVersion={#Version}
+VersionInfoVersion={#Copy(Version, 1, Pos("-", Version + "-") - 1)}
 VersionInfoDescription={#Name} Setup
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\{#Name}
