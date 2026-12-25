@@ -1,0 +1,9 @@
+; Stands in for shcore.dll in makepri.exe, which asks it by number for a function that Wine has in shlwapi.dll only.
+LIBRARY shpath.dll
+EXPORTS
+    SHCreateStreamOnFileW = shcore.SHCreateStreamOnFileW
+    GetFeatureEnabledState = shcore.GetFeatureEnabledState
+    RecordFeatureUsage = shcore.RecordFeatureUsage
+    SubscribeFeatureStateChangeNotification = shcore.SubscribeFeatureStateChangeNotification
+    UnsubscribeFeatureStateChangeNotification = shcore.UnsubscribeFeatureStateChangeNotification
+    PathIsNetworkPathW = shlwapi.PathIsNetworkPathW @170 NONAME
