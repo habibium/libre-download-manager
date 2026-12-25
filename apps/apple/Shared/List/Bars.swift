@@ -64,6 +64,7 @@ struct ListHeader: View {
                     }
                     Divider()
                 }
+                PlanBanners(downloads: downloads)
                 if downloads.list.isBusy, downloads.connection == .connected {
                     Button(action: showStatistics) {
                         TotalSpeed(downloads: downloads)
@@ -73,7 +74,7 @@ struct ListHeader: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
-                FilterPicker(list: downloads.list)
+                FilterPicker(list: downloads.list, categories: downloads.settings?.categories ?? [])
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 if #unavailable(macOS 26, iOS 26) { Divider() }

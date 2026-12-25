@@ -167,10 +167,9 @@ struct ClipboardTests {
     let engine = FakeEngine()
     let model: DownloadsModel
     let offers: ClipboardOffers
-    let memory: UserDefaults
+    let memory = ForgetfulDefaults()
 
-    init() throws {
-        memory = try #require(UserDefaults(suiteName: "ldm-tests-\(UUID().uuidString)"))
+    init() {
         offers = ClipboardOffers(memory: memory)
         model = DownloadsModel(engine: engine)
         var known = download(1, .completed)

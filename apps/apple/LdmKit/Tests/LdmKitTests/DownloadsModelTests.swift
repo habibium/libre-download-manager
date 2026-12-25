@@ -407,10 +407,8 @@ struct DetailsModelTests {
 
 @MainActor
 struct BrowserHintTests {
-    @Test func disappearsOnceTheUserKnows() throws {
-        let name = "ldm-tests-\(UUID().uuidString)"
-        let memory = try #require(UserDefaults(suiteName: name))
-        defer { memory.removePersistentDomain(forName: name) }
+    @Test func disappearsOnceTheUserKnows() {
+        let memory = ForgetfulDefaults()
         let hint = BrowserHint(memory: memory)
         // There before the first start, which proves nothing.
         hint.addedElsewhere(3)

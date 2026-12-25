@@ -27,5 +27,11 @@ struct LibreDownloadManagerApp: App {
         Settings {
             SettingsView(app: delegate.app)
         }
+
+        MenuBarExtra(isInserted: Bindable(delegate.app).showsMenuBarItem) {
+            MenuBarItems(app: delegate.app)
+        } label: {
+            MenuBarLabel(app: delegate.app)
+        }
     }
 }

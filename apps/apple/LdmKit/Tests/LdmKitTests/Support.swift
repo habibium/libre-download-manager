@@ -30,6 +30,18 @@ let clip = MediaPreview(
         Subtitle(language: "de", name: "", isAutomatic: true),
     ])
 
+/// Leaves no files behind in the preferences of whoever runs the tests.
+final class ForgetfulDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+    override func set(_ value: Int, forKey key: String) { values[key] = value }
+}
+
 /// Remembers what it was asked and refuses what it is told to refuse.
 @MainActor
 final class FakeEngine: Engine {

@@ -16,7 +16,9 @@ struct ProgressLines: View {
                     .progressViewStyle(.linear)
                     .tint(download.state.isActive ? Theme.received : .gray)
             }
-            if download.state == .failed {
+            if let request = download.request {
+                Label(request, systemImage: "cursorarrow.click").lineLimit(3)
+            } else if download.state == .failed {
                 Label(Advice.plain(download.text.summary), systemImage: "exclamationmark.triangle.fill")
                     .symbolRenderingMode(.multicolor)
                     .lineLimit(3)
@@ -45,6 +47,11 @@ struct Marks: View {
             }
         }
         if item.isVerified { mark("checkmark.seal", "Verified") }
+        if item.state == .queued, item.base.startAt != nil { mark("clock", "Starts later") }
+        if item.state == .completed {
+            if item.base.unpacked != nil { mark("shippingbox", "Unpacked") }
+            if item.base.isPage { mark("globe", "A web page, not a file") }
+        }
     }
 
     private func mark(_ symbol: String, _ title: LocalizedStringKey) -> some View {

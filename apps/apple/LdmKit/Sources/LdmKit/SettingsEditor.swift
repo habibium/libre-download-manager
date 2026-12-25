@@ -78,6 +78,13 @@ public final class SettingsEditor {
         set(\.runAfter, command.words)
     }
 
+    /// For a view that closes: takes what is complete and drops the rest without a word.
+    public func applyFields() {
+        applyLimits()
+        applyCommand()
+        if let proxy = try? proxy.settings() { set(\.proxy, proxy) }
+    }
+
     /// Ignored while changes made here are on their way: the older value would jump back.
     public func follow(_ settings: EngineSettings) {
         saved = settings

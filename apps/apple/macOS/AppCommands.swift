@@ -7,7 +7,7 @@ struct AppCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) { FileItems(downloads: app.downloads, app: app) }
         CommandGroup(before: .toolbar) {
-            FilterItems(list: app.downloads.list)
+            FilterItems(downloads: app.downloads, list: app.downloads.list)
             PanelItems(app: app)
         }
         CommandMenu("Downloads") {
@@ -42,10 +42,14 @@ private struct FileItems: View {
         Button("Add Links From Clipboard", action: app.addFromClipboard)
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(downloads.connection != .connected)
+        Button("Links on a Page…", action: app.openPageLinks)
+            .keyboardShortcut("l")
+            .disabled(downloads.connection != .connected)
     }
 }
 
 private struct FilterItems: View {
+    let downloads: DownloadsModel
     @Bindable var list: DownloadList
 
     var body: some View {
@@ -54,6 +58,14 @@ private struct FilterItems: View {
                 .keyboardShortcut(KeyEquivalent(key))
         }
         .disabled(list.isEmpty)
+        Menu("Category") {
+            Toggle("All Categories", isOn: $list[isInCategory: nil])
+            Divider()
+            ForEach((downloads.settings?.categories ?? []).filter { list.categories.contains($0.id) }) { category in
+                Toggle(category.name, systemImage: category.symbol, isOn: $list[isInCategory: category.id])
+            }
+        }
+        .disabled(list.categories.isEmpty)
         Divider()
     }
 }
@@ -88,5 +100,7 @@ private struct ListItems: View {
             .disabled(!downloads.list.canResumeAny)
         Button("Clear Finished", action: downloads.clearFinished)
             .disabled(!downloads.list.canClear)
+        Divider()
+        PlanItems(downloads: downloads).disabled(downloads.connection != .connected)
     }
 }

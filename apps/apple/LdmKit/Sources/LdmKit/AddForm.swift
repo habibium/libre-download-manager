@@ -263,7 +263,7 @@ public final class AddForm: Identifiable {
         guard let speedLimit = limit.value else { throw EngineError(SpeedLimitField.complaint) }
         var options = AddRequest(
             url: "", directory: directory, connections: connections == defaults.connections ? nil : connections,
-            speedLimit: speedLimit, startPaused: startsPaused, priority: priority)
+            speedLimit: speedLimit, startPaused: startsPaused && !startsLater, priority: priority)
         if startsLater, startTime > .now { options.startAt = startTime }
         if canUnpack, unpacks != defaults.unpacks { options.unpack = unpacks }
         let name = filename.trimmingCharacters(in: .whitespaces)

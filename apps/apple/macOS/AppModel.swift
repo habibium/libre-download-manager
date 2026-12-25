@@ -15,24 +15,37 @@ final class AppModel {
     }
 
     private static let panelKey = "Panel"
+    private static let menuBarKey = "ShowsMenuBarItem"
 
     let engine: DaemonEngine
     let downloads: DownloadsModel
     let browsers = BrowserSetup()
     let terminal = TerminalSetup()
     let browserHint = BrowserHint()
+    let clipboard = ClipboardOffers()
 
     var selection: Set<DownloadID> = []
     var preview: URL?
-    /// The downloads whose speed limit is being edited.
-    var limited: SpeedLimitForm?
+    var sheet: DownloadSheet?
+    /// The page whose links are being chosen.
+    var page: PageForm?
     var isChoosingFolder = false
     var settingsTab = SettingsTab.general
+    /// Set by a view, because only views can open the settings.
+    @ObservationIgnored var showSettings: (() -> Void)?
+    var showsMenuBarItem = UserDefaults.standard.bool(forKey: menuBarKey) {
+        didSet {
+            UserDefaults.standard.set(showsMenuBarItem, forKey: Self.menuBarKey)
+            watchForMenuBar()
+        }
+    }
+    /// The window watches as well, but it may be closed.
+    @ObservationIgnored private var watching: Task<Void, Never>?
     var panel = UserDefaults.standard.string(forKey: panelKey).flatMap(Panel.init) ?? .details {
         didSet { UserDefaults.standard.set(panel.rawValue, forKey: Self.panelKey) }
     }
-    /// The one to put into another folder.
-    @ObservationIgnored private var moving: DownloadID?
+    /// Those to put into another folder.
+    @ObservationIgnored private var moving: (ids: Set<DownloadID>, retries: Bool) = ([], false)
 
     init() {
         // An engine of another version is replaced, except the one of UI tests that only pretends.
@@ -52,6 +65,12 @@ final class AppModel {
         engine.start { [downloads] in downloads.receive($0) }
         browsers.update()
         terminal.repair()
+        watchForMenuBar()
+    }
+
+    private func watchForMenuBar() {
+        watching?.cancel()
+        watching = showsMenuBarItem ? Task { [downloads] in await downloads.watch() } : nil
     }
 
     func reconnectIfLost() {
@@ -128,8 +147,8 @@ final class AppModel {
 
     /// Continues what `chooseFolder` has begun.
     func move(to folder: String) {
-        if let moving { downloads.move(moving, to: folder) }
-        moving = nil
+        downloads.move(moving.ids, to: folder, retries: moving.retries)
+        moving = ([], false)
     }
 
     // MARK: Links
@@ -139,17 +158,45 @@ final class AppModel {
         downloads.openLinks(in: text, otherwise: "There is no link in the clipboard")
     }
 
+    /// Looks at the clipboard only when the window has just got the focus.
+    func windowGotFocus() {
+        let clipboard = NSPasteboard.general
+        guard downloads.connection == .connected, downloads.offer == nil, self.clipboard.isNews(clipboard.changeCount)
+        else { return }
+        Task {
+            if Self.mayReadClipboard {
+                await self.clipboard.consider(clipboard.string(forType: .string) ?? "", for: downloads)
+            } else if #available(macOS 15.4, *), await Self.isLinkInClipboard() {
+                self.clipboard.considerHidden()
+            }
+        }
+    }
+
+    /// The system tells this much without asking the user.
+    @available(macOS 15.4, *)
+    private nonisolated static func isLinkInClipboard() async -> Bool {
+        let found = try? await NSPasteboard.general.detectedPatterns(for: [\.probableWebURL])
+        return found?.isEmpty == false
+    }
+
+    /// Otherwise the system would ask the user.
+    private static var mayReadClipboard: Bool {
+        if #available(macOS 15.4, *) { NSPasteboard.general.accessBehavior == .alwaysAllow } else { true }
+    }
+
+    func openPageLinks() {
+        guard let settings = downloads.settings else { return }
+        page = PageForm(engine: engine, settings: settings)
+    }
+
     /// Links to suggest in the add dialog, unless reading them would make the system ask the user.
     static var suggestedLinks: [String] {
-        if #available(macOS 15.4, *), NSPasteboard.general.accessBehavior != .alwaysAllow { return [] }
-        return NSPasteboard.general.string(forType: .string).flatMap(Links.only) ?? []
+        mayReadClipboard ? NSPasteboard.general.string(forType: .string).flatMap(Links.only) ?? [] : []
     }
 }
 
 extension AppModel: DownloadHost {
     private static let storageSettings = URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!
-
-    var canChooseFolder: Bool { true }
 
     func open(_ ids: Set<DownloadID>) {
         let files = finished(in: ids)
@@ -184,18 +231,25 @@ extension AppModel: DownloadHost {
         }
     }
 
+    func openUnpacked(_ id: DownloadID) {
+        if let folder = downloads.list[id]?.base.unpacked {
+            open(folder: URL(filePath: folder, directoryHint: .isDirectory))
+        }
+    }
+
+    func openSettings(_ tab: SettingsTab) {
+        settingsTab = tab
+        showSettings?()
+    }
+
     private func open(folder: URL) {
         if !NSWorkspace.shared.open(folder) {
             downloads.notice = "The folder “\(folder.lastPathComponent)” has been moved or deleted"
         }
     }
 
-    func limitSpeed(of ids: Set<DownloadID>) {
-        limited = SpeedLimitForm(downloads.targets(of: .limitSpeed, in: ids))
-    }
-
-    func chooseFolder(for id: DownloadID) {
-        moving = id
+    func chooseFolder(for ids: Set<DownloadID>, retries: Bool) {
+        moving = (ids, retries)
         isChoosingFolder = true
     }
 

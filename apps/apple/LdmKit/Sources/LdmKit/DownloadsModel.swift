@@ -58,6 +58,7 @@ public final class DownloadsModel {
     @ObservationIgnored private var awaited: DownloadID?
     @ObservationIgnored private var addedHere: Set<DownloadID> = []
     @ObservationIgnored private var removals = 0
+    @ObservationIgnored private var watcher: UUID?
 
     public init(engine: any Engine) {
         self.engine = engine
@@ -128,11 +129,15 @@ public final class DownloadsModel {
 
     // MARK: Statistics
 
-    /// Keeps the statistics up to date as long as somebody needs them. Runs until it is cancelled.
+    /// Keeps the statistics up to date as long as somebody needs them. Runs until it is cancelled. Of several
+    /// at the same time, only one asks the engine.
     public func watch() async {
+        let id = UUID()
+        defer { if watcher == id { watcher = nil } }
         var round = 0
         while !Task.isCancelled {
-            if isOnScreen, connection == .connected {
+            if watcher == nil { watcher = id }
+            if watcher == id, isOnScreen, connection == .connected {
                 if list.isBusy || showsStatistics, let new = try? await engine.statistics() { statistics = new }
                 let workload = Workload(list.items.lazy.map(\.download))
                 if workload != self.workload { self.workload = workload }

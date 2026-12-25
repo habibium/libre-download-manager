@@ -143,6 +143,10 @@ public final class VideoDraft {
         }
     }
 
+    public func toggle(_ subtitle: Subtitle) {
+        if subtitles.remove(subtitle.language) == nil { subtitles.insert(subtitle.language) }
+    }
+
     public func toggle(_ entry: Int) {
         if chosen.remove(entry) == nil { chosen.insert(entry) }
     }

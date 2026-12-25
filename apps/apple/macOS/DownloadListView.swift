@@ -4,7 +4,6 @@ import SwiftUI
 
 struct DownloadListView: View {
     @Bindable var app: AppModel
-    @Environment(\.openSettings) private var openSettings
 
     private var downloads: DownloadsModel { app.downloads }
 
@@ -43,6 +42,7 @@ struct DownloadListView: View {
             ListHeader(host: app, connect: app.engine.retryNow) { app.panel = .statistics }
         }
         .bottomBar {
+            ClipboardNotice(offers: app.clipboard, downloads: downloads)
             if app.browserHint.isNeeded, !downloads.list.isEmpty {
                 Notice(
                     text: "Take over downloads from your browser", symbol: "globe",
@@ -60,7 +60,6 @@ struct DownloadListView: View {
     }
 
     private func setUpBrowsers() {
-        app.settingsTab = .browsers
-        openSettings()
+        app.openSettings(.browsers)
     }
 }

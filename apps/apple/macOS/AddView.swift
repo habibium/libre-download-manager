@@ -5,6 +5,8 @@ struct AddView: View {
     @Bindable var form: AddForm
     /// Receives what was added, the newest last.
     let done: ([DownloadID]) -> Void
+    /// Shows one that was in the list already.
+    let reveal: (DownloadID) -> Void
 
     @State private var isChoosingFolder = false
     @State private var isChoosingTorrents = false
@@ -13,7 +15,9 @@ struct AddView: View {
     @Environment(\.dismiss) private var dismiss
 
     /// Scrolls instead of growing out of the screen.
-    private var height: CGFloat? { showsOptions || !form.torrents.isEmpty ? 600 : nil }
+    private var height: CGFloat? {
+        showsOptions || !form.torrents.isEmpty || form.video?.isList == true ? 640 : nil
+    }
 
     var body: some View {
         Form {
@@ -26,6 +30,7 @@ struct AddView: View {
                     .onKeyPress(keys: [.return], phases: .down, action: pressedReturn)
                     .accessibilityLabel("Links")
                     .accessibilityIdentifier("links")
+                LinkRows(form: form)
                 FormErrorRow(form: form)
             } header: {
                 HStack {
@@ -42,14 +47,20 @@ struct AddView: View {
                 }
                 .controlSize(.small)
             } footer: {
-                Text("Web and magnet links, each on its own line")
+                if form.text.isEmpty {
+                    Text("One link per line. [001-120] in a link stands for all numbers from 1 to 120")
+                }
             }
 
+            if let video = form.video { VideoSection(video: video) }
             TorrentSections(form: form)
 
             Section {
-                LabeledContent("Folder") {
+                LabeledContent {
                     FolderButton(path: form.shownDirectory, isChoosing: $isChoosingFolder)
+                } label: {
+                    Text("Folder")
+                    if let hint = form.folderHint { Text(hint) }
                 }
                 PriorityRow(form: form)
             }
@@ -74,10 +85,12 @@ struct AddView: View {
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(form.isBusy ? "Adding…" : "Add", action: submit)
+                Button(form.isBusy ? form.adder.progress ?? "Adding…" : "Add", action: submit)
+                    .monospacedDigit()
                     .disabled(!form.canSubmit)
             }
         }
+        .modifier(KnownLinksAlert(adder: form.adder))
         .folderPicker(isPresented: $isChoosingFolder, current: form.shownDirectory) { form.directory = $0 }
         .defaultFocus($isEditingLinks, true)
         .onChange(of: form.hasWrongOption) { if form.hasWrongOption { showsOptions = true } }
@@ -86,7 +99,7 @@ struct AddView: View {
 
     /// Return adds a single link, but starts a new line once there are several.
     private func pressedReturn(_ press: KeyPress) -> KeyPress.Result {
-        let adds = press.modifiers.contains(.command) || (!press.modifiers.contains(.shift) && form.links.count == 1)
+        let adds = press.modifiers.contains(.command) || (!press.modifiers.contains(.shift) && Links.lines(of: form.text).count == 1)
         guard adds else { return .ignored }
         submit()
         return .handled
@@ -104,6 +117,7 @@ struct AddView: View {
         Task {
             let result = await form.submit()
             if result.isDone || !result.added.isEmpty { done(result.added) }
+            if result.added.isEmpty, let known = form.adder.skipped { reveal(known) }
             if result.isDone { dismiss() }
         }
     }
