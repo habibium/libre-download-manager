@@ -54,17 +54,37 @@ struct NotificationTests {
     @Test func snapshots() throws {
         let settings = #"""
             {"download_dir":"/d","connections":8,"max_concurrent":3,"speed_limit":0,"max_retries":8,"use_mirrors":true,\#
-            "github_proxies":["https://p.test"],"upload_limit":0,"seed_ratio":100,"torrent_port":0,"torrent_upnp":false}
+            "github_proxies":["https://p.test"],"upload_limit":0,"seed_ratio":100,"torrent_port":0,"torrent_upnp":false,"extra_trackers":true,\#
+            "tracker_lists":[],"proxy":{"mode":"manual","url":"socks5://p.test","bypass":["a.test"]},\#
+            "categories":[{"id":"x","name":"X","folder":"x","extensions":["y"]}],"sort_into_folders":true,\#
+            "unpack":true,"delete_unpacked":true,"download_hours":{"is_on":true,"days":3,"from":1,"to":2},\#
+            "slow_hours":{"is_on":false,"days":127,"from":540,"to":1020},"slow_now":true,"slow_limit":5,\#
+            "keep_awake":false,"start_at_login":true,"run_after":["/bin/true","{file}"],\#
+            "media":{"format":"mp3","max_height":720,"subtitles":["en"],"update_tools":false}}
             """#
         let notification = try read(
-            #"{"jsonrpc":"2.0","method":"snapshot","params":{"downloads":[\#(full)],"settings":\#(settings)}}"#)
-        guard case .message(.snapshot(let downloads, let current)) = notification else { throw WaitedInVain(what: "") }
+            #"""
+            {"jsonrpc":"2.0","method":"snapshot","params":{"downloads":[\#(full)],"settings":\#(settings),\#
+            "status":{"waits_until":60,"is_slow":true,"when_done":"shut_down","when_done_at":null}}}
+            """#)
+        guard case .message(.snapshot(let downloads, let current, let status)) = notification else { throw WaitedInVain(what: "") }
         #expect(downloads.map(\.id) == [3])
         #expect(downloads[0].downloaded == .max)
         #expect(downloads[0].fraction == nil)
         #expect((downloads[0].kind, downloads[0].priority, downloads[0].isVerified) == (.torrent, .low, true))
         #expect(downloads[0].uploadSpeed == 7)
-        #expect(current == EngineSettings(downloadDirectory: "/d", githubProxies: ["https://p.test"]))
+        #expect(
+            status == EngineStatus(waitsUntil: Date(timeIntervalSince1970: 60), isSlow: true, whenDone: .shutDown))
+        var expected = EngineSettings(downloadDirectory: "/d", githubProxies: ["https://p.test"])
+        (expected.usesMoreTrackers, expected.trackerLists) = (true, [])
+        expected.proxy = ProxySettings(mode: .manual, url: "socks5://p.test", bypass: ["a.test"])
+        expected.categories = [FileCategory(id: "x", name: "X", folder: "x", extensions: ["y"])]
+        (expected.sortsIntoFolders, expected.unpacks, expected.deletesUnpacked) = (true, true, true)
+        expected.downloadHours = TimeWindow(isOn: true, days: 3, from: 1, to: 2)
+        (expected.slowNow, expected.slowLimit, expected.keepsAwake) = (true, 5, false)
+        (expected.startsAtLogin, expected.runAfter) = (true, ["/bin/true", "{file}"])
+        expected.media = MediaSettings(format: .mp3, maxHeight: 720, subtitles: ["en"], updatesTools: false)
+        #expect(current == expected)
     }
 
     @Test func events() throws {
@@ -75,6 +95,10 @@ struct NotificationTests {
         #expect((download.state, download.text.summary) == (.downloading, "m"))
         guard case .message(.removed(7)) = try read(#"{"method":"event","params":{"type":"removed","data":7}}"#)
         else { throw WaitedInVain(what: "") }
+        guard case .message(.status(let status)) = try read(
+            #"{"method":"event","params":{"type":"status","data":{"when_done":"sleep","when_done_at":9}}}"#)
+        else { throw WaitedInVain(what: "") }
+        #expect(status == EngineStatus(whenDone: .sleep, whenDoneAt: Date(timeIntervalSince1970: 9)))
         guard case .shutdown = try read(#"{"jsonrpc":"2.0","method":"shutdown","params":null}"#)
         else { throw WaitedInVain(what: "") }
     }
@@ -83,6 +107,29 @@ struct NotificationTests {
         guard case .unknown = try read(#"{"method":"party"}"#) else { throw WaitedInVain(what: "") }
         guard case .unknown = try read(#"{"method":"event","params":{"type":"party","data":1}}"#)
         else { throw WaitedInVain(what: "") }
+    }
+}
+
+struct RequestTests {
+    @Test func whatIsMissingIsNotSent() throws {
+        var request = AddRequest(url: "https://a.test/1")
+        func sent() throws -> [String: Any] {
+            try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        }
+        #expect(
+            try Set(sent().keys) == ["url", "speed_limit", "start_paused", "priority", "mirrors", "if_known"])
+        #expect(try sent()["if_known"] as? String == "add")
+        request.refusesKnown = true
+        request.startAt = Date(timeIntervalSince1970: 1_800_000_000.7)
+        request.media = MediaRequest(format: .compatible, maxHeight: 1080, subtitles: ["en"])
+        #expect(try sent()["if_known"] as? String == "refuse")
+        #expect(try sent()["start_at"] as? Int == 1_800_000_000)
+        #expect((try sent()["media"] as? [String: Any])?["max_height"] as? Int == 1080)
+    }
+
+    @Test func changesNameOnlyWhatChanged() throws {
+        let change = SettingsChange { $0.slowNow = true }
+        #expect(try String(decoding: JSONEncoder().encode(change), as: UTF8.self) == #"{"slow_now":true}"#)
     }
 }
 

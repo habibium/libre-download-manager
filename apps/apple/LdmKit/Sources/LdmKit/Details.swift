@@ -14,11 +14,13 @@ public struct DownloadDetails: Decodable, Sendable, Equatable {
     /// Such as `sha256:9f86d0…`.
     public var checksum: String?
     public var torrent: TorrentDetails?
+    public var media: MediaDetails?
 
     public init(
         map: [UInt8] = [], speedHistory: [UInt64] = [], uploadHistory: [UInt64] = [],
         connections: [Connection] = [], sources: [Source] = [], averageSpeed: UInt64 = 0, peakSpeed: UInt64 = 0,
-        activeSeconds: UInt64 = 0, checksum: String? = nil, torrent: TorrentDetails? = nil
+        activeSeconds: UInt64 = 0, checksum: String? = nil, torrent: TorrentDetails? = nil,
+        media: MediaDetails? = nil
     ) {
         self.map = map
         self.speedHistory = speedHistory
@@ -30,10 +32,11 @@ public struct DownloadDetails: Decodable, Sendable, Equatable {
         self.activeSeconds = activeSeconds
         self.checksum = checksum
         self.torrent = torrent
+        self.media = media
     }
 
     enum CodingKeys: String, CodingKey {
-        case map, connections, sources, checksum, torrent
+        case map, connections, sources, checksum, torrent, media
         case speedHistory = "speed_history"
         case uploadHistory = "upload_history"
         case averageSpeed = "average_speed"

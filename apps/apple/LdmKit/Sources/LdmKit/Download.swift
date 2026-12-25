@@ -5,6 +5,8 @@ public typealias DownloadID = UInt64
 public enum DownloadKind: String, Codable, Sendable {
     case http
     case torrent
+    /// A video or sound from a web page.
+    case media
 }
 
 /// Higher ones start first, may take the place of a lower one, and get most of a limited speed.
@@ -34,6 +36,8 @@ public enum DownloadState: String, Codable, Sendable, CaseIterable {
     /// Everything has arrived and is being compared with a checksum, or a torrent looks at what is
     /// already there.
     case checking
+    /// Everything has arrived; picture and sound are being joined, or an archive unpacked.
+    case processing
     case paused
     /// A complete torrent that is still sent to others.
     case seeding
@@ -44,7 +48,7 @@ public enum DownloadState: String, Codable, Sendable, CaseIterable {
 
     public var isActive: Bool {
         switch self {
-        case .connecting, .downloading, .retrying, .checking: true
+        case .connecting, .downloading, .retrying, .checking, .processing: true
         default: false
         }
     }
@@ -105,6 +109,20 @@ public struct Download: Sendable, Equatable, Identifiable {
     /// The file matched a published checksum, or that of its torrent.
     public var isVerified: Bool
     public var text: DisplayText
+    /// `FileCategory.id`
+    public var category: String?
+    /// Waiting, but not to start before this time.
+    public var startAt: Date?
+    /// On which the link was.
+    public var page: String?
+    /// Failed because the address does not work any more.
+    public var needsNewLink = false
+    /// The next matching download from the browser gives it a new address.
+    public var awaitsLink = false
+    /// The finished file is a web page, although the address did not look like one.
+    public var isPage = false
+    /// Folder with the content of the finished archive.
+    public var unpacked: String?
 
     public init(
         id: DownloadID,
@@ -167,6 +185,26 @@ public struct Download: Sendable, Equatable, Identifiable {
     /// A failed download counts as finished, but retrying it continues where it stopped.
     public var hasPartialData: Bool { state == .failed && downloaded > 0 }
 
+    /// Whether `other` differs only in numbers that change all the time, not in what can be done with it or
+    /// where it belongs in the list.
+    func isSame(exceptProgress other: Download) -> Bool {
+        state == other.state && filename == other.filename && directory == other.directory && url == other.url
+            && kind == other.kind && priority == other.priority && category == other.category
+            && startAt == other.startAt && needsNewLink == other.needsNewLink && awaitsLink == other.awaitsLink
+            && isPage == other.isPage && unpacked == other.unpacked && error == other.error
+            && speedLimit == other.speedLimit
+    }
+
+    private static let archives: Set = [
+        "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "tzst",
+    ]
+
+    /// Finished archives that nobody has unpacked yet. Not images of disks, which are opened as they are.
+    public var canBeUnpacked: Bool {
+        state == .completed && unpacked == nil && kind != .torrent && !isPage
+            && Self.archives.contains((filename as NSString).pathExtension.lowercased())
+    }
+
     /// What is still to be written.
     public var missing: UInt64? { total.map { $0 - min(downloaded, $0) } }
 }
@@ -217,12 +255,16 @@ public struct DisplayText: Codable, Sendable, Equatable {
 extension Download: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, url, filename, directory, state, total, downloaded, speed, connections, resumable, error, kind
-        case priority, text
+        case priority, text, category, page, unpacked
         case speedLimit = "speed_limit"
         case createdAt = "created_at"
         case finishedAt = "finished_at"
         case uploadSpeed = "upload_speed"
         case isVerified = "verified"
+        case startAt = "start_at"
+        case needsNewLink = "needs_new_link"
+        case awaitsLink = "awaits_link"
+        case isPage = "is_page"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -250,5 +292,13 @@ extension Download: Decodable {
             uploadSpeed: try values.decodeIfPresent(UInt64.self, forKey: .uploadSpeed) ?? 0,
             isVerified: try values.decodeIfPresent(Bool.self, forKey: .isVerified) ?? false,
             text: try values.decode(DisplayText.self, forKey: .text))
+        func flag(_ key: CodingKeys) throws -> Bool { try values.decodeIfPresent(Bool.self, forKey: key) ?? false }
+        category = try values.decodeIfPresent(String.self, forKey: .category)
+        startAt = try date(.startAt)
+        page = try values.decodeIfPresent(String.self, forKey: .page)
+        needsNewLink = try flag(.needsNewLink)
+        awaitsLink = try flag(.awaitsLink)
+        isPage = try flag(.isPage)
+        unpacked = try values.decodeIfPresent(String.self, forKey: .unpacked)
     }
 }

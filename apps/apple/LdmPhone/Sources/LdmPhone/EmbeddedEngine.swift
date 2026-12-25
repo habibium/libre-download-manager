@@ -57,11 +57,65 @@ public final class EmbeddedEngine: LdmKit.Engine {
             try await engine.add(
                 request: LDMEngine.AddRequest(
                     url: request.url, directory: request.directory, filename: request.filename,
-                    connections: request.connections.map { UInt32($0) }, speedLimit: request.speedLimit,
-                    startPaused: request.startPaused, priority: .init(request.priority), checksum: request.checksum,
-                    mirrors: request.mirrors, torrent: request.torrent, files: request.files?.map { UInt32($0) })
+                    referrer: request.referrer, connections: request.connections.map { UInt32($0) },
+                    speedLimit: request.speedLimit, startPaused: request.startPaused,
+                    priority: .init(request.priority), checksum: request.checksum, mirrors: request.mirrors,
+                    torrent: request.torrent, files: request.files?.map { UInt32($0) }, folder: request.folder,
+                    startAt: request.startAt?.unixSeconds, unpack: request.unpack,
+                    refuseKnown: request.refusesKnown)
             ).id
         }
+    }
+
+    public func move(_ id: DownloadID, to place: LdmKit.QueueMove) async throws(LdmKit.EngineError) {
+        try await run { engine in _ = try await engine.moveInQueue(id: id, to: .init(place)) }
+    }
+
+    public func setStart(_ id: DownloadID, at time: Date?) async throws(LdmKit.EngineError) {
+        try await run { engine in _ = try await engine.setStartAt(id: id, startAt: time?.unixSeconds) }
+    }
+
+    public func relocate(
+        _ id: DownloadID, filename: String?, directory: String?
+    ) async throws(LdmKit.EngineError) {
+        try await run { engine in
+            _ = try await engine.relocate(id: id, filename: filename, directory: directory)
+        }
+    }
+
+    public func renew(_ id: DownloadID, with link: String) async throws(LdmKit.EngineError) {
+        try await run { engine in _ = try await engine.renew(id: id, request: LDMEngine.AddRequest(url: link)) }
+    }
+
+    public func unpack(_ id: DownloadID) async throws(LdmKit.EngineError) {
+        try await run { engine in _ = try await engine.unpack(id: id) }
+    }
+
+    public func readLinks(in text: String) async throws(LdmKit.EngineError) -> [FoundLink] {
+        try await run { engine in engine.readLinks(text: text).map(FoundLink.init) }
+    }
+
+    public func links(onPage link: String) async throws(LdmKit.EngineError) -> LdmKit.PageLinks {
+        try await run { engine in
+            let page = try await engine.pageLinks(url: link, cookies: [])
+            return LdmKit.PageLinks(title: page.title, links: page.links.map(FoundLink.init))
+        }
+    }
+
+    public func logins() async throws(LdmKit.EngineError) -> [LdmKit.Login] {
+        try await run { engine in engine.logins().map(LdmKit.Login.init) }
+    }
+
+    public func setLogin(
+        host: String, username: String, password: String
+    ) async throws(LdmKit.EngineError) -> [LdmKit.Login] {
+        try await run { engine in
+            try await engine.setLogin(host: host, username: username, password: password).map(LdmKit.Login.init)
+        }
+    }
+
+    public func removeLogin(host: String) async throws(LdmKit.EngineError) -> [LdmKit.Login] {
+        try await run { engine in try await engine.removeLogin(host: host).map(LdmKit.Login.init) }
     }
 
     public func pause(_ id: DownloadID) async throws(LdmKit.EngineError) {
@@ -123,17 +177,7 @@ public final class EmbeddedEngine: LdmKit.Engine {
     }
 
     public func updateSettings(_ change: LdmKit.SettingsChange) async throws(LdmKit.EngineError) -> EngineSettings {
-        try await run { engine in
-            EngineSettings(
-                try await engine.updateSettings(
-                    change: LDMEngine.SettingsChange(
-                        downloadDir: change.downloadDirectory, connections: change.connections.map { UInt32($0) },
-                        maxConcurrent: change.maxConcurrent.map { UInt32($0) }, speedLimit: change.speedLimit,
-                        maxRetries: change.maxRetries.map { UInt32($0) }, useMirrors: change.usesMirrors,
-                        githubProxies: change.githubProxies, uploadLimit: change.uploadLimit,
-                        seedRatio: change.seedRatio.map { UInt32($0) }, torrentPort: change.torrentPort.map { UInt16($0) },
-                        torrentUpnp: change.usesUPnP)))
-        }
+        try await run { engine in EngineSettings(try await engine.updateSettings(change: .init(change))) }
     }
 
     /// Saves all progress. The engine cannot be used afterwards.
@@ -157,10 +201,18 @@ public final class EmbeddedEngine: LdmKit.Engine {
         case LDMEngine.EngineError.NotFound(let reason), LDMEngine.EngineError.Invalid(let reason),
             LDMEngine.EngineError.Rejected(let reason), LDMEngine.EngineError.WrongState(let reason),
             LDMEngine.EngineError.Io(let reason):
-            LdmKit.EngineError(reason.prefix(1).uppercased() + reason.dropFirst())
+            LdmKit.EngineError(sentence(reason))
+        case LDMEngine.EngineError.Known(let id, let reason): LdmKit.EngineError(sentence(reason), .known(id))
+        case LDMEngine.EngineError.NoMedia(let reason): LdmKit.EngineError(sentence(reason), .noMedia)
+        case LDMEngine.EngineError.NeedsLogin(let reason): LdmKit.EngineError(sentence(reason), .needsLogin)
+        case LDMEngine.EngineError.NoTools(let reason): LdmKit.EngineError(sentence(reason), .needsTools)
         default:
             LdmKit.EngineError(error.localizedDescription)
         }
+    }
+
+    private static func sentence(_ reason: String) -> String {
+        reason.prefix(1).uppercased() + reason.dropFirst()
     }
 }
 
@@ -254,14 +306,16 @@ private final class Listener: EngineListener, @unchecked Sendable {
 
     func onEvent(event: EngineEvent) {
         switch event {
-        case .snapshot(let downloads, let settings):
-            send(.snapshot(downloads.map(LdmKit.Download.init), EngineSettings(settings)))
+        case .snapshot(let downloads, let settings, let status):
+            send(
+                .snapshot(downloads.map(LdmKit.Download.init), EngineSettings(settings), LdmKit.EngineStatus(status)))
         case .added(let download): send(.added(LdmKit.Download(download)))
         case .updated(let download):
             keepOutOfBackup(download)
             send(.updated(LdmKit.Download(download)))
         case .removed(let id): send(.removed(id))
         case .settingsChanged(let settings): send(.settings(EngineSettings(settings)))
+        case .statusChanged(let status): send(.status(LdmKit.EngineStatus(status)))
         }
     }
 
