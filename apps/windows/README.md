@@ -9,7 +9,7 @@ ends the process, and the engine keeps downloading.
 | `src/LibreDownloadManager.Core` | Protocol client, starting the engine, reconnecting, view models. No WinUI, so it is tested on Linux as well |
 | `src/LibreDownloadManager` | Views in XAML |
 | `tests/LibreDownloadManager.Core.Tests` | Unit tests, and tests against the real engine, `ldm-testserver` and made-up downloads of `ldm-demo` |
-| `linux` | Compiles the app on Linux, as a check |
+| `linux` | Builds the app on Linux |
 
 ## Views
 
@@ -68,19 +68,33 @@ cargo build -p ldmd -p ldm-testserver -p ldm-demo && cargo build -p ldm-torrent 
 cd apps/windows && dotnet test --project tests/LibreDownloadManager.Core.Tests
 ```
 
-### Compile it on Linux
+### Build it on Linux
 
 ```sh
-apps/windows/linux/build.sh
+apps/windows/linux/build.sh                 # compiles all code against the real SDK, as a check
+apps/windows/linux/build.sh publish x64     # the same as build.ps1, in artifacts/x64
 ```
 
-This runs the XAML compiler of the Windows App SDK under Wine and checks all code against the real SDK,
-including the analyzers for Native AOT. The XAML compiler relies on a part of the .NET Framework that Wine
-lacks, so the script changes a copy of it to use the one in .NET. The result lacks its resource index and
-does not start; Wine also misses a function that WinUI needs (`NtCreateWaitCompletionPacket`).
+[docs/windows-installer.md](../../docs/windows-installer.md#on-linux) lists what this needs. Two tools of the
+Windows App SDK run under Wine, in changed copies:
 
-`apps/windows/linux/build.sh publish -p:DisableUnsupportedError=true` also runs the Native AOT compiler over
-everything, which reports what trimming would break. It then fails at `link`, which only Windows has.
+- **The XAML compiler** relies on a part of the .NET Framework that Wine lacks, and on `==` for types, which means
+  something else in Mono. `patch-xaml-compiler.cs` corrects both.
+- **The resource indexer** `makepri.exe` asks `shcore.dll` for a function that Wine only has elsewhere. `shpath.def`
+  describes a small library that passes it on.
+
+`lld-link` replaces the linker of Visual C++. An app built this way was compared with the one that GitHub had built
+on Windows. All files but the program are the same, byte for byte. In the program, the manifest, icons, exports and
+the managed code are the same. What differs:
+
+- One generated lookup of types has its entries in another order.
+- The version of the C runtime, which is the one that `cargo xwin` fetches.
+- `lld-link` folds a few more functions that are equal, places thread-local variables elsewhere and keeps two
+  sections of their own for them, and writes no data for profiling tools.
+- On ARM64, a program for x64 would run with slower memory access, because `lld-link` cannot mark accesses that need
+  no order. There is an app for ARM64.
+
+The app does not start under Wine, which lacks a function that WinUI needs (`NtCreateWaitCompletionPacket`).
 
 ## Packaging
 
