@@ -473,9 +473,7 @@ impl World {
 }
 
 fn category_of(name: &str) -> Option<String> {
-    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    let mut categories = Category::defaults().into_iter();
-    categories.find(|category| category.extensions.contains(&extension)).map(|category| category.id)
+    Category::defaults().into_iter().find(|category| category.holds(name)).map(|category| category.id)
 }
 
 fn describe(info: &mut DownloadInfo) {

@@ -40,6 +40,11 @@ pub struct Category {
 }
 
 impl Category {
+    pub fn holds(&self, filename: &str) -> bool {
+        let extension = filename.rsplit_once('.').map(|(_, extension)| extension.to_lowercase());
+        extension.is_some_and(|extension| self.extensions.contains(&extension))
+    }
+
     pub fn defaults() -> Vec<Self> {
         let category = |id: &str, name: &str, extensions: &str| Self {
             id: id.into(),
@@ -170,4 +175,21 @@ pub struct PageLinks {
     pub title: String,
     /// In the order of the page, each once, at most 10,000.
     pub links: Vec<Link>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn categories_by_the_end_of_the_name() {
+        let of = |name: &str| {
+            let mut categories = Category::defaults().into_iter();
+            categories.find(|category| category.holds(name)).map(|category| category.id)
+        };
+        assert_eq!(of("Holiday.MP4").as_deref(), Some("video"));
+        assert_eq!(of("backup.tar.gz").as_deref(), Some("archive"));
+        assert_eq!(of("mp4"), None);
+        assert_eq!(of("readme"), None);
+    }
 }

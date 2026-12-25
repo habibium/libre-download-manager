@@ -68,9 +68,7 @@ impl Extras {
 fn link(url: &str) -> Link {
     let name = url.split(['?', '#']).next().unwrap_or_default().rsplit('/').next().unwrap_or_default();
     let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
-    let category = extension.as_ref().and_then(|extension| {
-        Category::defaults().into_iter().find(|category| category.extensions.contains(extension))
-    });
+    let category = Category::defaults().into_iter().find(|category| category.holds(name));
     let kind = if url.starts_with("magnet:") || name.ends_with(".torrent") {
         LinkKind::Torrent
     } else if VIDEO_SITES.iter().any(|site| url.contains(site)) {
