@@ -268,6 +268,7 @@ async fn exchange(
 pub fn peer_id() -> Hash {
     let digits: String = env!("CARGO_PKG_VERSION")
         .chars()
+        .take_while(|&letter| letter != '-')
         .filter(char::is_ascii_digit)
         .chain("0000".chars())
         .take(4)
