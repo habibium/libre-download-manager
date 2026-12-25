@@ -4,6 +4,7 @@
 //! a library. All network access goes through [`Transport`].
 
 mod checksum;
+mod clock;
 mod disk;
 mod engine;
 mod error;
@@ -25,6 +26,7 @@ mod transfer;
 mod transport;
 mod worker;
 
+pub use clock::{Clock, SystemClock};
 pub use engine::{Engine, EngineConfig, FetchedPiece, HandOver, Piece, Timing, TorrentPatience};
 pub use error::Error;
 pub use http::{HttpTransport, is_public};

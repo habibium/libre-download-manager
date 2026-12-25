@@ -9,6 +9,7 @@ pub mod process;
 pub mod registry;
 pub mod security;
 pub mod text;
+pub mod time;
 
 use std::io;
 
