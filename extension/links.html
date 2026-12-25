@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="color-scheme" content="light dark">
+    <meta name="viewport" content="width=device-width">
+    <title>Links on this page</title>
+    <link rel="icon" href="icons/icon-32.png">
+    <link rel="stylesheet" href="look.css">
+    <link rel="stylesheet" href="links.css">
+    <script type="module" src="links.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Links on this page</h1>
+      <p id="origin"><bdi></bdi></p>
+      <div id="filters">
+        <input id="search" type="search" placeholder="Search" aria-label="Search the links" autocomplete="off" spellcheck="false">
+        <div id="categories" role="group" aria-label="Show"></div>
+      </div>
+      <label id="all-row">
+        <input id="all" type="checkbox">
+        <span id="all-text"></span>
+      </label>
+    </header>
+    <main>
+      <p id="empty" hidden></p>
+      <ul id="list" aria-label="Links"></ul>
+    </main>
+    <form id="form">
+      <p id="result" role="status"></p>
+      <div id="tools" hidden>
+        <p></p>
+        <button id="get-tools" type="button" class="primary">Get them</button>
+        <progress hidden aria-label="Progress"></progress>
+      </div>
+      <div id="controls">
+        <label class="folder">
+          Folder
+          <input id="folder" type="text" dir="auto" autocomplete="off" spellcheck="false" placeholder="None">
+        </label>
+        <label id="quality-row" hidden>
+          Videos as
+          <select id="quality">
+            <option value="best">Best quality</option>
+            <option value="best-1080">1080p</option>
+            <option value="best-720">720p</option>
+            <option value="best-480">480p</option>
+            <option value="audio">Sound only</option>
+            <option value="mp3">Sound only as MP3</option>
+          </select>
+        </label>
+        <button id="open" type="button" hidden>Show downloads</button>
+        <button id="download" class="primary" disabled>Download</button>
+      </div>
+    </form>
+  </body>
+</html>

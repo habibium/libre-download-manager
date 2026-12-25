@@ -1,0 +1,88 @@
+/* What the pages of the extension have in common. */
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#ffffff, #242428);
+  --text: light-dark(#1f1f23, #f2f2f4);
+  --muted: light-dark(#5d5d66, #b4b4bd);
+  --line: light-dark(#e2e2e7, #3a3a40);
+  --control: light-dark(#82828c, #85858f);
+  --button: light-dark(#ececf0, #3a3a40);
+  --button-hover: light-dark(#e0e0e6, #47474e);
+  --accent: light-dark(#26703a, #7ddc84);
+  --on-accent: light-dark(#ffffff, #10321a);
+  --problem: light-dark(#b3261e, #ff9c93);
+}
+
+body,
+button,
+input,
+select {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 0.875rem/1.4 system-ui, sans-serif;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button {
+  flex: none;
+  padding: 0.375rem 0.875rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--button);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--button-hover);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  &.primary {
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+  }
+
+  &.primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 88%, var(--text));
+  }
+}
+
+input:is([type="text"], [type="search"]),
+select {
+  min-width: 0;
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid var(--control);
+  border-radius: 0.5rem;
+  background: var(--background);
+  color: inherit;
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+progress {
+  accent-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  button {
+    border: 1px solid ButtonBorder;
+  }
+}
