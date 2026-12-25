@@ -15,6 +15,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-types` | Data model and text formatting shared by everything below |
 | `crates/ldm-engine` | The engine as a library. No processes, sockets or IPC in here |
 | `crates/ldm-torrent` | BitTorrent client that the engine uses for torrents, see [torrents.md](torrents.md) |
+| `crates/ldm-media` | Runs yt-dlp for videos and fetches the programs for that |
 | `crates/ldm-ipc` | Protocol, blocking client, starting the engine on demand |
 | `crates/ldmd` | Background process: engine plus API server |
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |

@@ -104,7 +104,7 @@ impl Tracker {
                     item.removed = true;
                 }
             }
-            EngineEvent::Settings(_) => {}
+            EngineEvent::Settings(_) | EngineEvent::Status(_) => {}
         }
     }
 }

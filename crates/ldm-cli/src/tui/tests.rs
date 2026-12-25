@@ -48,7 +48,7 @@ impl Screen {
     fn with(look: Look, width: u16, height: u16, downloads: Vec<DownloadInfo>) -> Self {
         let mut screen = Self::new(look, width, height);
         let settings = Settings { download_dir: "/home/ada/Downloads".into(), ..Settings::default() };
-        screen.app.snapshot(Snapshot { downloads, settings });
+        screen.app.snapshot(Snapshot { downloads, settings, ..Snapshot::default() });
         screen.draw();
         screen
     }
@@ -738,7 +738,7 @@ fn a_stopped_or_lost_engine_is_explained() {
     screen.app.lost("Reconnecting to the download engine…".into());
     assert!(screen.text().contains("Reconnecting to the download engine…"));
     let settings = Settings::default();
-    screen.app.snapshot(Snapshot { downloads: downloads(), settings });
+    screen.app.snapshot(Snapshot { downloads: downloads(), settings, ..Snapshot::default() });
     assert!(!screen.text().contains("Reconnecting"));
     assert_eq!(screen.app.selected, Some(7), "the selection survives");
 
@@ -903,7 +903,7 @@ fn links_from_the_command_line_wait_for_the_engine() {
     screen.app = App::new(UNICODE, vec!["https://e.com/1".into()]);
     screen.draw();
     assert!(screen.app.dialog.is_none());
-    screen.app.snapshot(Snapshot { downloads: Vec::new(), settings: Settings::default() });
+    screen.app.snapshot(Snapshot::default());
     assert!(screen.text().contains("https://e.com/1"));
 }
 

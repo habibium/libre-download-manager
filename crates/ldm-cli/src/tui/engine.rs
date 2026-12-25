@@ -293,7 +293,8 @@ mod tests {
         let refused = Error::Io(ConnectionRefused.into());
         assert_eq!(describe(&refused), "The download engine is not running");
         assert_eq!(describe(&Error::Io(WouldBlock.into())), "The download engine does not answer");
-        let unknown = RpcError { code: error_code::METHOD_NOT_FOUND, message: "unknown method a".into() };
+        let unknown =
+            RpcError { code: error_code::METHOD_NOT_FOUND, message: "unknown method a".into(), data: None };
         assert!(describe(&Error::Rpc(unknown)).starts_with("The download engine cannot do this"));
     }
 

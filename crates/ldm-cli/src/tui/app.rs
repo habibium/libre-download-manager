@@ -334,6 +334,7 @@ impl App {
                 self.needs_drawing(Dirty::Now);
             }
             EngineEvent::Settings(settings) => self.settings = Some(settings),
+            EngineEvent::Status(_) => {}
         }
     }
 

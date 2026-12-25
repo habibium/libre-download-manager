@@ -217,21 +217,8 @@ pub mod tests {
             state,
             total,
             downloaded,
-            speed: 0,
-            eta_seconds: None,
-            connections: 0,
-            resumable: None,
-            speed_limit: 0,
             error,
-            created_at: 0,
-            finished_at: None,
-            kind: Default::default(),
-            priority: Default::default(),
-            sources: 0,
-            uploaded: 0,
-            upload_speed: 0,
-            verified: false,
-            text: Default::default(),
+            ..DownloadInfo::default()
         };
         describe_again(&mut info);
         info
@@ -248,6 +235,7 @@ pub mod tests {
             error: info.error.as_deref(),
             uploaded: info.uploaded,
             upload_speed: info.upload_speed,
+            note: None,
         });
     }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use ldm_engine::types::EngineEvent;
+use ldm_engine::types::{AddRequest, EngineEvent};
 use ldm_engine::{Engine, Error};
 use ldm_ipc::protocol::*;
 use serde_json::{Value, json};
@@ -16,6 +16,8 @@ use tokio::time::timeout;
 
 use crate::platform::{Door, Reader, Writer};
 
+/// Calls that take long and are of no use to anybody else.
+const ASKS_OTHERS: [&str; 3] = [InspectTorrent::NAME, InspectMedia::NAME, InspectPage::NAME];
 const FAREWELL_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct Server {
@@ -143,7 +145,7 @@ impl<'a> Connection<'a> {
         if request.method == Add::NAME && request.params["verify"] == true {
             return self.add_verified(id.unwrap_or_default(), request).await;
         }
-        let result = if request.method == InspectTorrent::NAME {
+        let result = if ASKS_OTHERS.contains(&request.method.as_str()) {
             tokio::select! {
                 result = dispatch(self.server, request) => result,
                 // Nobody waits for the answer any more, and looking for it costs others something.
@@ -260,6 +262,51 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
             let InspectParams { url, torrent } = parse::<InspectTorrent>(params)?;
             answer::<InspectTorrent>(engine.inspect_torrent(url, torrent).await)
         }
+        SetWhenDone::NAME => {
+            answer::<SetWhenDone>(Ok(engine.set_when_done(parse::<SetWhenDone>(params)?.action)))
+        }
+        MoveInQueue::NAME => {
+            let MoveParams { id, to } = parse::<MoveInQueue>(params)?;
+            answer::<MoveInQueue>(engine.move_in_queue(id, to).await)
+        }
+        SetStartAt::NAME => {
+            let StartAtParams { id, start_at } = parse::<SetStartAt>(params)?;
+            answer::<SetStartAt>(engine.set_start_at(id, start_at).await)
+        }
+        Relocate::NAME => {
+            let RelocateParams { id, filename, directory } = parse::<Relocate>(params)?;
+            answer::<Relocate>(engine.relocate(id, filename, directory).await)
+        }
+        Renew::NAME => {
+            let RenewParams { id, url, headers, cookies, referrer, user_agent } = parse::<Renew>(params)?;
+            let request = AddRequest { headers, cookies, referrer, user_agent, ..AddRequest::new(url) };
+            answer::<Renew>(engine.renew(id, request).await)
+        }
+        AwaitLink::NAME => {
+            let AwaitLinkParams { id, awaits } = parse::<AwaitLink>(params)?;
+            answer::<AwaitLink>(engine.await_link(id, awaits).await)
+        }
+        Unpack::NAME => answer::<Unpack>(engine.unpack(parse::<Unpack>(params)?.id).await),
+        ReadLinks::NAME => answer::<ReadLinks>(Ok(engine.read_links(&parse::<ReadLinks>(params)?.text))),
+        InspectPage::NAME => {
+            let PageParams { url, cookies } = parse::<InspectPage>(params)?;
+            answer::<InspectPage>(engine.page_links(&url, cookies).await)
+        }
+        InspectMedia::NAME => {
+            let PageParams { url, cookies } = parse::<InspectMedia>(params)?;
+            answer::<InspectMedia>(engine.inspect_media(&url, cookies).await)
+        }
+        GetMediaTools::NAME => answer::<GetMediaTools>(Ok(engine.media_tools().await)),
+        InstallMediaTools::NAME => answer::<InstallMediaTools>(engine.install_media_tools().await),
+        RemoveMediaTools::NAME => answer::<RemoveMediaTools>(engine.remove_media_tools().await),
+        ListLogins::NAME => answer::<ListLogins>(Ok(engine.logins())),
+        SetLogin::NAME => {
+            let LoginParams { host, username, password } = parse::<SetLogin>(params)?;
+            answer::<SetLogin>(engine.set_login(&host, username, password).await)
+        }
+        RemoveLogin::NAME => {
+            answer::<RemoveLogin>(engine.remove_login(&parse::<RemoveLogin>(params)?.host).await)
+        }
         GetStats::NAME => answer::<GetStats>(Ok(engine.stats().await)),
         PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
         ResumeAll::NAME => answer::<ResumeAll>(engine.resume_all().await.map(|()| Empty {})),
@@ -333,13 +380,21 @@ fn answer<M: Method>(result: Result<M::Output, Error>) -> Result<Value, RpcError
                 Error::Invalid(_) => error_code::INVALID,
                 Error::Rejected(_) => error_code::REJECTED,
                 Error::WrongState(_) => error_code::WRONG_STATE,
+                Error::Known(_) => error_code::KNOWN,
+                Error::NeedsTools => error_code::NEEDS_TOOLS,
+                Error::NoMedia(_) => error_code::NO_MEDIA,
+                Error::NeedsLogin(_) => error_code::NEEDS_LOGIN,
                 Error::Io(_) => error_code::INTERNAL,
             };
-            Err(rpc_error(code, error.to_string()))
+            let data = match error {
+                Error::Known(id) => Some(ErrorData { id }),
+                _ => None,
+            };
+            Err(RpcError { data, ..rpc_error(code, error.to_string()) })
         }
     }
 }
 
 fn rpc_error(code: i64, message: impl Into<String>) -> RpcError {
-    RpcError { code, message: message.into() }
+    RpcError { code, message: message.into(), data: None }
 }

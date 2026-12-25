@@ -495,6 +495,7 @@ impl Entry {
             error: record.error.as_deref(),
             uploaded,
             upload_speed,
+            note: None,
         });
         DownloadInfo {
             id: record.id,
@@ -518,6 +519,13 @@ impl Entry {
             uploaded,
             upload_speed,
             verified: torrent.is_complete,
+            category: None,
+            start_at: None,
+            page: None,
+            needs_new_link: false,
+            awaits_link: false,
+            is_page: false,
+            unpacked: None,
             text,
         }
     }

@@ -121,7 +121,7 @@ impl Look {
             Connecting => (self.pick("↓", "↓", "v"), Ink::Faint),
             Downloading => (self.pick("↓", "↓", "v"), Ink::Accent),
             Retrying => (self.pick("↻", "!", "~"), Ink::Warn),
-            Checking => (self.pick("≡", "≡", "="), Ink::Accent),
+            Checking | Processing => (self.pick("≡", "≡", "="), Ink::Accent),
             Paused => (self.pick("‖", "║", "|"), Ink::Plain),
             Seeding => (self.pick("↑", "↑", "^"), Ink::Second),
             Completed => (self.pick("✓", "√", "*"), Ink::Good),

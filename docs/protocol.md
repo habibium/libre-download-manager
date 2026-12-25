@@ -57,7 +57,21 @@ The types are defined in `crates/ldm-types`, the method list in `crates/ldm-ipc/
 | `download.set_priority` | `{id, priority}`: `low`, `normal` or `high` | `DownloadInfo` |
 | `download.details` | `{id}` | `DownloadDetails` |
 | `download.select_files` | `{id, files}`, for torrents | `DownloadInfo` |
+| `download.move` | `{id, to}`: `first`, `earlier`, `later` or `last` | `DownloadInfo` |
+| `download.start_at` | `{id, start_at}`, Unix seconds or `null` | `DownloadInfo` |
+| `download.relocate` | `{id, filename?, directory?}` | `DownloadInfo` |
+| `download.renew` | `{id, url, headers?, cookies?, referrer?, user_agent?}` | `DownloadInfo` |
+| `download.await_link` | `{id, awaits}` | `DownloadInfo` |
+| `download.unpack` | `{id}` | `DownloadInfo` |
 | `torrent.inspect` | `{url}` or `{torrent}` | `TorrentPreview` |
+| `media.inspect` | `{url, cookies?}` | `MediaPreview` |
+| `media.tools` `.install_tools` `.remove_tools` | | `MediaTools` |
+| `links.read` | `{text}` | `[Link]` |
+| `page.links` | `{url, cookies?}` | `PageLinks` |
+| `logins.list` | | `[Login]` |
+| `logins.set` | `{host, username, password}` | `[Login]` |
+| `logins.remove` | `{host}` | `[Login]` |
+| `engine.when_done` | `{action}`: `nothing`, `sleep` or `shut_down` | `EngineStatus` |
 | `stats.get` | | `Stats` |
 | `download.pause_all` `.resume_all` `.clear_finished` | | `{}` |
 | `settings.get` | | `Settings` |
@@ -74,18 +88,20 @@ responded by then, `pause` returns what is known, and the download is paused as 
 `cancel` and `remove` fail, and can be tried again then. Other downloads are not affected.
 
 Errors carry a `message` that can be shown to the user. The codes above zero are `1` unknown id,
-`2` unacceptable request, `3` rejected by `verify`, `4` not possible in the current state.
+`2` unacceptable request, `3` rejected by `verify`, `4` not possible in the current state, `5` in the list
+already (`data.id` names it), `6` programs for videos are missing, `7` no video on the page, `8` the site wants a
+login.
 
 ## Events
 
 After `events.subscribe` the engine sends a `snapshot` notification with all downloads and the
-settings, then `event` notifications:
+settings and the status, then `event` notifications:
 
 ```json
 {"jsonrpc":"2.0","method":"event","params":{"type":"updated","data":{"id":3,"state":"downloading"}}}
 ```
 
-Types are `added`, `updated`, `removed` (data is the id) and `settings`. State changes are sent at
+Types are `added`, `updated`, `removed` (data is the id), `settings` and `status`. State changes are sent at
 once, progress at most four times a second per download. A client that reads too slowly gets a new
 `snapshot`, which replaces everything it knew.
 
@@ -134,6 +150,48 @@ files, so there may be gaps between the indexes. More files of a complete torren
 `connections` are the users with a connection, `sources` those who send something. `uploaded` counts over the
 whole life. The addresses of trackers in `download.details` are cut after the host, because those of private
 communities hold a key.
+
+## Videos
+
+With `media` in it, `download.add` takes `url` for a page and fetches the video or sound there, through
+[yt-dlp](https://github.com/yt-dlp/yt-dlp). What `media` leaves out comes from `Settings::media`. The `kind` is
+`media`; the state is `connecting` while the page is read and `processing` while picture and sound are joined.
+`download.details` tells the title, site and quality in `media`, and has no map, connections or sources.
+
+`media.inspect` tells before that what is there: title, picture, heights, sizes, subtitles. For a playlist or a
+channel it lists the `entries`. Each of them is added on its own; `folder` keeps them together.
+
+`cookies` are those of the browser for the page. The engine tries without them first, because sites may block
+accounts that download a lot, and uses them only if the site refuses.
+
+Without the programs, both methods fail with `6`. `media.tools` says what is missing and how large it is; ask the
+user before `media.install_tools`. Ask `media.tools` once a second for the progress of that. A phone brings the
+programs along, or has `is_supported` false.
+
+## Links
+
+`links.read` finds the links in a text, as somebody pastes it, and tells by their addresses what they are: a
+`file`, a `torrent`, `media` for a page of a site that is known for videos, or a `page`. A pattern in square or
+curly brackets makes many of one: `[001-120]`, `[a-f]`, `{jpg,png}`. `page.links` does the same for all links,
+pictures and videos of a web page.
+
+`if_known: "refuse"` makes `download.add` fail with `5` if the same address is in the list, so that the client can
+ask whether to load it again.
+
+**When a link has expired.** `needs_new_link` marks a failed download whose server refuses the address. With a new
+one, `download.renew` goes on where it was, if the file is the same. If the user would rather click the link on
+its `page` again, `download.await_link` waits ten minutes for it: the next verified add with the same name or
+length renews this download instead of making another one.
+
+## Plans
+
+`start_at` holds a download back until then; `download.resume` starts it at once. Outside of
+`Settings::download_hours` nothing starts and what runs goes back into the queue, except for what the user resumes
+by hand meanwhile. In `slow_hours`, or with `slow_now`, `slow_limit` applies.
+
+`EngineStatus` tells what holds right now, as part of the snapshot and in `status` events. `engine.when_done` is
+for once: after the last download, `when_done_at` announces what happens a minute later. Setting `nothing` stops
+it. A client that shows downloads should show this too, with a button for that.
 
 ## Checksums and mirrors
 

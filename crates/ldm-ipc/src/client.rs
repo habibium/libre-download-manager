@@ -134,7 +134,6 @@ impl Client {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::large_enum_variant, reason = "handled one at a time, never collected")]
 pub enum Notification {
     /// Replaces everything received before. Sent first, and again whenever this
     /// client read too slowly and missed events.

@@ -1,5 +1,8 @@
 mod handover;
 mod insight;
+mod links;
+mod media;
+mod planning;
 mod torrents;
 
 use std::cmp::Reverse;
@@ -12,7 +15,7 @@ use std::{fs, io};
 
 use ldm_types::format::{TextInput, display_text};
 use ldm_types::{
-    AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind, Priority, Settings,
+    AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, EngineStatus, Kind, Priority, Settings,
     SettingsPatch, Snapshot, SourceRole,
 };
 use tokio::runtime;
@@ -632,6 +635,31 @@ impl Engine {
             settings.seed_ratio = patch.seed_ratio.unwrap_or(settings.seed_ratio);
             settings.torrent_port = patch.torrent_port.unwrap_or(settings.torrent_port);
             settings.torrent_upnp = patch.torrent_upnp.unwrap_or(settings.torrent_upnp);
+            settings.extra_trackers = patch.extra_trackers.unwrap_or(settings.extra_trackers);
+            settings.sort_into_folders = patch.sort_into_folders.unwrap_or(settings.sort_into_folders);
+            settings.unpack = patch.unpack.unwrap_or(settings.unpack);
+            settings.delete_unpacked = patch.delete_unpacked.unwrap_or(settings.delete_unpacked);
+            settings.download_hours = patch.download_hours.unwrap_or(settings.download_hours);
+            settings.slow_hours = patch.slow_hours.unwrap_or(settings.slow_hours);
+            settings.slow_now = patch.slow_now.unwrap_or(settings.slow_now);
+            settings.slow_limit = patch.slow_limit.unwrap_or(settings.slow_limit);
+            settings.keep_awake = patch.keep_awake.unwrap_or(settings.keep_awake);
+            settings.start_at_login = patch.start_at_login.unwrap_or(settings.start_at_login);
+            if let Some(tracker_lists) = patch.tracker_lists {
+                settings.tracker_lists = tracker_lists;
+            }
+            if let Some(proxy) = patch.proxy {
+                settings.proxy = proxy;
+            }
+            if let Some(categories) = patch.categories {
+                settings.categories = categories;
+            }
+            if let Some(run_after) = patch.run_after {
+                settings.run_after = run_after;
+            }
+            if let Some(media) = patch.media {
+                settings.media = media;
+            }
             clamp(settings);
             let settings = settings.clone();
             self.inner.limiter.set_rate(settings.speed_limit);
@@ -658,6 +686,7 @@ impl Engine {
         let snapshot = Snapshot {
             downloads: state.downloads.values().map(Entry::info).collect(),
             settings: state.settings.clone(),
+            status: EngineStatus::default(),
         };
         (snapshot, self.inner.events.subscribe())
     }
@@ -1120,6 +1149,7 @@ impl Entry {
             error: record.error.as_deref(),
             uploaded: 0,
             upload_speed: 0,
+            note: None,
         });
         DownloadInfo {
             id: record.id,
@@ -1143,6 +1173,13 @@ impl Entry {
             uploaded: 0,
             upload_speed: 0,
             verified: record.verified,
+            category: None,
+            start_at: None,
+            page: None,
+            needs_new_link: false,
+            awaits_link: false,
+            is_page: false,
+            unpacked: None,
             text,
         }
     }

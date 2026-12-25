@@ -172,22 +172,7 @@ pub mod tests {
             directory: "/downloads".into(),
             state,
             total: Some(100),
-            downloaded: 0,
-            speed: 0,
-            eta_seconds: None,
-            connections: 0,
-            resumable: None,
-            speed_limit: 0,
-            error: None,
-            created_at: 0,
-            finished_at: None,
-            kind: Default::default(),
-            priority: Default::default(),
-            sources: 0,
-            uploaded: 0,
-            upload_speed: 0,
-            verified: false,
-            text: Default::default(),
+            ..DownloadInfo::default()
         }
     }
 

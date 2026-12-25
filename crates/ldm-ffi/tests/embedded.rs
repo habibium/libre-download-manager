@@ -56,7 +56,7 @@ fn an_app_downloads_a_file() {
     let (engine, events) = open(root.path());
     let next = || events.recv_timeout(Duration::from_secs(20)).expect("no event");
 
-    let EngineEvent::Snapshot { downloads, settings } = next() else { panic!("no snapshot first") };
+    let EngineEvent::Snapshot { downloads, settings, .. } = next() else { panic!("no snapshot first") };
     assert!(downloads.is_empty());
     assert_eq!(settings.download_dir, root.path().join("Documents").to_str().unwrap());
 

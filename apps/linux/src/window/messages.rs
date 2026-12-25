@@ -84,7 +84,7 @@ impl Window {
     fn receive_notification(&self, notification: Notification) {
         let imp = self.imp();
         match notification {
-            Notification::Snapshot(Snapshot { downloads, settings }) => {
+            Notification::Snapshot(Snapshot { downloads, settings, .. }) => {
                 imp.progress.borrow_mut().clear();
                 self.notice_newest(downloads.iter().map(|info| info.id).max());
                 imp.downloads.replace_all(downloads);
@@ -129,6 +129,7 @@ impl Window {
                 self.refresh();
             }
             EngineEvent::Settings(settings) => self.settings_changed(settings),
+            EngineEvent::Status(_) => {}
         }
     }
 

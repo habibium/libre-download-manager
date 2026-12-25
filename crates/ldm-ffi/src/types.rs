@@ -1,4 +1,6 @@
-use ldm_engine::types::{self as engine, Kind, Priority};
+use ldm_engine::types::{
+    self as engine, Category, Kind, MediaRequest, MediaSettings, Priority, ProxySettings, TimeWindow,
+};
 use ldm_engine::{self as core};
 
 #[derive(uniffi::Record)]
@@ -23,6 +25,8 @@ pub enum DownloadState {
     Downloading,
     Retrying,
     Checking,
+    /// Everything has arrived; picture and sound are being joined, or an archive unpacked.
+    Processing,
     Paused,
     /// A complete torrent that is still sent to others.
     Seeding,
@@ -39,6 +43,7 @@ impl From<engine::DownloadState> for DownloadState {
             engine::DownloadState::Downloading => Self::Downloading,
             engine::DownloadState::Retrying => Self::Retrying,
             engine::DownloadState::Checking => Self::Checking,
+            engine::DownloadState::Processing => Self::Processing,
             engine::DownloadState::Paused => Self::Paused,
             engine::DownloadState::Seeding => Self::Seeding,
             engine::DownloadState::Completed => Self::Completed,
@@ -90,6 +95,18 @@ pub struct Download {
     /// Unix seconds.
     pub created_at: u64,
     pub finished_at: Option<u64>,
+    /// `Category::id`
+    pub category: Option<String>,
+    /// Queued, but not before this time (Unix seconds).
+    pub start_at: Option<u64>,
+    /// The page on which the link was, for getting a new one.
+    pub page: Option<String>,
+    /// Failed because the address does not work any more. `renew` helps.
+    pub needs_new_link: bool,
+    /// The finished file is a web page, although the address did not look like one.
+    pub is_page: bool,
+    /// Folder with the content of the finished archive.
+    pub unpacked: Option<String>,
     /// Ready to show: "Paused", "Failed: the server answered 404 Not Found".
     pub status_text: String,
     /// "12.4 MB of 80.1 MB"
@@ -134,6 +151,12 @@ impl From<engine::DownloadInfo> for Download {
             error: info.error,
             created_at: info.created_at,
             finished_at: info.finished_at,
+            category: info.category,
+            start_at: info.start_at,
+            page: info.page,
+            needs_new_link: info.needs_new_link,
+            is_page: info.is_page,
+            unpacked: info.unpacked.map(|folder| folder.to_string_lossy().into_owned()),
             status_text: info.text.status,
             size_text: info.text.size,
             speed_text: info.text.speed,
@@ -194,6 +217,24 @@ pub struct AddRequest {
     /// Which files of a torrent to fetch, by index. All if missing.
     #[uniffi(default)]
     pub files: Option<Vec<u32>>,
+    /// Look for a video or sound on the page at `url`.
+    #[uniffi(default)]
+    pub media: Option<MediaRequest>,
+    /// Name of a folder below the download folder, for what belongs together.
+    #[uniffi(default)]
+    pub folder: Option<String>,
+    /// `Category::id`, if not by the name of the file.
+    #[uniffi(default)]
+    pub category: Option<String>,
+    /// Not before this time (Unix seconds).
+    #[uniffi(default)]
+    pub start_at: Option<u64>,
+    /// Overrides `Settings::unpack`.
+    #[uniffi(default)]
+    pub unpack: Option<bool>,
+    /// Fails with `Known` if it is in the list already.
+    #[uniffi(default)]
+    pub refuse_known: bool,
 }
 
 impl From<AddRequest> for engine::AddRequest {
@@ -213,6 +254,12 @@ impl From<AddRequest> for engine::AddRequest {
             mirrors: request.mirrors,
             torrent: request.torrent,
             files: request.files,
+            media: request.media,
+            folder: request.folder,
+            category: request.category,
+            start_at: request.start_at,
+            unpack: request.unpack,
+            if_known: if request.refuse_known { engine::IfKnown::Refuse } else { engine::IfKnown::Add },
             ..Self::new(request.url)
         }
     }
@@ -241,6 +288,26 @@ pub struct Settings {
     pub torrent_port: u16,
     /// Ask the router to let incoming torrent connections through.
     pub torrent_upnp: bool,
+    /// Also ask the trackers in `tracker_lists` about public torrents.
+    pub extra_trackers: bool,
+    /// Addresses of lists with one tracker per line, fetched once a day.
+    pub tracker_lists: Vec<String>,
+    pub proxy: ProxySettings,
+    pub categories: Vec<Category>,
+    /// Put files into the folder of their category, unless a request names another folder.
+    pub sort_into_folders: bool,
+    /// Unpack finished archives into a folder next to them.
+    pub unpack: bool,
+    pub delete_unpacked: bool,
+    /// Outside of these hours, downloads wait.
+    pub download_hours: TimeWindow,
+    /// In these hours, `slow_limit` takes the place of `speed_limit`.
+    pub slow_hours: TimeWindow,
+    /// The same right now, whatever the hour.
+    pub slow_now: bool,
+    /// Bytes per second.
+    pub slow_limit: u64,
+    pub media: MediaSettings,
 }
 
 impl From<engine::Settings> for Settings {
@@ -257,6 +324,18 @@ impl From<engine::Settings> for Settings {
             seed_ratio: settings.seed_ratio,
             torrent_port: settings.torrent_port,
             torrent_upnp: settings.torrent_upnp,
+            extra_trackers: settings.extra_trackers,
+            tracker_lists: settings.tracker_lists,
+            proxy: settings.proxy,
+            categories: settings.categories,
+            sort_into_folders: settings.sort_into_folders,
+            unpack: settings.unpack,
+            delete_unpacked: settings.delete_unpacked,
+            download_hours: settings.download_hours,
+            slow_hours: settings.slow_hours,
+            slow_now: settings.slow_now,
+            slow_limit: settings.slow_limit,
+            media: settings.media,
         }
     }
 }
@@ -286,6 +365,30 @@ pub struct SettingsChange {
     pub torrent_port: Option<u16>,
     #[uniffi(default)]
     pub torrent_upnp: Option<bool>,
+    #[uniffi(default)]
+    pub extra_trackers: Option<bool>,
+    #[uniffi(default)]
+    pub tracker_lists: Option<Vec<String>>,
+    #[uniffi(default)]
+    pub proxy: Option<ProxySettings>,
+    #[uniffi(default)]
+    pub categories: Option<Vec<Category>>,
+    #[uniffi(default)]
+    pub sort_into_folders: Option<bool>,
+    #[uniffi(default)]
+    pub unpack: Option<bool>,
+    #[uniffi(default)]
+    pub delete_unpacked: Option<bool>,
+    #[uniffi(default)]
+    pub download_hours: Option<TimeWindow>,
+    #[uniffi(default)]
+    pub slow_hours: Option<TimeWindow>,
+    #[uniffi(default)]
+    pub slow_now: Option<bool>,
+    #[uniffi(default)]
+    pub slow_limit: Option<u64>,
+    #[uniffi(default)]
+    pub media: Option<MediaSettings>,
 }
 
 impl From<SettingsChange> for engine::SettingsPatch {
@@ -302,7 +405,35 @@ impl From<SettingsChange> for engine::SettingsPatch {
             seed_ratio: change.seed_ratio,
             torrent_port: change.torrent_port,
             torrent_upnp: change.torrent_upnp,
+            extra_trackers: change.extra_trackers,
+            tracker_lists: change.tracker_lists,
+            proxy: change.proxy,
+            categories: change.categories,
+            sort_into_folders: change.sort_into_folders,
+            unpack: change.unpack,
+            delete_unpacked: change.delete_unpacked,
+            download_hours: change.download_hours,
+            slow_hours: change.slow_hours,
+            slow_now: change.slow_now,
+            slow_limit: change.slow_limit,
+            media: change.media,
+            ..Self::default()
         }
+    }
+}
+
+/// What holds for all downloads right now.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EngineStatus {
+    /// Unix seconds until which downloads wait because of `Settings::download_hours`.
+    pub waits_until: Option<u64>,
+    /// `Settings::slow_limit` is in force, by the clock or by hand.
+    pub is_slow: bool,
+}
+
+impl From<engine::EngineStatus> for EngineStatus {
+    fn from(status: engine::EngineStatus) -> Self {
+        Self { waits_until: status.waits_until, is_slow: status.is_slow }
     }
 }
 
@@ -312,6 +443,7 @@ pub enum EngineEvent {
     Snapshot {
         downloads: Vec<Download>,
         settings: Settings,
+        status: EngineStatus,
     },
     Added {
         download: Download,
@@ -326,6 +458,9 @@ pub enum EngineEvent {
     SettingsChanged {
         settings: Settings,
     },
+    StatusChanged {
+        status: EngineStatus,
+    },
 }
 
 impl From<engine::Snapshot> for EngineEvent {
@@ -333,6 +468,7 @@ impl From<engine::Snapshot> for EngineEvent {
         Self::Snapshot {
             downloads: snapshot.downloads.into_iter().map(Into::into).collect(),
             settings: snapshot.settings.into(),
+            status: snapshot.status.into(),
         }
     }
 }
@@ -344,6 +480,7 @@ impl From<engine::EngineEvent> for EngineEvent {
             engine::EngineEvent::Updated(info) => Self::Updated { download: info.into() },
             engine::EngineEvent::Removed(id) => Self::Removed { id },
             engine::EngineEvent::Settings(settings) => Self::SettingsChanged { settings: settings.into() },
+            engine::EngineEvent::Status(status) => Self::StatusChanged { status: status.into() },
         }
     }
 }
@@ -366,6 +503,23 @@ pub enum EngineError {
     WrongState {
         reason: String,
     },
+    /// It is in the list already, as `id`.
+    Known {
+        id: u64,
+        reason: String,
+    },
+    /// Nothing on the page that could be fetched as a video.
+    NoMedia {
+        reason: String,
+    },
+    /// The site shows this only to users who are logged in.
+    NeedsLogin {
+        reason: String,
+    },
+    /// Videos do not work here.
+    NoTools {
+        reason: String,
+    },
     Io {
         reason: String,
     },
@@ -377,6 +531,10 @@ impl std::fmt::Display for EngineError {
         | Self::Invalid { reason }
         | Self::Rejected { reason }
         | Self::WrongState { reason }
+        | Self::Known { reason, .. }
+        | Self::NoMedia { reason }
+        | Self::NeedsLogin { reason }
+        | Self::NoTools { reason }
         | Self::Io { reason }) = self;
         f.write_str(reason)
     }
@@ -392,6 +550,10 @@ impl From<core::Error> for EngineError {
             core::Error::Invalid(_) => Self::Invalid { reason },
             core::Error::Rejected(_) => Self::Rejected { reason },
             core::Error::WrongState(_) => Self::WrongState { reason },
+            core::Error::Known(id) => Self::Known { id, reason },
+            core::Error::NoMedia(_) => Self::NoMedia { reason },
+            core::Error::NeedsLogin(_) => Self::NeedsLogin { reason },
+            core::Error::NeedsTools => Self::NoTools { reason },
             core::Error::Io(_) => Self::Io { reason },
         }
     }
