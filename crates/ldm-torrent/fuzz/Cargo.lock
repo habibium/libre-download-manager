@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "ldm-engine"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bytes",
  "core-foundation",
@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "ldm-torrent"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "getrandom 0.4.4",
  "ldm-engine",
@@ -472,14 +472,14 @@ dependencies = [
 
 [[package]]
 name = "ldm-types"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "ldm-windows"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
