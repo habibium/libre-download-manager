@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="LibreDownloadManager.CategoryDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Draft.CanSave, Mode=OneWay}"
+    PrimaryButtonText="Save">
+    <StackPanel MinWidth="300" Spacing="16">
+        <TextBox
+            AutomationProperties.AutomationId="CategoryName"
+            Header="Name"
+            Text="{x:Bind Draft.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBox
+            AutomationProperties.AutomationId="CategoryEndings"
+            Description="With spaces in between, such as mp4 mkv"
+            FlowDirection="LeftToRight"
+            Header="Endings of its files"
+            IsSpellCheckEnabled="False"
+            Text="{x:Bind Draft.Extensions, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+            TextWrapping="Wrap" />
+        <TextBox
+            AutomationProperties.AutomationId="CategoryFolder"
+            Description="A name in the download folder, or a whole path"
+            Header="Folder"
+            IsSpellCheckEnabled="False"
+            PlaceholderText="Like the name"
+            Text="{x:Bind Draft.Folder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+    </StackPanel>
+</ContentDialog>

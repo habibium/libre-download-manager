@@ -26,6 +26,8 @@ public sealed record Category
     public string Folder { get; init; } = "";
     /// <summary>In lower case and without a dot.</summary>
     public Sequence<string> Extensions { get; init; } = [];
+
+    public string Endings => string.Join(' ', Extensions);
 }
 
 [JsonConverter(typeof(SnakeCaseConverter<ProxyMode>))]

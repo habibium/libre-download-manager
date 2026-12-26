@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using LibreDownloadManager.Core.Protocol;
 
 namespace LibreDownloadManager.Core.ViewModels;
@@ -15,7 +16,7 @@ public sealed class TimeWindowViewModel : Observable
     /// <summary>The user has chosen something else.</summary>
     public event Action? Changed;
 
-    public IReadOnlyList<DayChoice> Days { get; }
+    public ObservableCollection<DayChoice> Days { get; }
     public TimeWindow Value => window;
 
     public bool IsOn { get => window.IsOn; set => Change(window with { IsOn = value }); }
