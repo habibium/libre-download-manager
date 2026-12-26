@@ -137,12 +137,12 @@ test-rust:
 
 # Needs Node.js 22 and Chromium.
 test-extension:
-	$(CARGO) build -p ldm-cli -p ldmd -p ldm-native-host
+	$(CARGO) build -p ldm-cli -p ldmd -p ldm-demo -p ldm-native-host
 	node scripts/test-extension.mjs
 
 # Needs Node.js 22, openssl and Firefox: make test-extension-firefox FIREFOX=/path/to/firefox
 test-extension-firefox: xpi
-	$(CARGO) build -p ldm-cli -p ldmd -p ldm-native-host
+	$(CARGO) build -p ldm-cli -p ldmd -p ldm-demo -p ldm-native-host
 	FIREFOX="$(FIREFOX)" node scripts/test-extension-firefox.mjs --extension "$(XPI)"
 
 # Exchanges torrents with other clients on this computer. Needs Python with the libtorrent package:
