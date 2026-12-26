@@ -13,6 +13,8 @@ final class PhoneUITests: XCTestCase {
         continueAfterFailure = false
         isPhone = try setting("LDM_TEST_DEVICE") == "iPhone"
         app = XCUIApplication()
+        // Torrents only ask the tracker of the test.
+        app.launchEnvironment["LDM_TORRENT_NODES"] = ""
         app.launch()
     }
 
