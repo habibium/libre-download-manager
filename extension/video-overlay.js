@@ -197,9 +197,9 @@ globalThis.ldmVideoOverlay ??= (() => {
   }
 
   function place() {
-    if (!host) return;
     const rect = visibleRect();
     if (panel) return placePanel(rect);
+    if (!button) return;
     if (rect.width < SMALLEST.width || rect.height < SMALLEST.height) return leave();
     button.classList.toggle("narrow", rect.width < NARROW);
     const { left, top } = spot(rect, corner, button.getBoundingClientRect().width);
@@ -315,7 +315,7 @@ globalThis.ldmVideoOverlay ??= (() => {
   // Panel
 
   function openPanel(target, site) {
-    focusedBefore = document.activeElement;
+    if (document.activeElement !== host) focusedBefore = document.activeElement;
     clearTimeout(timer);
     button = undefined;
     panel = new Panel(target, {
@@ -359,7 +359,7 @@ globalThis.ldmVideoOverlay ??= (() => {
 
   /** The background knows the site of the tab; a frame only its own. */
   function topSite() {
-    return globalThis === top ? location.hostname.replace(/^www\./, "") : "this site";
+    return window === window.top ? location.hostname.replace(/^www\./, "") : "this site";
   }
 
   /**
@@ -376,6 +376,8 @@ globalThis.ldmVideoOverlay ??= (() => {
     if (isByKeyboard) return;
     event.stopImmediatePropagation();
     if (!event.isTrusted) return;
+    // Pressing the mouse takes the focus along, before the click.
+    if (event.type === "pointerdown" && !panel) focusedBefore = document.activeElement;
     if (event.type === "click") press(root.elementFromPoint(event.clientX, event.clientY));
     if (event.type === "keydown") onKey(event);
   }
@@ -383,7 +385,7 @@ globalThis.ldmVideoOverlay ??= (() => {
   function onKey(event) {
     const steps = { ArrowDown: 1, ArrowUp: -1 };
     if (event.key === "Escape") {
-      // Or the browser would leave full screen, and a dialog of the page close.
+      // Or a dialog of the page would close, too.
       event.preventDefault();
       if (panel) closePanel();
       else hide();
@@ -396,7 +398,7 @@ globalThis.ldmVideoOverlay ??= (() => {
   /** Without the watcher, when the button is switched off and the context menu asks for a panel. */
   const shield = { host: undefined };
   if (!watch) {
-    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "keydown", "keypress", "keyup", "focusin", "focusout"]) {
+    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "keydown", "keypress", "keyup", "focusin"]) {
       addEventListener(type, (event) => shield.host && receive(event), { capture: true });
     }
   }
@@ -427,3 +429,6 @@ globalThis.ldmVideoOverlay ??= (() => {
 
   return { enter, retire };
 })();
+
+// Firefox wants to pass on the last value, which it cannot do with functions.
+undefined;

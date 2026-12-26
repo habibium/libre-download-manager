@@ -3,8 +3,11 @@
 if (!globalThis.ldmVideoWatch) {
   const LOOK_MS = 120;
   const SMALLEST = { width: 200, height: 112 };
-  /** Whatever covers a video belongs to its player, unless their common container is larger by more. */
-  const PLAYER_SHARE = 2.5;
+  /**
+   * Whatever covers a video belongs to its player, unless their common container is larger by more. An upright
+   * video in a wide player takes less than a third of it.
+   */
+  const PLAYER_SHARE = 3.5;
 
   const shadowOf = (element) => {
     if (element.shadowRoot) return element.shadowRoot;
@@ -25,8 +28,12 @@ if (!globalThis.ldmVideoWatch) {
 
   function belongsTo(video, cover) {
     const containers = new Set(containersOf(video));
-    const common = [...containersOf(cover)].find((element) => containers.has(element));
+    const covers = [...containersOf(cover)];
+    const common = covers.find((element) => containers.has(element));
+    // A dialog or menu that the browser shows on top of everything.
+    if (covers.some((element) => element.matches(":modal, :popover-open") && !containers.has(element))) return false;
     if (!common || common === video) return common === video;
+    if (common.matches(":fullscreen")) return true;
     const [outer, own] = [common, video].map((element) => element.getBoundingClientRect());
     return outer.width * outer.height <= own.width * own.height * PLAYER_SHARE;
   }
