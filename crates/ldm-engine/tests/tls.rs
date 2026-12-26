@@ -7,6 +7,7 @@
 mod support;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use ldm_engine::HttpTransport;
@@ -20,8 +21,9 @@ use support::*;
 /// Set before the first connection of any test, because the system's certificates are read then.
 static AUTHORITY: LazyLock<Authority> = LazyLock::new(|| {
     let authority = Authority::new();
-    let folder = tempfile::tempdir().unwrap().keep();
-    let file = folder.join("authority.pem");
+    // Statics are never dropped, so it must not be in a folder that nobody cleans up.
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let file = folder.join(format!("authority-{}.pem", std::process::id()));
     authority.write_to(&file);
     // SAFETY: nothing else in this process reads or writes the environment before this is done, since
     // every test begins here.

@@ -64,7 +64,7 @@ fn an_app_downloads_a_file() {
     assert_eq!(wait(engine.update_settings(change)).unwrap().connections, 4);
 
     let request = |url: String| AddRequest { url, ..AddRequest::default() };
-    let refused = wait(engine.add(request("ftp://example.com/a".to_owned())));
+    let refused = wait(engine.add(request("sftp://example.com/a".to_owned())));
     assert!(matches!(refused, Err(EngineError::Invalid { .. })));
 
     let id = wait(engine.add(request(file.url()))).unwrap().id;
