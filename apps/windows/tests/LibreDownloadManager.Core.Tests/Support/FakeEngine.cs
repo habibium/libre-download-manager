@@ -12,6 +12,8 @@ internal sealed class FakeEngine : IEngine
     /// <summary>Set to have calls fail, or to keep them waiting.</summary>
     public Func<string, object?, Task<object>>? Answer { get; set; }
     public int Retries { get; private set; }
+    /// <summary>The commands that got a connection of their own.</summary>
+    public List<string> SlowCalls { get; } = [];
     public Stats Stats { get; set; } = new();
     public DownloadDetails Details { get; set; } = new();
     public List<InspectParams> Inspections { get; } = [];
@@ -70,7 +72,8 @@ internal sealed class FakeEngine : IEngine
                 Pages.Add(page.Url);
                 return (TResult)(object)await Page!(page.Url);
             default:
-                throw new NotSupportedException(method.Name);
+                SlowCalls.Add(method.Name);
+                return await CallAsync(method, parameters);
         }
     }
 

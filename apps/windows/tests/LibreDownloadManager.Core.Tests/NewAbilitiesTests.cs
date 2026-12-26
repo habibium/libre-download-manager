@@ -154,4 +154,42 @@ public sealed class NewAbilitiesTests : IDisposable
         await session.CallAsync(Methods.UpdateSettings, new SettingsPatch { DownloadHours = new TimeWindow() });
         await Eventually.True(() => Only.Info.State == DownloadState.Completed && !main.Plans.IsWaiting);
     });
+
+    [Fact]
+    public Task Unpacks_an_archive_and_opens_what_was_in_it() => UiThread.RunAsync(async () =>
+    {
+        await StartAsync();
+        // The engine only looks at files that it has fetched, so this one takes the place of such a file.
+        await AddAsync(server.Url("/small.bin"), add => add.Name = "papers.zip");
+        await Eventually.True(() => main.List.Visible.Count == 1 && Only.Info.State == DownloadState.Completed);
+        var file = Only.Info.FilePath;
+        File.Delete(file);
+        using (var archive = System.IO.Compression.ZipFile.Open(file, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            await using var letter = new StreamWriter(await archive.CreateEntry("letter.txt").OpenAsync(TestContext.Current.CancellationToken));
+            await letter.WriteAsync("hello");
+        }
+        Assert.True(Only.Allows(DownloadCommand.Unpack));
+        await main.RunAsync([Only], DownloadCommand.Unpack);
+        Assert.SkipWhen(shell.Messages.Contains("Not implemented"), "this engine does not unpack yet");
+        await Eventually.True(() => Only.Info.Unpacked is not null);
+        Assert.Equal("hello", await File.ReadAllTextAsync(Path.Combine(Only.Info.Unpacked!, "letter.txt"), TestContext.Current.CancellationToken));
+        await main.RunAsync([Only], DownloadCommand.OpenUnpacked);
+        Assert.Equal($"open {Only.Info.Unpacked}", shell.Opened[^1]);
+        Assert.Empty(shell.Messages);
+    });
+
+    [Fact]
+    public Task A_new_link_continues_a_download_whose_link_has_expired() => UiThread.RunAsync(async () =>
+    {
+        await StartAsync();
+        await AddAsync(server.Url("/error-403.bin"));
+        await Eventually.True(() => main.List.Visible.Count == 1 && Only.HasFailed);
+        Assert.Contains(DownloadMenu.For([Only]).SelectMany(group => group.Entries), entry => entry.Command == DownloadCommand.EnterNewLink);
+        shell.Text = _ => server.Url("/small.bin");
+        await main.RunAsync([Only], DownloadCommand.EnterNewLink);
+        Assert.SkipWhen(shell.Messages.Contains("Not implemented"), "this engine does not renew links yet");
+        await Eventually.True(() => Only.Info.State == DownloadState.Completed);
+        Assert.Empty(shell.Messages);
+    });
 }

@@ -110,7 +110,7 @@ public sealed class EngineSessionTests : IClassFixture<TestServer>, IDisposable
         var unknown = await Assert.ThrowsAsync<EngineException>(() => session.CallAsync(Methods.Pause, new IdParams(99)));
         Assert.Equal(EngineFailure.Refused, unknown.Failure);
         Assert.True(char.IsUpper(unknown.Message[0]), unknown.Message);
-        await Assert.ThrowsAsync<EngineException>(() => session.AddAsync(new AddRequest { Url = "ftp://a.test/1" }));
+        await Assert.ThrowsAsync<EngineException>(() => session.AddAsync(new AddRequest { Url = "gopher://a.test/1" }));
         Assert.Equal(Methods.ProtocolVersion, (await session.CallAsync(Methods.Info, new Empty())).Protocol);
     }
 

@@ -201,8 +201,8 @@ public class VideoTests
         add.Text = Page;
         await Eventually.True(() => add.Video.NeedsTools && add.Video.Tools.IsKnown);
         Assert.Equal(
-            "Videos need yt-dlp and FFmpeg. Both are free and come from their projects on GitHub (72.0\u00A0MB).",
-            add.Video.Tools.Invitation);
+            "Videos need yt-dlp, FFmpeg and QuickJS. All are free and come from their projects on GitHub (72.0\u00A0MB).",
+            add.Video.Tools.Message);
         Assert.Equal((true, "Get them (72.0 MB)"), (add.Video.Tools.CanInstall, add.Video.Tools.InstallLabel));
         Assert.Equal(MediaToolsRows, add.Video.Tools.Rows.Select(row => row.Description));
 
@@ -215,6 +215,33 @@ public class VideoTests
 
     private static readonly string[] MediaToolsRows =
         ["Finds and fetches the videos · Missing", "Missing", "Missing, but not always needed"];
+
+    [Fact]
+    public async Task What_makes_videos_better_is_offered_next_to_them()
+    {
+        var program = new MediaTool { Name = "yt-dlp", IsRequired = true, Origin = ToolOrigin.System };
+        engine.Tools = new MediaTools
+        {
+            IsSupported = true, IsReady = true, DownloadSize = 45_000_000,
+            Tools = [program, new MediaTool { Name = "FFmpeg", Note = "Without it, many videos come in a low quality only" }],
+        };
+        engine.Video = _ => Task.FromResult(Bunny with { Qualities = [new MediaQuality { Height = 360 }] });
+        var add = Create();
+        add.Text = Page;
+        await Eventually.True(() => add.Video.IsReady && add.Video.Tools.OffersMore);
+        Assert.Equal("FFmpeg is missing. Without it, many videos come in a low quality only.", add.Video.Tools.Message);
+        Assert.Equal("Get it (45.0 MB)", add.Video.Tools.InstallLabel);
+        await add.Video.Tools.InstallAsync();
+        Assert.True(add.Video.Tools is { OffersMore: true, IsInstalling: true });
+        engine.Video = _ => Task.FromResult(Bunny);
+        engine.Tools = new MediaTools { IsSupported = true, IsReady = true, Tools = [program] };
+        await Eventually.True(() => add.Video.Qualities.Count == 6);
+        Assert.Equal((false, ""), (add.Video.Tools.OffersMore, add.Video.Tools.Message));
+        // An old one is only a matter for the settings.
+        engine.Tools = engine.Tools with { DownloadSize = 20_000_000 };
+        await add.Video.Tools.LoadAsync();
+        Assert.Equal(("Update (20.0 MB)", false), (add.Video.Tools.InstallLabel, add.Video.Tools.HasMessage));
+    }
 
     [Fact]
     public async Task A_refused_video_asks_for_the_programs_as_well()
