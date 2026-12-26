@@ -73,7 +73,6 @@ has compiled stays there for the next time.
 The Mac needs Xcode 26 or newer whose licence was accepted, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Rust
 with both targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. To keep Rust and XcodeGen apart from what
 is installed there, put them below `MAC_DIR` and set `PATH`, `RUSTUP_HOME` and `CARGO_HOME` in the file `env.sh` in it.
-`PATH` has to name XcodeGen's own `bin` folder: through a link it does not find its presets and says "No settings found".
 
 A certificate is of no use this way until the keychain is unlocked in the same session, so sign on the Mac itself.
 
