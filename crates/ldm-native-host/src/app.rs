@@ -10,13 +10,15 @@ const APP: &str = "ldm-gtk";
 /// An app that cannot start, for example without a display, exits within this time.
 const APP_START: Duration = Duration::from_millis(400);
 
-pub fn open() -> io::Result<()> {
+/// `url` is for its form for new downloads.
+pub fn open(url: Option<&str>) -> io::Result<()> {
     let binary = env::current_exe()
         .ok()
         .map(|exe| exe.with_file_name(APP))
         .filter(|path| path.is_file())
         .unwrap_or_else(|| PathBuf::from(APP));
     let mut app = Command::new(binary)
+        .args(url)
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

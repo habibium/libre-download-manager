@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use crate::auth::ServerLogin;
 use crate::content::Content;
 use crate::http::{Request, http_date};
 
@@ -164,6 +165,10 @@ pub struct Resource {
     pub empty_is_416: bool,
     /// Headers without which the answer is 403. For `Cookie`, one pair of many suffices.
     pub required: Vec<(String, String)>,
+    /// Asks for it with 401.
+    pub login: Option<ServerLogin>,
+    /// After so many requests, the address does not work any more and yields this status.
+    pub expiry: Option<(Times, u16)>,
     pub method: Option<&'static str>,
     /// Status and `Location`.
     pub redirect: Option<(u16, String)>,
@@ -231,6 +236,8 @@ impl Resource {
             overload: Overload::Unavailable,
             empty_is_416: true,
             required: Vec::new(),
+            login: None,
+            expiry: None,
             method: None,
             redirect: None,
             content_disposition: None,
@@ -321,6 +328,16 @@ impl Resource {
 
     pub fn require(mut self, header: &str, value: &str) -> Self {
         self.required.push((header.into(), value.into()));
+        self
+    }
+
+    pub fn login(mut self, login: ServerLogin) -> Self {
+        self.login = Some(login);
+        self
+    }
+
+    pub fn expire_after(mut self, requests: impl Into<Times>, status: u16) -> Self {
+        self.expiry = Some((requests.into(), status));
         self
     }
 

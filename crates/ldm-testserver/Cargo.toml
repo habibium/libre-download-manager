@@ -1,6 +1,6 @@
 [package]
 name = "ldm-testserver"
-description = "Misbehaving HTTP server for tests"
+description = "Misbehaving servers and proxies for tests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,13 @@ publish.workspace = true
 
 [dependencies]
 lexopt.workspace = true
+md-5.workspace = true
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
 rustix = { workspace = true, features = ["net"] }
 sha1.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 [dev-dependencies]
 tempfile.workspace = true

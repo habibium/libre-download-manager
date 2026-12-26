@@ -1,13 +1,13 @@
-//! Text values below `HKEY_CURRENT_USER`.
+//! Values below `HKEY_CURRENT_USER`.
 
 use std::io;
 use std::ptr;
 
 use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
-    RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
-    RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegDeleteKeyValueW,
+    RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegSetValueExW,
 };
 
 use crate::text::wide;
@@ -73,6 +73,33 @@ pub fn read(key: &str, name: &str) -> Option<String> {
     }
 }
 
+pub fn read_number(key: &str, name: &str) -> Option<u32> {
+    let mut number = 0_u32;
+    let mut length = size_of_val(&number) as u32;
+    // SAFETY: the number has room for a value of this kind.
+    let result = check(unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_DWORD,
+            ptr::null_mut(),
+            (&raw mut number).cast(),
+            &mut length,
+        )
+    });
+    result.ok().map(|()| number)
+}
+
+/// Also succeeds if there is none.
+pub fn delete_value(key: &str, name: &str) -> io::Result<()> {
+    // SAFETY: both names end with a zero.
+    match check(unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr()) }) {
+        Err(error) if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => Ok(()),
+        result => result,
+    }
+}
+
 /// Fails if there are keys below it.
 pub fn delete(key: &str) -> io::Result<()> {
     // SAFETY: the name ends with a zero.
@@ -125,6 +152,9 @@ mod tests {
         write(&key, "long", &long).unwrap();
         assert_eq!(read(&key, "").as_deref(), Some("default"));
         assert_eq!(read(&key, "long"), Some(long));
+        delete_value(&key, "long").unwrap();
+        delete_value(&key, "long").unwrap();
+        assert_eq!(read(&key, "long"), None);
         assert!(!is_empty(&key) && !is_empty(outer));
         assert!(delete(outer).is_err());
         delete(&key).unwrap();

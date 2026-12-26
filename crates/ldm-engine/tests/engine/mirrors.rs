@@ -450,7 +450,7 @@ fn unacceptable_mirrors() {
     run(async {
         let t = Fixture::new().await;
         let file = t.server.file("/a.bin", MB);
-        for mirror in ["nonsense", "ftp://example.com/a", "https://user:password@example.com/a"] {
+        for mirror in ["nonsense", "sftp://example.com/a", "https://user:password@example.com/a"] {
             let error = t.engine.add(mirrored(file.url(), &[mirror.to_owned()])).await.unwrap_err();
             assert!(matches!(error, Error::Invalid(_)), "{mirror}: {error:?}");
         }

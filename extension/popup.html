@@ -4,34 +4,81 @@
     <meta charset="utf-8">
     <meta name="color-scheme" content="light dark">
     <title>Libre Download Manager</title>
+    <link rel="stylesheet" href="look.css">
     <link rel="stylesheet" href="popup.css">
+    <script src="direction.js" defer></script>
+    <script src="video-panel.js" defer></script>
     <script type="module" src="popup.js"></script>
   </head>
   <body>
     <header>
       <img src="icons/icon-48.png" width="24" height="24" alt="">
       <h1>Libre Download Manager</h1>
+      <p id="status" role="status">Connecting…</p>
     </header>
     <main>
       <section id="access" hidden>
         <p>Your browser does not let this extension see downloads.</p>
         <button id="allow" type="button">Allow on all websites</button>
       </section>
-      <label>
-        Capture downloads
-        <input id="capture" type="checkbox" role="switch" disabled>
-      </label>
-      <label>
-        Skip files under 1 MB
-        <input id="skip-small" type="checkbox" role="switch" disabled>
-      </label>
-      <label id="magnets-row" title="Off, your system decides which program opens them" hidden>
-        Take over magnet links
-        <input id="magnets" type="checkbox" role="switch" disabled>
-      </label>
+      <section id="downloads" aria-labelledby="downloads-title" hidden>
+        <h2 id="downloads-title">Downloads</h2>
+        <ul></ul>
+      </section>
+      <section id="page" aria-labelledby="page-title" hidden>
+        <h2 id="page-title">Videos on this page</h2>
+        <ul id="videos"></ul>
+        <div id="panel" hidden></div>
+        <button id="look" class="row" type="button" hidden>Look for a video</button>
+        <button id="links" class="row" type="button"><span dir="auto">Links on this page…</span></button>
+      </section>
+      <section aria-label="Settings">
+        <label>
+          Take over downloads
+          <input id="capture" type="checkbox" role="switch" disabled>
+        </label>
+        <div id="with-capture">
+          <label>
+            Smallest file to take over
+            <select id="min-size" disabled>
+              <option value="0">Any size</option>
+              <option value="1000000">1 MB</option>
+              <option value="10000000">10 MB</option>
+              <option value="100000000">100 MB</option>
+            </select>
+          </label>
+          <label>
+            <span>Leave Alt+clicks to the browser
+              <small>Hold Alt while you click a download</small></span>
+            <input id="alt-click" type="checkbox" role="switch" disabled>
+          </label>
+          <details>
+            <summary>Always leave to the browser</summary>
+            <label class="field">
+              File types
+              <input id="kept-types" type="text" placeholder="pdf, docx" autocomplete="off" spellcheck="false" disabled>
+            </label>
+            <label class="field">
+              Sites
+              <input id="kept-sites" type="text" placeholder="example.org" autocomplete="off" spellcheck="false" disabled>
+            </label>
+          </details>
+        </div>
+        <label>
+          Button on videos
+          <input id="video-button" type="checkbox" role="switch" disabled>
+        </label>
+        <label id="site-row" hidden>
+          <span dir="auto">On <bdi id="site"></bdi></span>
+          <input id="site-button" type="checkbox" role="switch" disabled>
+        </label>
+        <label id="magnets-row" title="Off, your system decides which program opens them" hidden>
+          Take over magnet links
+          <input id="magnets" type="checkbox" role="switch" disabled>
+        </label>
+      </section>
     </main>
     <footer>
-      <p id="status" role="status">Connecting…</p>
       <button id="open" type="button">Open app</button>
     </footer>
   </body>

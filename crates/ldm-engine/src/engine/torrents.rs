@@ -9,8 +9,8 @@ use std::{fs, io};
 
 use ldm_types::format::{TextInput, display_text};
 use ldm_types::{
-    AddRequest, DownloadDetails, DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind, Settings,
-    TorrentDetails, TorrentPreview,
+    AddRequest, DownloadDetails, DownloadId, DownloadInfo, DownloadState, EngineEvent, IfKnown, Kind,
+    Settings, TorrentDetails, TorrentPreview,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -74,6 +74,8 @@ pub(crate) struct TorrentRecord {
     pub has_content: bool,
     /// All files if missing.
     pub selected: Option<Vec<u32>>,
+    /// It has more than a single file, as far as that is known.
+    pub is_folder: bool,
     /// The name in the download folder belongs to it.
     pub is_claimed: bool,
     pub is_complete: bool,
@@ -106,6 +108,7 @@ pub(super) struct Torrents {
     pub upload_limiter: Arc<crate::limiter::Limiter>,
     pub patience: TorrentPatience,
     pub cache: std::path::PathBuf,
+    pub lists: super::trackers::Lists,
 }
 
 impl Torrents {
@@ -129,7 +132,7 @@ impl Engine {
             (Some(torrent), _) => decode(&torrent)?.into(),
             (None, Some(url)) if is_magnet(&url) => self.content_of_magnet(&client, &url).await?,
             (None, Some(url)) => {
-                let url = super::parse_url(&url)?;
+                let url = crate::links::parse(&url)?;
                 let known = self.inner.lock().preview(|preview| preview.url.as_ref() == Some(&url));
                 match known {
                     Some((content, _)) => content,
@@ -188,7 +191,7 @@ impl Engine {
         } else if is_magnet(&request.url) {
             Source::Magnet
         } else {
-            let url = super::parse_url(&request.url).ok()?;
+            let url = crate::links::parse(&request.url).ok()?;
             let (content, peers) = self.inner.lock().preview(|preview| preview.url.as_ref() == Some(&url))?;
             Source::Content(content, peers)
         };
@@ -242,6 +245,9 @@ impl Engine {
             let adding = self.inner.adding.lock().await;
             let existing = self.inner.lock().find_torrent(&info_hash);
             let Some(id) = existing else { break adding };
+            if request.if_known == IfKnown::Refuse {
+                return Err(Error::Known(id));
+            }
             // That one may have to wait for its drive, which is no reason to keep others from adding.
             drop(adding);
             match self.add_again(id, request).await {
@@ -256,18 +262,22 @@ impl Engine {
         let facts = content.as_ref().map(|(_, facts)| facts);
         let torrent = TorrentRecord {
             has_content: facts.is_some(),
+            is_folder: facts.is_some_and(|facts| !facts.is_file),
             total: facts.map(|facts| selected_size(facts, selected.as_deref())),
             info_hash: info_hash.clone(),
             selected,
             ..TorrentRecord::default()
         };
-        let id = {
+        let filename = suggestion.clone().or_else(|| name.as_deref().and_then(filename::sanitize));
+        let filename = filename.unwrap_or_else(|| info_hash.clone());
+        let (id, plan, directory) = {
             let mut state = self.inner.lock();
             if state.shutting_down {
                 return Err(Error::WrongState("the engine is shutting down"));
             }
+            let (plan, directory) = state.plan(request, &filename, torrent.is_folder)?;
             state.next_id += 1;
-            state.next_id - 1
+            (state.next_id - 1, plan, directory)
         };
         if let Some((content, _)) = &content {
             self.inner.attach(id, Attachment::Content, content.to_vec()).await?;
@@ -276,18 +286,17 @@ impl Engine {
             let mut state = self.inner.lock();
             let record = Record {
                 filename_fixed: suggestion.is_some(),
-                filename: suggestion
-                    .or_else(|| name.as_deref().and_then(filename::sanitize))
-                    .unwrap_or_else(|| info_hash.clone()),
+                filename,
                 url: request.url.trim().to_owned(),
-                directory: request.directory.clone().unwrap_or_else(|| state.settings.download_dir.clone()),
+                directory,
                 speed_limit: request.speed_limit,
                 state: if request.start_paused { DownloadState::Paused } else { DownloadState::Queued },
                 priority: request.priority,
                 torrent: Some(torrent),
+                plan,
                 ..Record::new(id, state.take_queue_position())
             };
-            let mut entry = Entry::new(record, None);
+            let mut entry = Entry::new(record, None, &state.plans.outlook);
             entry.peers = peers;
             self.inner.send(EngineEvent::Added(entry.info()));
             state.downloads.insert(id, entry);
@@ -429,7 +438,7 @@ enum Source {
 }
 
 /// Ends the task when nobody waits for it any more.
-struct Ending<T>(JoinHandle<T>);
+pub(super) struct Ending<T>(pub JoinHandle<T>);
 
 impl<T> Drop for Ending<T> {
     fn drop(&mut self) {
@@ -471,6 +480,7 @@ impl Entry {
         self.live.as_ref()?.torrent.as_ref()?.running.get()
     }
 
+    /// Without what [`super::planning::Outlook`] adds.
     pub(super) fn torrent_info(&self, torrent: &TorrentRecord) -> DownloadInfo {
         let record = &self.record;
         let numbers = self.running().map(|running| running.numbers());
@@ -486,8 +496,12 @@ impl Entry {
         let is_loading = record.state == DownloadState::Downloading && speed > 0;
         let eta_seconds =
             total.filter(|_| is_loading).map(|total| total.saturating_sub(downloaded).div_ceil(speed));
+        let (state, total, downloaded, note) = match self.copy_progress() {
+            Some((copied, total)) => (DownloadState::Processing, Some(total), copied, Some(super::MOVING)),
+            None => (record.state, total, downloaded, None),
+        };
         let text = display_text(&TextInput {
-            state: record.state,
+            state,
             total,
             downloaded,
             speed,
@@ -495,14 +509,14 @@ impl Entry {
             error: record.error.as_deref(),
             uploaded,
             upload_speed,
-            note: None,
+            note,
         });
         DownloadInfo {
             id: record.id,
             url: record.url.clone(),
             filename: record.filename.clone(),
             directory: record.directory.clone(),
-            state: record.state,
+            state,
             total,
             downloaded,
             speed,
@@ -577,6 +591,7 @@ impl Inner {
         TorrentNetwork {
             transport: self.transport.clone(),
             settings: self.torrents.settings.subscribe(),
+            trackers: self.torrents.lists.subscribe(),
             cache: self.torrents.cache.clone(),
         }
     }
@@ -610,7 +625,7 @@ impl Inner {
         run_blocking(&self.runtime, move || Ok(inner.store.read().unwrap().attachment(id, kind))).await
     }
 
-    fn load_facts(&self, id: DownloadId) -> Option<Arc<TorrentFacts>> {
+    pub(super) fn load_facts(&self, id: DownloadId) -> Option<Arc<TorrentFacts>> {
         let content = self.store.read().unwrap().attachment(id, Attachment::Content)?;
         self.torrents.client.as_ref()?.read(&content).ok().map(Arc::new)
     }
@@ -700,6 +715,7 @@ impl Inner {
             suggestion.or_else(|| filename::sanitize(&facts.name)).unwrap_or_else(|| facts.info_hash.clone());
         record.torrent = Some(TorrentRecord {
             has_content: true,
+            is_folder: !facts.is_file,
             total: Some(selected_size(&facts, None)),
             info_hash: facts.info_hash,
             ..TorrentRecord::default()
@@ -830,7 +846,7 @@ impl Inner {
                 torrent.selected =
                     torrent.selected.take().and_then(|files| checked_selection(&files, Some(&facts)).ok());
                 torrent.total = Some(selected_size(&facts, torrent.selected.as_deref()));
-                torrent.has_content = true;
+                (torrent.has_content, torrent.is_folder) = (true, !facts.is_file);
             }
             self.send(EngineEvent::Updated(entry.info()));
         }
@@ -841,17 +857,21 @@ impl Inner {
     /// Reserves a file or folder that nobody else has. As for other downloads, the state knows about
     /// it before it exists.
     async fn claim_name(self: &Arc<Self>, id: DownloadId, client: &Arc<dyn TorrentClient>) -> Result<()> {
-        let (directory, wanted, is_claimed) = {
-            let mut state = self.lock();
-            let record = &state.entry(id)?.record;
-            let is_claimed = record.torrent.as_ref().is_some_and(|torrent| torrent.is_claimed);
-            (record.directory.clone(), record.filename.clone(), is_claimed)
-        };
-        if is_claimed {
+        let is_claimed = |torrent: &TorrentRecord| torrent.is_claimed;
+        if self.lock().entry(id)?.record.torrent.as_ref().is_some_and(is_claimed) {
             return Ok(());
         }
         let Some(content) = self.load(id, Attachment::Content).await? else { return Ok(()) };
         let is_file = client.read(&content).map_err(Error::Invalid)?.is_file;
+        let (directory, wanted) = {
+            let mut state = self.lock();
+            let record = &mut state.entry(id)?.record;
+            if let Some(torrent) = &mut record.torrent {
+                torrent.is_folder = !is_file;
+            }
+            let wanted = record.filename.clone();
+            (state.settle_directory(id, &wanted)?, wanted)
+        };
         for number in 0..=MAX_NUMBER {
             let name = match (is_file, number) {
                 (true, _) => filename::numbered(&wanted, number),
@@ -871,10 +891,7 @@ impl Inner {
             }
             {
                 let mut state = self.lock();
-                let is_taken = state.downloads.values().map(|entry| &entry.record).any(|other| {
-                    other.id != id && other.part.as_ref() == Some(&part) && other.directory == directory
-                });
-                if is_taken {
+                if state.is_claimed(id, &directory, &part) {
                     continue;
                 }
                 let record = &mut state.entry(id)?.record;
@@ -1084,7 +1101,11 @@ impl State {
 
     /// A torrent that nobody sends must not keep a place that others could use.
     fn let_others_go_first(&mut self, id: DownloadId) {
-        let is_waiting = |entry: &Entry| entry.record.state == DownloadState::Queued && entry.live.is_none();
+        let is_waiting = |entry: &Entry| {
+            entry.record.state == DownloadState::Queued
+                && entry.live.is_none()
+                && !self.has_to_wait(&entry.record)
+        };
         let active = self.downloads.values().filter(|entry| entry.record.state.is_active()).count();
         if active < self.settings.max_concurrent as usize || !self.downloads.values().any(is_waiting) {
             return;
@@ -1122,6 +1143,15 @@ struct Host {
     id: DownloadId,
 }
 
+impl Host {
+    fn unpack_if_wanted(&self, state: &mut State) {
+        let is_wanted = state.downloads.get(&self.id).is_some_and(|entry| state.is_to_unpack(&entry.record));
+        if let Some(entry) = state.downloads.get_mut(&self.id).filter(|_| is_wanted) {
+            self.inner.start_unpacking(entry, false);
+        }
+    }
+}
+
 impl TorrentHost for Host {
     fn enter(&self, phase: TorrentPhase) {
         let mut state = self.inner.lock();
@@ -1154,7 +1184,10 @@ impl TorrentHost for Host {
                     entry.record.state = DownloadState::Seeding;
                 }
                 if is_new {
+                    // To others it is sent in the same hours as any other.
+                    entry.record.plan.ignores_hours = false;
                     state.statistics.count(now(), 0, 0, 1);
+                    self.unpack_if_wanted(&mut state);
                 }
             }
         }

@@ -63,6 +63,12 @@ $(XPI): $(addprefix extension/,$(EXTENSION))
 	@echo "Built $@"
 
 # What a release offers for Linux and browsers.
+# Paths of the computer that builds a release stay out of the programs.
+PLAIN_PATHS = --remap-path-prefix=$(or $(CARGO_HOME),$(HOME)/.cargo)=/cargo \
+	--remap-path-prefix=$(shell rustc --print sysroot)=/rust --remap-path-prefix=$(CURDIR)=.
+
+dist dist-android: export RUSTFLAGS = $(PLAIN_PATHS)
+
 dist: build xpi
 	rm -rf target/stage
 	$(MAKE) --no-print-directory install DESTDIR="$(CURDIR)/target/stage/$(LINUX_PACKAGE)" PREFIX= > /dev/null
@@ -127,6 +133,7 @@ uninstall:
 ifeq ($(DESTDIR),)
 	@if [ -x "$(BINDIR)/ldm" ]; then "$(BINDIR)/ldm" stop; fi
 	@scripts/register-browsers.sh unregister "$(BINDIR)/ldm-native-host"
+	@rm -f "$${XDG_CONFIG_HOME:-$$HOME/.config}/autostart/$(APP_ID).Engine.desktop"
 endif
 	rm -f $(foreach file,$(INSTALLED),"$(DESTDIR)$(file)")
 	-@rmdir "$(DESTDIR)$(APPDIR)/extension/icons" "$(DESTDIR)$(APPDIR)/extension" "$(DESTDIR)$(APPDIR)" 2> /dev/null || true
@@ -145,12 +152,12 @@ test-rust:
 
 # Needs Node.js 22 and Chromium.
 test-extension:
-	$(CARGO) build -p ldm-cli -p ldmd -p ldm-native-host
+	$(CARGO) build -p ldm-cli -p ldmd -p ldm-demo -p ldm-native-host
 	node scripts/test-extension.mjs
 
 # Needs Node.js 22, openssl and Firefox: make test-extension-firefox FIREFOX=/path/to/firefox
 test-extension-firefox: xpi
-	$(CARGO) build -p ldm-cli -p ldmd -p ldm-native-host
+	$(CARGO) build -p ldm-cli -p ldmd -p ldm-demo -p ldm-native-host
 	FIREFOX="$(FIREFOX)" node scripts/test-extension-firefox.mjs --extension "$(XPI)"
 
 # Exchanges torrents with other clients on this computer. Needs Python with the libtorrent package:

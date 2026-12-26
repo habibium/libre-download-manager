@@ -4,3 +4,4 @@
 *.zip
 /crates/ldm-torrent/interop/target
 __pycache__/
+!/crates/ldm-archive/tests/data/*.zip
