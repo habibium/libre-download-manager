@@ -8,6 +8,9 @@ enum DownloadSheet: Identifiable {
     case link(LinkForm)
     case start(StartForm)
     case login(LoginFields)
+    #if os(iOS)
+        case folder(FolderForm)
+    #endif
 
     var id: String {
         switch self {
@@ -16,6 +19,9 @@ enum DownloadSheet: Identifiable {
         case .link: "link"
         case .start: "start"
         case .login: "login"
+        #if os(iOS)
+            case .folder: "folder"
+        #endif
         }
     }
 }
@@ -52,6 +58,9 @@ struct DownloadSheetView: View {
             LoginView(fields: fields, logins: Logins(engine: downloads.engine)) {
                 if let id = fields.download { downloads.perform(.resume, on: [id]) }
             }
+        #if os(iOS)
+            case .folder(let form): FolderView(form: form, downloads: downloads)
+        #endif
         }
     }
 }
@@ -189,7 +198,7 @@ private struct LinkView: View {
                     .labelStyle(.iconOnly)
                 }
             } header: {
-                Text(form.filename).lineLimit(1).truncationMode(.middle)
+                Text("New link for “\(form.filename)”").lineLimit(2).truncationMode(.middle)
             } footer: {
                 Text("If it leads to the same file, the download goes on where it was")
             }

@@ -22,8 +22,8 @@ public enum Format {
         size(bytesPerSecond) + "/s"
     }
 
-    /// "2 MB", because nothing on an axis needs "2.0 MB".
-    static func axisSize(_ bytes: UInt64) -> String {
+    /// "2 MB", where nobody needs "2.0 MB": on an axis, or for what is only estimated.
+    public static func roundSize(_ bytes: UInt64) -> String {
         size(bytes).replacing(".0" + space, with: space)
     }
 

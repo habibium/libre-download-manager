@@ -192,7 +192,7 @@ public struct MediaTools: Decodable, Sendable, Equatable {
     /// "Videos need yt-dlp and FFmpeg. Both are free and come from their projects on GitHub (72 MB)."
     public var request: String {
         let names = tools.filter { $0.isRequired && $0.origin == .missing }.map(\.name)
-        let size = downloadSize > 0 ? " (\(Format.size(downloadSize)))" : ""
+        let size = downloadSize > 0 ? " (\(Format.roundSize(downloadSize)))" : ""
         return switch names.count {
         case 0: "Videos need more programs. They are free and come from their projects on GitHub\(size)."
         case 1: "Videos need \(names[0]). It is free and comes from its project on GitHub\(size)."

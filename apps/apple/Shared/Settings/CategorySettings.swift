@@ -32,7 +32,10 @@ struct CategorySettings: View {
                     Button("Restore Defaults", action: editor.restoreCategories)
                 }
             }
-            .buttonStyle(.borderless)
+            #if os(iOS)
+                // Otherwise a tap anywhere in the row presses both.
+                .buttonStyle(.borderless)
+            #endif
         } header: {
             Text("Categories")
         } footer: {

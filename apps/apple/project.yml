@@ -100,6 +100,22 @@ targets:
         NSNetworkVolumesUsageDescription: You have chosen a folder on this drive for downloads.
         NSLocalNetworkUsageDescription: This is needed to download from devices in your network.
 
+  # Draws the views into files, without a window: scripts/pictures.sh
+  macOSPictures:
+    type: tool
+    platform: macOS
+    sources:
+      - path: macOS
+        excludes: [Main.swift, Info.plist, "**/*.xcassets", "**/*.icon"]
+      - path: Shared
+        excludes: ["**/*.xcassets"]
+      - Pictures/macOS
+    dependencies:
+      - package: LdmKit
+        product: LdmKit
+      - package: LdmKit
+        product: LdmDaemon
+
   iOS:
     type: application
     platform: iOS
@@ -228,6 +244,10 @@ schemes:
         macOS: all
     test:
       targets: [macOSUITests]
+  macOSPictures:
+    build:
+      targets:
+        macOSPictures: all
   iOS:
     build:
       targets:

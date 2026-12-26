@@ -42,8 +42,9 @@ struct DownloadListView: View {
             ListHeader(host: app, connect: app.engine.retryNow) { app.panel = .statistics }
         }
         .bottomBar {
-            ClipboardNotice(offers: app.clipboard, downloads: downloads)
-            if app.browserHint.isNeeded, !downloads.list.isEmpty {
+            if app.clipboard.finding != nil {
+                ClipboardNotice(offers: app.clipboard, downloads: downloads)
+            } else if app.browserHint.isNeeded, !downloads.list.isEmpty {
                 Notice(
                     text: "Take over downloads from your browser", symbol: "globe",
                     dismiss: app.browserHint.dismiss

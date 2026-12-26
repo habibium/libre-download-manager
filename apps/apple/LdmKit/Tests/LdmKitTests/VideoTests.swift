@@ -21,7 +21,7 @@ struct VideoTests {
         #expect(draft.facts == "Ada · VideoTest · 10:35")
         #expect(
             draft.qualities.map(draft.title).map { $0.replacing("\u{a0}", with: " ") } == [
-                "Best", "2160p60 HDR · 1.3 GB", "1080p · 310.0 MB", "480p", "Sound only · 10.0 MB",
+                "Best", "2160p60 HDR · 1.3 GB", "1080p · 310 MB", "480p", "Sound only · 10 MB",
                 "Sound only as MP3",
             ])
         #expect(draft.quality == .best)
@@ -133,7 +133,7 @@ struct VideoTests {
         #expect(!engine.calls.contains("install"))
         #expect(
             draft.programs.tools?.request
-                == "Videos need yt-dlp. It is free and comes from its project on GitHub (9.0\u{a0}MB).")
+                == "Videos need yt-dlp. It is free and comes from its project on GitHub (9\u{a0}MB).")
         await draft.getPrograms()
         #expect(draft.progress == .ready)
     }

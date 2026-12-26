@@ -21,8 +21,9 @@ final class AppModel {
     let downloads: DownloadsModel
     let browsers = BrowserSetup()
     let terminal = TerminalSetup()
-    let browserHint = BrowserHint()
-    let clipboard = ClipboardOffers()
+    let browserHint: BrowserHint
+    let clipboard: ClipboardOffers
+    @ObservationIgnored private let memory: UserDefaults
 
     var selection: Set<DownloadID> = []
     var preview: URL?
@@ -33,21 +34,26 @@ final class AppModel {
     var settingsTab = SettingsTab.general
     /// Set by a view, because only views can open the settings.
     @ObservationIgnored var showSettings: (() -> Void)?
-    var showsMenuBarItem = UserDefaults.standard.bool(forKey: menuBarKey) {
+    var showsMenuBarItem: Bool {
         didSet {
-            UserDefaults.standard.set(showsMenuBarItem, forKey: Self.menuBarKey)
+            memory.set(showsMenuBarItem, forKey: Self.menuBarKey)
             watchForMenuBar()
         }
     }
     /// The window watches as well, but it may be closed.
     @ObservationIgnored private var watching: Task<Void, Never>?
-    var panel = UserDefaults.standard.string(forKey: panelKey).flatMap(Panel.init) ?? .details {
-        didSet { UserDefaults.standard.set(panel.rawValue, forKey: Self.panelKey) }
+    var panel: Panel {
+        didSet { memory.set(panel.rawValue, forKey: Self.panelKey) }
     }
     /// Those to put into another folder.
     @ObservationIgnored private var moving: (ids: Set<DownloadID>, retries: Bool) = ([], false)
 
-    init() {
+    init(memory: UserDefaults = .standard) {
+        self.memory = memory
+        browserHint = BrowserHint(memory: memory)
+        clipboard = ClipboardOffers(memory: memory)
+        showsMenuBarItem = memory.bool(forKey: Self.menuBarKey)
+        panel = memory.string(forKey: Self.panelKey).flatMap(Panel.init) ?? .details
         // An engine of another version is replaced, except the one of UI tests that only pretends.
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         engine = DaemonEngine(version: UserDefaults.standard.bool(forKey: "LDMAnyEngine") ? nil : version)

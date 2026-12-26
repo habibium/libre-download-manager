@@ -110,11 +110,11 @@ public final class VideoDraft {
         return (heights.isEmpty ? [] : [.best] + heights) + [.sound, .mp3]
     }
 
-    /// "1080p · 310.0 MB"
+    /// "1080p · 310 MB"
     public func title(of quality: VideoQuality) -> String {
         guard let preview, !isList else { return quality.title }
         func with(_ size: UInt64?, _ name: String) -> String {
-            size.map { "\(name) · \(Format.size($0))" } ?? name
+            size.map { "\(name) · \(Format.roundSize($0))" } ?? name
         }
         switch quality {
         case .height(let height):
