@@ -64,6 +64,10 @@ public sealed record Memories
     public bool KnowsBrowser { get; init; }
     /// <summary>The newest download the app knew when it was last open.</summary>
     public ulong? NewestDownload { get; init; }
+    /// <summary>Links that were copied elsewhere are offered when the window gets the focus.</summary>
+    public bool OffersClipboard { get; init; } = true;
+    /// <summary>Of the text that was offered last. The text itself is nobody's business.</summary>
+    public string? ClipboardHash { get; init; }
 }
 
 [JsonSerializable(typeof(Memories))]

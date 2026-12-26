@@ -135,7 +135,7 @@ public sealed class TorrentTests : IDisposable
         await Eventually.True(() => main.CanAdd);
         using var patience = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         var link = new InspectParams(Url: $"magnet:?xt=urn:btih:{new string('a', 40)}");
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.InspectAsync(link, patience.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.AskAsync(Methods.InspectTorrent, link, patience.Token));
         // Other calls do not wait for it.
         Assert.Equal(0UL, (await session.QueryAsync(Methods.Stats, new Empty())).Speed);
     });
@@ -147,7 +147,7 @@ public sealed class TorrentTests : IDisposable
         await Eventually.True(() => main.CanAdd);
         var broken = new InspectParams(Torrent: Convert.ToBase64String("d4:name4:testee"u8));
         var error = await Assert.ThrowsAsync<EngineException>(
-            () => session.InspectAsync(broken, TestContext.Current.CancellationToken));
+            () => session.AskAsync(Methods.InspectTorrent, broken, TestContext.Current.CancellationToken));
         Assert.StartsWith("This ", error.Message, StringComparison.Ordinal);
     });
 }

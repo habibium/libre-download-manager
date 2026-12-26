@@ -1,12 +1,13 @@
 //! Keeps looking for other users of one torrent, in every way that it allows.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
 use crate::metainfo::InfoHash;
@@ -83,8 +84,12 @@ impl Discovery {
             is_quiet: request.is_quiet,
         });
         let mut tasks = JoinSet::new();
+        if !request.is_private && !request.is_quiet {
+            let own = request.trackers.concat();
+            tasks.spawn(shared.clone().follow_extra_trackers(own, completion.clone()));
+        }
         for tier in request.trackers {
-            tasks.spawn(shared.clone().follow_trackers(tier, completion.clone()));
+            tasks.spawn(shared.clone().follow_trackers(tier, true, completion.clone()));
         }
         if !request.is_private {
             tasks.spawn(shared.clone().follow_dht());
@@ -129,8 +134,41 @@ impl Shared {
         tracker::announce(&self.network.environment.transport, url, &announce).await
     }
 
+    /// Those that the user wants to be asked as well. They may change while the torrent runs.
+    async fn follow_extra_trackers(self: Arc<Self>, own: Vec<String>, completion: watch::Receiver<bool>) {
+        let mut trackers = self.network.environment.trackers.clone();
+        let mut tasks = JoinSet::new();
+        let mut running: HashMap<String, AbortHandle> = HashMap::new();
+        loop {
+            let wanted = trackers.borrow_and_update().clone();
+            running.retain(|url, task| {
+                let stays = wanted.contains(url);
+                if !stays {
+                    task.abort();
+                }
+                stays
+            });
+            for url in wanted.iter().filter(|url| !own.contains(url)) {
+                running.entry(url.clone()).or_insert_with(|| {
+                    let tier = vec![url.clone()];
+                    tasks.spawn(self.clone().follow_trackers(tier, false, completion.clone()))
+                });
+            }
+            tokio::select! {
+                Ok(()) = trackers.changed() => {}
+                Some(_) = tasks.join_next() => {}
+                else => return,
+            }
+        }
+    }
+
     /// One tracker of a tier is enough; the others stand in for it.
-    async fn follow_trackers(self: Arc<Self>, mut tier: Vec<String>, mut completion: watch::Receiver<bool>) {
+    async fn follow_trackers(
+        self: Arc<Self>,
+        mut tier: Vec<String>,
+        is_own: bool,
+        mut completion: watch::Receiver<bool>,
+    ) {
         self.network.wait_for_port().await;
         let mut event = Event::Started;
         let mut pause = FIRST_PAUSE;
@@ -144,7 +182,8 @@ impl Shared {
                         answer = Some(found);
                         break;
                     }
-                    Err(reason) => self.report(&tier[index], reason),
+                    Err(reason) if is_own => self.report(&tier[index], reason),
+                    Err(_) => {}
                 }
             }
             let wait = match answer {

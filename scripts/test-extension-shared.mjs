@@ -6,8 +6,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -22,7 +24,7 @@ export const { values: options } = parseArgs({
   },
 });
 
-const SHARDS = 3;
+const SHARDS = 4;
 if (options.shard === undefined) {
   const shards = Array.from({ length: SHARDS }, (_, shard) => {
     const args = [...process.argv.slice(1), `--shard=${shard}`];
@@ -35,7 +37,7 @@ if (options.shard === undefined) {
 }
 export const shard = Number(options.shard);
 
-const root = path.resolve(import.meta.dirname, "..");
+export const root = path.resolve(import.meta.dirname, "..");
 export const extension = path.resolve(options.extension ?? path.join(root, "extension"));
 export const programs = path.join(root, "target", options.release ? "release" : "debug");
 const engineProgram = process.env.LDM_DAEMON ?? path.join(programs, "ldmd");
@@ -229,6 +231,81 @@ export function setEngine(available) {
   if (available) fs.symlinkSync(engineProgram, env.LDM_DAEMON);
 }
 
+let otherEngine;
+
+/** Puts something else in the place of the engine until `restoreEngine`. */
+async function replaceEngine(start) {
+  ldm("stop");
+  fs.rmSync(env.LDM_SOCKET, { force: true });
+  otherEngine = await start();
+  await until("the other engine", () => fs.existsSync(env.LDM_SOCKET));
+}
+
+export async function restoreEngine() {
+  await otherEngine?.();
+  otherEngine = undefined;
+}
+
+/** The engine that only pretends, with one of its scenes. */
+export function useDemo(scene) {
+  return replaceEngine(() => {
+    const demo = spawn(path.join(programs, "ldm-demo"), [scene], { env, stdio: "ignore" });
+    return () => {
+      demo.kill();
+      fs.rmSync(env.LDM_SOCKET, { force: true });
+    };
+  });
+}
+
+const protocol = /PROTOCOL_VERSION: u32 = (\d+)/.exec(
+  fs.readFileSync(path.join(root, "crates/ldm-ipc/src/protocol.rs"), "utf8"),
+)[1];
+
+export const refusal = (code, message) => ({ refused: { code, message } });
+
+export const downloadInfo = (more) => ({
+  id: 1, url: "", filename: "a.bin", directory: "/", state: "downloading", total: null, downloaded: 0, speed: 0,
+  eta_seconds: null, connections: 1, resumable: true, speed_limit: 0, error: null, created_at: 0, finished_at: null,
+  text: { status: "", size: "", speed: "", eta: "", summary: "" }, ...more,
+});
+
+/**
+ * An engine that gives the answers of the test, and tells in the list it returns what it was asked. `answers`
+ * has a function for each method that matters.
+ */
+export async function useAnswers(answers) {
+  const requests = [];
+  const all = {
+    "engine.info": () => ({ version: "test", protocol: Number(protocol), pid: 1 }),
+    "settings.get": () => ({}),
+    "download.list": () => [],
+    "download.add": () => downloadInfo(),
+    ...answers,
+  };
+  await replaceEngine(async () => {
+    const sockets = new Set();
+    const server = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {});
+      readline.createInterface({ input: socket }).on("line", async (line) => {
+        const { id, method, params } = JSON.parse(line);
+        const request = { method, params, isOver: false };
+        requests.push(request);
+        socket.on("close", () => (request.isGone = !request.isOver));
+        const result = all[method] ? await all[method](params) : refusal(-32601, "unknown method");
+        request.isOver = true;
+        socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...(result.refused ? { error: result.refused } : { result }) })}\n`);
+      });
+    });
+    await new Promise((resolve) => server.listen(env.LDM_SOCKET, resolve));
+    return async () => {
+      sockets.forEach((socket) => socket.destroy());
+      await new Promise((resolve) => server.close(resolve));
+    };
+  });
+  return Object.assign(requests, { of: (name) => requests.filter(({ method }) => method === name).map(({ params }) => params) });
+}
+
 export function registerHost() {
   const args = ["register", path.join(dirs.bin, "ldm-native-host")];
   const { status, stderr } = spawnSync(path.join(root, "scripts/register-browsers.sh"), args, { env, encoding: "utf8" });
@@ -266,6 +343,7 @@ function cleanUp() {
     // The group, because helper processes outlive the browser and recreate the profile.
     if (browser) process.kill(-browser.pid, "SIGKILL");
   } catch {}
+  otherEngine?.();
   // A host that is still at work could start the engine again.
   setEngine(false);
   spawnSync(path.join(programs, "ldm"), ["stop"], { env, timeout: 5_000 });
@@ -346,7 +424,7 @@ export function popupChecks({ open, badge, manifest, takeScreenshots }) {
 
       fs.writeFileSync(app, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
       await openApp();
-      await until("the failure", async () => /cannot open the app/.test(await statusOf(popup)));
+      await until("the failure", async () => /Cannot open the app/.test(await statusOf(popup)));
 
       fs.writeFileSync(app, `#!/bin/sh\ntouch "${opened}"\n`);
       await until("the button", () => popup.evaluate(`!document.querySelector("#open").disabled`));
@@ -392,10 +470,12 @@ export async function run(checks, { reset, last = {}, finish }) {
     try {
       if (!(name in last)) await reset();
       await check();
+      await restoreEngine();
       console.log(`ok    ${name} (${Date.now() - start} ms)`);
     } catch (error) {
       failures += 1;
       console.log(`FAIL  ${name}\n${error.stack}`);
+      await restoreEngine();
     }
   }
   await finish();

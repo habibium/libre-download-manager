@@ -1,7 +1,7 @@
 # Libre Download Manager
 
-A download manager for Linux, Windows, Mac, iPhone, iPad and Android. It fetches files over several
-connections at once, pauses and resumes them, survives restarts, and takes over downloads from your
+A download manager for Linux, Windows, Mac, iPhone, iPad and Android. It fetches files from web and FTP servers
+over several connections at once, pauses and resumes them, survives restarts, and takes over downloads from your
 browser. It also loads torrents, from magnet links and `.torrent` files. On a computer it consists of:
 
 - the app, `ldm-gtk` on Linux
@@ -62,6 +62,7 @@ a file with secrets: `ldm add URL --cookie '@cookies.txt'`.
 | Finished downloads | your Downloads folder, wherever you have moved it, or the `download-dir` setting |
 | Settings, list, log | `%LOCALAPPDATA%\libre-download-manager`, readable for your user only |
 | Programs, extension | `%LOCALAPPDATA%\Programs\Libre Download Manager` |
+| Start at login | the value "Libre Download Manager" in `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, if you want that |
 | Browser registration | `HKEY_CURRENT_USER\Software\<browser>\NativeMessagingHosts` |
 
 Like a browser, the engine marks finished files as coming from the internet, so Windows may ask before it opens
@@ -222,9 +223,14 @@ over what Firefox is certain to save, and it leaves these to Firefox as well:
 
 The browser's malware check of finished downloads does not cover the files that the app fetches.
 
-Click the icon to switch capturing off, or to skip files under 1 MB. **Download link with Libre
-Download Manager** in the context menu of links, images, audio and video works even when capturing is
-off.
+Click the icon to change what the app takes over:
+
+- **Take over downloads** switches all of this off. The context menu and the button on videos go on working.
+- **Smallest file to take over** leaves small files to the browser.
+- **Leave Alt+clicks to the browser**: hold Alt while you click, and the browser downloads it this once.
+- **Always leave to the browser** takes file types, such as `pdf, docx`, and sites, with everything below them.
+
+The popup also shows the first downloads that are running, with buttons to pause and resume them.
 
 **Torrents.** A `.torrent` file goes to the app like every other download, whatever its size, and the app then
 loads what it stands for. Magnet links stay with the program that your system uses for them until you decide
@@ -234,7 +240,40 @@ otherwise:
 - In Firefox, open **Settings › General › Applications**, find `magnet` and choose Libre Download Manager. If
   your system has no other program for them, Firefox uses it right away. It asks before it adds a torrent.
 
-A "!" on the icon means that the browser withholds access to websites from the extension, so it sees no
+### Videos and sound
+
+Move the pointer over a video, and a small **Download** button appears in a corner of it, also in full screen and in
+videos that are embedded from other sites. It offers the best quality and the sound alone at once, and every other quality
+with its size as soon as the app has looked at the page. The app fetches the video with
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), which knows more than a thousand sites. If the programs for that are
+missing, the panel asks before it gets them.
+
+- The app looks at the address of the page or, in a list of posts, at that of the post. If there is nothing it knows, it
+  takes the stream that the player has loaded, or else the file that the page plays.
+- The **popup** lists the videos of the page, too. That helps where the button cannot appear: if the browser itself shows
+  the video in full screen, or if you use the keyboard.
+- In the **context menu**, there is **Download video** on videos, **Download video behind this link** on links, and
+  **Download video on this page** everywhere else.
+- Some sites only show a video to people who are logged in. Log in with this browser, and the app can fetch it as well. It
+  tries without your login first, because sites may block accounts that download a lot.
+
+Videos with copy protection, as on Netflix, cannot be fetched.
+
+**To hide the button**, open its panel, click **⋯** and choose this site or all of them. The switches **Button on videos**
+and **On** (the site) in the popup bring it back.
+
+### Many links at once
+
+**Links on this page…** in the popup, or **Download links on this page…** in the context menu, opens a list of
+everything the page leads to, with its pictures and videos. Filter it by type, search it, and choose with the check
+boxes; with Shift, everything in between is chosen as well. The files go into a folder with the name of the page.
+
+**Download selected links** in the context menu does the same with the selected part of a page, also with addresses
+that are only written there as text.
+
+### If the icon shows a "!"
+
+It means that the browser withholds access to websites from the extension, so it sees no
 downloads. Click the icon to allow it.
 
 ### Why an extension?
@@ -253,15 +292,29 @@ Browsers offer no setting for an external download manager, and the alternatives
 | Permission | Used to |
 |---|---|
 | `downloads` | notice downloads and cancel the browser's copy |
-| `cookies` | fetch files that need you to be logged in |
-| `webRequest` | tell form submissions from links and, in Firefox, repeat a request with the same cookies |
+| `cookies` | fetch files and videos that need you to be logged in |
+| `webRequest` | tell form submissions from links, notice the streams (`.m3u8`, `.mpd`) that a player loads and, in Firefox, repeat a request with the same cookies |
 | `webRequestBlocking` | hold a download back until the app has answered. Only Firefox grants it |
-| Access to all websites | read those cookies and requests, whichever site a download comes from |
+| Access to all websites | read those cookies and requests, whichever site a download comes from, and show the button on videos |
 | `nativeMessaging` | talk to the app |
 | `contextMenus` | add the context menu entries |
 | `notifications` | tell you when a download from the context menu fails |
-| `scripting` | notice clicks on magnet links in Chromium, only while you have that switched on |
-| `storage` | remember the switches |
+| `scripting` | run the scripts below in web pages |
+| `storage` | remember the switches and, in memory only, the streams of open tabs |
+
+**What runs in web pages.** Three small scripts, each with a switch of its own in the popup. A script whose switch is off
+is in no page at all.
+
+| Script | Switch | Does |
+|---|---|---|
+| `video-watch.js` | Button on videos | looks whether there is a video under the pointer, and loads the button only then |
+| `alt-click.js` | Leave Alt+clicks to the browser | notices clicks with Alt held |
+| `magnet-links.js` | Take over magnet links | notices clicks on magnet links. Chromium only, off at first |
+
+They tell the extension the address and title of the page or post and the address of the video, nothing else, and only when
+you open the panel or click.
+The list of links and the videos in the popup are read when you open them. No page can press the button, read what the panel
+shows, or see your cookies: these stay in the background of the extension, and pages only learn that something was clicked.
 
 Cookies go to the engine on your computer and from there only to the site they belong to.
 
@@ -282,6 +335,21 @@ If other servers have the same file, the app loads from the fastest of them at t
 A server that you have not named yourself only takes part if a SHA-256 or SHA-512 checksum from the original site
 can reveal a manipulated file. `ldm settings mirrors off`, or the switch in the settings of every app, leaves only
 your own mirrors. `ldm settings github-proxies none` keeps the others but no proxies.
+
+## More than web links
+
+- **FTP.** Links that start with `ftp://` or `ftps://` work like all others, over several connections if the server
+  allows them.
+- **Many links at once.** Paste a whole text: the app finds the links in it. A pattern stands for many:
+  `https://example.com/photo-[001-120].jpg`, `[1-9:2]` for every second one, `[a-f]`, or `{jpg,png}`. It also lists
+  everything that a web page or an FTP folder leads to.
+- **Logins.** Save a name and password for a server that asks for them. They stay on your computer, readable for
+  you only, and go to that server and nobody else.
+- **Links that have expired.** If a site refuses a link that has worked before, get a new one, or click the
+  download in your browser once more. It goes on where it was, if the file is the same.
+- **Proxies.** The engine uses the proxy of your system: that of Windows or the Mac, or `https_proxy` and the like in
+  the environment. Or enter one in the settings, for HTTP or SOCKS5. Configuration scripts (PAC) do not work.
+  Torrents reach other users directly, whatever proxy is set.
 
 ## Torrents
 
@@ -310,6 +378,25 @@ have added the video from the browser. Videos with copy protection (DRM) cannot 
 this. [docs/videos.md](docs/videos.md) tells how it works and what is not possible.
 
 Load only what you may: the rights of the authors and the rules of the site hold here as well.
+
+## Times, folders and archives
+
+All of this is in the settings of the app:
+
+- **Hours for downloads.** Outside of them, downloads wait, such as for the cheap or quiet hours of the night. What you
+  resume by hand runs at once. A single download can also start at a time of its own.
+- **Slow mode**, with a lower limit at certain hours or whenever you switch it on.
+- **When everything is done**, the computer can sleep or shut down. It announces that a minute before.
+- **Categories.** Videos, music, documents and others can go into folders of their own. Change the categories, their
+  file types and folders as you like.
+- **Unpack archives** into a folder next to them: ZIP, 7z and tar with all usual compressions. Archives with a password
+  and RAR archives need another program.
+- **Start at login**, so that planned and unfinished downloads go on by themselves, and **stay awake** while
+  something is loading.
+- **Run a program after each download**, such as a virus scanner. `{file}` in its arguments stands for the file.
+- **More trackers** for public torrents, from a list that is kept up to date.
+
+On phones, those that concern the whole device do nothing.
 
 ## Command line
 
@@ -425,6 +512,7 @@ fpath=(~/.local/share/zsh/site-functions $fpath)
 | Programs | `~/.local/bin/ldm`, `ldmd`, `ldm-gtk`, `ldm-native-host` |
 | Extension | `~/.local/share/libre-download-manager/extension` |
 | Completions | `bash-completion/completions/ldm`, `zsh/site-functions/_ldm` and `fish/vendor_completions.d/ldm.fish` in `~/.local/share` |
+| Start at login | `~/.config/autostart/io.github.habibium.LibreDownloadManager.Engine.desktop`, if you want that |
 | Browser registration | `NativeMessagingHosts/io.github.habibium.libre_download_manager.json` in the browser's profile directory; for Firefox, the same file in `~/.mozilla/native-messaging-hosts` |
 
 ## Uninstall on Linux

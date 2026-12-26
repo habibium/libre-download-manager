@@ -1,6 +1,7 @@
 import { showAccepted } from "./badge.js";
 import { isReleaseFile } from "./github.js";
 import { addDownload } from "./host.js";
+import { wasKept } from "./kept-clicks.js";
 import { wantsCapture } from "./settings.js";
 
 const NAVIGATIONS = { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] };
@@ -13,6 +14,9 @@ const SHOWN_BY_FIREFOX =
  * which does not tell which cookies SameSite or the isolation between sites would hold back.
  */
 const sent = new Map();
+
+/** The address before any redirect, by request. */
+const clicked = new Map();
 
 /** The permanent address of a release file and what Firefox sent there, by request. */
 const releaseFiles = new Map();
@@ -30,6 +34,7 @@ export function captureInFirefox() {
   onSendHeaders.addListener(
     ({ requestId, requestHeaders, url }) => {
       sent.set(requestId, requestHeaders);
+      if (!clicked.has(requestId)) clicked.set(requestId, url);
       if (isReleaseFile(url)) releaseFiles.set(requestId, { url, requestHeaders });
     },
     NAVIGATIONS,
@@ -43,16 +48,18 @@ export function captureInFirefox() {
       if (response.statusCode >= 300 && response.statusCode < 400) return undefined;
       const release = releaseFiles.get(response.requestId);
       releaseFiles.delete(response.requestId);
+      const from = clicked.get(response.requestId);
+      clicked.delete(response.requestId);
       const download = headers && toDownload(response, headers);
-      return download && takeOver(response, release ? { ...download, ...requestTo(release) } : download);
+      if (!download || wasKept([withoutFragment(from), response.url])) return undefined;
+      return takeOver(response, release ? { ...download, ...requestTo(release) } : download);
     },
     NAVIGATIONS,
     ["blocking", "responseHeaders"],
   );
   onResponseStarted.addListener(({ requestId }) => released.delete(requestId), NAVIGATIONS);
   onErrorOccurred.addListener(({ requestId }) => {
-    sent.delete(requestId);
-    releaseFiles.delete(requestId);
+    for (const requests of [sent, clicked, releaseFiles]) requests.delete(requestId);
     restart(requestId);
   }, NAVIGATIONS);
 }
@@ -109,9 +116,10 @@ function isSaved(url, disposition, contentType) {
 }
 
 /** Never rejects. Whatever goes wrong, Firefox goes on with the response. */
-async function takeOver({ requestId, type, tabId, originUrl, cookieStoreId }, { name, ...download }) {
+async function takeOver({ requestId, type, tabId, originUrl, cookieStoreId, url }, { name, ...download }) {
   try {
-    if (!(await wantsCapture(download.expectedSize, name))) return {};
+    const wanted = { size: download.expectedSize, filename: name, addresses: [url, download.url, originUrl] };
+    if (!(await wantsCapture(wanted))) return {};
     await addDownload(download);
   } catch (error) {
     console.info("Left to the browser:", error.message);
@@ -162,6 +170,10 @@ function decodeBytes(text) {
   } catch {
     return text;
   }
+}
+
+function withoutFragment(url) {
+  return url.split("#", 1)[0];
 }
 
 function lastSegment(url) {

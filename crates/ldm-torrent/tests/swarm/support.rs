@@ -75,6 +75,7 @@ pub struct User {
     pub only_seed: bool,
     pub traffic: Arc<TorrentTraffic>,
     pub settings: watch::Sender<TorrentSettings>,
+    pub trackers: watch::Sender<Arc<[String]>>,
     host: Arc<Host>,
     session: Option<Session>,
 }
@@ -103,6 +104,7 @@ impl User {
             only_seed: false,
             traffic: Arc::new(TorrentTraffic::unlimited()),
             settings: watch::Sender::new(TorrentSettings { port, upnp: false }),
+            trackers: watch::Sender::new(Arc::default()),
             host: Arc::default(),
             session: None,
         }
@@ -123,6 +125,7 @@ impl User {
         TorrentNetwork {
             transport: Arc::new(HttpTransport::new()),
             settings: self.settings.subscribe(),
+            trackers: self.trackers.subscribe(),
             cache: self.folder.path().join("cache"),
         }
     }

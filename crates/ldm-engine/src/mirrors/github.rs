@@ -129,6 +129,8 @@ impl GitHub {
 /// The files of a release and how long to be silent after that, or just the latter.
 async fn ask(url: &str, fetcher: &Fetcher) -> Result<(Vec<Asset>, Option<Duration>), Duration> {
     let headers = [("Accept", "application/vnd.github+json"), ("X-GitHub-Api-Version", "2022-11-28")];
+    // No stranger has chosen this address, so also a proxy that looks up names itself may be asked for it.
+    let fetcher = Fetcher { public_only: false, ..fetcher.clone() };
     let answer = fetcher.fetch(url, &headers, MAX_ANSWER).await.map_err(|_| SHORT_PAUSE)?;
     let number = |name| answer.header(name).and_then(|value| value.trim().parse::<u64>().ok());
     let until_reset = number("retry-after").map(Duration::from_secs).or_else(|| {

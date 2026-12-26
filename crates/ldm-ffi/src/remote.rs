@@ -350,7 +350,8 @@ pub struct ProxySettings {
     pub mode: ProxyMode,
     /// `http://`, `https://`, `socks5://` or `socks5h://`, with a name and password if it wants them.
     pub url: String,
-    /// Reached directly: names, with those below them, or addresses.
+    /// Reached directly: names, with those below them, or addresses. `<local>` stands for the network
+    /// around this device.
     pub bypass: Vec<String>,
 }
 

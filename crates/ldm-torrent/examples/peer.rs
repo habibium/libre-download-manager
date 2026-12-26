@@ -63,6 +63,7 @@ async fn main() {
     let network = TorrentNetwork {
         transport: Arc::new(HttpTransport::new()),
         settings: settings.subscribe(),
+        trackers: watch::channel(Arc::default()).1,
         cache: directory.clone(),
     };
     let content = if source.starts_with("magnet:") {

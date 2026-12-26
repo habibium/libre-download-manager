@@ -32,6 +32,25 @@ pub fn sanitize(name: &str) -> Option<String> {
     Some(truncate(&name))
 }
 
+/// Changes only what would do harm here. For names within a folder of their own, where a dot in front hides
+/// nothing from the user that matters.
+pub(crate) fn for_this_system(name: &str) -> String {
+    let is_override = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let is_forbidden = |c: char| cfg!(windows) && matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\');
+    let clean = |c: char| if c.is_control() || is_override(c) || is_forbidden(c) { '_' } else { c };
+    let mut name: String = name.chars().map(clean).collect();
+    if cfg!(windows) {
+        name.truncate(name.trim_end_matches(['.', ' ']).len());
+        if name.is_empty() || is_reserved_on_windows(&name) {
+            name.insert(0, '_');
+        }
+        if acts_when_shown_on_windows(&name) {
+            name.push_str(".download");
+        }
+    }
+    name
+}
+
 /// Direction overrides can disguise "exe.txt" endings.
 fn is_invisible_direction_mark(c: char) -> bool {
     matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
@@ -72,7 +91,7 @@ fn truncate(name: &str) -> String {
 }
 
 /// Splits "a.tar.gz" into "a" and ".tar.gz". The extension includes its dot.
-fn split_extension(name: &str) -> (&str, &str) {
+pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     let Some(dot) = name.rfind('.').filter(|&dot| dot > 0 && name.len() - dot <= 16) else {
         return (name, "");
     };
@@ -140,7 +159,7 @@ fn extension_for(content_type: &str) -> Option<&'static str> {
     })
 }
 
-fn from_disposition(header: &str) -> Option<String> {
+pub(crate) fn from_disposition(header: &str) -> Option<String> {
     let mut plain = None;
     for (name, value) in Parameters(header.split_once(';')?.1) {
         if name.eq_ignore_ascii_case("filename*") {
@@ -206,7 +225,7 @@ pub(crate) fn percent_decode(text: &str) -> String {
     }
 }
 
-fn percent_decode_bytes(text: &str) -> Vec<u8> {
+pub(crate) fn percent_decode_bytes(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -264,6 +283,24 @@ mod tests {
             assert_eq!(sanitize(name), Some(expected(name)));
         }
         assert_eq!(sanitize("url").as_deref(), Some("url"));
+    }
+
+    #[test]
+    fn names_within_an_archive() {
+        let expected =
+            |unix: &str, windows: &str| if cfg!(windows) { windows.into() } else { unix.to_owned() };
+        for (name, windows) in [
+            (".gitignore", ".gitignore"),
+            ("aux.c", "_aux.c"),
+            ("Foo::Bar.3pm", "Foo__Bar.3pm"),
+            ("a. .", "a"),
+            ("a.lnk", "a.lnk.download"),
+            ("desktop.ini", "_desktop.ini"),
+            ("a\\b", "a_b"),
+        ] {
+            assert_eq!(for_this_system(name), expected(name, windows));
+        }
+        assert_eq!(for_this_system("a\u{202e}\nb"), "a__b");
     }
 
     #[test]

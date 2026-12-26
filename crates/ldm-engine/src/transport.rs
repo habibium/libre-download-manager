@@ -8,9 +8,16 @@ use std::fmt;
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
+use ldm_types::ProxySettings;
+use url::Url;
+
+/// Name of a header in which a transport explains a refusal to the user. No server can send it.
+pub const MESSAGE: &str = ":message";
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -19,6 +26,9 @@ pub trait Transport: Send + Sync + 'static {
     /// response headers are there. Simultaneous calls must use separate
     /// connections, otherwise segmenting a download gains nothing.
     fn get<'a>(&'a self, request: Request) -> BoxFuture<'a, Result<Response, TransportError>>;
+
+    /// For all connections from now on. Transports that leave this to the system need not care.
+    fn set_proxy(&self, _proxy: &ProxySettings) {}
 }
 
 /// `Debug` hides header values; keep it that way.
@@ -31,11 +41,11 @@ pub struct Request {
     pub route: Route,
 }
 
-/// Which addresses of a host to use, if it has several.
+/// How to get to the server, and which addresses to use if it has several.
 #[derive(Debug, Clone, Default)]
 pub struct Route {
-    /// Refuse to connect to this computer or its own network, also after a redirect. Set for
-    /// addresses that come from strangers.
+    /// Refuse to connect to this computer or its own network, also after a redirect and through a
+    /// proxy. Set for addresses that come from strangers.
     pub public_only: bool,
     /// The same, but only for redirects: whoever sends one must not choose a service in there.
     pub public_redirects: bool,
@@ -43,6 +53,50 @@ pub struct Route {
     pub prefer: Vec<IpAddr>,
     /// Only if there is no other.
     pub avoid: Vec<IpAddr>,
+    /// For the server at the address of the request, if it asks for them, and for nobody else.
+    pub credentials: Option<Arc<Credentials>>,
+}
+
+/// A saved login. `Debug` hides it; keep it that way.
+#[derive(Default)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+    /// They have been sent over an encrypted connection before, so nothing less will do.
+    pub needs_encryption: bool,
+    was_encrypted: AtomicBool,
+}
+
+impl Credentials {
+    pub fn new(username: String, password: String) -> Self {
+        Self { username, password, ..Self::default() }
+    }
+
+    pub(crate) fn may_be_sent(&self, is_encrypted: bool) -> bool {
+        is_encrypted || !self.needs_encryption
+    }
+
+    pub(crate) fn is_sent(&self, is_encrypted: bool) {
+        self.was_encrypted.fetch_or(is_encrypted, Ordering::Relaxed);
+    }
+
+    pub(crate) fn was_encrypted(&self) -> bool {
+        self.was_encrypted.load(Ordering::Relaxed)
+    }
+
+    /// Why the server still says no.
+    pub(crate) fn refusal(&self, url: &Url) -> String {
+        match self.may_be_sent(url.scheme() == "https") {
+            true => "the server refuses the name or password (401 Unauthorized)".to_owned(),
+            false => "the saved password is only sent over a secure connection (401 Unauthorized)".to_owned(),
+        }
+    }
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials").finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for Request {

@@ -131,6 +131,30 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// The same for a folder, on the same drive.
+pub(crate) fn rename_folder_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {}
+            result => return Ok(result?),
+        }
+    }
+    #[cfg(windows)]
+    return windows::rename_new(from, to);
+    // Only an empty folder is ever replaced.
+    #[cfg(not(windows))]
+    {
+        fs::create_dir(to)?;
+        fs::rename(from, to).inspect_err(|_| {
+            let _ = fs::remove_dir(to);
+        })
+    }
+}
+
 /// Puts a file in the place of another one, which exists until the very moment.
 pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(windows)]
@@ -148,6 +172,26 @@ pub fn complete(file: &File, path: &Path, url: &str, referrer: Option<&str>) -> 
     sync(file)?;
     #[cfg(windows)]
     windows::finalize(file, path, url, referrer);
+    Ok(())
+}
+
+/// Only the mark.
+#[cfg_attr(not(windows), expect(unused_variables))]
+pub(crate) fn mark(file: &File, path: &Path, url: &str, referrer: Option<&str>) {
+    #[cfg(target_os = "macos")]
+    let _ = crate::quarantine::apply(path);
+    #[cfg(windows)]
+    windows::finalize(file, path, url, referrer);
+}
+
+/// Whether [`sync_all_of`] does it. Otherwise each file needs its own.
+pub(crate) const SYNCS_ALL_AT_ONCE: bool = cfg!(target_os = "linux");
+
+/// Everything on the drive of this folder, which is quicker than thousands of files one by one.
+#[cfg_attr(not(target_os = "linux"), expect(unused_variables))]
+pub(crate) fn sync_all_of(folder: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    rustix::fs::syncfs(File::open(folder)?)?;
     Ok(())
 }
 

@@ -10,7 +10,7 @@ const APP: &str = "LibreDownloadManager.exe";
 /// An app that cannot start exits within this time.
 const APP_START: Duration = Duration::from_millis(400);
 
-pub fn open() -> io::Result<()> {
+pub fn open(url: Option<&str>) -> io::Result<()> {
     let program = env::current_exe()?.with_file_name(APP);
     if !program.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} is missing", program.display())));
@@ -19,7 +19,7 @@ pub fn open() -> io::Result<()> {
     // hand it on, possibly to an app that is already running and takes over from the new one.
     // SAFETY: has no preconditions.
     unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    match process::spawn_detached(&program, &[], &[])?.wait_timeout(APP_START)? {
+    match process::spawn_detached(&program, url.as_slice(), &[])?.wait_timeout(APP_START)? {
         Some(status) if !status.success() => Err(io::Error::other("it stopped right after starting")),
         _ => Ok(()),
     }

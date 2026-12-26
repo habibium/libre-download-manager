@@ -11,7 +11,7 @@ use std::{fs, io};
 use ldm_types::format::{TextInput, display_text};
 use ldm_types::{
     AddRequest, Cookie, DownloadDetails, DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind,
-    MediaDetails, MediaPreview, MediaRequest, MediaTools,
+    MediaDetails, MediaFormat, MediaPreview, MediaRequest, MediaTools,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -19,13 +19,14 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use url::Url;
 
 use super::torrents::Ending;
-use super::{Engine, Entry, Handle, Inner, Live, State, now, parse_url};
+use super::{Engine, Entry, Handle, Inner, Live, MOVING, State, now};
 use crate::error::Error;
-use crate::http::{base64, is_public};
+use crate::links;
 use crate::media::{
     MediaClient, MediaContext, MediaError, MediaErrorKind, MediaFacts, MediaHost, MediaJob, MediaOutcome,
     MediaPhase, MediaProgress,
 };
+use crate::net::{base64, is_public};
 use crate::sources::Sources;
 use crate::store::Record;
 use crate::transfer::{Outcome, SpeedMeter};
@@ -94,7 +95,7 @@ impl Engine {
     /// future ends the search.
     pub async fn inspect_media(&self, url: &str, cookies: Vec<Cookie>) -> Result<MediaPreview> {
         let client = self.inner.media.clone().ok_or(Error::NeedsTools)?;
-        let url = parse_url(url)?;
+        let url = web_address(url)?;
         let inner = self.inner.clone();
         // Spawned because the caller may be outside of Tokio.
         let search = async move {
@@ -129,15 +130,19 @@ impl Engine {
         Ok(self.media_tools().await)
     }
 
-    pub(super) async fn add_media(&self, request: &AddRequest, media: &MediaRequest) -> Result<DownloadInfo> {
-        let url = parse_url(&request.url)?;
+    pub(super) async fn add_media(
+        &self,
+        request: &AddRequest,
+        url: &str,
+        media: &MediaRequest,
+    ) -> Result<DownloadInfo> {
+        let url = web_address(url)?;
         if request.directory.as_deref().is_some_and(|directory| !directory.is_absolute()) {
             return Err(Error::Invalid("the download folder must be an absolute path".into()));
         }
         if !self.media_tools().await.is_ready {
             return Err(Error::NeedsTools);
         }
-        let folder = request.folder.as_deref().and_then(filename::sanitize);
         let suggestion = request.filename.as_deref().and_then(filename::sanitize);
         let mut media = media.clone();
         media.max_height = media.max_height.filter(|&height| height > 0);
@@ -148,14 +153,15 @@ impl Engine {
             if state.shutting_down {
                 return Err(Error::WrongState("the engine is shutting down"));
             }
+            let (plan, directory) = state.plan(request, likely_name(media.format), false)?;
             let id = state.next_id;
             state.next_id += 1;
-            let base = request.directory.clone().unwrap_or_else(|| state.settings.download_dir.clone());
             let record = Record {
                 filename_fixed: suggestion.is_some(),
                 filename: suggestion.unwrap_or_else(|| provisional_name(&url)),
                 url,
-                directory: folder.map_or(base.clone(), |folder| base.join(folder)),
+                directory,
+                plan,
                 connections: request
                     .connections
                     .map(|count| count.clamp(1, ldm_types::Settings::MAX_CONNECTIONS)),
@@ -165,7 +171,7 @@ impl Engine {
                 media: Some(MediaRecord { request: media, ..MediaRecord::default() }),
                 ..Record::new(id, state.take_queue_position())
             };
-            let entry = Entry::new(record, None);
+            let entry = Entry::new(record, None, &state.plans.outlook);
             self.inner.send(EngineEvent::Added(entry.info()));
             state.downloads.insert(id, entry);
             self.inner.start_queued(&mut state);
@@ -213,8 +219,12 @@ impl Entry {
         let eta_seconds =
             total.filter(|_| speed > 0).map(|total| total.saturating_sub(downloaded).div_ceil(speed));
         let is_loading = record.state == DownloadState::Downloading;
+        let (state, total, downloaded, note) = match self.copy_progress() {
+            Some((copied, total)) => (DownloadState::Processing, Some(total), copied, Some(MOVING)),
+            None => (record.state, total, downloaded, numbers.note),
+        };
         let text = display_text(&TextInput {
-            state: record.state,
+            state,
             total,
             downloaded,
             speed,
@@ -222,14 +232,14 @@ impl Entry {
             error: record.error.as_deref(),
             uploaded: 0,
             upload_speed: 0,
-            note: numbers.note,
+            note,
         });
         DownloadInfo {
             id: record.id,
             url: record.url.clone(),
             filename: record.filename.clone(),
             directory: record.directory.clone(),
-            state: record.state,
+            state,
             total,
             downloaded,
             speed,
@@ -283,7 +293,7 @@ impl Inner {
     async fn thumbnail(&self, page: &str, addresses: Vec<String>) -> Option<String> {
         let fetcher = self.fetcher(!is_local(page));
         for address in addresses.iter().take(MAX_THUMBNAIL_ATTEMPTS) {
-            let Ok(address) = parse_url(address) else { continue };
+            let Ok(address) = web_address(address) else { continue };
             if let Ok(answer) = fetcher.fetch(&address, &[], MAX_THUMBNAIL).await
                 && answer.status == 200
                 && is_picture(&answer.body)
@@ -507,6 +517,9 @@ impl Run {
             });
         }
         let id = self.handle.id;
+        let format = self.handle.record(|record| record.media.as_ref().map(|media| media.request.format));
+        // That of its category, which has to be known before anything is written.
+        let directory = self.handle.settle_directory(likely_name(format.unwrap_or_default()));
         for number in 0..=MAX_NUMBER {
             let name = filename::numbered(&format!(".video-{id}.part"), number);
             let folder = directory.join(&name);
@@ -729,6 +742,19 @@ fn without_media_extension(name: &str) -> &str {
     match name.rsplit_once('.') {
         Some((stem, end)) if KNOWN.contains(&end.to_ascii_lowercase().as_str()) => stem,
         _ => name,
+    }
+}
+
+/// Of the same kind as what it will be, for its category.
+pub(crate) fn likely_name(format: MediaFormat) -> &'static str {
+    if format.has_picture() { "video.mp4" } else { "sound.mp3" }
+}
+
+fn web_address(text: &str) -> Result<String> {
+    let url = links::parse(text)?;
+    match url.starts_with("http") {
+        true => Ok(url),
+        false => Err(Error::Invalid("only http and https links can be pages with videos".into())),
     }
 }
 

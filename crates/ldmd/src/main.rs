@@ -3,7 +3,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod notify;
+mod run_after;
 mod server;
+mod system;
 
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -23,6 +25,7 @@ use tokio::time::Instant;
 
 use crate::platform::{Listener, Termination};
 use crate::server::Server;
+use crate::system::Computer;
 
 /// Leaves room for slow DNS lookups next to disk writes.
 const MAX_BLOCKING_THREADS: usize = 32;
@@ -135,6 +138,10 @@ async fn run(options: Options, paths: Paths) -> io::Result<()> {
     if options.notify {
         tokio::spawn(notify::run(engine.clone()));
     }
+    let computer: Arc<dyn Computer> =
+        if paths.are_regular() { Arc::new(system::Own) } else { Arc::new(system::Isolated) };
+    tokio::spawn(system::run(engine.clone(), computer));
+    tokio::spawn(run_after::run(engine.clone()));
     let mut listener = Listener::bind(&paths.socket).await?;
     let server = Arc::new(Server::new(engine.clone(), listener.door().clone()));
     let mut termination = Termination::new()?;

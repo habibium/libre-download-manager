@@ -122,6 +122,44 @@ fn from_the_list_to_the_disk() {
 }
 
 #[test]
+fn torrents_get_other_names_and_folders() {
+    run(async {
+        let big = Content::new(1, 12 * MB);
+        for (torrent, extension, file, content) in [
+            (folder(), "", "Last/a.bin", Content::new(1, 3 * MB)),
+            (TestTorrent::file("big.bin", big), ".bin", "Last.bin", big),
+        ] {
+            let (torrent, _tracker, seed) = offered(torrent).await;
+            let b = Bench::new().await;
+            let request =
+                AddRequest { torrent: Some(torrent.base64()), speed_limit: MB, ..AddRequest::default() };
+            let id = b.engine.add(request).await.unwrap().id;
+            b.wait(id, "progress", |info| info.downloaded > MB).await;
+            // While it is loaded, and once more without that.
+            let new = b.folder.path().join("new");
+            let info = b.engine.relocate(id, Some("Other".into()), Some(new.clone())).await.unwrap();
+            assert!(info.state.is_active() && info.directory == new, "{info:#?}");
+            assert!(b.files().is_empty(), "{:?}", b.files());
+            b.wait(id, "the older progress", |info| info.downloaded > MB).await;
+            b.engine.pause(id).await.unwrap();
+            let info = b.engine.relocate(id, Some("Third".into()), None).await.unwrap();
+            assert_eq!((info.filename, info.state), (format!("Third{extension}"), DownloadState::Paused));
+            b.engine.set_speed_limit(id, 0).await.unwrap();
+            b.engine.resume(id).await.unwrap();
+            b.state(id, DownloadState::Seeding).await;
+            // Nothing was fetched twice, except for what was on its way.
+            assert!(seed.traffic.sent() < torrent.size() + 3 * MB, "{} bytes", seed.traffic.sent());
+            let info = b.engine.relocate(id, Some("Last".into()), Some(b.downloads())).await.unwrap();
+            assert_eq!(info.state, DownloadState::Seeding);
+            content.assert_file(&b.downloads().join(file));
+            assert!(files_below(&new).is_empty());
+            b.engine.remove(id, true).await.unwrap();
+            assert!(b.files().is_empty(), "{:?}", b.files());
+        }
+    });
+}
+
+#[test]
 fn a_restart_and_a_crash() {
     run(async {
         let torrent = TestTorrent::file("big.bin", Content::new(1, 60 * MB)).piece_length(256 * 1024);
@@ -163,6 +201,46 @@ fn a_restart_and_a_crash() {
         b.engine.resume(id).await.unwrap();
         b.state(id, DownloadState::Seeding).await;
         torrent.assert_files(&b.downloads());
+    });
+}
+
+/// Neither the torrent nor anybody else tells where its user is.
+#[test]
+fn lists_of_trackers() {
+    run(async {
+        let (server, tracker) = (TestServer::start().await, Tracker::start().await);
+        let list = format!("udp://nobody.invalid:1/announce\n\n{}\n", tracker.http());
+        let list = server.mount("/trackers.txt", Resource::html(list).content_type("text/plain"));
+        let torrent = folder();
+        let seed = User::seed(&torrent);
+        seed.trackers.send_replace(Arc::new([tracker.udp()]));
+        let _seed = seed.started();
+
+        let b = Bench::new().await;
+        b.settings(|s| s.tracker_lists = Some(vec![list.url()])).await;
+        let id = b.add(&torrent).await;
+        sleep(Duration::from_millis(500)).await;
+        assert!(list.hits().is_empty(), "nobody has asked for it");
+        // While it is running.
+        b.settings(|s| s.extra_trackers = Some(true)).await;
+        b.state(id, DownloadState::Seeding).await;
+        torrent.assert_files(&b.downloads());
+
+        // A private one stays among its own.
+        let known = tracker.announces().len();
+        let private = TestTorrent::file("private.bin", Content::new(9, MB)).private();
+        let id = b.add(&private).await;
+        b.state(id, DownloadState::Retrying).await;
+        assert_eq!(tracker.announces().len(), known);
+        assert_eq!(list.hits().len(), 1);
+        b.engine.shutdown().await;
+
+        // The next engine knows them already.
+        let engine = open(b.folder.path()).await;
+        let id = engine.add(AddRequest { torrent: Some(torrent.base64()), ..AddRequest::default() }).await;
+        engine.resume(id.unwrap().id).await.unwrap_err();
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(list.hits().len(), 1);
     });
 }
 
