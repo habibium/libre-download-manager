@@ -222,9 +222,14 @@ over what Firefox is certain to save, and it leaves these to Firefox as well:
 
 The browser's malware check of finished downloads does not cover the files that the app fetches.
 
-Click the icon to switch capturing off, or to skip files under 1 MB. **Download link with Libre
-Download Manager** in the context menu of links, images, audio and video works even when capturing is
-off.
+Click the icon to change what the app takes over:
+
+- **Take over downloads** switches all of this off. The context menu and the button on videos go on working.
+- **Smallest file to take over** leaves small files to the browser.
+- **Leave Alt+clicks to the browser**: hold Alt while you click, and the browser downloads it this once.
+- **Always leave to the browser** takes file types, such as `pdf, docx`, and sites, with everything below them.
+
+The popup also shows the first downloads that are running, with buttons to pause and resume them.
 
 **Torrents.** A `.torrent` file goes to the app like every other download, whatever its size, and the app then
 loads what it stands for. Magnet links stay with the program that your system uses for them until you decide
@@ -234,7 +239,40 @@ otherwise:
 - In Firefox, open **Settings › General › Applications**, find `magnet` and choose Libre Download Manager. If
   your system has no other program for them, Firefox uses it right away. It asks before it adds a torrent.
 
-A "!" on the icon means that the browser withholds access to websites from the extension, so it sees no
+### Videos and sound
+
+Move the pointer over a video, and a small **Download** button appears in a corner of it, also in full screen and in
+videos that are embedded from other sites. It offers the best quality and the sound alone at once, and every other quality
+with its size as soon as the app has looked at the page. The app fetches the video with
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), which knows more than a thousand sites. If the programs for that are
+missing, the panel asks before it gets them.
+
+- The app looks at the address of the page or, in a list of posts, at that of the post. If there is nothing it knows, it
+  takes the stream that the player has loaded, or else the file that the page plays.
+- The **popup** lists the videos of the page, too. That helps where the button cannot appear: if the browser itself shows
+  the video in full screen, or if you use the keyboard.
+- In the **context menu**, there is **Download video** on videos, **Download video behind this link** on links, and
+  **Download video on this page** everywhere else.
+- Some sites only show a video to people who are logged in. Log in with this browser, and the app can fetch it as well. It
+  tries without your login first, because sites may block accounts that download a lot.
+
+Videos with copy protection, as on Netflix, cannot be fetched.
+
+**To hide the button**, open its panel, click **⋯** and choose this site or all of them. The switches **Button on videos**
+and **On** (the site) in the popup bring it back.
+
+### Many links at once
+
+**Links on this page…** in the popup, or **Download links on this page…** in the context menu, opens a list of
+everything the page leads to, with its pictures and videos. Filter it by type, search it, and choose with the check
+boxes; with Shift, everything in between is chosen as well. The files go into a folder with the name of the page.
+
+**Download selected links** in the context menu does the same with the selected part of a page, also with addresses
+that are only written there as text.
+
+### If the icon shows a "!"
+
+It means that the browser withholds access to websites from the extension, so it sees no
 downloads. Click the icon to allow it.
 
 ### Why an extension?
@@ -253,15 +291,29 @@ Browsers offer no setting for an external download manager, and the alternatives
 | Permission | Used to |
 |---|---|
 | `downloads` | notice downloads and cancel the browser's copy |
-| `cookies` | fetch files that need you to be logged in |
-| `webRequest` | tell form submissions from links and, in Firefox, repeat a request with the same cookies |
+| `cookies` | fetch files and videos that need you to be logged in |
+| `webRequest` | tell form submissions from links, notice the streams (`.m3u8`, `.mpd`) that a player loads and, in Firefox, repeat a request with the same cookies |
 | `webRequestBlocking` | hold a download back until the app has answered. Only Firefox grants it |
-| Access to all websites | read those cookies and requests, whichever site a download comes from |
+| Access to all websites | read those cookies and requests, whichever site a download comes from, and show the button on videos |
 | `nativeMessaging` | talk to the app |
 | `contextMenus` | add the context menu entries |
 | `notifications` | tell you when a download from the context menu fails |
-| `scripting` | notice clicks on magnet links in Chromium, only while you have that switched on |
-| `storage` | remember the switches |
+| `scripting` | run the scripts below in web pages |
+| `storage` | remember the switches and, in memory only, the streams of open tabs |
+
+**What runs in web pages.** Three small scripts, each with a switch of its own in the popup. A script whose switch is off
+is in no page at all.
+
+| Script | Switch | Does |
+|---|---|---|
+| `video-watch.js` | Button on videos | looks whether there is a video under the pointer, and loads the button only then |
+| `alt-click.js` | Leave Alt+clicks to the browser | notices clicks with Alt held |
+| `magnet-links.js` | Take over magnet links | notices clicks on magnet links. Chromium only, off at first |
+
+They tell the extension the address and title of the page or post and the address of the video, nothing else, and only when
+you open the panel or click.
+The list of links and the videos in the popup are read when you open them. No page can press the button, read what the panel
+shows, or see your cookies: these stay in the background of the extension, and pages only learn that something was clicked.
 
 Cookies go to the engine on your computer and from there only to the site they belong to.
 

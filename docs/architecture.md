@@ -252,14 +252,40 @@ A `.torrent` file goes the same way, and the engine then loads what it stands fo
 a download in the browser, which asks the system for a program instead:
 
 - In **Chromium**, a script watches for clicks on them, but only while **Take over magnet links** is on. It is
-  off at first, so nothing is taken from another program, and until then no script runs in any page. Only real
-  clicks count. If the engine refuses, the link goes on to the system.
+  off at first, so nothing is taken from another program. Only real clicks count. If the engine refuses, the link goes on to the system.
 - In **Firefox**, the extension offers itself with `protocol_handlers`. Firefox keeps the program of the system if
   there is one, and the user can choose the extension in its settings. Any page may open such a link without a
   click, so a page of the extension asks before it adds anything.
 
 In Firefox the engine gets the request headers that the browser has sent. In Chromium the cookies come
 from the cookies API, as they do in both browsers for the context menu.
+
+## How the extension finds a video
+
+| Path | Role |
+|---|---|
+| `video-watch.js` | In every page while the button is wanted. Looks under the pointer at most eight times a second, and only if there is a video or a shadow root |
+| `video-source.js` | Which address and title belong to a video: the page, or the post it is in |
+| `video-overlay.js` | The button and the panel in the page: place, focus, events |
+| `video-panel.js` | The choices, the same in the page and in the popup |
+| `videos.js` | In the background. The only one that talks to the app and reads cookies |
+| `streams.js` | Playlists that the tabs have loaded, in memory |
+
+- **The button moves nothing.** It is an element with a closed shadow root in the top layer, and only there while it can be
+  seen. In full screen and under a modal dialog it has to be inside of that element, because browsers ignore clicks on
+  everything else. A video that is in full screen by itself cannot hold anything.
+- **A page can neither press nor watch it.** Only trusted events count. The scripts are first in line for those of the mouse
+  and keyboard and keep them from the page, whose player would otherwise pause at the space bar. If the page changes the
+  element, for example to hide it below something else, it is put right again, and clicks do not count for a moment.
+- **Nothing moves under the pointer** when the qualities arrive: they are added below what is there.
+- **The background believes little.** A panel can only ask about the site of its own frame, as the browser reports it. For a
+  link from the context menu it gets a key instead of an address. It learns titles, sizes and progress, never cookies.
+- **Order.** The page's address, then up to three streams of the tab, then the file that the page plays. Of the playlists of
+  a tab, those that follow another one within five seconds or are in its folder are its parts.
+
+The native host answers one request and ends. Each request names what it does; there is none for settings, logins, folders or
+other programs. Looking at a page may take 75 seconds and ends when the browser closes the connection; everything that a
+download of the browser waits for has 10.
 
 ## Surviving a crash
 
