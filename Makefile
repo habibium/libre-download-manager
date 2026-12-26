@@ -119,6 +119,7 @@ uninstall:
 ifeq ($(DESTDIR),)
 	@if [ -x "$(BINDIR)/ldm" ]; then "$(BINDIR)/ldm" stop; fi
 	@scripts/register-browsers.sh unregister "$(BINDIR)/ldm-native-host"
+	@rm -f "$${XDG_CONFIG_HOME:-$$HOME/.config}/autostart/$(APP_ID).Engine.desktop"
 endif
 	rm -f $(foreach file,$(INSTALLED),"$(DESTDIR)$(file)")
 	-@rmdir "$(DESTDIR)$(APPDIR)/extension/icons" "$(DESTDIR)$(APPDIR)/extension" "$(DESTDIR)$(APPDIR)" 2> /dev/null || true
