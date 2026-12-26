@@ -312,7 +312,12 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       assert.deepEqual(requests.of("media.inspect"), []);
       await tab.evaluate("void (seen.length = 0)");
 
+      // Other extensions write harmless things into every element, however often.
+      for (let index = 0; index < 9; index += 1) await tab.evaluate(`${host}.style.setProperty("--other", ${index})`);
+      assert.ok(await boxOf(tab, ".button"));
+
       // Hiding the panel, to have it clicked by somebody who does not see it, is undone.
+      await point(tab, 320, 220);
       await clickOn(tab, ".button");
       await until("the panel", () => boxOf(tab, ".panel"));
       await tab.evaluate(`${host}.setAttribute("style", "opacity: 0 !important; left: 0 !important")`);
@@ -420,7 +425,9 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
     },
 
     async "asks in the page about a video from the context menu"() {
-      const requests = await useAnswers({ "media.inspect": () => preview() });
+      const requests = await useAnswers({
+        "media.inspect": ({ url }) => (url.endsWith("unknown") ? refusal(NO_VIDEO, "there is no video here") : preview()),
+      });
       const tab = await openPage(`${site}/links`);
       await tab.evaluate(`(document.body.innerHTML = '<p>Text</p><a id="menu" href="/film/of-the-day">The film</a>')`);
       await menu(tab, "link-video", "#menu", { linkUrl: `${site}/film/of-the-day`, linkText: "The film" });
@@ -429,9 +436,19 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       await key(tab, "Escape");
       await until("the panel to go", async () => !(await boxOf(tab, ".panel")));
 
+      // What the page plays is not what is behind the link.
+      await tab.evaluate(`fetch("/hls/film/master.m3u8").then(() => {})`);
+      await tab.evaluate(`void (document.querySelector("#menu").href = "/film/unknown")`);
+      await menu(tab, "link-video", "#menu", { linkUrl: `${site}/film/unknown`, linkText: "The film" });
+      await hasText(tab, "There is no video here.");
+      assert.deepEqual(requests.of("media.inspect").map(({ url }) => url).slice(1), [`${site}/film/unknown`]);
+      await key(tab, "Escape");
+      await until("the panel to go", async () => !(await boxOf(tab, ".panel")));
+      requests.length = 0;
+
       await menu(tab, "page-video", "p", {});
       await hasText(tab, "1080p60");
-      assert.equal(requests.of("media.inspect")[1].url, `${site}/links`);
+      assert.equal(requests.of("media.inspect")[0].url, `${site}/links`);
       await sleep(READ_MS);
       await clickOn(tab, "text=1080p60");
       await hasText(tab, "Added");
@@ -482,7 +499,7 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       })()`);
       assert.deepEqual(await names(), ["late.mp4Late"]);
       await read(`document.querySelector("#all").click()`);
-      await takeScreenshots(page, "links");
+      await takeScreenshots(page, "links", true);
       await read(`document.querySelector("#download").click()`);
       const result = await until("the result", () => read(`document.querySelector("#result").textContent`));
       assert.equal(result, "3 added, 1 in the list already.");
