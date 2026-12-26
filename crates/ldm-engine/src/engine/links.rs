@@ -1,9 +1,10 @@
 //! Addresses: finding them, replacing them, and the logins for them.
 
-use std::io;
+use std::io::{self, Read};
 use std::sync::Arc;
 use std::time::Duration;
 
+use flate2::read::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
 use ldm_types::{Cookie, Link, Login, PageLinks};
 use tokio::time::timeout;
 
@@ -91,26 +92,31 @@ impl Inner {
             return Err(rejected(status_error(&response).0));
         }
         announced_length(&response).map_err(rejected)?;
-        let encoding = response.header("content-encoding").unwrap_or("identity");
-        if !encoding.trim().eq_ignore_ascii_case("identity") {
-            return Err(Error::Rejected("the server only sends the page compressed".into()));
-        }
+        let encoding = response.header("content-encoding").unwrap_or("identity").trim().to_ascii_lowercase();
         let kind = response.header("content-type").map(str::to_owned);
         let (address, content) = (response.url.clone(), read_start(response).await.map_err(rejected)?);
         let categories = self.lock().settings.categories.clone();
         let reading = self.runtime.spawn_blocking(move || {
+            let content = match unpacked(content, &encoding) {
+                Some(content) => content,
+                None => {
+                    return Err("the server only sends the page compressed in a way that is unknown here");
+                }
+            };
             let name = kind.as_deref().unwrap_or_default().to_ascii_lowercase();
             let is = |what: &str| name.contains(what);
             // Without a type, or with a wrong one, only the content tells.
             if is("html") || is("xml") || links::looks_like_page(&content) {
                 let page = links::read_page(&content, kind.as_deref(), &address, &categories);
-                return Some(PageLinks { title: page.title, links: page.links });
+                return Ok(PageLinks { title: page.title, links: page.links });
             }
-            let text = std::str::from_utf8(&content).ok().filter(|_| is("text/plain"))?;
-            Some(PageLinks { title: String::new(), links: links::find(text, &categories) })
+            match std::str::from_utf8(&content).ok().filter(|_| is("text/plain")) {
+                Some(text) => Ok(PageLinks { title: String::new(), links: links::find(text, &categories) }),
+                None => Err("there is a file at this address, and not a web page"),
+            }
         });
         let page = reading.await.map_err(|_| Error::Rejected("internal error".into()))?;
-        page.ok_or_else(|| Error::Rejected("there is a file at this address, and not a web page".into()))
+        page.map_err(|message| Error::Rejected(message.into()))
     }
 
     async fn ask_for_page(&self, url: &str, cookies: Option<String>) -> Result<Response, TransportError> {
@@ -130,6 +136,26 @@ async fn read_start(mut response: Response) -> Result<Vec<u8>, TransportError> {
         }
     }
     Ok(content)
+}
+
+/// Some servers compress although nobody has asked for that. Never more than `MAX_PAGE`, whatever it
+/// unpacks to, and as much as there is if the rest was cut off. `None` for an encoding that is unknown.
+fn unpacked(content: Vec<u8>, encoding: &str) -> Option<Vec<u8>> {
+    let read = |reader: &mut dyn Read| {
+        let mut plain = Vec::new();
+        let _ = reader.take(MAX_PAGE as u64).read_to_end(&mut plain);
+        plain
+    };
+    match encoding {
+        "" | "identity" => Some(content),
+        "gzip" | "x-gzip" => Some(read(&mut MultiGzDecoder::new(&content[..]))),
+        // With the frame of zlib, as the standard says, or without, as some servers do it.
+        "deflate" => Some(match read(&mut ZlibDecoder::new(&content[..])) {
+            plain if plain.is_empty() => read(&mut DeflateDecoder::new(&content[..])),
+            plain => plain,
+        }),
+        _ => None,
+    }
 }
 
 /// Those that a browser would send to this address, as the value of the header.

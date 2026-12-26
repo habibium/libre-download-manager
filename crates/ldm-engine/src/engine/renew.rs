@@ -18,8 +18,6 @@ use crate::transfer::suggested_name;
 use crate::transport::{Body, BoxFuture, Response, TransportError};
 use crate::{Result, filename, links};
 
-/// How long a download waits for a click in the browser.
-const AWAITS_FOR: Duration = Duration::from_secs(600);
 /// So much of the file has to be the same as what is there, at its start and at further places.
 const START: usize = 64 * 1024;
 const SAMPLE: u64 = 16 * 1024;
@@ -74,9 +72,10 @@ impl Engine {
         }
     }
 
-    /// The next verified add that fits renews this download, for ten minutes.
+    /// The next verified add that fits renews this download, for [`super::EngineConfig::link_patience`].
     pub async fn await_link(&self, id: DownloadId, awaits: bool) -> Result<DownloadInfo> {
-        let until = awaits.then(|| Instant::now() + AWAITS_FOR);
+        let patience = self.inner.link_patience;
+        let until = awaits.then(|| Instant::now() + patience);
         let info = {
             let mut state = self.inner.lock();
             let entry = state.entry(id)?;
@@ -90,7 +89,7 @@ impl Engine {
         if until.is_some() {
             let inner = Arc::downgrade(&self.inner);
             self.inner.runtime.spawn(async move {
-                sleep(AWAITS_FOR).await;
+                sleep(patience).await;
                 let Some(inner) = inner.upgrade() else { return };
                 let mut state = inner.lock();
                 if let Ok(entry) = state.entry(id)
