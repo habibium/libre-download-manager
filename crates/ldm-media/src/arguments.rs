@@ -205,17 +205,16 @@ fn selection(request: &MediaRequest, has_ffmpeg: bool, known: Option<&str>) -> V
         Some(known) => add(&["--format", &format!("{known}/{formats}")]),
         None => add(&["--format", formats]),
     }
+    // Without a wish for the container, yt-dlp takes MP4 if it holds the codecs, else WebM or MKV. With one, it
+    // takes MKV as soon as it does not know a codec.
     match request.format {
         MediaFormat::Best => {
             if request.max_height.is_some() {
                 add(&["--format-sort", &format!("res{height}")]);
             }
-            // WebM takes few kinds of subtitles.
-            add(&["--merge-output-format", if has_subtitles { "mp4/mkv" } else { "mp4/webm/mkv" }]);
         }
         MediaFormat::Compatible => {
-            let order = format!("vcodec:h264,res{height},lang,quality,fps,acodec:aac");
-            add(&["--format-sort", &order, "--merge-output-format", "mp4/mkv"]);
+            add(&["--format-sort", &format!("vcodec:h264,res{height},lang,quality,fps,acodec:aac")]);
             if has_ffmpeg {
                 add(&["--remux-video", "flv>mp4/mov>mp4/m4v>mp4/ts>mp4"]);
             }
@@ -258,14 +257,11 @@ mod tests {
     #[test]
     fn formats() {
         let request = |format, max_height| MediaRequest { format, max_height, ..MediaRequest::default() };
-        assert_eq!(
-            chosen(request(MediaFormat::Best, None), true, None),
-            "--format bv*+ba/b --merge-output-format mp4/webm/mkv"
-        );
+        assert_eq!(chosen(request(MediaFormat::Best, None), true, None), "--format bv*+ba/b");
         assert!(
-            chosen(request(MediaFormat::Best, Some(1080)), true, None).contains("--format-sort res:1080 ")
+            chosen(request(MediaFormat::Best, Some(1080)), true, None).contains("--format-sort res:1080")
         );
-        assert!(chosen(request(MediaFormat::Best, None), false, None).starts_with("--format b "));
+        assert!(chosen(request(MediaFormat::Best, None), false, None).eq("--format b"));
         assert!(
             chosen(request(MediaFormat::Compatible, Some(720)), true, None)
                 .contains("--format-sort vcodec:h264,res:720,lang")
@@ -277,10 +273,10 @@ mod tests {
     #[test]
     fn formats_that_are_there_already() {
         let known = |known| chosen(MediaRequest::default(), true, Some(known));
-        assert!(known("137+251").starts_with("--format 137+251/bv*+ba/b "));
-        assert!(known("hls-1080p").starts_with("--format hls-1080p/bv*+ba/b "));
+        assert!(known("137+251").starts_with("--format 137+251/bv*+ba/b"));
+        assert!(known("hls-1080p").starts_with("--format hls-1080p/bv*+ba/b"));
         for strange in ["a-English", "1/all", "b[url^=x]1", "1+", ""] {
-            assert!(known(strange).starts_with("--format bv*+ba/b "), "{strange}");
+            assert!(known(strange).starts_with("--format bv*+ba/b"), "{strange}");
         }
     }
 
