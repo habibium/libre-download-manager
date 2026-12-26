@@ -163,7 +163,8 @@ globalThis.ldmVideoPanel ??= (() => {
   /** A space, if there is none, still takes a line. */
   const hostOf = (page) => (URL.canParse(page) ? new URL(page).hostname.replace(/^www\./, "") : "\u00a0");
 
-  const qualityName = ({ height, fps, isHdr }) => `${height}p${fps > 30 ? fps : ""}${isHdr ? " HDR" : ""}`;
+  /** Without a height, the site has not told it, and there is only this one. */
+  const qualityName = ({ height, fps, isHdr }) => height > 0 && `${height}p${fps > 30 ? fps : ""}${isHdr ? " HDR" : ""}`;
 
   const listNames = (names) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 

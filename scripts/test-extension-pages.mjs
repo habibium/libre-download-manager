@@ -222,13 +222,15 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
     async "goes on with a stream, or else with the file, where the page is not known"() {
       const requests = await useAnswers({
         "media.inspect": ({ url }) =>
-          url.endsWith("master.m3u8") ? preview({ title: "master" }) : refusal(NO_VIDEO, "there is no video here"),
+          url.endsWith("master.m3u8")
+            ? preview({ title: "master", qualities: [{ height: 0, fps: 0, is_hdr: false, size: null }] })
+            : refusal(NO_VIDEO, "there is no video here"),
       });
       let tab = await openPage(`${site}/stream`);
       await until("the stream", async () => (await tab.evaluate("document.title")) === "Playing");
       await showPanel(tab);
-      await hasText(tab, "1080p60");
-      assert.match(await textOf(tab), /^Playing /);
+      await hasText(tab, "Sound only as MP3");
+      assert.match(await textOf(tab), /^Playing 10:35 · Somebody · Example Best quality Sound only 10 MB Sound only as MP3/);
       assert.deepEqual(requests.of("media.inspect").map(({ url }) => url), [`${site}/stream`, `${site}/hls/film/master.m3u8`]);
       await clickOn(tab, "text=Best quality");
       await hasText(tab, "Added");
