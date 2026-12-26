@@ -8,8 +8,8 @@ mod resolver;
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ldm_types::ProxySettings;
@@ -36,6 +36,8 @@ use resolver::Resolver;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Head start of each address before the next one is tried in parallel.
 const NEXT_ADDRESS_DELAY: Duration = Duration::from_millis(250);
+/// Without a login, with it, and once more if the question was an old one.
+pub(crate) const PROXY_ATTEMPTS: usize = 3;
 /// Through a proxy, one after the other.
 const NEXT_ADDRESS_TIMEOUT: Duration = Duration::from_secs(8);
 /// Otherwise routers forget connections on which nothing happens, such as the one for the commands
@@ -86,6 +88,7 @@ pub(crate) struct Network {
     proxies: Proxies,
     /// Counts the changes of the settings. Older connections are not used again.
     generation: AtomicU64,
+    challenges: Mutex<HashMap<Proxy, Arc<Challenge>>>,
 }
 
 impl Network {
@@ -96,6 +99,7 @@ impl Network {
 
     pub fn set_proxy(&self, settings: &ProxySettings) {
         if self.proxies.set(settings) {
+            self.challenges.lock().unwrap().clear();
             self.generation.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -194,14 +198,25 @@ impl Network {
 
     /// `host` is what the user knows the server by.
     async fn tunnel(&self, proxy: &Proxy, ask: Ask<'_>, host: &str) -> Result<BoxedStream, TransportError> {
-        let mut challenge = None;
-        loop {
+        for _ in 0..PROXY_ATTEMPTS {
             let mut stream = self.connect_to_proxy(proxy).await?;
-            match proxy.ask(&mut stream, ask, host, challenge.as_ref()).await? {
+            let known = self.proxy_challenge(proxy);
+            match proxy.ask(&mut stream, ask, host, known.as_deref()).await? {
                 None => return Ok(stream),
-                again => challenge = again,
+                Some(wanted) => self.learn_challenge(proxy, wanted),
             }
         }
+        Err(proxy.refusal())
+    }
+
+    /// How a proxy wants to be told the password. Nothing is sent before it has asked, because it may not
+    /// want to see it in the clear.
+    pub fn proxy_challenge(&self, proxy: &Proxy) -> Option<Arc<Challenge>> {
+        self.challenges.lock().unwrap().get(proxy).cloned()
+    }
+
+    pub fn learn_challenge(&self, proxy: &Proxy, challenge: Challenge) {
+        self.challenges.lock().unwrap().insert(proxy.clone(), Arc::new(challenge));
     }
 
     async fn connect_to_proxy(&self, proxy: &Proxy) -> Result<BoxedStream, TransportError> {

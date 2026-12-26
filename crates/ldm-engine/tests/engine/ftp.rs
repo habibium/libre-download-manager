@@ -107,7 +107,8 @@ fn servers_that_know_little() {
     run(async {
         let t = Fixture::new().await;
         let content = content_for("/a.bin", 3 * MB);
-        let cases: [(&str, fn(&mut FtpOptions), Option<u64>); 5] = [
+        type Change = fn(&mut FtpOptions);
+        let cases: [(&str, Change, Option<u64>); 5] = [
             ("no REST", |o| o.has_rest = false, Some(3 * MB)),
             ("no SIZE", |o| o.has_size = false, Some(3 * MB)),
             ("no length at all", |o| (o.has_size, o.tells_length) = (false, false), None),

@@ -35,13 +35,18 @@ pub struct ProxyServer {
 struct Shared {
     options: Mutex<ProxyOptions>,
     asked: Mutex<Vec<String>>,
+    logins: Mutex<Vec<String>>,
 }
 
 impl ProxyServer {
     pub fn start(options: ProxyOptions) -> Self {
         let runtime = crate::new_runtime();
         let (listener, address) = crate::listen();
-        let shared = Arc::new(Shared { options: Mutex::new(options), asked: Mutex::default() });
+        let shared = Arc::new(Shared {
+            options: Mutex::new(options),
+            asked: Mutex::default(),
+            logins: Mutex::default(),
+        });
         let server = shared.clone();
         runtime.spawn(async move {
             let listener = TcpListener::from_std(listener).unwrap();
@@ -68,6 +73,11 @@ impl ProxyServer {
 
     pub fn update(&self, change: impl FnOnce(&mut ProxyOptions)) {
         change(&mut lock(&self.shared.options));
+    }
+
+    /// What was sent to a proxy for HTTP to say who is asking.
+    pub fn logins(&self) -> Vec<String> {
+        lock(&self.shared.logins).clone()
     }
 
     /// `CONNECT host:port`, `SOCKS host:port` or `GET http://…`, in their order.
@@ -109,6 +119,7 @@ impl Shared {
         lock(&self.asked).push(format!("{method} {target}"));
         let headers: Vec<(&str, &str)> = lines.filter_map(|line| line.split_once(": ")).collect();
         let login = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("proxy-authorization"));
+        lock(&self.logins).extend(login.map(|(_, value)| value.to_string()));
         if let Some(wanted) = &options.login
             && !login.is_some_and(|(_, value)| wanted.admits(value, method))
         {

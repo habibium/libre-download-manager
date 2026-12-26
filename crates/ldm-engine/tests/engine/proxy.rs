@@ -75,6 +75,11 @@ fn logins_of_proxies() {
                     None => drop(t.delivers(id, content).await),
                 }
             }
+            // The password did not go over the wire in another way than the proxy has asked for.
+            let sent = proxy.logins();
+            assert!(
+                is_socks || sent.iter().all(|sent| sent.starts_with("Basic") == (scheme == Scheme::Basic))
+            );
         }
         let sent = |hit: &ldm_testserver::Hit| hit.header("proxy-authorization").is_some();
         assert!(!t.server.hits().iter().any(sent), "the server has seen the login of the proxy");

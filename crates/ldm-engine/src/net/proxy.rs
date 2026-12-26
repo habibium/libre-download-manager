@@ -34,7 +34,7 @@ pub(crate) enum Family {
 }
 
 /// `Debug` is missing on purpose, because of the password.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Proxy {
     kind: Kind,
     host: String,
@@ -42,7 +42,7 @@ pub(crate) struct Proxy {
     login: Option<(String, String)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Http,
     /// The same over TLS.
@@ -146,10 +146,21 @@ impl Proxy {
         self.kind == Kind::SocksWithNames
     }
 
-    /// For a request that it sends on. `None` if it did not get a login.
+    /// `None` if there is no login, or nobody has asked for it.
     pub fn authorization(&self, challenge: Option<&Challenge>, method: &str, uri: &str) -> Option<String> {
         let (name, password) = self.login.as_ref()?;
-        Some(challenge.unwrap_or(&Challenge::Basic).answer(method, uri, name, password))
+        Some(challenge?.answer(method, uri, name, password))
+    }
+
+    /// What it wants to see after its answer 407 to a request with an answer to `known`. An error if a login
+    /// does not help.
+    pub fn next_challenge<'a>(
+        &self,
+        wanted: impl Iterator<Item = &'a str>,
+        known: Option<&Challenge>,
+    ) -> Result<Challenge, TransportError> {
+        let new = best_challenge(wanted).filter(|new| known.is_none_or(|known| !new.repeats(known)));
+        new.filter(|_| self.login.is_some()).ok_or_else(|| self.refusal())
     }
 
     pub fn refusal(&self) -> TransportError {
@@ -226,10 +237,7 @@ impl Proxy {
         if status == 407 {
             let wanted = lines.filter_map(|line| line.split_once(':'));
             let wanted = wanted.filter(|(name, _)| name.trim().eq_ignore_ascii_case("proxy-authenticate"));
-            let new = best_challenge(wanted.map(|(_, value)| value.trim()));
-            // The first attempt was a guess.
-            let is_news = matches!(new, Some(Challenge::Digest(_))) && challenge.is_none();
-            return if is_news && self.login.is_some() { Ok(new) } else { Err(self.refusal()) };
+            return self.next_challenge(wanted.map(|(_, value)| value.trim()), challenge).map(Some);
         }
         let reason = hyper::StatusCode::from_u16(status).ok().and_then(|status| status.canonical_reason());
         let message =

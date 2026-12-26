@@ -292,6 +292,12 @@ impl Record {
         }
     }
 
+    fn directories(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        let LinkRecord { move_later, moving_to, .. } = &mut self.link;
+        let next = moving_to.as_mut().map(|home| &mut home.directory);
+        std::iter::once(&mut self.directory).chain(move_later.as_mut()).chain(next)
+    }
+
     pub fn part_path(&self) -> Option<PathBuf> {
         self.part.as_ref().map(|part| self.directory.join(part))
     }
@@ -470,7 +476,7 @@ impl Store {
             }
             if path.extension().is_some_and(|extension| extension == "json") {
                 records.extend(read_json::<Record>(&path).map(|mut record| {
-                    self.make_absolute(&mut record.directory);
+                    record.directories().for_each(|directory| self.make_absolute(directory));
                     record
                 }));
             }
@@ -508,7 +514,7 @@ impl Store {
 
     pub fn save_download(&self, mut record: Record) -> io::Result<()> {
         self.check_open()?;
-        self.make_portable(&mut record.directory);
+        record.directories().for_each(|directory| self.make_portable(directory));
         write_json(&self.download_path(record.id), &record)
     }
 

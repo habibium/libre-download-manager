@@ -495,7 +495,11 @@ impl Engine {
     /// Returns once the partial data and state are safely on disk, or when the drive takes too long. Then
     /// it is paused as soon as that has answered.
     pub async fn pause(&self, id: DownloadId) -> Result<DownloadInfo> {
+        let was_moving = self.inner.lock().entry(id)?.cancel_copy();
         let _turn = self.inner.turn(id).await?;
+        if was_moving && self.get(id)?.state.has_file() {
+            return self.get(id);
+        }
         if !self.inner.lock().entry(id)?.record.state.can_pause() {
             return Err(Error::WrongState("only queued and running downloads can be paused"));
         }
@@ -518,7 +522,11 @@ impl Engine {
 
     /// Stops and deletes the partial data, but keeps the entry.
     pub async fn cancel(&self, id: DownloadId) -> Result<DownloadInfo> {
+        let was_moving = self.inner.lock().entry(id)?.cancel_copy();
         let _turn = self.inner.turn(id).await?;
+        if was_moving && self.get(id)?.state.has_file() {
+            return self.get(id);
+        }
         if !self.inner.lock().entry(id)?.record.state.can_cancel() {
             return Err(Error::WrongState("this download is already finished"));
         }
@@ -550,6 +558,7 @@ impl Engine {
     /// Forgets the download. Partial data is always deleted, a finished file
     /// only with `delete_file`.
     pub async fn remove(&self, id: DownloadId, delete_file: bool) -> Result<()> {
+        self.inner.lock().entry(id)?.cancel_copy();
         let _turn = self.inner.turn(id).await?;
         self.inner.lock().entry(id)?;
         self.inner.remove(&[id], delete_file).await
@@ -832,7 +841,7 @@ impl Inner {
         }
         let mut has_started = false;
         for entry in state.downloads.values_mut() {
-            if entry.record.state == DownloadState::Seeding && entry.live.is_none() {
+            if entry.record.state == DownloadState::Seeding && entry.live.is_none() && !entry.is_moving() {
                 self.start(entry);
                 has_started = true;
             }
@@ -984,6 +993,7 @@ impl Inner {
                 entry.record.finished_at = None;
                 entry.record.queue_position = queue_position;
                 (entry.dry_spells, entry.has_yielded) = (0, false);
+                entry.awaits_until = None;
                 self.send(EngineEvent::Updated(entry.info()));
             }
             self.start_queued(&mut state);
@@ -1021,7 +1031,9 @@ impl Inner {
     fn begin_shutdown(&self) -> Vec<watch::Receiver<()>> {
         let mut state = self.lock();
         state.shutting_down = true;
-        state.downloads.values().for_each(Entry::cancel_copy);
+        for entry in state.downloads.values() {
+            entry.cancel_copy();
+        }
         state.requeue_running()
     }
 

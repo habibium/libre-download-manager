@@ -1,10 +1,13 @@
 //! Other names and folders for files, at any time.
 
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 use ldm_engine::Error;
-use ldm_engine::types::{DownloadState, EngineEvent};
+use ldm_engine::types::DownloadState;
+#[cfg(target_os = "linux")]
+use ldm_engine::types::EngineEvent;
 use ldm_testserver::{Framing, Resource, content_for};
 
 use crate::support::*;
@@ -156,5 +159,30 @@ fn to_another_drive() {
         }
         t.restart().await;
         assert_eq!(t.get(id).path(), info.path());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_move_that_somebody_stops() {
+    run(async {
+        let t = Fixture::new().await;
+        let Some(drive) = other_drive() else { return };
+        let size = 600 * MB;
+        // Without data, so it costs nothing here, but its length has to be gone through all the same.
+        let id = t.add(t.server.file("/a.bin", KB).url()).await;
+        let path = t.completed(id).await.path();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(size).unwrap();
+        let engine = t.engine.clone();
+        let folder = drive.path().join("sub");
+        let target = folder.clone();
+        let moving = tokio::spawn(async move { engine.relocate(id, None, Some(target)).await });
+        t.wait(id, "the copy", |info| info.state == DownloadState::Processing && info.downloaded > 0).await;
+        assert_eq!(t.get(id).text.status, "Moving to another drive");
+        let info = t.engine.cancel(id).await.unwrap();
+        assert_eq!((info.state, info.path()), (DownloadState::Completed, path.clone()));
+        assert!(matches!(moving.await.unwrap(), Err(Error::WrongState(_))));
+        assert!(path.exists() && files_in(&folder).is_empty());
     });
 }

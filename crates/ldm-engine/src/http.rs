@@ -26,8 +26,8 @@ use url::{Host, Position, Url};
 use crate::filename::percent_decode;
 use crate::ftp::Ftp;
 use crate::net::{
-    BoxedStream, Challenge, Family, Network, Proxy, Target, best_challenge, io_text, is_public, permanent,
-    transient,
+    BoxedStream, Challenge, Family, Network, PROXY_ATTEMPTS, Proxy, Target, best_challenge, io_text,
+    is_public, permanent, transient,
 };
 use crate::transport::{
     Body, BoxFuture, Credentials, MESSAGE, Redirect, Request, Response, Route, Transport, TransportError,
@@ -242,40 +242,39 @@ impl HttpTransport {
         while let Some(mut connection) = self.pool.take(&origin, route, generation) {
             // The server may close an idle connection at any moment; that is no reason to fail.
             if connection.sender.ready().await.is_ok()
-                && let Ok(response) = connection.send(url, headers, None).await
+                && let Ok(response) = connection.send(url, headers).await
             {
                 return self.check_proxy(response, connection, url, headers, route).await;
             }
         }
         let mut connection = self.connect(&origin, route, generation).await?;
-        let response = connection.send(url, headers, None).await.map_err(|error| lost(&origin, error))?;
+        let response = connection.send(url, headers).await.map_err(|error| lost(&origin, error))?;
         self.check_proxy(response, connection, url, headers, route).await
     }
 
-    /// A proxy that passes on whole requests may want to be told the password in another way.
+    /// A proxy that passes on whole requests may want to know who is asking.
     async fn check_proxy(
         &self,
-        response: hyper::Response<Incoming>,
-        connection: Connection,
+        mut response: hyper::Response<Incoming>,
+        mut connection: Connection,
         url: &Url,
         headers: &HeaderMap,
         route: &Route,
     ) -> Result<(hyper::Response<Incoming>, Connection), TransportError> {
-        let Some(proxy) = connection.forward.clone().filter(|_| response.status() == 407) else {
-            return Ok((response, connection));
-        };
-        let wanted = response.headers().get_all(PROXY_AUTHENTICATE).iter();
-        let wanted = best_challenge(wanted.filter_map(|value| value.to_str().ok()));
-        let Some(wanted @ Challenge::Digest(_)) = wanted else { return Err(proxy.refusal()) };
-        let origin = Origin::of(url)?;
-        let mut connection = self.connect(&origin, route, connection.generation).await?;
-        let response =
-            connection.send(url, headers, Some(&wanted)).await.map_err(|error| lost(&origin, error))?;
-        if response.status() == 407 {
-            return Err(proxy.refusal());
+        let Some(proxy) = connection.forward.clone() else { return Ok((response, connection)) };
+        for _ in 0..PROXY_ATTEMPTS {
+            if response.status() != 407 {
+                return Ok((response, connection));
+            }
+            let wanted = response.headers().get_all(PROXY_AUTHENTICATE).iter();
+            let wanted = wanted.filter_map(|value| value.to_str().ok());
+            let wanted = proxy.next_challenge(wanted, connection.challenge.as_deref())?;
+            self.network.learn_challenge(&proxy, wanted);
+            let origin = Origin::of(url)?;
+            connection = self.connect(&origin, route, connection.generation).await?;
+            response = connection.send(url, headers).await.map_err(|error| lost(&origin, error))?;
         }
-        connection.challenge = Some(wanted);
-        Ok((response, connection))
+        Err(proxy.refusal())
     }
 
     async fn connect(
@@ -295,14 +294,9 @@ impl HttpTransport {
             stream = self.network.encrypt(stream, &origin.host, self.network.tls_config().await?).await?;
         }
         let (sender, driver) = handshake(stream).await?;
-        Ok(Connection {
-            sender,
-            driver,
-            address: opened.way.address(),
-            forward: opened.forward,
-            challenge: None,
-            generation,
-        })
+        let challenge = opened.forward.as_ref().and_then(|proxy| self.network.proxy_challenge(proxy));
+        let address = opened.way.address();
+        Ok(Connection { sender, driver, address, forward: opened.forward, challenge, generation })
     }
 }
 
@@ -357,8 +351,8 @@ struct Connection {
     address: Option<IpAddr>,
     /// Takes whole requests at the other end.
     forward: Option<Arc<Proxy>>,
-    /// How it wants to be told the password.
-    challenge: Option<Challenge>,
+    /// How it wants to be told the password, if it has asked.
+    challenge: Option<Arc<Challenge>>,
     /// Of the network settings when it was opened.
     generation: u64,
 }
@@ -370,12 +364,7 @@ enum SendError {
 }
 
 impl Connection {
-    async fn send(
-        &mut self,
-        url: &Url,
-        headers: &HeaderMap,
-        challenge: Option<&Challenge>,
-    ) -> Result<hyper::Response<Incoming>, SendError> {
+    async fn send(&mut self, url: &Url, headers: &HeaderMap) -> Result<hyper::Response<Incoming>, SendError> {
         let invalid = |what: &str| SendError::Request(permanent(what));
         let mut request = hyper::Request::new(Empty::new());
         *request.headers_mut() = headers.clone();
@@ -387,8 +376,7 @@ impl Connection {
             Some(proxy) => {
                 let origin = &url[Position::BeforeHost..Position::BeforePath];
                 let target = format!("{}://{origin}{path}", url.scheme());
-                let challenge = challenge.or(self.challenge.as_ref());
-                if let Some(login) = proxy.authorization(challenge, "GET", &target) {
+                if let Some(login) = proxy.authorization(self.challenge.as_deref(), "GET", &target) {
                     let mut login = HeaderValue::from_bytes(login.as_bytes())
                         .map_err(|_| invalid("the name or password for the proxy is not valid"))?;
                     login.set_sensitive(true);

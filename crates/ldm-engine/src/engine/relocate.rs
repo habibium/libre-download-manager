@@ -43,7 +43,8 @@ enum Thing {
 
 impl Engine {
     /// Renames or moves the file, finished or not. Never overwrites anything: a name that is taken gets a
-    /// number. Returns when that is done, which takes a while if it goes to another drive.
+    /// number. Returns when that is done, which takes a while if it goes to another drive. Pausing or
+    /// cancelling the download ends that, and the file stays where it was.
     pub async fn relocate(
         &self,
         id: DownloadId,
@@ -184,6 +185,9 @@ impl Inner {
             let entry = state.entry(id)?;
             entry.copied = None;
             entry.record.link.moving_to = None;
+            if result.is_ok() {
+                entry.record.link.move_later = None;
+            }
             self.send(EngineEvent::Updated(entry.info()));
             // It was left out of the queue.
             self.start_queued(&mut state);
@@ -191,7 +195,7 @@ impl Inner {
         let _ = self.save(id).await;
         result.map_err(|error| match error {
             Error::Io(error) if error.kind() == io::ErrorKind::Interrupted => {
-                Error::WrongState("the engine is shutting down")
+                Error::WrongState("the file was not moved, because somebody has stopped that")
             }
             Error::Io(error) => Error::Io(io::Error::new(error.kind(), disk_error(&error))),
             other => other,
@@ -315,11 +319,10 @@ impl Entry {
         Some((copied.bytes.load(Ordering::Relaxed), copied.total.load(Ordering::Relaxed)))
     }
 
-    /// The file stays where it was.
-    pub(super) fn cancel_copy(&self) {
-        if let Some(copied) = &self.copied {
-            copied.is_cancelled.store(true, Ordering::Relaxed);
-        }
+    /// The file stays where it was. False if it is not being copied.
+    pub(super) fn cancel_copy(&self) -> bool {
+        let copied = self.copied.as_ref();
+        copied.map(|copied| copied.is_cancelled.store(true, Ordering::Relaxed)).is_some()
     }
 }
 
