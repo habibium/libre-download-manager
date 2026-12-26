@@ -12,6 +12,8 @@ public enum DownloadState
     Retrying,
     /// <summary>Everything is there and is being compared with a checksum.</summary>
     Checking,
+    /// <summary>Everything is there; picture and sound are being joined, or an archive unpacked.</summary>
+    Processing,
     Paused,
     /// <summary>A complete torrent that is still sent to others.</summary>
     Seeding,
@@ -25,6 +27,8 @@ public enum DownloadKind
 {
     Http,
     Torrent,
+    /// <summary>A video or sound from a web page.</summary>
+    Media,
 }
 
 /// <summary>In rising order.</summary>
@@ -45,7 +49,7 @@ public static class DownloadStates
     extension(DownloadState state)
     {
         public bool IsActive => state is DownloadState.Connecting or DownloadState.Downloading
-            or DownloadState.Retrying or DownloadState.Checking;
+            or DownloadState.Retrying or DownloadState.Checking or DownloadState.Processing;
 
         public bool IsFinished =>
             state is DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled;

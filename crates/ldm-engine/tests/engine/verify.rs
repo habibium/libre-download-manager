@@ -143,7 +143,8 @@ fn unacceptable_urls() {
         let urls = [
             "",
             "nonsense",
-            "ftp://127.0.0.1/a.bin",
+            "sftp://127.0.0.1/a.bin",
+            "ftp://127.0.0.1/a%0d%0aDELE%20b",
             "file:///etc/passwd",
             "javascript:alert(1)",
             "data:text/plain,hello",

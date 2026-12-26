@@ -1,0 +1,117 @@
+use std::time::Instant;
+
+use ldm_engine::Error;
+use ldm_engine::types::{Cookie, LinkKind};
+use ldm_testserver::{Resource, TestServer};
+
+use crate::support::*;
+
+fn cookie(domain: &str, value: &str) -> Cookie {
+    Cookie {
+        domain: domain.into(),
+        path: "/".into(),
+        name: "session".into(),
+        value: value.into(),
+        ..Cookie::default()
+    }
+}
+
+#[test]
+fn everything_that_a_page_leads_to() {
+    run(async {
+        let t = Fixture::new().await;
+        let html = "<title>Files</title><base href='/files/'><a href='a.zip'>Archive</a><img src='b.png' alt='B'>\
+                    <a href='https://youtu.be/abc'>Video</a><a href='a.zip#x'>again</a>";
+        t.server.mount("/list", Resource::redirect(302, "/moved/list"));
+        t.server.mount("/moved/list", Resource::html(html));
+        let page = t.engine.page_links(&t.server.url("/list"), Vec::new()).await.unwrap();
+        assert_eq!(page.title, "Files");
+        let found: Vec<_> = page
+            .links
+            .iter()
+            .map(|l| (l.url.clone(), l.label.as_str(), l.kind, l.category.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (t.server.url("/files/a.zip"), "Archive again", LinkKind::File, Some("archive")),
+                (t.server.url("/files/b.png"), "B", LinkKind::File, Some("picture")),
+                ("https://youtu.be/abc".into(), "Video", LinkKind::Media, None),
+            ]
+        );
+    });
+}
+
+#[test]
+fn cookies_only_after_a_refusal() {
+    run(async {
+        let t = Fixture::new().await;
+        let elsewhere = TestServer::start().await;
+        let cookies = vec![cookie("127.0.0.1", "right"), cookie("other.example", "foreign")];
+        let open = t.server.mount("/open", Resource::html("<a href=x>"));
+        let closed =
+            t.server.mount("/closed", Resource::html("<a href=y>").require("Cookie", "session=right"));
+        let foreign = elsewhere.mount("/foreign", Resource::html("<a href=z>").fail(403, u32::MAX));
+        t.server.mount("/away", Resource::redirect(302, foreign.url_on("localhost")));
+        for file in [&open, &closed] {
+            assert_eq!(t.engine.page_links(&file.url(), cookies.clone()).await.unwrap().links.len(), 1);
+        }
+        assert!(open.hits().iter().all(|hit| hit.header("cookie").is_none()));
+        let sent: Vec<_> = closed.hits().iter().map(|hit| hit.header("cookie").map(str::to_owned)).collect();
+        assert_eq!(sent, [None, Some("session=right".to_owned())]);
+        let error = t.engine.page_links(&t.server.url("/away"), cookies).await.unwrap_err();
+        assert!(matches!(&error, Error::Rejected(message) if message.contains("403")), "{error:?}");
+        assert!(foreign.hits().iter().all(|hit| hit.header("cookie").is_none()));
+    });
+}
+
+#[test]
+fn what_is_no_page() {
+    run(async {
+        let t = Fixture::new().await;
+        let file = t.server.file("/a.zip", 5 * MB);
+        let error = t.engine.page_links(&file.url(), Vec::new()).await.unwrap_err();
+        assert!(error.to_string().contains("not a web page"), "{error}");
+        let error = t.engine.page_links(&t.server.url("/missing"), Vec::new()).await.unwrap_err();
+        assert!(error.to_string().contains("404"), "{error}");
+        assert!(matches!(t.engine.page_links("nonsense", Vec::new()).await, Err(Error::Invalid(_))));
+        let text = Resource::html("https://a.example/x.zip\nftp://b.example/y").content_type("text/plain");
+        let page = t.engine.page_links(&t.server.mount("/list.txt", text).url(), Vec::new()).await.unwrap();
+        assert_eq!(page.links.len(), 2);
+    });
+}
+
+/// An endless page ends somewhere.
+#[test]
+fn enormous_pages() {
+    run(async {
+        let t = Fixture::new().await;
+        let mut html: String =
+            (0..12_000).map(|number| format!("<a href='{number}.zip'>{number}</a>\n")).collect();
+        html.push_str(&" ".repeat(40_000_000));
+        let page = t.server.mount("/", Resource::html(html));
+        let started = Instant::now();
+        let links = t.engine.page_links(&page.url(), Vec::new()).await.unwrap().links;
+        assert_eq!(links.len(), 10_000);
+        assert!(started.elapsed().as_secs() < 30);
+    });
+}
+
+#[test]
+fn links_in_a_text() {
+    run(async {
+        let t = Fixture::new().await;
+        let links = t.engine.read_links("See www.a.example/[1-3].mp4, and magnet:?xt=urn:btih:00&dn=b.");
+        let shown: Vec<_> = links.iter().map(|link| (link.url.as_str(), link.category.as_deref())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("https://www.a.example/1.mp4", Some("video")),
+                ("https://www.a.example/2.mp4", Some("video")),
+                ("https://www.a.example/3.mp4", Some("video")),
+                ("magnet:?xt=urn:btih:00&dn=b", None),
+            ]
+        );
+        assert_eq!(links[3].kind, LinkKind::Torrent);
+    });
+}

@@ -411,6 +411,10 @@ impl World {
                     }
                 })
             }
+            "download.get" => match self.items.get(&id) {
+                Some(item) => Ok(json!(item.info)),
+                None => Err((error_code::NOT_FOUND, "there is no such download".into())),
+            },
             "download.details" => match self.items.get(&id) {
                 Some(item) => Ok(json!(item.details)),
                 None => Err((error_code::NOT_FOUND, "there is no such download".into())),

@@ -44,7 +44,8 @@ not the default.
 |---|---|---|
 | Linux, extension | `make dist` | `target/dist` |
 | Android | `make dist-android` | `target/dist` |
-| Windows | [docs/windows-installer.md](windows-installer.md) | `target/installer` |
+| Windows, on Linux | `make dist-windows`, see [docs/windows-installer.md](windows-installer.md#on-linux) | `target/dist` |
+| Windows, on Windows | [docs/windows-installer.md](windows-installer.md#build-it) | `target/installer` |
 | Mac, on one | `apps/apple/scripts/build.sh macos` | `apps/apple/build/dist` |
 | Mac, from elsewhere | `make dist-mac MAC=host`, see [below](#the-mac-app-over-ssh) | `target/dist` |
 

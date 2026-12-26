@@ -43,6 +43,7 @@ import {
   torrents,
   until,
 } from "./test-extension-shared.mjs";
+import { pageChecks } from "./test-extension-pages.mjs";
 
 const firefox = process.env.FIREFOX ?? "firefox";
 const manifestFile = path.join(env.HOME, ".mozilla/native-messaging-hosts", hostManifest);
@@ -170,6 +171,10 @@ class Page {
 
   navigate(url) {
     return bidi.send("browsingContext.navigate", { context: this.context, url, wait: "complete" });
+  }
+
+  activate() {
+    return bidi.send("browsingContext.activate", { context: this.context });
   }
 
   close() {
@@ -327,9 +332,61 @@ async function frameIn(tab, attributes) {
   return new Page(children.at(-1).context);
 }
 
-/** Opens the real context menu on an element and chooses the extension's entry. */
-async function chooseFromMenu(tab, selector) {
-  await bidi.send("browsingContext.activate", { context: tab.context });
+/** Calls a function with the closed shadow root of the button or panel, or returns `null` without one. */
+async function inside(tab, code, ...args) {
+  const [{ children }] = await bidi.contexts({ root: tab.context });
+  for (const { context } of [tab, ...children]) {
+    const { nodes } = await bidi.send("browsingContext.locateNodes", {
+      context,
+      locator: { type: "css", value: "[popover]" },
+      serializationOptions: { includeShadowTree: "all", maxDomDepth: 0 },
+    });
+    const root = nodes.map(({ value }) => value.shadowRoot).find((shadow) => shadow?.value.mode === "closed");
+    if (!root) continue;
+    const answer = await bidi.send("script.callFunction", {
+      functionDeclaration: `(root, args) => JSON.stringify((${code})(root, ...JSON.parse(args)) ?? null)`,
+      arguments: [{ sharedId: root.sharedId }, { type: "string", value: JSON.stringify(args) }],
+      target: { context },
+      awaitPromise: false,
+    }).catch((error) => {
+      // Gone since it was found.
+      if (/no such node|stale|not found/i.test(error.message)) return undefined;
+      throw error;
+    });
+    if (answer?.type === "exception") throw new Error(answer.exceptionDetails.text);
+    const value = answer && JSON.parse(answer.result.value);
+    // In the coordinates of the tab, as for a frame.
+    const frame = value?.x !== undefined && context !== tab.context && (await tab.evaluate(`(({ x = 0, y = 0 } = {}) => ({ x, y }))(
+      [...document.querySelectorAll("iframe")].map((frame) => frame.getBoundingClientRect()).find(({ top, bottom }) =>
+        bottom > 0 && top < innerHeight))`));
+    return frame ? { ...value, x: value.x + frame.x, y: value.y + frame.y } : value;
+  }
+  return null;
+}
+
+const act = (tab, type, id, actions, more) =>
+  bidi.send("input.performActions", { context: tab.context, actions: [{ type, id, actions, ...more }] });
+
+const move = (tab, x, y) => act(tab, "pointer", "mouse", [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }]);
+
+const press = (tab) =>
+  act(tab, "pointer", "mouse", [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }]);
+
+function key(tab, name) {
+  const value = { ArrowDown: "\uE015", ArrowUp: "\uE013", Enter: "\uE007", Escape: "\uE00C" }[name];
+  return act(tab, "key", "keyboard", [{ type: "keyDown", value }, { type: "keyUp", value }]);
+}
+
+/** `where` is a file, or a pattern for the address of a page that is open. */
+async function openExtensionPage(where) {
+  if (typeof where === "string") return openPage(await extensionPage(id, where));
+  const found = (await bidi.contexts()).find(({ url }) => where.test(url));
+  return found && new Page(found.context);
+}
+
+/** Opens the real context menu on an element and chooses an entry of the extension. */
+async function chooseFromMenu(tab, selector, wanted) {
+  await tab.activate();
   const { nodes } = await bidi.send("browsingContext.locateNodes", {
     context: tab.context,
     locator: { type: "css", value: selector },
@@ -347,14 +404,19 @@ async function chooseFromMenu(tab, selector) {
       ],
     }],
   });
-  const label = await until("the context menu", () => chromeWindow.evaluate(`(() => {
+  // Several entries of an extension are in a menu of their own.
+  return until("the context menu", () => chromeWindow.evaluate(`(() => {
     const menu = document.getElementById("contentAreaContextMenu");
-    const item = menu.querySelector("menuitem[label*='Libre Download Manager']");
+    const own = [...menu.querySelectorAll("menuitem")].filter(({ id }) => id.includes("libre-download-manager"));
+    const item = own.find(({ label }) => label.startsWith(${JSON.stringify(wanted)}));
     if (menu.state !== "open" || !item) return "";
-    menu.activateItem(item);
+    if (item.parentNode !== menu) {
+      if (item.parentNode.state === "closed") item.parentNode.parentNode.openMenu(true);
+      if (item.parentNode.state !== "open") return "";
+    }
+    item.parentNode.activateItem(item);
     return item.label;
   })()`));
-  return label;
 }
 
 const checks = {
@@ -429,7 +491,7 @@ const checks = {
 
     await reset();
     await tab.evaluate(`document.body.innerHTML = '<a id="menu" href="/menu.bin">Link</a>'`);
-    await chooseFromMenu(tab, "#menu");
+    await chooseFromMenu(tab, "#menu", "Download link");
     await until("the download", () => engineList().find(({ state }) => state === "completed"));
     assert.match(engineRequests("/menu.bin")[0].headers.cookie, /session=contained/);
     await tab.close();
@@ -446,7 +508,7 @@ const checks = {
 
       await reset();
       await tab.evaluate(`document.body.innerHTML = '<a id="menu" href="/menu.bin">Link</a>'`);
-      await chooseFromMenu(tab, "#menu");
+      await chooseFromMenu(tab, "#menu", "Download link");
       await until("the download", () => engineList().find(({ state }) => state === "completed"));
       const { cookie } = engineRequests("/menu.bin")[0].headers;
       assert.match(cookie, /session=isolated/);
@@ -672,13 +734,44 @@ const checks = {
   },
 
   async "leaves small files to the browser on request"() {
-    await setSettings({ skipSmall: true });
+    await setSettings({ minSize: 1_000_000 });
     try {
       await page.click("/small.bin");
       await expectLeftToBrowser("small.bin");
     } finally {
-      await setSettings({ skipSmall: false });
+      await setSettings({ minSize: 0 });
     }
+  },
+
+  async "leaves chosen types and sites to the browser"() {
+    try {
+      await setSettings({ keptTypes: ["bin"] });
+      await page.click("/kept-type.bin");
+      await expectLeftToBrowser("kept-type.bin");
+      await reset();
+      await setSettings({ keptTypes: [], keptSites: ["127.0.0.1"] });
+      await page.click("/kept-site.bin");
+      await expectLeftToBrowser("kept-site.bin");
+    } finally {
+      await setSettings({ keptTypes: [], keptSites: [] });
+    }
+  },
+
+  async "leaves a download to the browser if Alt is held"() {
+    const tab = await openPage(site);
+    await tab.evaluate(`(document.body.innerHTML = '<a href="/with-alt.bin" style="position:fixed;inset:0">x</a>')`);
+    const alt = "\uE00A";
+    await act(tab, "key", "keyboard", [{ type: "keyDown", value: alt }]);
+    await move(tab, 50, 50);
+    await press(tab);
+    await act(tab, "key", "keyboard", [{ type: "keyUp", value: alt }]);
+    await expectLeftToBrowser("with-alt.bin");
+    await reset();
+    // Only once.
+    await tab.evaluate(`void (document.querySelector("a").href = "/without-alt.bin")`);
+    await press(tab);
+    await expectCaptured("without-alt.bin");
+    await tab.close();
   },
 
   async "hands over a torrent file and gets what it stands for"() {
@@ -720,7 +813,7 @@ const checks = {
     await setSettings({ capture: false });
     try {
       await page.evaluate(`document.body.innerHTML = '<a id="menu" href="/cookie.bin">Link</a>'`);
-      assert.equal(await chooseFromMenu(page, "#menu"), "Download link with Libre Download Manager");
+      assert.equal(await chooseFromMenu(page, "#menu", "Download link"), "Download link");
       await until("the download", () => engineList().find(({ state }) => state === "completed"));
       assert.deepEqual(fs.readFileSync(path.join(dirs.engine, "cookie.bin")), file);
       const { headers } = engineRequests("/cookie.bin")[0];
@@ -737,7 +830,7 @@ const checks = {
     ldm("stop");
     setEngine(false);
     try {
-      await chooseFromMenu(page, "#menu");
+      await chooseFromMenu(page, "#menu", "Download image");
       const { title, text } = await until("the notification", async () =>
         (await chromeWindow.evaluate("window.shownAlerts"))[0]);
       assert.equal(title, "Download not started");
@@ -788,6 +881,25 @@ const checks = {
   },
 
   ...popupChecks({ open: openPopup, badge, manifest: manifestFile, takeScreenshots }),
+
+  ...pageChecks({
+    openPage,
+    openExtensionPage,
+    inside,
+    move,
+    press,
+    key,
+    api: (code) => helper.evaluate(code),
+    menu(tab, entry, selector) {
+      const titles = {
+        "link-video": "Download video behind",
+        "page-video": "Download video on this page",
+        selection: "Download selected links",
+      };
+      return chooseFromMenu(tab, selector, titles[entry]);
+    },
+    takeScreenshots,
+  }),
 };
 
 const last = {
@@ -807,8 +919,9 @@ const last = {
     const errors = await chromeWindow.evaluate(`Services.console.getMessageArray()
       .filter((message) => message instanceof Ci.nsIScriptError && message.sourceName.startsWith("moz-extension:"))
       .map(String)`);
-    // The checks close the popup and stop the event page while the app has yet to answer.
-    assert.deepEqual(errors.filter((error) => !error.includes("after context unloaded")), []);
+    // The checks close the popup and stop the event page while the app has yet to answer, and Firefox ends
+    // whatever script happens to run when a page is left.
+    assert.deepEqual(errors.filter((error) => !/after context unloaded|terminated by timeout/.test(error)), []);
   },
 };
 
@@ -849,10 +962,12 @@ function clickInSelectedTab({ x, y }) {
   })()`);
 }
 
-async function takeScreenshots(popup, name) {
+/** Of the whole window with `isAll`, otherwise of what the page holds. */
+async function takeScreenshots(popup, name, isAll = false) {
   if (!options.screenshots) return;
   fs.mkdirSync(options.screenshots, { recursive: true });
-  const clip = await popup.evaluate(`(({ width, height }) => ({ width, height }))(document.body.getBoundingClientRect())`);
+  const clip = await popup.evaluate(`(({ width, height }) => ({ width, height }))(
+    ${isAll} ? { width: innerWidth, height: innerHeight } : document.body.getBoundingClientRect())`);
   for (const [value, scheme] of ["dark", "light"].entries()) {
     await chromeWindow.evaluate(`Services.prefs.setIntPref("layout.css.prefers-color-scheme.content-override", ${value})`);
     await until("the scheme", () => popup.evaluate(`matchMedia("(prefers-color-scheme: ${scheme})").matches`));

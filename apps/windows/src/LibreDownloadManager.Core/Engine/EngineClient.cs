@@ -42,7 +42,7 @@ public sealed class EngineClient : IAsyncDisposable
         }
         if (answer.Error is { } refusal)
         {
-            throw new EngineException(EngineFailure.Refused, refusal.Message);
+            throw new EngineException(EngineFailure.Refused, refusal.Message) { Code = refusal.Code, Known = refusal.Data?.Id };
         }
         return Parse(answer.Result, method.Result);
     }
@@ -89,6 +89,7 @@ public sealed class EngineClient : IAsyncDisposable
         "updated" => new EngineMessage.Updated(Parse(change.Data, Wire.Default.DownloadInfo)),
         "removed" => new EngineMessage.Removed(Parse(change.Data, Wire.Default.UInt64)),
         "settings" => new EngineMessage.SettingsChanged(Parse(change.Data, Wire.Default.Settings)),
+        "status" => new EngineMessage.StatusChanged(Parse(change.Data, Wire.Default.EngineStatus)),
         _ => null,
     };
 

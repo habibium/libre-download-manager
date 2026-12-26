@@ -20,7 +20,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 pub use types::{
     AddRequest, Config, Download, DownloadState, EngineError, EngineEvent, EngineStatus, FetchedPiece,
-    HandOver, Header, Piece, Settings, SettingsChange,
+    HandOver, Header, MediaPrograms, MediaTool, MediaTools, Piece, Settings, SettingsChange,
 };
 
 uniffi::setup_scaffolding!();
@@ -58,6 +58,11 @@ impl Engine {
         #[cfg(feature = "torrents")]
         {
             engine_config.torrents = Some(Arc::new(ldm_torrent::Client::default()));
+        }
+        #[cfg(all(feature = "videos", not(target_os = "ios")))]
+        if let Some(programs) = config.media.filter(|programs| !programs.yt_dlp.is_empty()) {
+            let options = ldm_media::Options { bundled: Some(programs.into()), ..Default::default() };
+            engine_config.media = Some(Arc::new(ldm_media::Client::new(options)));
         }
         let inner = runtime.block_on(Inner::open(engine_config))?;
         runtime.spawn(forward_events(inner.clone(), listener));
@@ -164,6 +169,23 @@ impl Engine {
     /// What is there for a video on a page. Takes several seconds.
     pub async fn inspect_media(&self, url: String, cookies: Vec<Cookie>) -> Result<MediaPreview> {
         Ok(self.inner.inspect_media(&url, cookies).await?)
+    }
+
+    /// Which programs for videos there are. Asks them for their version the first time, which takes a
+    /// moment. `is_supported` is false without `Config::media`.
+    pub async fn media_tools(&self) -> MediaTools {
+        self.inner.media_tools().await.into()
+    }
+
+    /// Fetches a newer yt-dlp in the background, if the app has named a folder for that. Ask
+    /// `media_tools` once a second for the progress.
+    pub async fn install_media_tools(&self) -> Result<MediaTools> {
+        Ok(self.inner.install_media_tools().await?.into())
+    }
+
+    /// Goes back to the yt-dlp that came with the app.
+    pub async fn remove_media_tools(&self) -> Result<MediaTools> {
+        Ok(self.inner.remove_media_tools().await?.into())
     }
 
     /// Names and passwords for sites that ask for them. The passwords never come back.

@@ -255,6 +255,11 @@ impl Own {
         self.0.iter().map(|(start, end)| end - start).sum()
     }
 
+    /// How much there is from the very first byte on.
+    pub fn length_at_start(&self) -> Option<u64> {
+        self.0.iter().find(|(start, _)| *start == 0).map(|(_, end)| *end)
+    }
+
     /// Up to `length` bytes at a random place.
     pub fn pick(&self, random: u64, length: u64) -> Option<(u64, u64)> {
         let mut offset = random.checked_rem(self.total())?;

@@ -9,7 +9,7 @@ ends the process, and the engine keeps downloading.
 | `src/LibreDownloadManager.Core` | Protocol client, starting the engine, reconnecting, view models. No WinUI, so it is tested on Linux as well |
 | `src/LibreDownloadManager` | Views in XAML |
 | `tests/LibreDownloadManager.Core.Tests` | Unit tests, and tests against the real engine, `ldm-testserver` and made-up downloads of `ldm-demo` |
-| `linux` | Compiles the app on Linux, as a check |
+| `linux` | Builds the app on Linux |
 
 ## Views
 
@@ -20,6 +20,16 @@ ends the process, and the engine keeps downloading.
 - **`Chart`** is one control for all graphs and maps. What it draws is a `Figure` of the Core: plain data that
   turns itself into shapes in the path syntax and labels, so tests check axes, positions and texts without a
   window. `App.xaml` maps the inks of a figure to colours, also for high contrast.
+- **`AddDialog`** asks the engine what the links are (`links.read`) while somebody types. A video is looked up at once
+  and shown by `VideoView`; if its programs are missing, `MediaToolsView` offers them in the same place, as it does in
+  the settings. `AddingViewModel` is what the dialog has in common with `PageDialog`, the links on a page: adding one
+  after the other, asking about what is in the list already, and keeping what was refused.
+- **`ChoicesView`** is the list with check marks for videos, languages and links. Up to 10,000 of them, so a filter
+  brings another collection instead of removing rows one by one.
+- **`PlansViewModel`** knows why downloads wait or are slow, and counts down the last minute before the computer
+  sleeps or shuts down. The banners above the list only show what it says.
+- **`FieldBox`** is a text field in the settings whose value counts once the user is done with it.
+- **The clipboard** is only read when the window gets the focus. What was offered once is remembered as a hash.
 - **`Poll`** asks for details and statistics once a second, and only while they are in view.
 - **`Removals`** hides what was removed for eight seconds before the engine hears about it. Closing the window
   makes it final.
@@ -52,6 +62,9 @@ dark, narrow and wide to `artifacts/screenshots`. After a failure the folder als
 `failure.txt`, the tree of controls. It needs a desktop, and switches the app theme of the user for the time it
 runs. `-HighContrast` adds pictures in high contrast.
 
+Most of the pictures for videos, links and plans come from there as well, because `ldm-demo` answers all methods at
+once and needs neither yt-dlp nor the internet.
+
 The pictures named `*-demo-*` show made-up downloads from `ldm-demo`, an engine that pretends, with torrents,
 mirrors, errors and names of all lengths. To look around in it yourself:
 
@@ -68,26 +81,43 @@ cargo build -p ldmd -p ldm-testserver -p ldm-demo && cargo build -p ldm-torrent 
 cd apps/windows && dotnet test --project tests/LibreDownloadManager.Core.Tests
 ```
 
-### Compile it on Linux
+`XamlTests` read the views themselves: whether every resource exists, also in WinUI, and whether everything has a
+name for screen readers. The XAML compiler checks neither.
+
+### Build it on Linux
 
 ```sh
-apps/windows/linux/build.sh
+apps/windows/linux/build.sh                 # compiles all code against the real SDK, as a check
+apps/windows/linux/build.sh publish x64     # the same as build.ps1, in artifacts/x64
 ```
 
-This runs the XAML compiler of the Windows App SDK under Wine and checks all code against the real SDK,
-including the analyzers for Native AOT. The XAML compiler relies on a part of the .NET Framework that Wine
-lacks, so the script changes a copy of it to use the one in .NET. The result lacks its resource index and
-does not start; Wine also misses a function that WinUI needs (`NtCreateWaitCompletionPacket`).
+[docs/windows-installer.md](../../docs/windows-installer.md#on-linux) lists what this needs. Two tools of the
+Windows App SDK run under Wine, in changed copies:
 
-`apps/windows/linux/build.sh publish -p:DisableUnsupportedError=true` also runs the Native AOT compiler over
-everything, which reports what trimming would break. It then fails at `link`, which only Windows has.
+- **The XAML compiler** relies on a part of the .NET Framework that Wine lacks, and on `==` for types, which means
+  something else in Mono. `patch-xaml-compiler.cs` corrects both.
+- **The resource indexer** `makepri.exe` asks `shcore.dll` for a function that Wine only has elsewhere. `shpath.def`
+  describes a small library that passes it on.
+
+`lld-link` replaces the linker of Visual C++. An app built this way was compared with the one that GitHub had built
+on Windows. All files but the program are the same, byte for byte. In the program, the manifest, icons, exports and
+the managed code are the same. What differs:
+
+- One generated lookup of types has its entries in another order.
+- The version of the C runtime, which is the one that `cargo xwin` fetches.
+- `lld-link` folds a few more functions that are equal, places thread-local variables elsewhere and keeps two
+  sections of their own for them, and writes no data for profiling tools.
+- On ARM64, a program for x64 would run with slower memory access, because `lld-link` cannot mark accesses that need
+  no order. There is an app for ARM64.
+
+The app does not start under Wine, which lacks a function that WinUI needs (`NtCreateWaitCompletionPacket`).
 
 ## Packaging
 
 | | Unpacked | Compressed (xz) |
 |---|---|---|
-| `LibreDownloadManager.exe`, Native AOT | 9 MB | 3 MB |
-| Published folder, with the WinUI runtime | 65 MB | 18 MB |
+| `LibreDownloadManager.exe`, Native AOT | 11 MB | 3 MB |
+| Published folder, with the WinUI runtime | 68 MB | 18 MB |
 | The same without Native AOT, but with .NET | 219 MB | |
 | Installer of the shared Windows App Runtime 2.7.2 | | 125 MB |
 

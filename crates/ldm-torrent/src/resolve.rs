@@ -303,8 +303,9 @@ mod tests {
     fn network(folder: &std::path::Path, bootstrap: Vec<String>) -> Arc<Network> {
         let options = Options { bootstrap: bootstrap.into(), local_discovery: false };
         let settings = watch::channel(TorrentSettings::default()).1;
+        let trackers = watch::channel(Arc::default()).1;
         let (transport, cache) = (Arc::new(HttpTransport::new()), folder.to_owned());
-        Network::start(Arc::new(options), TorrentNetwork { transport, settings, cache })
+        Network::start(Arc::new(options), TorrentNetwork { transport, settings, trackers, cache })
     }
 
     /// Has the metadata, or says that it has that much more of it.

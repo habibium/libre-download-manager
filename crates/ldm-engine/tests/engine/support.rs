@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ldm_engine::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, SettingsPatch};
-use ldm_engine::{Engine, EngineConfig, HttpTransport, Timing, Transport};
+use ldm_engine::{Clock, Engine, EngineConfig, HttpTransport, PlanTiming, SystemClock, Timing, Transport};
 use ldm_testserver::{Content, Handle, TestServer};
 use tempfile::TempDir;
 use tokio::runtime::{Builder, Runtime};
@@ -67,12 +68,76 @@ pub fn config(root: &Path) -> EngineConfig {
         backoff_max: Duration::from_millis(500),
         ending: Duration::from_secs(20),
     };
+    config.plan_timing = PlanTiming { check: Duration::from_millis(20), countdown: Duration::from_secs(60) };
     config
+}
+
+/// Runs like any other, and can be set.
+#[derive(Debug)]
+pub struct Watch {
+    ahead: AtomicI64,
+    offset: AtomicI64,
+    /// From when on another offset holds.
+    changes: Mutex<Option<(u64, i64)>>,
+    stopped_at: AtomicU64,
+}
+
+/// Monday, 5 January 2026, 00:00 UTC.
+pub const MONDAY: u64 = 1_767_571_200;
+pub const MINUTE: u64 = 60;
+pub const HOUR: u64 = 60 * MINUTE;
+
+impl Watch {
+    pub fn at(time: u64) -> Arc<Self> {
+        let watch = Self {
+            ahead: AtomicI64::new(0),
+            offset: AtomicI64::new(0),
+            changes: Mutex::default(),
+            stopped_at: AtomicU64::new(0),
+        };
+        watch.set(time);
+        Arc::new(watch)
+    }
+
+    pub fn set(&self, time: u64) {
+        self.ahead.store(time as i64 - SystemClock.now() as i64, Ordering::Relaxed);
+        self.stopped_at.store(0, Ordering::Relaxed);
+    }
+
+    /// Stands still from now on.
+    pub fn stop_at(&self, time: u64) {
+        self.stopped_at.store(time, Ordering::Relaxed);
+    }
+
+    pub fn travel(&self, offset: i64) {
+        self.offset.store(offset, Ordering::Relaxed);
+    }
+
+    pub fn changes_at(&self, time: u64, offset: i64) {
+        *self.changes.lock().unwrap() = Some((time, offset));
+    }
+}
+
+impl Clock for Watch {
+    fn now(&self) -> u64 {
+        match self.stopped_at.load(Ordering::Relaxed) {
+            0 => (SystemClock.now() as i64 + self.ahead.load(Ordering::Relaxed)) as u64,
+            time => time,
+        }
+    }
+
+    fn offset(&self, at: u64) -> i64 {
+        match *self.changes.lock().unwrap() {
+            Some((from, offset)) if at >= from => offset,
+            _ => self.offset.load(Ordering::Relaxed),
+        }
+    }
 }
 
 pub struct Fixture {
     pub server: TestServer,
     pub engine: Engine,
+    clock: Arc<dyn Clock>,
     root: PathBuf,
     transport: Arc<dyn Transport>,
     /// Takes the place of `engine` between two runs.
@@ -89,12 +154,28 @@ impl Fixture {
     }
 
     pub async fn on(server: TestServer, transport: Arc<dyn Transport>, settings: SettingsPatch) -> Self {
+        Self::on_with(server, transport, settings, Arc::new(SystemClock)).await
+    }
+
+    /// With a watch that the test sets.
+    pub async fn at(watch: &Arc<Watch>, settings: SettingsPatch) -> Self {
+        Self::on_with(TestServer::start().await, Arc::new(HttpTransport::new()), settings, watch.clone())
+            .await
+    }
+
+    async fn on_with(
+        server: TestServer,
+        transport: Arc<dyn Transport>,
+        settings: SettingsPatch,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let root = new_root();
         fs::create_dir(root.join("downloads")).unwrap();
-        let engine = Engine::open_with_transport(config(&root), transport.clone()).await.unwrap();
+        let own = EngineConfig { clock: clock.clone(), ..config(&root) };
+        let engine = Engine::open_with_transport(own, transport.clone()).await.unwrap();
         engine.update_settings(settings).await.unwrap();
         let idle = Engine::open(config(&new_root())).await.unwrap();
-        Self { server, engine, root, transport, idle }
+        Self { server, engine, clock, root, transport, idle }
     }
 
     pub fn root(&self) -> &Path {
@@ -122,7 +203,8 @@ impl Fixture {
 
     pub async fn reopen(&mut self) {
         let transport = self.transport.clone();
-        self.engine = Engine::open_with_transport(config(self.root()), transport).await.unwrap();
+        let config = EngineConfig { clock: self.clock.clone(), ..config(self.root()) };
+        self.engine = Engine::open_with_transport(config, transport).await.unwrap();
     }
 
     pub async fn add(&self, url: impl Into<String>) -> DownloadId {
