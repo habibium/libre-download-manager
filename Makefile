@@ -63,6 +63,12 @@ $(XPI): $(addprefix extension/,$(EXTENSION))
 	@echo "Built $@"
 
 # What a release offers for Linux and browsers.
+# Paths of the computer that builds a release stay out of the programs.
+PLAIN_PATHS = --remap-path-prefix=$(or $(CARGO_HOME),$(HOME)/.cargo)=/cargo \
+	--remap-path-prefix=$(shell rustc --print sysroot)=/rust --remap-path-prefix=$(CURDIR)=.
+
+dist dist-android: export RUSTFLAGS = $(PLAIN_PATHS)
+
 dist: build xpi
 	rm -rf target/stage
 	$(MAKE) --no-print-directory install DESTDIR="$(CURDIR)/target/stage/$(LINUX_PACKAGE)" PREFIX= > /dev/null
