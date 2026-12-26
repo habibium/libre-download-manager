@@ -131,25 +131,25 @@ async function findVideos(tab) {
 }
 
 let panel;
+const panelRoot = find("#panel").attachShadow({ mode: "open" });
+panelRoot.addEventListener("click", ({ target }) => panel?.press(target));
+panelRoot.addEventListener("keydown", (event) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  panel?.move(step);
+});
 
 function openPanel(target, opener) {
   closePanel();
   const box = find("#panel");
-  const root = box.shadowRoot ?? box.attachShadow({ mode: "open" });
   panel = new globalThis.ldmVideoPanel(target, {
     close() {
       closePanel();
       opener.focus();
     },
   });
-  root.replaceChildren(panel.style, panel.element);
-  root.onclick = ({ target }) => panel?.press(target);
-  root.onkeydown = (event) => {
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    panel?.move(step);
-  };
+  panelRoot.replaceChildren(panel.style, panel.element);
   opener.after(box);
   box.hidden = false;
   panel.focus();
