@@ -3,8 +3,6 @@
 
 mod support;
 
-use std::fs;
-use std::path::Path;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -117,7 +115,9 @@ fn nothing_of_a_test_starts_at_login() {
 
 #[cfg(unix)]
 mod run_after {
+    use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     use super::*;
 
