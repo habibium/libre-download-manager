@@ -160,7 +160,7 @@ fn through_a_proxy() {
         fixture.completed(id).await;
         let calls = fixture.calls();
         assert_eq!(calls[0].variable("https_proxy"), Some("http://user:pass@proxy.example:8080"));
-        assert_eq!(calls[0].variable("no_proxy"), Some("local.example"));
+        assert_eq!(calls[0].variable("no_proxy"), Some("localhost,127.0.0.1,::1,local.example"));
         assert!(!calls[0].0["arguments"].to_string().contains("pass@"));
         fixture
             .settings(|patch| {

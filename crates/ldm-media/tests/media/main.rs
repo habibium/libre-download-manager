@@ -4,6 +4,7 @@ mod ending;
 mod files;
 mod inspect;
 mod live;
+mod plans;
 mod queue;
 mod real;
 mod support;

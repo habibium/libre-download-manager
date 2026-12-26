@@ -5,11 +5,12 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use ldm_engine::MediaContext;
-use ldm_engine::types::{MediaFormat, MediaRequest, ProxyMode, ProxySettings};
+use ldm_engine::types::{MediaFormat, MediaRequest};
 
 use crate::desk::{Desk, cache};
 use crate::process::Call;
 use crate::programs::Kit;
+use crate::proxy::Way;
 
 /// `media.mp4`, or `media.f137.mp4` for a part.
 pub const NAME: &str = "media";
@@ -18,8 +19,6 @@ const LONGEST_LINE: usize = 1024 * 1024;
 const LONGEST_ANSWER: usize = 48 * 1024 * 1024;
 /// Several connections share a limit, and none of them should get less than this.
 const LEAST_PER_FRAGMENT: u64 = 500_000;
-
-const PROXY_VARIABLES: [&str; 4] = ["http_proxy", "https_proxy", "all_proxy", "no_proxy"];
 
 /// What a download reports in lines that begin with [`Download::mark`].
 const FACTS: &str = "%(.{id,title,uploader,channel,creator,extractor_key,webpage_url_domain,duration,is_live,ext,\
@@ -33,6 +32,7 @@ pub struct Download<'a> {
     pub request: &'a MediaRequest,
     /// Is no argument: yt-dlp would look for fields and variables in its name.
     pub folder: &'a Path,
+    pub way: &'a Way,
     /// Nobody else can write a line that begins like this.
     pub mark: &'a str,
     /// [`ldm_engine::MediaFacts::formats`] of the data that is there.
@@ -43,7 +43,7 @@ pub struct Download<'a> {
     pub is_fragmented: bool,
 }
 
-fn common(kit: &Kit, desk: &Desk, context: &MediaContext) -> Call {
+fn common(kit: &Kit, desk: &Desk, context: &MediaContext, way: &Way) -> Call {
     let folder = Some(desk.folder().to_owned());
     let mut call = Call { longest_line: LONGEST_LINE, folder, ..Call::default() };
     call.program = kit.yt_dlp.as_ref().map(|tool| tool.path.clone()).unwrap_or_default();
@@ -81,7 +81,7 @@ fn common(kit: &Kit, desk: &Desk, context: &MediaContext) -> Call {
     }
     add("--cache-dir", cache(&context.state).into());
     add("--batch-file", desk.address().into());
-    if context.proxy.mode == ProxyMode::None {
+    if *way == Way::Direct {
         add("--proxy", OsString::new());
     }
     call.environment =
@@ -91,37 +91,12 @@ fn common(kit: &Kit, desk: &Desk, context: &MediaContext) -> Call {
     }
     call.environment.push(("YTDLP_NO_PLUGINS".to_owned(), Some("1".into())));
     call.environment.push(("PYTHONUTF8".to_owned(), Some("1".into())));
-    call.environment.extend(proxy_variables(&context.proxy));
+    call.environment.extend(way.variables());
     call
 }
 
-/// A proxy may have a password, so it is no argument. FFmpeg reads the same variables.
-pub fn proxy_variables(proxy: &ProxySettings) -> Vec<(String, Option<OsString>)> {
-    let value = |name: &str| match (proxy.mode, name) {
-        (ProxyMode::None, _) => None,
-        (_, "no_proxy") => (!proxy.bypass.is_empty()).then(|| proxy.bypass.join(",").into()),
-        _ => Some(proxy.url.trim().into()),
-    };
-    match proxy.mode {
-        ProxyMode::System => Vec::new(),
-        ProxyMode::Manual if proxy.url.trim().is_empty() => Vec::new(),
-        _ => PROXY_VARIABLES
-            .iter()
-            .flat_map(|name| [(name.to_string(), value(name)), (name.to_uppercase(), value(name))])
-            .collect(),
-    }
-}
-
-/// FFmpeg would get cookies as arguments, and goes around every proxy that does not speak HTTP.
-pub fn keeps_ffmpeg_offline(has_cookies: bool, proxy: &ProxySettings) -> bool {
-    let is_foreign = proxy.mode == ProxyMode::Manual
-        && !proxy.url.trim().is_empty()
-        && !proxy.url.trim().to_ascii_lowercase().starts_with("http://");
-    has_cookies || is_foreign
-}
-
-pub fn inspect(kit: &Kit, desk: &Desk, context: &MediaContext) -> Call {
-    let mut call = common(kit, desk, context);
+pub fn inspect(kit: &Kit, desk: &Desk, context: &MediaContext, way: &Way) -> Call {
+    let mut call = common(kit, desk, context, way);
     call.longest_line = LONGEST_ANSWER;
     call.arguments
         .extend(["--dump-single-json", "--flat-playlist", "--playlist-items", "1:1000"].map(OsString::from));
@@ -129,7 +104,7 @@ pub fn inspect(kit: &Kit, desk: &Desk, context: &MediaContext) -> Call {
 }
 
 pub fn download(kit: &Kit, desk: &Desk, context: &MediaContext, download: &Download<'_>) -> Call {
-    let mut call = common(kit, desk, context);
+    let mut call = common(kit, desk, context, download.way);
     let mark = download.mark;
     let (fragments, rate) = share(download.connections, download.speed_limit, download.is_fragmented);
     call.folder = Some(download.folder.to_owned());
@@ -173,7 +148,8 @@ pub fn download(kit: &Kit, desk: &Desk, context: &MediaContext, download: &Downl
     if rate > 0 {
         add("--limit-rate", rate.to_string().into());
     }
-    if keeps_ffmpeg_offline(desk.cookies().is_some(), &context.proxy) {
+    // It would get cookies as arguments.
+    if desk.cookies().is_some() || download.way.is_foreign_to_ffmpeg() {
         add("--match-filters", "!is_live & protocol!^=rtmp".into());
     }
     call.arguments.extend(selection(download.request, kit.ffmpeg.is_some(), download.formats));
@@ -302,24 +278,5 @@ mod tests {
         assert_eq!(share(8, 2_000_000, true), (4, 500_000));
         assert_eq!(share(8, 100_000, true), (1, 100_000));
         assert_eq!(share(0, 0, true), (1, 0));
-    }
-
-    #[test]
-    fn proxies() {
-        let proxy =
-            |mode, url: &str| ProxySettings { mode, url: url.into(), bypass: vec!["a.example".into()] };
-        assert!(proxy_variables(&proxy(ProxyMode::System, "")).is_empty());
-        assert!(proxy_variables(&proxy(ProxyMode::None, "")).iter().all(|(_, value)| value.is_none()));
-        let manual = proxy_variables(&proxy(ProxyMode::Manual, "socks5://u:p@h:1"));
-        let value = |name: &str| manual.iter().find(|(key, _)| key == name).unwrap().1.clone().unwrap();
-        assert_eq!(
-            (value("HTTPS_PROXY"), value("no_proxy")),
-            ("socks5://u:p@h:1".into(), "a.example".into())
-        );
-
-        assert!(!keeps_ffmpeg_offline(false, &proxy(ProxyMode::Manual, "http://h:1")));
-        assert!(keeps_ffmpeg_offline(false, &proxy(ProxyMode::Manual, "socks5://h:1")));
-        assert!(!keeps_ffmpeg_offline(false, &proxy(ProxyMode::System, "socks5://h:1")));
-        assert!(keeps_ffmpeg_offline(true, &ProxySettings::default()));
     }
 }

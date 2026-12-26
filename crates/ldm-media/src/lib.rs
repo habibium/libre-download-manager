@@ -13,6 +13,7 @@ mod page;
 mod process;
 mod programs;
 mod progress;
+mod proxy;
 mod run;
 mod trouble;
 mod unpack;
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ldm_engine::types::{Cookie, MediaTool, MediaTools, ProxyMode, ToolOrigin};
+use ldm_engine::types::{Cookie, MediaTool, MediaTools, ToolOrigin};
 use ldm_engine::{
     BoxFuture, MediaClient, MediaContext, MediaError, MediaErrorKind, MediaFound, MediaJob, MediaOutcome,
 };
@@ -36,6 +37,7 @@ use crate::page::Page;
 use crate::process::{Event, Line};
 pub use crate::programs::Bundled;
 use crate::programs::{Kit, Programs, Tool};
+use crate::proxy::{Way, way};
 use crate::trouble::{Stage, judge};
 
 /// Each of them needs about 100 MB of memory.
@@ -237,9 +239,10 @@ impl Inner {
             return Err(MediaError::new(MediaErrorKind::NeedsTools, "the programs for videos are missing"));
         }
         self.installer.keep_current(context, &kit);
+        let way = way(&context.proxy, url).await?;
         let (mut with_cookies, mut is_cured) = (None, false);
         loop {
-            let error = match self.read(&kit, url, with_cookies, context).await {
+            let error = match self.read(&kit, url, with_cookies, context, &way).await {
                 Ok(found) => return Ok(found),
                 Err(error) => error,
             };
@@ -253,7 +256,7 @@ impl Inner {
                 kit = self.programs.kit(&context.state).await;
                 continue;
             }
-            return Err(self.explain(error, &kit, context));
+            return Err(self.explain(error, &kit, &way));
         }
     }
 
@@ -263,12 +266,13 @@ impl Inner {
         url: &str,
         cookies: Option<&[Cookie]>,
         context: &MediaContext,
+        way: &Way,
     ) -> Result<MediaFound, MediaError> {
-        let mut page = self.read_page(kit, url, cookies, context).await?;
+        let mut page = self.read_page(kit, url, cookies, context, way).await?;
         let mut lists = Vec::new();
         let mut last = None;
         for list in page.inner_lists() {
-            match self.read_page(kit, &list, cookies, context).await {
+            match self.read_page(kit, &list, cookies, context, way).await {
                 Ok(list) => lists.push(list),
                 // A channel need not have any streams, for example.
                 Err(error) => last = Some(error),
@@ -289,10 +293,11 @@ impl Inner {
         url: &str,
         cookies: Option<&[Cookie]>,
         context: &MediaContext,
+        way: &Way,
     ) -> Result<Page, MediaError> {
         let desk =
             Desk::new(&context.state, url, cookies).await.map_err(|error| run::cannot_start(&error))?;
-        let call = arguments::inspect(kit, &desk, context);
+        let call = arguments::inspect(kit, &desk, context, way);
         let mut running = call.start().map_err(|error| run::cannot_start(&error))?;
         let reading = async {
             let (mut answer, mut complaint) = (None, None);
@@ -322,8 +327,7 @@ impl Inner {
     }
 
     /// Adds what the user can do about it.
-    fn explain(&self, error: MediaError, kit: &Kit, context: &MediaContext) -> MediaError {
-        let uses_proxy = context.proxy.mode == ProxyMode::Manual;
+    fn explain(&self, error: MediaError, kit: &Kit, way: &Way) -> MediaError {
         let message = match (error.kind, &kit.yt_dlp) {
             (MediaErrorKind::Outdated, Some(tool)) if tool.origin == ToolOrigin::System => {
                 format!("{}. A newer version than {} may help", error.message, tool.version.0)
@@ -331,7 +335,7 @@ impl Inner {
             (MediaErrorKind::Outdated, Some(_)) => {
                 format!("{}. A new version usually helps within days", error.message)
             }
-            _ if uses_proxy && error.message == trouble::SILENCE => {
+            _ if way.has_proxy() && error.message == trouble::SILENCE => {
                 "the site or the proxy does not answer".to_owned()
             }
             _ => return error,

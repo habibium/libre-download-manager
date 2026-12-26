@@ -12,12 +12,13 @@ use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
-use crate::arguments::{self, Download, NAME, keeps_ffmpeg_offline};
+use crate::arguments::{self, Download, NAME};
 use crate::desk::{Desk, nonce};
 use crate::page::{Format, Page};
 use crate::process::{Call, Event, Line, Running};
 use crate::programs::Kit;
 use crate::progress::{Progress, Report};
+use crate::proxy::{Way, way};
 use crate::trouble::{Stage, judge};
 use crate::{Inner, Patience};
 
@@ -46,6 +47,7 @@ struct Fetch {
     facts: Option<MediaFacts>,
     is_fragmented: bool,
     with_cookies: bool,
+    way: Way,
 }
 
 pub async fn fetch(inner: Arc<Inner>, mut job: MediaJob) -> MediaOutcome {
@@ -62,9 +64,13 @@ pub async fn fetch(inner: Arc<Inner>, mut job: MediaJob) -> MediaOutcome {
         return MediaOutcome::Failed(MediaError::new(MediaErrorKind::Refused, message));
     }
     inner.installer.keep_current(&job.context, &kit);
+    let way = match way(&job.context.proxy, &job.url).await {
+        Ok(way) => way,
+        Err(error) => return MediaOutcome::Failed(error),
+    };
     let with_cookies = job.needs_cookies && !job.request.cookies.is_empty();
     let progress = Progress::default();
-    let mut fetch = Fetch { inner, job, kit, progress, facts: None, is_fragmented: false, with_cookies };
+    let mut fetch = Fetch { inner, job, kit, progress, facts: None, is_fragmented: false, with_cookies, way };
     if fetch.job.was_live
         && let Some(outcome) = fetch.rescue().await
     {
@@ -97,7 +103,7 @@ pub async fn fetch(inner: Arc<Inner>, mut job: MediaJob) -> MediaOutcome {
                 continue;
             }
         }
-        return MediaOutcome::Failed(fetch.inner.explain(error, &fetch.kit, &fetch.job.context));
+        return MediaOutcome::Failed(fetch.inner.explain(error, &fetch.kit, &fetch.way));
     }
 }
 
@@ -171,6 +177,7 @@ impl Fetch {
             &Download {
                 request: &self.job.request,
                 folder: &self.job.folder,
+                way: &self.way,
                 mark: &mark,
                 formats: self.job.formats.as_deref(),
                 connections: self.job.connections,
@@ -348,7 +355,7 @@ impl Fetch {
         phase: MediaPhase,
     ) -> MediaError {
         if is_skipped {
-            let message = match keeps_ffmpeg_offline(false, &self.job.context.proxy) {
+            let message = match self.way.is_foreign_to_ffmpeg() {
                 true => "live streams cannot be recorded through this kind of proxy",
                 false => "live streams that need a login cannot be recorded",
             };
