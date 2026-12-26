@@ -249,6 +249,15 @@ public class VideoTests
     }
 
     [Fact]
+    public async Task What_the_engine_does_not_take_for_a_link_is_not_lost()
+    {
+        var add = Create();
+        add.Text = "https://a.test/1\ngopher://a.test/2\nhello";
+        await add.SubmitAsync();
+        Assert.Equal(["https://a.test/1", "gopher://a.test/2", "hello"], Requests.Select(request => request.Url));
+    }
+
+    [Fact]
     public async Task A_start_time_and_unpacking_are_sent()
     {
         var add = Create();

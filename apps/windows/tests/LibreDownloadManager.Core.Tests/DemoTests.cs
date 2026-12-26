@@ -171,4 +171,59 @@ public class DemoTests
             break;
         }
     }
+
+    private sealed class NoLauncher : IEngineLauncher
+    {
+        public IEngineProcess Start(EnginePaths paths) => throw new InvalidOperationException("The demo runs already");
+    }
+
+    /// <summary>The way of a person who has never added a video, through the session and the forms.</summary>
+    [Fact]
+    public Task From_a_link_to_a_video_without_the_programs_for_it() => UiThread.RunAsync(async () =>
+    {
+        using var demo = new DemoEngine("empty");
+        await using (await demo.ConnectAsync())
+        {
+        }
+        using var session = EngineSession.Start(demo.Paths, new NoLauncher());
+        var shell = new FakeShell();
+        var main = new MainViewModel(session, shell, AppMemory.Open(demo.Paths.StateDirectory), _ => null);
+        _ = main.ListenAsync();
+        await Eventually.True(() => main.CanAdd);
+        shell.WhileAdding = async add =>
+        {
+            await Eventually.True(() => add.Video.NeedsTools && add.Video.Tools.CanInstall);
+            await add.Video.Tools.InstallAsync();
+            Assert.True(add.Video.Tools.IsInstalling);
+            await Eventually.True(() => add.Video.IsReady);
+            add.Video.QualityIndex = 3;
+            Assert.True(await add.SubmitAsync(), add.Error);
+        };
+        await main.OpenAddDialogAsync(Offer.FromText("https://youtu.be/bunny"));
+        await Eventually.True(() => main.List.Visible.Count == 1);
+        var row = main.List.Visible[0];
+        Assert.Equal((DownloadKind.Media, "video"), (row.Info.Kind, main.List.Categories.Single().Id));
+        main.Details.Show(row);
+        main.Details.IsOpen = true;
+        await Eventually.True(() => main.Details.Facts.Any(fact => fact is { Label: "Quality", Value: "1080p60" }));
+
+        shell.WhileChoosingLinks = async page =>
+        {
+            page.Address = "https://a.test/course";
+            await page.LookAsync();
+            page.KindIndex = 1;
+            page.Choices.ChooseAll();
+            Assert.True(await page.SubmitAsync());
+        };
+        await main.OpenPageLinksAsync();
+        await Eventually.True(() => main.List.Visible.Count == 11);
+        Assert.All(main.List.Visible.SkipLast(1), added => Assert.EndsWith("Course material", added.Info.Directory, StringComparison.Ordinal));
+
+        await main.Plans.SetWhenDoneAsync(WhenDone.Sleep);
+        await Eventually.True(() => main.Plans.Countdown.StartsWith("Sleeps in", StringComparison.Ordinal));
+        await main.Plans.SetWhenDoneAsync(WhenDone.Nothing);
+        await Eventually.True(() => !main.Plans.IsCountingDown);
+        await main.Plans.SetSlowAsync(true);
+        await Eventually.True(() => main.Plans.ShowsSlow && main.Plans.IsSlowByHand);
+    });
 }

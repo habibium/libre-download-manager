@@ -6,12 +6,13 @@ namespace LibreDownloadManager.Core;
 public static class Links
 {
     private const string MagnetStart = "magnet:?";
+    private static readonly string[] Beginnings = ["http://", "https://", "ftp://", "ftps://", "magnet:"];
 
     public static bool IsLink(string text) => IsWebLink(text) || IsMagnet(text) || HasScheme(text, "ftp", "ftps");
 
-    /// <summary>Whether a line has something in it that is meant as a link, also with other words around it.</summary>
-    public static bool HoldsLink(string line) => line.Split((char[]?)null).Any(
-        word => word.Contains("://", StringComparison.Ordinal) || word.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase));
+    /// <summary>Whether a line has a link of a known kind in it, also with other words around it.</summary>
+    public static bool HoldsLink(string line) =>
+        Beginnings.Any(beginning => line.Contains(beginning, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether it names a torrent, not just any magnet link.</summary>
     public static bool IsMagnet(string text) =>

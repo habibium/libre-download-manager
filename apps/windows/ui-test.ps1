@@ -255,6 +255,26 @@ function Move-Details([double] $Percent) {
     $scroll.SetScrollPercent($pattern::NoScroll, $Percent)
 }
 
+function Save-Dialog([string] $Name, [string] $Id) {
+    [void](Wait-Element -Id $Id)
+    Save-Screenshot $Name
+}
+
+# The entries of the menu in the toolbar are only there while it is open.
+function Open-Overflow {
+    Invoke-Element (Wait-Element -Id 'MoreButton')
+    [void](Wait-Element -Id 'SlowMode')
+}
+
+function Move-Settings([double] $Percent) {
+    $pattern = [System.Windows.Automation.ScrollPattern]
+    (Wait-Element -Name 'Settings' -Type $Types::Pane).GetCurrentPattern($pattern::Pattern).SetScrollPercent($pattern::NoScroll, $Percent)
+}
+
+function Switch-Element([string] $Id) {
+    (Wait-Element -Id $Id).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+}
+
 function Expand-Element([string] $Id) {
     # The header of the expander can carry the same id, but only the expander can expand.
     [void](Wait-Until "'$Id' to expand" {
@@ -390,7 +410,7 @@ try {
     Write-Step 'resumes'
 
     Invoke-Element (Wait-Element -Id 'AddDownload')
-    Set-Text (Wait-Element -Id 'Links') 'ftp://example.com/file'
+    Set-Text (Wait-Element -Id 'Links') 'gopher://example.com/file'
     Invoke-Element (Wait-Element -Id 'PrimaryButton')
     [void](Wait-Element -Id 'AddError')
     Save-Screenshot 'light-add-error'
@@ -398,7 +418,12 @@ try {
     Wait-ForState 'small.bin' 'completed'
     [void](Get-RowButton 'small.bin' 'Show in Explorer')
     Wait-ForState 'error-404.bin' 'failed'
-    [void](Get-RowButton 'error-404.bin' 'Open in browser')
+    # Which of them depends on whether the engine thinks that another link helps.
+    [void](Wait-Until 'a remedy for error-404.bin' {
+        foreach ($remedy in 'Open in browser', 'Enter new link…') {
+            Find-Element -Name $remedy -Type $Types::Button -In (Get-Row 'error-404.bin')
+        }
+    })
     Assert-That ((Get-Item (Join-Path $Downloads 'small.bin')).Length -eq 20000) 'small.bin has the wrong size'
     Save-Screenshot 'light-finished'
     Write-Step 'refuses a bad link, and adds several good ones that finish or fail'
@@ -624,7 +649,143 @@ try {
     Wait-NoElement -Id 'Links'
     Write-Step 'takes a magnet link and lists its files'
 
+    # Videos, links and plans
+
+    Set-Clipboard -Value 'no link'
+    Send-Keys '^n'
+    Set-Text (Wait-Element -Id 'Links') 'https://youtu.be/bunny'
+    [void](Wait-Element -Id 'VideoTitle')
+    Expand-Element 'Subtitles'
+    Save-Screenshot 'dark-demo-add-video'
+    Expand-Element 'Quality'
+    $quality = Wait-Until 'a quality' { Find-Like '1080p*' $Types::ListItem }
+    Save-Screenshot 'dark-demo-video-qualities'
+    $quality.GetCurrentPattern($Selection).Select()
+    Invoke-Element (Wait-Element -Id 'PrimaryButton')
+    Wait-NoElement -Id 'Links'
+    $video = 'Big Buck Bunny.mp4'
+    Wait-Details $video
+    Assert-That ((Get-Download $video).kind -eq 'media') 'The video was added as a file'
+    [void](Wait-Element -Name '1080p60')
+    Move-Details 100
+    Save-Screenshot 'dark-demo-video'
+    Write-Step 'adds a video in the chosen quality'
+
+    Send-Keys '^n'
+    Set-Text (Wait-Element -Id 'Links') 'https://youtu.be/bunny'
+    [void](Wait-Element -Id 'VideoTitle')
+    Invoke-Element (Wait-Element -Id 'PrimaryButton')
+    Save-Dialog 'dark-demo-known' 'AddAgain'
+    Set-Text (Wait-Element -Id 'Links') 'https://youtu.be/list'
+    [void](Wait-Element -Name 'All 24 videos')
+    Save-Screenshot 'dark-demo-playlist'
+    Set-Text (Wait-Element -Id 'Links') 'https://example.org/scan-[001-120].jpg'
+    [void](Wait-Element -Name 'All 120 links')
+    Expand-Element 'FoundLinks'
+    [void](Wait-Until 'the first link of the pattern' { Find-Like 'scan-001.jpg,*' $Types::CheckBox })
+    Save-Screenshot 'dark-demo-pattern'
+    Set-Text (Wait-Element -Id 'Links') 'https://example.org/scan.jpg'
+    Expand-Element 'MoreOptions'
+    Switch-Element 'StartLater'
+    Save-Dialog 'dark-demo-start-later' 'StartDay'
+    Invoke-Element (Wait-Element -Id 'CloseButton')
+    Wait-NoElement -Id 'Links'
+    Write-Step 'asks before it adds something twice, and shows playlists, patterns and a time to start'
+
+    Send-Keys '^l'
+    Set-Text (Wait-Element -Id 'PageAddress') 'https://example.org/course'
+    Invoke-Element (Wait-Element -Id 'FindLinks')
+    $handbook = Wait-Until 'the links on the page' { Find-Like 'handbook.pdf,*' $Types::CheckBox }
+    $handbook.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    [void](Wait-Element -Name 'Add 1 download' -Type $Types::Button)
+    Save-Screenshot 'dark-demo-page'
+    Invoke-Element (Wait-Element -Id 'CloseButton')
+    Wait-NoElement -Id 'PageAddress'
+    Write-Step 'lists the links on a page'
+
+    Set-Clipboard -Value 'https://example.org/copied.zip'
+    [void][Native.User32]::ShowWindow($Process.MainWindowHandle, 6)
+    [void][Native.User32]::ShowWindow($Process.MainWindowHandle, 9)
+    Show-Window
+    Save-Dialog 'dark-demo-clipboard' 'AddFromClipboard'
+    Invoke-Element (Wait-Element -Id 'AddFromClipboard')
+    Assert-That ((Get-Text (Wait-Element -Id 'Links')) -eq 'https://example.org/copied.zip') 'The dialog lacks the link from the clipboard'
+    Invoke-Element (Wait-Element -Id 'CloseButton')
+    Wait-NoElement -Id 'Links'
+    Set-Clipboard -Value 'no link'
+    Write-Step 'offers a link that was copied elsewhere'
+
+    [void](Invoke-Engine 'engine.when_done' @{ action = 'shut_down' })
+    Save-Dialog 'dark-demo-countdown' 'CancelCountdown'
+    Invoke-Element (Wait-Element -Id 'CancelCountdown')
+    Wait-NoElement -Id 'CancelCountdown'
+    Open-Overflow
+    Save-Screenshot 'dark-demo-overflow'
+    Switch-Element 'SlowMode'
+    [void](Wait-Until 'the slow mode' { (Invoke-Engine 'settings.get').slow_now })
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Save-Dialog 'dark-demo-slow' 'EndSlowMode'
+    Invoke-Element (Wait-Element -Id 'EndSlowMode')
+    [void](Wait-Until 'the end of the slow mode' { -not (Invoke-Engine 'settings.get').slow_now })
+    Write-Step 'counts down, and is slow only when asked'
+
+    Expand-Element 'Categories'
+    $archives = Wait-Until 'the category' { Find-Like 'Archives *' $Types::MenuItem }
+    Save-Screenshot 'dark-demo-categories'
+    Invoke-Element $archives
+    Wait-NoElement -Name 'Big Buck Bunny' -Type $Types::ListItem
+    [void](Get-Row 'icon set.zip')
+    Expand-Element 'Categories'
+    Invoke-Element (Wait-Element -Name 'All types' -Type $Types::MenuItem)
+    [void](Get-Row 'Big Buck Bunny')
+    Write-Step 'filters by category'
+
+    (Get-Row 'budget 2026.xlsx').SetFocus()
+    Send-Keys '{F2}'
+    $name = Wait-Element -Id 'Answer'
+    Save-Screenshot 'dark-demo-rename'
+    Set-Text $name 'budget 2027.xlsx'
+    Invoke-Element (Wait-Element -Id 'PrimaryButton')
+    [void](Get-Row 'budget 2027.xlsx')
+    [void](Get-RowButton 'Invoice archive.zip' 'Get new link')
+    [void](Get-RowButton 'results' 'Look for a video')
+    [void](Get-RowButton 'nightly image.img.xz' 'Start now')
+    Select-Row 'Invoice archive.zip'
+    Wait-Details 'Invoice archive.zip'
+    Save-Screenshot 'dark-demo-new-link'
+    Write-Step 'renames, and offers what helps'
+
+    Send-Keys '^,'
+    Expand-Element 'CategoryList'
+    foreach ($id in 'SlowHours', 'DownloadHours') { Switch-Element $id }
+    foreach ($percent in 0, 25, 50, 75, 100) {
+        Move-Settings $percent
+        Save-Screenshot "dark-demo-settings-$percent"
+    }
+    Move-Settings 0
+    Invoke-Element (Wait-Element -Id 'AddCategory')
+    Save-Dialog 'dark-demo-category' 'CategoryName'
+    Invoke-Element (Wait-Element -Id 'CloseButton')
+    Wait-NoElement -Id 'CategoryName'
+    Invoke-Element (Wait-Element -Id 'AddLogin')
+    Save-Dialog 'dark-demo-login' 'LoginSite'
+    Invoke-Element (Wait-Element -Id 'CloseButton')
+    Wait-NoElement -Id 'LoginSite'
+    foreach ($id in 'SlowHours', 'DownloadHours') { Switch-Element $id }
     Set-WindowSize 400 760
+    foreach ($percent in 0, 30, 60, 90) {
+        Move-Settings $percent
+        Save-Screenshot "dark-demo-narrow-settings-$percent"
+    }
+    Send-Keys '%{LEFT}'
+    Write-Step 'has all settings in wide and narrow windows'
+
+    Set-WindowSize 400 760
+    Send-Keys '^n'
+    Set-Text (Wait-Element -Id 'Links') 'https://youtu.be/bunny'
+    Save-Dialog 'dark-demo-narrow-video' 'VideoTitle'
+    Invoke-Element (Wait-Element -Id 'CloseButton')
+    Wait-NoElement -Id 'Links'
     Save-Screenshot 'dark-demo-narrow-list'
     (Get-Row 'Big Buck Bunny').SetFocus()
     Send-Keys '%{ENTER}'
@@ -635,7 +796,20 @@ try {
     Close-App
     Write-Step 'has details in place of the list in a narrow window'
 
+    # This scene starts without the programs for videos.
     Set-Theme 1
+    Start-Demo 'empty'
+    [void](Start-App 'https://youtu.be/bunny')
+    [void](Wait-Element -Id 'ToolsInvitation')
+    Save-Dialog 'light-demo-tools' 'GetTools'
+    Invoke-Element (Wait-Element -Id 'GetTools')
+    [void](Wait-Element -Name 'Getting the programs')
+    Save-Screenshot 'light-demo-getting-tools'
+    [void](Wait-Element -Id 'VideoTitle')
+    Save-Screenshot 'light-demo-add-video'
+    Close-App
+    Write-Step 'gets the programs for videos when asked, and then shows the video'
+
     foreach ($scene in 'extreme', 'failed', 'many') {
         Start-Demo $scene
         [void](Start-App)
@@ -658,6 +832,14 @@ try {
         Set-WindowSize 1280 860
         [void](Wait-Element -Id 'PartsChart')
         Save-Screenshot 'contrast-demo-details'
+        Send-Keys '^n'
+        Set-Text (Wait-Element -Id 'Links') 'https://youtu.be/bunny'
+        Save-Dialog 'contrast-demo-add-video' 'VideoTitle'
+        Invoke-Element (Wait-Element -Id 'CloseButton')
+        Wait-NoElement -Id 'Links'
+        Send-Keys '^,'
+        Save-Dialog 'contrast-demo-settings' 'SortIntoFolders'
+        Send-Keys '%{LEFT}'
         Send-Keys '^2'
         [void](Wait-Element -Id 'DaysChart')
         Save-Screenshot 'contrast-demo-statistics'
