@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Libre Download Manager",
-  "description": "Hands downloads to Libre Download Manager, which fetches them over several connections and can pause and resume them.",
+  "description": "Downloads files, videos and links of web pages with Libre Download Manager, over several connections and with pause and resume.",
   "version": "0.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzxLwZXxhflZE3P7FLdYL/7zAG7tc5ky+q0qcA3NkN1NUaVYP6lvUsND6x4Fw16lWRYx3tVtxxMZpbN2kyAGLSOO2QWicr9bau3n/GBNrOFLVMR5pt5D+UPek4UbviYQlw0Fdju+Z8UzjZATE2zxHOuNJJ/PPlkZTd+SnrdvkAgjRrIdl1zjFJfSSQ5b7YGs+D/t8nbQ5HYG1tZBA4YcV3FxByAadlXejO5mgNVtBlAL8qV8nXhuMge+uNZhHZkhF//W5UH6RmFe2UOFY41b1CzTvfwm+JbawTKcVGigmrm0GlERPqAQijpZh8yMF0tic5FMLpkQPj/7DXsY89/jQkQIDAQAB",
   "minimum_chrome_version": "121",

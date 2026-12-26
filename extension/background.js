@@ -29,6 +29,9 @@ chrome.runtime.onMessage.addListener((message, sender, answer) => {
   return true;
 });
 
+// The scripts in web pages have no use for the settings, so neither has a page that took one over.
+chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
+
 chrome.runtime.onInstalled.addListener(renewSettings);
 chrome.storage.local.onChanged.addListener(showState);
 chrome.permissions.onAdded.addListener(showState);

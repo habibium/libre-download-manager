@@ -176,6 +176,7 @@ async function showPage() {
   look.prepend(symbol("video"));
   const videos = await findVideos(tab).catch(() => []);
   look.hidden = videos.length > 0;
+  if (videos.length === 0) find("#page-title").textContent = "This page";
   look.addEventListener("click", () =>
     openPanel({ page: tab.url, title: tab.title, tabId: tab.id, frameId: 0 }, look));
   const rows = videos.map(({ page, title, src, frameId }) => {

@@ -16,6 +16,20 @@ globalThis.ldmVideoOverlay ??= (() => {
   const NARROW = 330;
   /** A page that keeps changing the element does so on purpose. */
   const MOST_REPAIRS = 5;
+  const INTACT = {
+    display: "block",
+    position: "fixed",
+    visibility: "visible",
+    opacity: "1",
+    transform: "none",
+    translate: "none",
+    scale: "none",
+    rotate: "none",
+    filter: "none",
+    clipPath: "none",
+    maskImage: "none",
+    mixBlendMode: "normal",
+  };
 
   const STYLE = `
     .button {
@@ -72,6 +86,7 @@ globalThis.ldmVideoOverlay ??= (() => {
   let lastMove = 0;
   let shownAt = 0;
   let repairs = 0;
+  let placed;
   let timer;
   let frame;
   let focusedBefore;
@@ -82,6 +97,7 @@ globalThis.ldmVideoOverlay ??= (() => {
 
   /** `!important` wins over every rule of the page, and `all` over what it says about elements in general. */
   function styleHost(left, top, limits = "") {
+    placed = { left, top };
     host.setAttribute(
       "style",
       `all: initial !important; position: fixed !important; display: block !important; inset: auto !important;
@@ -91,7 +107,21 @@ globalThis.ldmVideoOverlay ??= (() => {
     observer.takeRecords();
   }
 
+  /** Others write into the element as well, for example to give every page a dark ground. */
+  function isIntact() {
+    const style = getComputedStyle(host);
+    const { left, top } = host.getBoundingClientRect();
+    return (
+      host.matches(":popover-open") &&
+      !host.inert &&
+      Math.abs(left - placed.left) < 1 &&
+      Math.abs(top - placed.top) < 1 &&
+      Object.entries(INTACT).every(([name, value]) => style[name] === value)
+    );
+  }
+
   const observer = new MutationObserver(() => {
+    if (isIntact()) return;
     repairs += 1;
     if (repairs > MOST_REPAIRS) return retire(true);
     for (const { name } of [...host.attributes]) if (name !== "popover") host.removeAttribute(name);
@@ -144,6 +174,7 @@ globalThis.ldmVideoOverlay ??= (() => {
 
   function hide() {
     clearTimeout(timer);
+    repairs = 0;
     observer.disconnect();
     host?.remove();
     button = undefined;
@@ -156,10 +187,10 @@ globalThis.ldmVideoOverlay ??= (() => {
   /** The part of the video that can be seen. */
   function visibleRect() {
     const rect = video?.isConnected ? video.getBoundingClientRect() : new DOMRect();
-    const { clientWidth, clientHeight } = document.documentElement;
-    const [width, height] = [clientWidth || innerWidth, document.fullscreenElement ? innerHeight : clientHeight || innerHeight];
+    // Without the scroll bar, if there is one.
+    const width = Math.min(document.documentElement.clientWidth || innerWidth, innerWidth);
     const [left, top] = [Math.max(rect.left, 0), Math.max(rect.top, 0)];
-    return new DOMRect(left, top, Math.min(rect.right, width) - left, Math.min(rect.bottom, height) - top);
+    return new DOMRect(left, top, Math.min(rect.right, width) - left, Math.min(rect.bottom, innerHeight) - top);
   }
 
   const CORNERS = isRtl ? ["left", "right", "middle"] : ["right", "left", "middle"];

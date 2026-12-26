@@ -212,7 +212,6 @@ globalThis.ldmVideoPanel ??= (() => {
         footer,
       );
       this.style = create("style", { text: STYLE });
-      this.#connect();
       this.#showChoices();
       this.#say("look");
     }

@@ -211,7 +211,8 @@ async function targetOf(message, sender) {
   if (sender.url?.startsWith(chrome.runtime.getURL("popup.html"))) {
     return { ...about, page, ...placeOf(await chrome.tabs.get(message.tabId), message.frameId) };
   }
-  const own = /^https?:/.test(sender.url) ? sender.url : sender.origin;
+  // A frame may be written by its page, or have no origin at all.
+  const own = [sender.url, sender.origin, sender.tab.url].find((address) => siteOf(address));
   const isOwn = URL.canParse(page) && new URL(page).origin === new URL(own).origin;
   return { ...about, page: isOwn ? page : own, ...placeOf(sender.tab, sender.frameId) };
 }
@@ -230,6 +231,8 @@ async function find(target, signal) {
   if (known && Date.now() - known.time < FOUND_MS) return known.result;
 
   const result = await findNow(target, signal);
+  // What a player loads may be something else by now.
+  if (!result.video || result.isStream) return result;
   found.set(key, { result, time: Date.now() });
   for (const [old, { time }] of found) {
     if (found.size > MOST_FOUND || Date.now() - time > FOUND_MS) found.delete(old);
@@ -246,7 +249,9 @@ async function findNow(target, signal) {
     if (signal.aborted || ["needs-tools", "unreachable"].includes(error.code)) throw error;
     problem = error;
   }
-  for (const url of (await streamsOf(target.tabId, target.frameId)).slice(0, MOST_STREAMS)) {
+  // Those of the tab have nothing to do with a link.
+  const streams = target.isLink ? [] : await streamsOf(target.tabId, target.frameId);
+  for (const url of streams.slice(0, MOST_STREAMS)) {
     try {
       const video = await inspect(url, target, signal);
       return { video: { ...video, title: target.title || video.title }, url, isStream: true };
