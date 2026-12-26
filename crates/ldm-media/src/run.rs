@@ -180,7 +180,7 @@ impl Fetch {
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut watchdog = Watchdog::new();
         let mut phase = MediaPhase::Reading;
-        let (mut file, mut complaint, mut is_skipped) = (None, None, false);
+        let (mut file, mut complaint, mut is_skipped, mut has_begun) = (None, None, false, false);
         let mut stop = self.job.stop.clone();
         let mut speed_limit = self.job.speed_limit.clone();
         speed_limit.borrow_and_update();
@@ -204,6 +204,7 @@ impl Fetch {
                         };
                         match kind {
                             "I" => {
+                                has_begun = true;
                                 if !self.found(content) {
                                     self.end(&mut running, false).await;
                                     return self.start_over().await;
@@ -239,7 +240,7 @@ impl Fetch {
                         if is_live && let Some(outcome) = self.rescue().await {
                             return outcome.into();
                         }
-                        return End::Failed(self.why(complaint, is_skipped, phase));
+                        return End::Failed(self.why(complaint, is_skipped, is_fine, has_begun, phase));
                     }
                 },
                 changed = speed_limit.changed(), if phase == MediaPhase::Downloading && !is_live => {
@@ -337,23 +338,34 @@ impl Fetch {
         (is_expected && file.is_file()).then_some(file)
     }
 
-    fn why(&self, complaint: Option<String>, is_skipped: bool, phase: MediaPhase) -> MediaError {
-        let refused = |message: &str| MediaError::new(MediaErrorKind::Refused, message);
-        if is_skipped && keeps_ffmpeg_offline(false, &self.job.context.proxy) {
-            return refused("live streams cannot be recorded through this kind of proxy");
-        }
+    fn why(
+        &self,
+        complaint: Option<String>,
+        is_skipped: bool,
+        is_fine: bool,
+        has_begun: bool,
+        phase: MediaPhase,
+    ) -> MediaError {
         if is_skipped {
-            return refused("live streams that need a login cannot be recorded");
+            let message = match keeps_ffmpeg_offline(false, &self.job.context.proxy) {
+                true => "live streams cannot be recorded through this kind of proxy",
+                false => "live streams that need a login cannot be recorded",
+            };
+            return MediaError::new(MediaErrorKind::Refused, message);
         }
         let stage = match phase {
-            MediaPhase::Reading => Stage::Page,
-            MediaPhase::Downloading => Stage::Data,
+            MediaPhase::Reading if !has_begun => Stage::Page,
+            MediaPhase::Reading | MediaPhase::Downloading => Stage::Data,
             MediaPhase::Processing(_) => Stage::Processing,
         };
         match complaint {
             Some(complaint) => judge(&complaint, stage),
-            None if phase == MediaPhase::Reading && self.facts.is_none() => {
+            None if stage == Stage::Page && is_fine => {
                 MediaError::new(MediaErrorKind::NoMedia, "there is no video on this page")
+            }
+            // Killed by the system for its memory, for example.
+            None if stage == Stage::Page => {
+                MediaError::new(MediaErrorKind::Transient, "yt-dlp has ended unexpectedly")
             }
             None => judge("", stage),
         }

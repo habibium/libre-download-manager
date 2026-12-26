@@ -32,4 +32,4 @@ ldm-windows.workspace = true
 [dev-dependencies]
 ldm-testserver.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
