@@ -113,7 +113,9 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     {
         DownloadCommand.Open => "Open",
         DownloadCommand.ShowInExplorer => "Show in Explorer",
-        DownloadCommand.Pause => Info.State == DownloadState.Seeding ? "Stop seeding" : IsHandlingFile ? "Stop" : "Pause",
+        DownloadCommand.Pause => Info.State == DownloadState.Seeding ? "Stop seeding"
+            : IsRecording ? "Stop recording"
+            : IsHandlingFile ? "Stop" : "Pause",
         DownloadCommand.Resume => Info.State switch
         {
             DownloadState.Failed => "Retry",
@@ -165,6 +167,9 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
 
     /// <summary>It has a time to start, or the hours for downloads have not begun.</summary>
     private bool IsHeld => Info.StartAt is not null || isClosed;
+
+    /// <summary>A live stream, which has no length. What is there when it stops becomes the file.</summary>
+    private bool IsRecording => Info is { Kind: DownloadKind.Media, State: DownloadState.Downloading, Total: null };
 
     /// <summary>The file is being unpacked or copied to another drive.</summary>
     private bool IsHandlingFile => Info.State == DownloadState.Processing && Info.Kind != DownloadKind.Media;
