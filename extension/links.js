@@ -7,6 +7,8 @@ const MOST_LINKS = 10_000;
 /** Below the limit of the browsers for one message, which is counted in bytes. */
 const MOST_CHARACTERS = 250_000;
 const MOST_AT_ONCE = 100;
+/** Thousands of rows would keep the browser busy for seconds after every letter of a search. */
+const ROWS_AT_ONCE = 200;
 const TOOLS_MS = 1_000;
 
 /** What a page is made of, as opposed to what it offers. */
@@ -24,10 +26,14 @@ const query = new URL(location.href).searchParams;
 const tabId = Number(query.get("tab"));
 const selectedIn = query.has("selected") ? Number(query.get("selected")) : undefined;
 
-/** `{url, page, name, label, kind, category, input, row}` in the order of the page. */
+/** `{url, page, name, label, kind, category, isChosen, row}` in the order of the page. */
 let links = [];
+/** Those that match, of which the list holds the first. */
+let shown = [];
+let names = new Map();
 let category = "";
 let tab;
+/** The last one that was clicked, among `shown`. */
 let last;
 
 function create(name, properties = {}, ...children) {
@@ -119,6 +125,7 @@ async function read() {
       label: label === name ? "" : label,
       kind: type === "link" ? kind?.kind : "file",
       category: categoryOf(type, kind),
+      isChosen: selectedIn !== undefined,
     };
   });
   show([...categories, VIDEO_PAGES, TORRENTS, FILES, OTHER]);
@@ -137,22 +144,11 @@ function nameIn(url) {
 
 function show(categories) {
   find("#origin bdi").textContent = [tab.title, new URL(tab.url).hostname].filter(Boolean).join(" · ");
-  const names = new Map(categories.map(({ id, name }) => [id, name]));
-  const order = [...names.keys()];
+  names = new Map(categories.map(({ id, name }) => [id, name]));
   for (const link of links) if (!names.has(link.category)) link.category = OTHER.id;
 
-  for (const link of links) {
-    link.input = create("input", { type: "checkbox", checked: selectedIn !== undefined });
-    const title = create("span", { className: "name", dir: "auto" }, link.name);
-    if (link.label) title.append(create("small", { textContent: link.label }));
-    const address = create("span", { className: "address", dir: "ltr", textContent: link.url, title: link.url });
-    const kind = create("span", { className: "kind", textContent: names.get(link.category) });
-    link.row = create("li", {}, create("label", {}, link.input, create("span", {}, title, address), kind));
-  }
-  list.replaceChildren(...links.map(({ row }) => row));
-
   const count = (id) => links.filter((link) => !id || link.category === id).length;
-  const present = order.filter((id) => count(id) > 0);
+  const present = [...names.keys()].filter((id) => count(id) > 0);
   const button = (id, name) => {
     const element = create("button", { type: "button", ariaPressed: "false" }, name, create("small", { textContent: count(id) }));
     element.dataset.category = id;
@@ -172,41 +168,69 @@ function show(categories) {
   filter();
 }
 
-const shown = () => links.filter(({ row }) => !row.hidden);
+function rowOf(link) {
+  if (link.row) return link.row;
+  const input = create("input", { type: "checkbox" });
+  const title = create("span", { className: "name", dir: "auto" }, link.name);
+  if (link.label) title.append(create("small", { textContent: link.label }));
+  const address = create("span", { className: "address", dir: "ltr", textContent: link.url, title: link.url });
+  const kind = create("span", { className: "kind", textContent: names.get(link.category) });
+  link.row = create("li", {}, create("label", {}, input, create("span", {}, title, address), kind));
+  return link.row;
+}
+
+const inputOf = ({ row }) => row.querySelector("input");
+
+function addRows() {
+  const next = shown.slice(list.children.length, list.children.length + ROWS_AT_ONCE);
+  list.append(...next.map(rowOf));
+  for (const link of next) inputOf(link).checked = link.isChosen;
+}
+
+new IntersectionObserver(([{ isIntersecting }]) => isIntersecting && addRows(), { rootMargin: "1000px" })
+  .observe(find("#end"));
 
 function filter() {
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-  for (const link of links) {
+  shown = links.filter((link) => {
     const text = `${link.name} ${link.label} ${link.url}`.toLowerCase();
-    link.row.hidden = (category && link.category !== category) || !words.every((word) => text.includes(word));
-  }
+    return (!category || link.category === category) && words.every((word) => text.includes(word));
+  });
+  list.replaceChildren();
+  addRows();
   for (const button of find("#categories").children) {
     button.ariaPressed = String(button.dataset.category === category);
   }
   const empty = find("#empty");
-  empty.hidden = shown().length > 0;
+  empty.hidden = shown.length > 0;
   empty.textContent = links.length === 0 ? "There are no links here." : "No link matches.";
   last = undefined;
   count();
 }
 
 function count() {
-  const visible = shown();
-  const chosen = links.filter(({ input }) => input.checked);
-  const chosenHere = visible.filter(({ input }) => input.checked).length;
-  all.checked = visible.length > 0 && chosenHere === visible.length;
+  const chosen = links.filter(({ isChosen }) => isChosen);
+  const chosenHere = shown.filter(({ isChosen }) => isChosen).length;
+  all.checked = shown.length > 0 && chosenHere === shown.length;
   all.indeterminate = chosenHere > 0 && !all.checked;
-  find("#all-row").hidden = visible.length === 0;
+  find("#all-row").hidden = shown.length === 0;
   const elsewhere = chosen.length - chosenHere;
   find("#all-text").textContent =
-    `${chosenHere} of ${visible.length} chosen${elsewhere > 0 ? `, ${elsewhere} more that are not shown` : ""}`;
+    `${chosenHere} of ${shown.length} chosen${elsewhere > 0 ? `, ${elsewhere} more that are not shown` : ""}`;
   download.disabled = chosen.length === 0;
   download.textContent = chosen.length > 0 ? `Download ${chosen.length}` : "Download";
   find("#quality-row").hidden = !chosen.some(({ kind }) => kind === "media");
 }
 
+function choose(some, isChosen) {
+  for (const link of some) {
+    link.isChosen = isChosen;
+    if (link.row) inputOf(link).checked = isChosen;
+  }
+}
+
 all.addEventListener("change", () => {
-  for (const { input } of shown()) input.checked = all.checked;
+  choose(shown, all.checked);
   count();
 });
 
@@ -215,12 +239,9 @@ search.addEventListener("input", filter);
 // With Shift, everything from the last one to this one gets the same.
 list.addEventListener("click", (event) => {
   if (!(event.target instanceof HTMLInputElement)) return;
-  const visible = shown();
-  const at = visible.findIndex(({ input }) => input === event.target);
-  if (event.shiftKey && last !== undefined) {
-    const [from, to] = [Math.min(last, at), Math.max(last, at)];
-    for (const { input } of visible.slice(from, to + 1)) input.checked = event.target.checked;
-  }
+  const at = [...list.children].indexOf(event.target.closest("li"));
+  const from = event.shiftKey && last !== undefined ? last : at;
+  choose(shown.slice(Math.min(from, at), Math.max(from, at) + 1), event.target.checked);
   last = at;
   count();
 });
@@ -229,7 +250,7 @@ list.addEventListener("click", (event) => {
 
 find("#form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const chosen = links.filter(({ input }) => input.checked);
+  const chosen = links.filter(({ isChosen }) => isChosen);
   download.disabled = true;
   try {
     if (chosen.some(({ kind }) => kind === "media") && !(await hasTools())) return;
@@ -259,7 +280,7 @@ async function addAll(chosen) {
     });
     for (const name of Object.keys(counts)) counts[name] += answer[name];
     problem ??= answer.error;
-    for (const { input } of part) input.checked = false;
+    choose(part, false);
   }
   if (counts.added > 0) showAccepted();
   say(summary(counts, problem), counts.failed > 0);

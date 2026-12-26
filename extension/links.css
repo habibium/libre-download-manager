@@ -88,12 +88,6 @@ ul {
   padding-inline: 0;
 }
 
-#list li {
-  /* Thousands of rows cost nothing while nobody looks at them. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto none auto 3.25rem;
-}
-
 #list label {
   user-select: none;
 
