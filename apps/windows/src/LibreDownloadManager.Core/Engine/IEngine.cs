@@ -16,8 +16,12 @@ public interface IEngine
     /// <summary>Has a connection of its own, because a slow server can keep the engine waiting.</summary>
     Task<DownloadInfo> AddAsync(AddRequest request);
 
-    /// <summary>Lists the files of a torrent. Takes a while for magnet links, so it can be cancelled.</summary>
-    Task<TorrentPreview> InspectAsync(InspectParams parameters, CancellationToken cancellation);
+    /// <summary>
+    /// For what takes seconds or longer, such as the files of a magnet link or the video on a page. Has a
+    /// connection of its own, which cancelling closes; that ends the search in the engine as well.
+    /// </summary>
+    Task<TResult> AskAsync<TParams, TResult>(
+        Method<TParams, TResult> method, TParams parameters, CancellationToken cancellation);
 
     /// <summary>Stops the engine and keeps it stopped.</summary>
     Task ShutDownAsync();
