@@ -45,7 +45,7 @@ public interface IShell
     Task ShowAddDialogAsync(AddViewModel add);
 
     /// <summary>Returns once the dialog has closed.</summary>
-    Task ShowPageLinksAsync(PageLinksViewModel page);
+    Task ShowPageLinksAsync(PageLinksViewModel links);
 
     /// <summary>False if the user has closed the dialog.</summary>
     Task<bool> EditCategoryAsync(CategoryDraft category);

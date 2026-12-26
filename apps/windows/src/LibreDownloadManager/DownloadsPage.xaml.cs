@@ -19,6 +19,7 @@ public interface IDownloadsHost
     void AddTorrentFiles();
     void ShowStatistics();
     void ShowBrowserHelp();
+    void ShowPlanSettings();
     void ShowShortcuts();
     /// <summary>The way back from the details has appeared or gone.</summary>
     void DetailsChanged();
@@ -32,6 +33,8 @@ public sealed partial class DownloadsPage : UserControl
 {
     private const double ListMargin = 12;
     private const double RoomForBoth = 860;
+    /// <summary>With less, the search gets a line of its own.</summary>
+    private const double RoomForSearch = 560;
 
     private const VirtualKey Plus = (VirtualKey)0xBB;
     private const VirtualKey Minus = (VirtualKey)0xBD;
@@ -63,9 +66,11 @@ public sealed partial class DownloadsPage : UserControl
             }
         };
         viewModel.List.Changed += FollowList;
+        viewModel.Plans.PropertyChanged += (_, _) => ShowPlans();
         Details.Connect(viewModel.Details, command => Run(Chosen, command), ShowMenu);
         ShowDetails.IsChecked = !memory.Memories.HidesDetails;
         Bindings.Update();
+        ShowPlans();
     }
 
     public void FocusSearch() => SearchBox.Focus(FocusState.Keyboard);
@@ -111,6 +116,16 @@ public sealed partial class DownloadsPage : UserControl
     {
         hasRoom = e.NewSize.Width >= RoomForBoth;
         Arrange();
+    }
+
+    private void ListSide_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var isNarrow = e.NewSize.Width < RoomForSearch;
+        Grid.SetRow(SearchBox, isNarrow ? 1 : 0);
+        Grid.SetColumn(SearchBox, isNarrow ? 0 : 3);
+        Grid.SetColumnSpan(SearchBox, isNarrow ? 4 : 1);
+        // The symbol says the same.
+        CategoryText.Visibility = WhenNot(isNarrow);
     }
 
     private void Arrange()
@@ -167,8 +182,14 @@ public sealed partial class DownloadsPage : UserControl
     public static Style ProgressStyle(bool isActive) =>
         App.StyleOf(isActive ? "RunningProgressStyle" : "IdleProgressStyle");
 
-    public static Style SummaryStyle(bool hasFailed) =>
-        App.StyleOf(hasFailed ? "FailedSummaryStyle" : "SummaryStyle");
+    public static Style SummaryStyle(bool showsFailure) =>
+        App.StyleOf(showsFailure ? "FailedSummaryStyle" : "SummaryStyle");
+
+    private static string CategoryGlyph(string? id) => id is null ? Glyphs.AllTypes : Glyphs.OfCategory(id);
+
+    private static string CategorySpoken(string label) => $"Type of files: {label}";
+
+    private static string SlowAction(bool isByHand) => isByHand ? "Turn off" : "Change hours";
 
     private static Visibility When(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
@@ -230,6 +251,8 @@ public sealed partial class DownloadsPage : UserControl
 
     private void AddTorrent_Click(object sender, RoutedEventArgs e) => host?.AddTorrentFiles();
 
+    private async void PageLinks_Click(object sender, RoutedEventArgs e) => await ViewModel!.OpenPageLinksAsync();
+
     private async void PauseAll_Click(object sender, RoutedEventArgs e) => await ViewModel!.PauseAllAsync();
 
     private async void ResumeAll_Click(object sender, RoutedEventArgs e) => await ViewModel!.ResumeAllAsync();
@@ -255,6 +278,88 @@ public sealed partial class DownloadsPage : UserControl
         if (args.Reason == InfoBarCloseReason.CloseButton)
         {
             ViewModel!.ForgetBrowserHint();
+        }
+    }
+
+    // Plans and the clipboard
+
+    private void ShowPlans()
+    {
+        var plans = ViewModel!.Plans;
+        SlowMode.IsChecked = plans.IsSlowByHand;
+        WhenDoneNothing.IsChecked = plans.WhenDone == WhenDone.Nothing;
+        WhenDoneSleep.IsChecked = plans.WhenDone == WhenDone.Sleep;
+        WhenDoneShutDown.IsChecked = plans.WhenDone == WhenDone.ShutDown;
+    }
+
+    private async void SlowMode_Click(object sender, RoutedEventArgs e) =>
+        await ViewModel!.Plans.SetSlowAsync(SlowMode.IsChecked == true);
+
+    private async void EndSlowMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel!.Plans.IsSlowByHand)
+        {
+            await ViewModel.Plans.SetSlowAsync(false);
+        }
+        else
+        {
+            host?.ShowPlanSettings();
+        }
+    }
+
+    private void PlanSettings_Click(object sender, RoutedEventArgs e) => host?.ShowPlanSettings();
+
+    [DynamicWindowsRuntimeCast(typeof(FrameworkElement))]
+    private async void WhenDone_Click(object sender, RoutedEventArgs e) =>
+        await ViewModel!.Plans.SetWhenDoneAsync(((FrameworkElement)sender).Tag switch
+        {
+            "Sleep" => WhenDone.Sleep,
+            "ShutDown" => WhenDone.ShutDown,
+            _ => WhenDone.Nothing,
+        });
+
+    private async void CancelCountdown_Click(object sender, RoutedEventArgs e) =>
+        await ViewModel!.Plans.SetWhenDoneAsync(WhenDone.Nothing);
+
+    private async void AddFromClipboard_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel!.TakeClipboardOffer() is { } offer)
+        {
+            await ViewModel.OpenAddDialogAsync(offer);
+        }
+    }
+
+    private void ClipboardOffer_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (args.Reason == InfoBarCloseReason.CloseButton)
+        {
+            ViewModel!.TakeClipboardOffer();
+        }
+    }
+
+    // Filters
+
+    private void CategoryMenu_Opening(object sender, object e)
+    {
+        var list = ViewModel!.List;
+        CategoryMenu.Items.Clear();
+        CategoryMenu.Items.Add(CategoryItem(null, "All types", Glyphs.AllTypes));
+        foreach (var tab in list.Categories)
+        {
+            CategoryMenu.Items.Add(CategoryItem(tab.Id, $"{tab.Name} {tab.Count}", Glyphs.OfCategory(tab.Id)));
+        }
+
+        RadioMenuFlyoutItem CategoryItem(string? id, string label, string glyph)
+        {
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = label,
+                Icon = new FontIcon { Glyph = glyph },
+                GroupName = "Categories",
+                IsChecked = list.Category == id,
+            };
+            item.Click += (_, _) => list.Category = id;
+            return item;
         }
     }
 
@@ -293,7 +398,7 @@ public sealed partial class DownloadsPage : UserControl
     private void PriorityMenu_Opening(object sender, object e)
     {
         PriorityMenu.Items.Clear();
-        foreach (var entry in DownloadMenu.For(Chosen).Where(group => group.Title is not null).SelectMany(group => group.Entries))
+        foreach (var entry in DownloadMenu.For(Chosen).SelectMany(group => group.Entries).Where(entry => entry.Priority is not null))
         {
             PriorityMenu.Items.Add(PriorityItem(entry, Chosen));
         }
@@ -384,6 +489,18 @@ public sealed partial class DownloadsPage : UserControl
                 e.Handled = true;
                 Run(Only(download), download.DefaultCommand);
                 break;
+            case VirtualKey.F2:
+                e.Handled = true;
+                Run(Only(download), DownloadCommand.Rename);
+                break;
+            case VirtualKey.Up when e.KeyStatus.IsMenuKeyDown:
+                e.Handled = true;
+                Run(downloads, DownloadCommand.MoveUp);
+                break;
+            case VirtualKey.Down when e.KeyStatus.IsMenuKeyDown:
+                e.Handled = true;
+                Run(downloads, DownloadCommand.MoveDown);
+                break;
             case VirtualKey.Delete:
                 e.Handled = true;
                 Run(downloads, DownloadCommand.Remove);
@@ -458,12 +575,16 @@ public sealed partial class DownloadsPage : UserControl
         {
             if (group.Title is { } title)
             {
-                var priorities = new MenuFlyoutSubItem { Text = title, Icon = new FontIcon { Glyph = Glyphs.Priority } };
+                var isPriority = group.Entries[0].Priority is not null;
+                var sub = new MenuFlyoutSubItem
+                {
+                    Text = title, Icon = new FontIcon { Glyph = isPriority ? Glyphs.Priority : Glyphs.Queue },
+                };
                 foreach (var entry in group.Entries)
                 {
-                    priorities.Items.Add(PriorityItem(entry, downloads));
+                    sub.Items.Add(isPriority ? PriorityItem(entry, downloads) : CommandItem(entry));
                 }
-                menu.Items.Add(priorities);
+                menu.Items.Add(sub);
                 continue;
             }
             if (menu.Items.Count > 0)
@@ -472,16 +593,7 @@ public sealed partial class DownloadsPage : UserControl
             }
             foreach (var entry in group.Entries)
             {
-                var command = entry.Command!.Value;
-                var item = new MenuFlyoutItem
-                {
-                    Text = entry.Label,
-                    Icon = new FontIcon { Glyph = Glyphs.Of(command, downloads[0].IsPaused) },
-                    KeyboardAcceleratorTextOverride = command == DownloadCommand.Remove ? "Del" : "",
-                };
-                item.Click += (_, _) => Run(downloads, command);
-                menu.Items.Add(item);
-                items.Add((item, command));
+                menu.Items.Add(CommandItem(entry));
             }
         }
         // An open menu must not offer what is no longer possible.
@@ -497,6 +609,27 @@ public sealed partial class DownloadsPage : UserControl
             }
         };
         return menu;
+
+        MenuFlyoutItem CommandItem(MenuEntry entry)
+        {
+            var command = entry.Command!.Value;
+            var item = new MenuFlyoutItem
+            {
+                Text = entry.Label,
+                Icon = new FontIcon { Glyph = Glyphs.Of(command, downloads[0].IsPaused) },
+                KeyboardAcceleratorTextOverride = command switch
+                {
+                    DownloadCommand.Remove => "Del",
+                    DownloadCommand.Rename => "F2",
+                    DownloadCommand.MoveUp => "Alt+Up",
+                    DownloadCommand.MoveDown => "Alt+Down",
+                    _ => "",
+                },
+            };
+            item.Click += (_, _) => Run(downloads, command);
+            items.Add((item, command));
+            return item;
+        }
 
         void Follow(object? sender, PropertyChangedEventArgs change)
         {

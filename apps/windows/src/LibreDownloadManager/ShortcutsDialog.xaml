@@ -18,10 +18,13 @@
             <local:ShortcutRow Action="Add download" Keys="Ctrl+N" />
             <local:ShortcutRow Action="Add torrent file" Keys="Ctrl+O" />
             <local:ShortcutRow Action="Add the links in the clipboard" Keys="Ctrl+V" />
+            <local:ShortcutRow Action="Links on a page" Keys="Ctrl+L" />
             <local:ShortcutRow Action="Search" Keys="Ctrl+F" />
             <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Selected downloads" />
             <local:ShortcutRow Action="Open, pause or resume" Keys="Enter" />
             <local:ShortcutRow Action="Raise or lower the priority" Keys="+  −" />
+            <local:ShortcutRow Action="Move up or down in the queue" Keys="Alt+Up  Alt+Down" />
+            <local:ShortcutRow Action="Rename" Keys="F2" />
             <local:ShortcutRow Action="Remove from list" Keys="Del" />
             <local:ShortcutRow Action="Undo removal" Keys="Ctrl+Z" />
             <local:ShortcutRow Action="Show more actions" Keys="Shift+F10" />

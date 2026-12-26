@@ -91,7 +91,14 @@ public sealed partial class DetailsView : UserControl
 
     private void Peers_Click(object sender, RoutedEventArgs e) => ViewModel?.ToggleAllPeers();
 
-    private void Folder_Click(object sender, RoutedEventArgs e) => ViewModel?.OpenFolder();
+    [DynamicWindowsRuntimeCast(typeof(Button))]
+    private void Folder_Click(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).Tag is FactRow fact)
+        {
+            ViewModel?.OpenFolder(fact);
+        }
+    }
 
     [DynamicWindowsRuntimeCast(typeof(Button))]
     private void Copy_Click(object sender, RoutedEventArgs e)
