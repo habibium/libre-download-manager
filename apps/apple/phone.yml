@@ -1,0 +1,159 @@
+# The part of project.yml for iPhone and iPad. Left out until build-rust.sh has built the engine library.
+packages:
+  LdmPhone:
+    path: LdmPhone
+
+targets:
+  iOS:
+    type: application
+    platform: iOS
+    sources:
+      - iOS
+      - Shared
+    dependencies:
+      - package: LdmKit
+        product: LdmKit
+      - package: LdmPhone
+        product: LdmPhone
+      - target: ShareExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager
+        PRODUCT_NAME: LibreDownloadManager
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_IDENTITY: "-"
+    info:
+      path: iOS/Info.plist
+      properties:
+        # Below the icon there is only room for a short name.
+        CFBundleDisplayName: Libre Downloads
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        CFBundleURLTypes:
+          - CFBundleURLName: Magnet link
+            CFBundleURLSchemes: [magnet]
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Torrent
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.bittorrent.torrent]
+        UTImportedTypeDeclarations: &torrent
+          - UTTypeIdentifier: org.bittorrent.torrent
+            UTTypeDescription: Torrent
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [torrent]
+              public.mime-type: [application/x-bittorrent]
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Both together make the documents folder appear in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # The user decides where to download from, and many servers have no HTTPS.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: This is needed to download from devices in your network.
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: iOS/iOS.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.github.habibium.LibreDownloadManager]
+
+  # Shows one screen at a time with made-up downloads, for pictures: scripts/pictures.sh
+  iOSPictures:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS
+        excludes: [PhoneApp.swift, Info.plist, "*.entitlements", PrivacyInfo.xcprivacy]
+      - Shared
+      - Pictures/iOS
+    dependencies:
+      - package: LdmKit
+        product: LdmKit
+      - package: LdmPhone
+        product: LdmPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager.pictures
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Libre Downloads
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: >-
+          UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
+          UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ShareExtension
+      - Shared/OfferedItem.swift
+    dependencies:
+      - package: LdmKit
+        product: LdmKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager.share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_IDENTITY: "-"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Libre Downloads
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UTImportedTypeDeclarations: *torrent
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # The simpler form with maximum counts knows neither magnet links nor kinds of files.
+            NSExtensionActivationRule: >-
+              SUBQUERY(extensionItems, $extensionItem, SUBQUERY($extensionItem.attachments, $attachment,
+              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "org.bittorrent.torrent"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+              || (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+              && NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"))
+              ).@count > 0).@count > 0
+    entitlements:
+      path: ShareExtension/ShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.github.habibium.LibreDownloadManager]
+
+  iOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    templates: [UITests]
+    sources:
+      - UITests/Support.swift
+      - UITests/iOS
+    dependencies:
+      - target: iOS
+
+schemes:
+  iOSPictures:
+    build:
+      targets:
+        iOSPictures: all
+  iOS:
+    build:
+      targets:
+        iOS: all
+    test:
+      targets: [iOSUITests]

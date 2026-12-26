@@ -30,8 +30,14 @@ public struct AppFolders: Sendable {
     }
 }
 
+/// What the app on a phone needs from its engine.
+public protocol PhoneEngine: LdmKit.Engine, HandOverEngine {
+    /// Loads the saved downloads and continues what was running. Call again after `.lost`.
+    func start(_ receive: @escaping @MainActor @Sendable (EngineMessage) -> Void) async
+}
+
 /// The engine inside the app.
-public final class EmbeddedEngine: LdmKit.Engine {
+public final class EmbeddedEngine: PhoneEngine {
     /// A phone is often without a connection, which must not end a download.
     static let retries: UInt32 = 50
 
@@ -42,7 +48,6 @@ public final class EmbeddedEngine: LdmKit.Engine {
         opener = Opener(folders: folders, listener: listener)
     }
 
-    /// Loads the saved downloads and continues what was running. Call again after `.lost`.
     public func start(_ receive: @escaping @MainActor @Sendable (EngineMessage) -> Void) async {
         listener.receive = receive
         do {
@@ -216,7 +221,7 @@ public final class EmbeddedEngine: LdmKit.Engine {
     }
 }
 
-extension EmbeddedEngine: HandOverEngine {
+extension EmbeddedEngine {
     public func downloads() async -> [LdmKit.Download] {
         guard let engine = try? await opener.engine() else { return [] }
         return engine.list().map(LdmKit.Download.init)
