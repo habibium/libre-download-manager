@@ -234,11 +234,11 @@ fn a_crash_leaves_nothing_behind() {
             record["plan"]["unpacking"]["count"] = attempt.into();
             fs::write(root.join(format!("state/downloads/{id}.json")), record.to_string()).unwrap();
             let next = Crashable::open(&root).await;
-            assert!(!downloads.join(&left).exists());
             let info =
                 wait_on(&next.engine, id, "an end", |info| info.unpacked.is_some() || info.error.is_some())
                     .await;
             assert_eq!(info.unpacked.is_some(), attempt == 1, "{info:?}");
+            eventually("the old folder to go", || !downloads.join(&left).exists()).await;
             next.engine.shutdown().await;
             next.crash().await;
         }

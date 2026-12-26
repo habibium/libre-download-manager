@@ -358,8 +358,11 @@ impl Engine {
             planner: Arc::default(),
             unpacking: Semaphore::new(1),
         });
-        inner.continue_unpacking().await;
-        inner.start_queued(&mut inner.lock());
+        {
+            let mut state = inner.lock();
+            inner.continue_unpacking(&mut state);
+            inner.start_queued(&mut state);
+        }
         inner.watch_the_clock();
         Ok(Self { _stop_on_drop: Arc::new(StopOnDrop(inner.clone())), inner })
     }
@@ -1006,7 +1009,11 @@ impl Inner {
     /// Before the files are deleted, which nobody may write to any more.
     async fn stop_for_good(self: &Arc<Self>, ids: &[DownloadId]) -> Result<()> {
         self.stop_unpacking(ids).await;
-        if self.stop(ids, DownloadState::Cancelled).await {
+        let is_unpacking = {
+            let state = self.lock();
+            ids.iter().filter_map(|id| state.downloads.get(id)).any(|entry| entry.unpacking.is_some())
+        };
+        if !is_unpacking && self.stop(ids, DownloadState::Cancelled).await {
             return Ok(());
         }
         let message = "the drive with this file does not respond. Try again when it does";

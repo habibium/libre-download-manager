@@ -101,8 +101,9 @@ impl Inhibitor {
 
 impl Drop for Inhibitor {
     fn drop(&mut self) {
-        // The end of its input is what `cat` waits for.
+        // The end of its input is what `cat` waits for. The other one lets go of the lock at once.
         self.0.stdin.take();
+        let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }

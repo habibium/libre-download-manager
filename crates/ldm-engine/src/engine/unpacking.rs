@@ -121,11 +121,13 @@ impl Inner {
     /// Call with the state locked, before the clients hear that the download has ended.
     pub(super) fn start_unpacking(self: &Arc<Self>, entry: &mut Entry, deletes: bool) {
         let record = &mut entry.record;
-        let last = record.plan.unpacking.take().unwrap_or_default();
-        let stem = filename::sanitize(ldm_archive::folder_name(&record.filename));
-        let stem = stem.unwrap_or_else(|| "archive".to_owned());
-        let unique = RandomState::new().hash_one(record.id);
-        let attempt = Attempt { folder: format!(".{stem}.{unique:016x}.part"), count: last.count + 1 };
+        let mut attempt = record.plan.unpacking.take().unwrap_or_default();
+        attempt.count += 1;
+        // The same one again, so that whatever a crash has left in it is not forgotten.
+        if attempt.folder.is_empty() {
+            let unique = RandomState::new().hash_one(record.id);
+            attempt.folder = format!(".{}.{unique:016x}.part", folder_for(&record.filename));
+        }
         let (running, ended) = watch::channel(());
         let unpacking =
             Arc::new(Unpacking { position: AtomicU64::new(0), stop: AtomicBool::new(false), ended });
@@ -204,37 +206,25 @@ impl Inner {
     }
 
     /// Takes up what the last engine has left behind.
-    pub(super) async fn continue_unpacking(self: &Arc<Self>) {
-        let left: Vec<(DownloadId, Option<PathBuf>, bool)> = {
-            let mut state = self.lock();
-            let entries = state.downloads.values_mut().map(|entry| &mut entry.record);
-            entries
-                .filter_map(|record| {
-                    let attempt = record.plan.unpacking.as_ref()?;
-                    // Without a name, the last engine has cleaned up itself.
-                    let folder = (!attempt.folder.is_empty()).then(|| record.directory.join(&attempt.folder));
-                    let gives_up = attempt.count >= MAX_ATTEMPTS;
-                    if gives_up {
-                        record.plan.unpacking = None;
-                        record.plan.unpack_error = Some("it did not come to an end twice".to_owned());
-                    }
-                    (gives_up || record.state.has_file()).then_some((record.id, folder, gives_up))
-                })
-                .collect()
-        };
-        for (id, folder, gives_up) in left {
-            if let Some(folder) = folder {
-                let _ = self.runtime.spawn_blocking(move || fs::remove_dir_all(folder)).await;
-            }
-            if gives_up {
-                let _ = self.save(id).await;
+    pub(super) fn continue_unpacking(self: &Arc<Self>, state: &mut State) {
+        let deletes = state.settings.delete_unpacked;
+        for entry in state.downloads.values_mut() {
+            let record = &mut entry.record;
+            let Some(attempt) = record.plan.unpacking.as_ref() else { continue };
+            if attempt.count < MAX_ATTEMPTS && record.state.has_file() {
+                self.start_unpacking(entry, deletes);
                 continue;
             }
-            let mut state = self.lock();
-            let deletes = state.settings.delete_unpacked;
-            if let Some(entry) = state.downloads.get_mut(&id) {
-                self.start_unpacking(entry, deletes);
-            }
+            let folder = (!attempt.folder.is_empty()).then(|| record.directory.join(&attempt.folder));
+            record.plan.unpacking = None;
+            record.plan.unpack_error = Some("it did not come to an end twice".to_owned());
+            let (inner, id) = (self.clone(), record.id);
+            self.runtime.spawn(async move {
+                if let Some(folder) = folder {
+                    let _ = inner.runtime.spawn_blocking(move || fs::remove_dir_all(folder)).await;
+                }
+                inner.save(id).await
+            });
         }
     }
 
@@ -251,8 +241,14 @@ impl Inner {
     }
 }
 
+/// The name of an archive without its ending.
+fn folder_for(archive: &str) -> String {
+    filename::sanitize(ldm_archive::folder_name(archive)).unwrap_or_else(|| "archive".to_owned())
+}
+
 /// `Err(None)` if it was stopped.
 fn run(job: &Job) -> Result<Unpacked, Option<String>> {
+    let _ = fs::remove_dir_all(&job.folder);
     if job.unpacking.stop.load(Ordering::Relaxed) {
         return Err(None);
     }
@@ -297,8 +293,7 @@ fn unpack(job: &Job) -> Result<Unpacked, Failure> {
 }
 
 fn move_to_its_place(job: &Job, content: &Path) -> io::Result<PathBuf> {
-    let name = filename::sanitize(ldm_archive::folder_name(&job.filename));
-    let name = name.unwrap_or_else(|| "archive".to_owned());
+    let name = folder_for(&job.filename);
     for number in 0..=MAX_NUMBER {
         // What looks like an extension belongs to the name of a folder.
         let name = if number == 0 { name.clone() } else { format!("{name} ({number})") };
