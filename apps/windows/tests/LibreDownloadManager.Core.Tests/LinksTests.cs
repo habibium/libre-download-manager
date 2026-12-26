@@ -7,12 +7,13 @@ public class LinksTests
     [InlineData("http://example.com/a.iso?x=1#f")]
     [InlineData("HTTPS://EXAMPLE.COM/a")]
     [InlineData("http://[::1]:80/")]
+    [InlineData("ftp://example.com/a")]
     public void Accepts_web_links(string link) => Assert.True(Links.IsLink(link));
 
     [Theory]
     [InlineData("")]
     [InlineData("example.com/a")]
-    [InlineData("ftp://example.com/a")]
+    [InlineData("ftp:///a")]
     [InlineData("https://")]
     [InlineData("https:///a")]
     [InlineData("https://a b")]

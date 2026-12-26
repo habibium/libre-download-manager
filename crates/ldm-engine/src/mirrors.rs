@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,7 +21,8 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 
 use crate::engine::Handle;
-use crate::http::{has_credentials, is_public, is_safe_header};
+use crate::http::{has_credentials, is_safe_header};
+use crate::net::is_public;
 use crate::segments::Own;
 use crate::source::{Source, content_range, status_error};
 use crate::store::{Published, Record, Remote};
@@ -426,12 +428,9 @@ impl Scout {
         let path = self.handle.record(|record| record.part_path())?;
         let places: Vec<(u64, u64)> = (0..8).filter_map(|_| own.pick(random(), SAMPLE)).collect();
         let read = move || {
-            let mut file = File::open(path)?;
             let mut sample = None;
             for (start, end) in places {
-                let mut bytes = vec![0; (end - start) as usize];
-                file.seek(SeekFrom::Start(start))?;
-                file.read_exact(&mut bytes)?;
+                let bytes = read_sample(&path, start, end - start)?;
                 let is_telling = bytes.iter().any(|byte| *byte != bytes[0]);
                 sample = Some((start, bytes));
                 if is_telling {
@@ -508,7 +507,15 @@ fn secure(mut target: Url, from: &str) -> Url {
     target
 }
 
+pub(crate) fn read_sample(path: &Path, start: u64, length: u64) -> io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let mut bytes = vec![0; length as usize];
+    file.seek(SeekFrom::Start(start))?;
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Good enough to make a mirror unable to foresee what it is asked for.
-fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     RandomState::new().hash_one(())
 }

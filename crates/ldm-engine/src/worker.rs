@@ -14,7 +14,7 @@ use crate::checksum::Algorithm;
 use crate::disk;
 use crate::limiter::Limiter;
 use crate::segments::{Next, Progress, Segments, Span, Stretch, Taker, UNKNOWN_END};
-use crate::source::{content_length, content_range, status_fault, transient};
+use crate::source::{content_length, content_range, is_refusal, status_fault, transient};
 use crate::sources::{Activity, Lane, Sources};
 use crate::transport::{Body, Response, TransportError};
 
@@ -40,6 +40,8 @@ pub(crate) struct Shared {
     pub limiter: Limiter,
     /// Its part of the limit for all downloads.
     pub share: Limiter,
+    /// The last answer of the origin was a refusal that another address may cure.
+    pub is_refused: AtomicBool,
     segments_changed: Notify,
 }
 
@@ -55,6 +57,7 @@ impl Shared {
             checked: AtomicU64::new(u64::MAX),
             limiter: Limiter::new(speed_limit),
             share: Limiter::new(0),
+            is_refused: AtomicBool::new(false),
             segments_changed: Notify::new(),
         }
     }
@@ -234,11 +237,12 @@ impl Session {
     async fn request(&self, lane: &Lane, index: usize) -> Result<Response, Fault> {
         let (start, end) = self.shared.segments.lock().unwrap().request(index);
         let remote = &lane.remote;
-        let response = lane
-            .source
-            .get_part((start, end), remote.if_range())
-            .await
-            .map_err(|error| Fault::Net { crowded: error.transient, error, progressed: false })?;
+        let response = lane.source.get_part((start, end), remote.if_range()).await;
+        if lane.member == 0 {
+            self.shared.is_refused.store(response.as_ref().is_ok_and(is_refusal), Ordering::Relaxed);
+        }
+        let response =
+            response.map_err(|error| Fault::Net { crowded: error.transient, error, progressed: false })?;
         // Only the origin may still turn out to be unable to send parts.
         let proven = lane.member > 0 || self.ranges_proven.load(Ordering::Relaxed);
         let changed = || {

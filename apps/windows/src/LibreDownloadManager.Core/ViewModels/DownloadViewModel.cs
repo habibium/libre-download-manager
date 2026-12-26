@@ -8,6 +8,12 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     /// <summary>Longer endings are part of the name, as in "Dr. Strangelove".</summary>
     private const int LongestExtension = 12;
 
+    /// <summary>Those that the engine can unpack. The category also holds others, such as RAR and disk images.</summary>
+    private static readonly HashSet<string> Archives = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zip", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz", ".tbz2", ".xz", ".txz", ".zst", ".tzst",
+    };
+
     public ulong Id => Info.Id;
     public DownloadInfo Info { get; private set; } = info;
 
@@ -20,8 +26,19 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     /// <summary>A torrent with several files. The engine does not say so, but its name has no ending then.</summary>
     public bool IsFolder => Info.Kind == DownloadKind.Torrent && NameEnd.Length == 0;
 
-    public string Status => Info.Text.Status;
-    public string Summary => Format.Unbroken(Info.Text.Summary);
+    /// <summary>For the symbol of the file type. A video has no ending until the site has answered.</summary>
+    public string IconName => Info.Kind == DownloadKind.Media && NameEnd.Length == 0 ? "video.mp4" : Filename;
+
+    private bool IsArchive => Archives.Contains(Path.GetExtension(Filename));
+
+    public string Status => AwaitsLink ? "Waits for a new link" : Info.Text.Status;
+    public string Summary => Format.Unbroken(
+        AwaitsLink ? "Click the download in the browser"
+        : Info is { IsPage: true, State: DownloadState.Completed } ? $"{Info.Text.Summary} · A web page, not a file"
+        : Info.Text.Summary);
+    public bool AwaitsLink => HasFailed && Info.AwaitsLink;
+    /// <summary>In the colour of errors.</summary>
+    public bool ShowsFailure => HasFailed && !AwaitsLink;
     /// <summary>Others have a grey bar.</summary>
     public bool IsActive => Info.State.IsActive;
     public bool HasFailed => Info.State == DownloadState.Failed;
@@ -43,13 +60,14 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     }.Where(part => part.Length > 0));
 
     /// <summary>Null unless the download has failed.</summary>
-    public Advice? Advice => HasFailed ? Advice.On(Info.Error ?? "") : null;
+    public Advice? Advice => !HasFailed ? null : Info.NeedsNewLink ? Advice.NewLink : Advice.On(Info.Error ?? "");
 
     /// <summary>What the button that is always in reach does.</summary>
     public DownloadCommand MainCommand => Info.State switch
     {
         DownloadState.Failed => Advice!.Remedies.First(Allows),
-        DownloadState.Completed => DownloadCommand.ShowInExplorer,
+        DownloadState.Completed => Info.IsPage ? DownloadCommand.LookForVideo : DownloadCommand.ShowInExplorer,
+        DownloadState.Queued when Info.StartAt is not null => DownloadCommand.StartNow,
         { CanResume: true } => DownloadCommand.Resume,
         _ => DownloadCommand.Pause,
     };
@@ -67,10 +85,23 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.LimitSpeed => !Info.State.HasFile && !Info.State.IsFinished,
         DownloadCommand.Cancel => Info.State.CanCancel,
         DownloadCommand.StartOver => HasFailed,
-        // The engine answers with the torrent that is there already, whatever the folder.
-        DownloadCommand.ChooseFolder => HasFailed && Info.Kind == DownloadKind.Http,
-        DownloadCommand.OpenPage => Links.IsWebLink(Info.Url),
+        DownloadCommand.ChooseFolder => HasFailed && Info.Kind != DownloadKind.Media,
+        DownloadCommand.OpenPage => Links.IsWebLink(Page),
         DownloadCommand.CopyLink => Info.Url.Length > 0,
+        DownloadCommand.GetNewLink => HasFailed && Info.NeedsNewLink && Links.IsWebLink(Info.Page ?? ""),
+        DownloadCommand.EnterNewLink => HasFailed && Info.Kind == DownloadKind.Http,
+        DownloadCommand.StopWaiting => AwaitsLink,
+        DownloadCommand.StartNow => Info is { State: DownloadState.Queued, StartAt: not null },
+        // A running one goes back into the queue. When everything is there, nothing is left to wait for.
+        DownloadCommand.ChangeTime => Info.State is DownloadState.Queued or DownloadState.Paused or DownloadState.Connecting
+            or DownloadState.Downloading or DownloadState.Retrying,
+        DownloadCommand.MoveToTop or DownloadCommand.MoveUp or DownloadCommand.MoveDown or DownloadCommand.MoveToEnd =>
+            Info is { State: DownloadState.Queued, StartAt: null },
+        // yt-dlp still writes into a folder of its own.
+        DownloadCommand.Rename or DownloadCommand.MoveToFolder => Info.Kind != DownloadKind.Media || Info.State.HasFile,
+        DownloadCommand.Unpack => Info is { State: DownloadState.Completed, Unpacked: null } && IsArchive,
+        DownloadCommand.OpenUnpacked => Info.Unpacked is not null,
+        DownloadCommand.LookForVideo => Info is { State: DownloadState.Completed, IsPage: true } && Links.IsWebLink(Info.Url),
         _ => true,
     };
 
@@ -94,6 +125,21 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.ChooseFolder => "Choose another folder…",
         DownloadCommand.FreeSpace => "Free up space",
         DownloadCommand.OpenPage => "Open in browser",
+        DownloadCommand.GetNewLink => AwaitsLink ? "Open page again" : "Get new link",
+        DownloadCommand.EnterNewLink => "Enter new link…",
+        DownloadCommand.StopWaiting => "Stop waiting for a link",
+        DownloadCommand.ShowVideoPrograms => "Programs for videos",
+        DownloadCommand.StartNow => "Start now",
+        DownloadCommand.ChangeTime => Info.StartAt is null ? "Start later…" : "Change time…",
+        DownloadCommand.MoveToTop => "To the top",
+        DownloadCommand.MoveUp => "Move up",
+        DownloadCommand.MoveDown => "Move down",
+        DownloadCommand.MoveToEnd => "To the end",
+        DownloadCommand.Rename => "Rename…",
+        DownloadCommand.MoveToFolder => "Move to folder…",
+        DownloadCommand.Unpack => "Unpack",
+        DownloadCommand.OpenUnpacked => "Open unpacked folder",
+        DownloadCommand.LookForVideo => "Look for a video",
         _ => "",
     };
 
@@ -101,14 +147,18 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     /// Whether the update differs in nothing that moves the download between filters or changes what
     /// can be done with it.
     /// </summary>
-    public bool IsMereProgress(DownloadInfo update) =>
-        update.State == Info.State && update.Filename == Info.Filename && update.Priority == Info.Priority;
+    public bool IsMereProgress(DownloadInfo update) => Rank(update) == Rank(Info);
+
+    private static (DownloadState, string, string, Priority, string?, long?, string?) Rank(DownloadInfo info) => (
+        info.State, info.Filename, info.Directory, info.Priority, info.Category, info.StartAt,
+        $"{info.NeedsNewLink} {info.AwaitsLink} {info.IsPage} {info.Unpacked}");
 
     public void Update(DownloadInfo update)
     {
-        var old = (Filename, Summary, Spoken, ShowsProgress, Progress, Percent, Info.State, IsVerified, Info.Priority);
+        var old = (
+            Filename, Summary, Spoken, ShowsProgress, Progress, Percent, Info.State, IsVerified, Info.Priority, MainLabel, ShowsFailure);
         Info = update;
-        Notify(old.Filename != Filename, nameof(Filename), nameof(NameStart), nameof(NameEnd));
+        Notify(old.Filename != Filename, nameof(Filename), nameof(NameStart), nameof(NameEnd), nameof(IconName));
         Notify(old.Summary != Summary, nameof(Summary));
         Notify(old.Spoken != Spoken, nameof(Spoken));
         Notify(old.ShowsProgress != ShowsProgress, nameof(ShowsProgress));
@@ -116,11 +166,15 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         Notify(old.Percent != Percent, nameof(Percent));
         Notify(old.IsVerified != IsVerified, nameof(IsVerified));
         Notify(old.Priority != Info.Priority, nameof(IsHigh), nameof(IsLow));
-        Notify(
-            old.State != Info.State, nameof(HasFailed), nameof(IsActive), nameof(IsPaused), nameof(MainCommand), nameof(MainLabel));
+        Notify(old.State != Info.State, nameof(HasFailed), nameof(IsActive), nameof(IsPaused));
+        Notify(old.ShowsFailure != ShowsFailure, nameof(ShowsFailure));
+        Notify(old.State != Info.State || old.MainLabel != MainLabel, nameof(MainCommand), nameof(MainLabel));
         // For whoever shows more than a row.
         Notify(nameof(Info));
     }
+
+    /// <summary>Where a person would look for the file or a new link.</summary>
+    internal string Page => Info.Page is { Length: > 0 } page ? page : Info.Url;
 
     /// <summary>What a screen reader calls the row if nothing else names it.</summary>
     public override string ToString() => Filename;

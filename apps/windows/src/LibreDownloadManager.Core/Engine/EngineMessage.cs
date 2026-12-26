@@ -12,6 +12,7 @@ public abstract record EngineMessage
     public sealed record Updated(DownloadInfo Download) : EngineMessage;
     public sealed record Removed(ulong Id) : EngineMessage;
     public sealed record SettingsChanged(Settings Settings) : EngineMessage;
+    public sealed record StatusChanged(EngineStatus Status) : EngineMessage;
 
     /// <summary>The connection is lost and will be restored without further ado.</summary>
     public sealed record Lost(string Reason) : EngineMessage;

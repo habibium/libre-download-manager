@@ -62,7 +62,7 @@ fn errors() {
     let daemon = home.start();
     let mut client = daemon.client();
     assert_eq!(error_code::<Get>(&mut client, Id { id: 99 }), error_code::NOT_FOUND);
-    assert_eq!(error_code::<Add>(&mut client, AddRequest::new("ftp://example.com/")), error_code::INVALID);
+    assert_eq!(error_code::<Add>(&mut client, AddRequest::new("sftp://example.com/")), error_code::INVALID);
     let rejected = AddRequest { verify: true, ..AddRequest::new(server.url("/missing")) };
     assert_eq!(error_code::<Add>(&mut client, rejected), error_code::REJECTED);
     let id = add(&mut client, server.file("/a.bin", KB).url());
@@ -491,6 +491,63 @@ fn a_verified_download_is_dropped_if_its_client_has_gone() {
     thread::sleep(Duration::from_secs(1));
     assert!(call::<List>(&mut daemon.client(), Empty {}).is_empty());
     assert!(!home.downloads().exists() || files_in(&home.downloads()).is_empty());
+}
+
+/// The browser may give up while its click renews a download that was there before.
+#[test]
+fn a_renewed_download_stays_if_its_client_has_gone() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let content = content_for("/a.bin", 8 * MB);
+    let file = server.mount("/a.bin", Resource::new(content).throttle(MB));
+    let daemon = home.start();
+    let mut client = daemon.client();
+    let id = add(&mut client, file.url());
+    wait(&mut client, id, "progress", |info| info.downloaded > MB);
+    call::<Pause>(&mut client, Id { id });
+    assert!(call::<AwaitLink>(&mut client, AwaitLinkParams { id, awaits: true }).awaits_link);
+
+    let new = server.mount("/new/a.bin", Resource::new(content).delay(Duration::from_millis(500)));
+    let mut raw = daemon.raw();
+    let params = json!({"url": new.url(), "verify": true, "expected_size": content.size});
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "download.add", "params": params});
+    raw.send(format!("{request}\n").as_bytes()).unwrap();
+    eventually("the request", || new.active() == 1);
+    drop(raw);
+    content.assert_file(&completed(&mut client, id).path());
+    let all = call::<List>(&mut client, Empty {});
+    assert_eq!((all.len(), all[0].url.as_str()), (1, new.url().as_str()));
+}
+
+#[test]
+fn links_and_logins() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    let daemon = home.start();
+    let mut client = daemon.client();
+    let file = server.file("/a.bin", KB);
+    let id = add(&mut client, file.url());
+    completed(&mut client, id);
+    let mut raw = daemon.raw();
+    let params = json!({"url": file.url(), "if_known": "refuse"});
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "download.add", "params": params});
+    raw.send(format!("{request}\n").as_bytes()).unwrap();
+    let error = &raw.receive().unwrap()["error"];
+    assert_eq!((&error["code"], &error["data"]["id"]), (&json!(error_code::KNOWN), &json!(id)));
+
+    let links = call::<ReadLinks>(&mut client, Text { text: "http://a.example/[1-3].zip".into() });
+    assert_eq!(links.len(), 3);
+    server.mount("/page", Resource::html("<title>T</title><a href='a.bin'>A</a>"));
+    let page = call::<InspectPage>(&mut client, PageParams { url: server.url("/page"), cookies: Vec::new() });
+    assert_eq!((page.title.as_str(), page.links[0].url.as_str()), ("T", file.url().as_str()));
+
+    let host = format!("127.0.0.1:{}", server.port());
+    let login = LoginParams { host: host.clone(), username: "me".into(), password: "topsecret".into() };
+    let answer = serde_json::to_string(&call::<SetLogin>(&mut client, login)).unwrap();
+    assert!(answer.contains(&host) && !answer.contains("topsecret"), "{answer}");
+    assert!(call::<RemoveLogin>(&mut client, Host { host }).is_empty());
+
+    let info =
+        call::<Relocate>(&mut client, RelocateParams { id, filename: Some("b".into()), directory: None });
+    assert_eq!((info.filename.as_str(), files_in(&home.downloads())), ("b.bin", vec!["b.bin".to_owned()]));
 }
 
 #[test]

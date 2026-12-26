@@ -4,8 +4,10 @@
 set -eu
 for argument; do
     shift
-    # Windows programs take an argument that starts with a slash for an option.
+    # Windows programs take an argument that starts with a slash for an option. The build puts '//?/' in
+    # front of some paths, as Windows wants it for long ones.
     case $argument in
+        //[?]//*) argument=Z:${argument#//[?]/} ;;
         /*/*) argument=Z:$argument ;;
         -out:/*) argument=-out:Z:${argument#-out:} ;;
     esac

@@ -21,12 +21,24 @@ variable `RUSTFLAGS` replaces that setting: leave it unset, or add `-C target-fe
 
 ### On Linux
 
-[cargo-xwin](https://github.com/rust-cross/cargo-xwin) builds the programs, and Wine runs Inno Setup:
-
 ```sh
-cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p ldm-cli -p ldmd -p ldm-native-host
-ISCC='C:\Program Files (x86)\Inno Setup 6\ISCC.exe' node scripts/windows/package.mjs --app <folder>
+make dist-windows                           # both installers, in target/dist
+scripts/windows/dist.sh arm64               # only one, in target/installer
 ```
+
+This builds the same installers without Windows. It needs, besides Rust and Node.js 22:
+
+| | For |
+|---|---|
+| Rust targets `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, and [cargo-xwin](https://github.com/rust-cross/cargo-xwin) | Engine, `ldm` and browser host |
+| LLVM with `clang`, `lld-link`, `llvm-lib` | Compiling C code and linking |
+| `cargo xwin cache xwin` | Fetches the libraries of Visual C++ and the Windows SDK to `XWIN_CACHE_DIR`, for the app as well |
+| .NET 10 SDK | The app. `DOTNET` names another command than `dotnet` |
+| [Wine](https://www.winehq.org) with its Mono, tested with 11.23 | The XAML compiler, the resource indexer and Inno Setup. `WINE` names the one for the app |
+| Inno Setup, installed in the Wine prefix | The installer. `ISCC` holds its path, such as `C:\Program Files (x86)\Inno Setup 6\ISCC.exe` |
+
+`apps/windows/linux/build.sh` builds the app; its [README](../apps/windows/README.md#build-it-on-linux) says how
+the result differs from a build on Windows. Paths of this computer are left out of the programs.
 
 ## Staging folder
 

@@ -39,7 +39,7 @@ public sealed class DetailsViewModel : Observable
     /// <summary>"Downloading · High priority · Verified"</summary>
     public string Headline => Download is null ? "" : string.Join(" · ", new[]
     {
-        HasFailed ? "Failed" : Download.Status,
+        HasFailed && !Download.AwaitsLink ? "Failed" : Download.Status,
         Download.IsHigh ? "High priority" : Download.IsLow ? "Low priority" : "",
         Download.IsVerified ? "Verified" : "",
     }.Where(part => part.Length > 0));
@@ -78,7 +78,9 @@ public sealed class DetailsViewModel : Observable
     // What helps after a failure
 
     public string Problem => HasFailed && Info!.Error is { } error ? Format.Sentence(error) : "It is not known why";
-    public string Hint => Download?.Advice?.Hint ?? "";
+    public string Hint => Download?.AwaitsLink == true
+        ? "Click the download on the page in the browser. It then goes on here."
+        : Download?.Advice?.Hint ?? "";
     public bool HasFailed => Download?.HasFailed == true;
     public IReadOnlyList<Remedy> Remedies => Download?.Advice is { } advice
         ? [.. advice.Remedies.Where(Download.Allows).Select(command => new Remedy(command, Download.LabelOf(command)))]
@@ -156,11 +158,11 @@ public sealed class DetailsViewModel : Observable
         shell.Copy(fact.Copy, $"{fact.Name} copied");
     }
 
-    public void OpenFolder()
+    public void OpenFolder(FactRow fact)
     {
-        if (Info is { } info)
+        if (fact.Folder is { } folder)
         {
-            shell.OpenFile(info.Directory);
+            shell.OpenFile(folder);
         }
     }
 
@@ -307,11 +309,37 @@ public sealed class DetailsViewModel : Observable
 
     private static IEnumerable<Fact> FactsOf(DownloadInfo info, DownloadDetails? details)
     {
+        if (details?.Media is { } media)
+        {
+            foreach (var (label, value) in new[]
+            {
+                ("Title", media.Title), ("Channel", media.Author), ("Site", media.Site),
+                ("Length", media.Duration is { } seconds ? Format.Duration(seconds) : ""), ("Quality", media.Quality),
+            })
+            {
+                if (value.Length > 0)
+                {
+                    yield return new Fact(label, value);
+                }
+            }
+        }
         if (info.Url.Length > 0)
         {
-            yield return new Fact("Link", info.Url, info.Url);
+            yield return new Fact(info.Kind == DownloadKind.Media ? "Page" : "Link", info.Url, info.Url);
         }
-        yield return new Fact("Folder", info.Directory, IsFolder: true);
+        if (info.Page is { Length: > 0 } page && page != info.Url)
+        {
+            yield return new Fact("Found on", page, page);
+        }
+        yield return new Fact("Folder", info.Directory, Folder: info.Directory);
+        if (info.Unpacked is { } unpacked)
+        {
+            yield return new Fact("Unpacked to", unpacked, Folder: unpacked);
+        }
+        if (info is { StartAt: { } start, State: DownloadState.Queued })
+        {
+            yield return new Fact("Starts", MomentOf(start));
+        }
         if (info.CreatedAt > 0)
         {
             yield return new Fact("Added", MomentOf(info.CreatedAt));
@@ -372,7 +400,8 @@ public sealed class DetailsViewModel : Observable
 }
 
 /// <param name="Copy">What a button copies, if there is one.</param>
-public sealed record Fact(string Label, string Value, string Copy = "", bool IsFolder = false);
+/// <param name="Folder">What a button opens, if there is one.</param>
+public sealed record Fact(string Label, string Value, string Copy = "", string? Folder = null);
 
 public sealed class FactRow : Observable
 {
@@ -382,7 +411,8 @@ public sealed class FactRow : Observable
     public string Value => Format.Unbroken(fact.Value);
     public string Copy => fact.Copy;
     public bool CanCopy => fact.Copy.Length > 0;
-    public bool IsFolder => fact.IsFolder;
+    public string? Folder => fact.Folder;
+    public bool IsFolder => fact.Folder is not null;
     /// <summary>Without what follows a comma, such as the outcome of a checksum.</summary>
     public string Name => Label.Split(',')[0];
     public string CopyLabel => $"Copy {(char.IsUpper(Name[1]) ? Name : Name.ToLowerInvariant())}";

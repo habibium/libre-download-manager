@@ -83,14 +83,25 @@ pub enum ProxyMode {
 }
 
 /// `Debug` hides the address, because it may hold a password.
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProxySettings {
     pub mode: ProxyMode,
     /// `http://`, `https://`, `socks5://` or `socks5h://`, with a name and password if it wants them.
     pub url: String,
-    /// Reached directly: names, with those below them, or addresses.
+    /// Reached directly: names, with those below them, or addresses. `<local>` stands for the network
+    /// around this computer.
     pub bypass: Vec<String>,
+}
+
+impl ProxySettings {
+    pub const LOCAL: &str = "<local>";
+}
+
+impl Default for ProxySettings {
+    fn default() -> Self {
+        Self { mode: ProxyMode::System, url: String::new(), bypass: vec![Self::LOCAL.to_owned()] }
+    }
 }
 
 impl fmt::Debug for ProxySettings {
