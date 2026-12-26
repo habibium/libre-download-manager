@@ -167,7 +167,13 @@ accounts that download a lot, and uses them only if the site refuses.
 
 Without the programs, both methods fail with `6`. `media.tools` says what is missing and how large it is; ask the
 user before `media.install_tools`. Ask `media.tools` once a second for the progress of that. A phone brings the
-programs along, or has `is_supported` false.
+programs along, or has `is_supported` false. `is_ready` means that videos work at all. If `download_size` is not `0`,
+something that makes them better is missing or old, such as FFmpeg, so offer it then as well. `media.remove_tools`
+also ends an installation, and fails with `3` while a video is being fetched with these programs.
+
+A `height` of `0` is a video whose site does not tell its size; call that "Best" only. A live stream has no `total`, and
+pausing it ends the recording with a finished file: `download.pause` then answers with `completed`.
+[videos.md](videos.md) tells how all of this works, and what is not possible.
 
 ## Links
 

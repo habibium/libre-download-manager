@@ -123,11 +123,15 @@ fn torrent_options() -> ldm_torrent::Options {
 }
 
 async fn run(options: Options, paths: Paths) -> io::Result<()> {
-    #[cfg_attr(not(feature = "torrents"), expect(unused_mut))]
+    #[cfg_attr(not(any(feature = "torrents", feature = "videos")), expect(unused_mut))]
     let mut config = EngineConfig::new(&paths.state_dir, platform::default_download_dir());
     #[cfg(feature = "torrents")]
     {
         config.torrents = Some(Arc::new(ldm_torrent::Client::new(torrent_options())));
+    }
+    #[cfg(feature = "videos")]
+    {
+        config.media = Some(Arc::new(ldm_media::Client::default()));
     }
     // Also takes the lock that makes this the only engine for these paths.
     let engine = Engine::open(config).await.map_err(io::Error::other)?;

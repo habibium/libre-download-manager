@@ -5,7 +5,7 @@ use ldm_engine::types::{
     Category, Connection, Cookie, DownloadDetails, Kind, Link, LinkKind, Login, MediaDetails, MediaEntry,
     MediaFormat, MediaPreview, MediaQuality, MediaRequest, MediaSettings, PageLinks, Peer, Priority,
     ProxyMode, ProxySettings, QueueMove, Source, SourceRole, SourceState, Stats, Subtitle, TimeWindow,
-    TorrentDetails, TorrentFile, TorrentPreview, Traffic,
+    ToolOrigin, TorrentDetails, TorrentFile, TorrentPreview, Traffic,
 };
 
 #[uniffi::remote(Enum)]
@@ -237,6 +237,8 @@ pub struct MediaRequest {
 
 #[uniffi::remote(Record)]
 pub struct MediaQuality {
+    /// Of the shorter side, so that a tall video of a phone has 1080 as well. `0` if the site does not tell,
+    /// and then it is the only one.
     pub height: u32,
     /// Pictures per second.
     pub fps: u32,
@@ -296,6 +298,17 @@ pub struct MediaDetails {
     pub duration: Option<u64>,
     /// What was chosen, such as "1080p60 · VP9 · Opus".
     pub quality: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ToolOrigin {
+    Missing,
+    /// Installed by the user or the system.
+    System,
+    /// Fetched by the engine into its own folder.
+    Own,
+    /// Part of the app.
+    Bundled,
 }
 
 /// How videos are fetched if a request does not say it, and how the tools are kept.

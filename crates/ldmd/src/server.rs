@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use ldm_engine::types::{AddRequest, EngineEvent};
+use ldm_engine::types::{AddRequest, EngineEvent, MediaSettings};
 use ldm_engine::{Engine, Error};
 use ldm_ipc::protocol::*;
 use serde_json::{Value, json};
@@ -174,7 +174,8 @@ impl<'a> Connection<'a> {
     /// The browser goes on with its own copy unless it hears that the engine
     /// has accepted, so a download it did not hear about must not stay.
     async fn add_verified(&mut self, id: Value, request: Request) -> io::Result<()> {
-        let request = match parse::<Add>(request.params) {
+        let params = with_defaults(request.params, &self.server.engine.settings().media);
+        let request = match parse::<Add>(params) {
             Ok(request) => request,
             Err(error) => return self.respond(id, Err(error)).await,
         };
@@ -235,7 +236,10 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
             server.stop_engine().await;
             answer::<Shutdown>(Ok(Empty {}))
         }
-        Add::NAME => answer::<Add>(engine.add(parse::<Add>(params)?).await),
+        Add::NAME => {
+            let params = with_defaults(params, &engine.settings().media);
+            answer::<Add>(engine.add(parse::<Add>(params)?).await)
+        }
         List::NAME => answer::<List>(Ok(engine.list())),
         Get::NAME => answer::<Get>(engine.get(parse::<Get>(params)?.id)),
         Pause::NAME => answer::<Pause>(engine.pause(parse::<Pause>(params)?.id).await),
@@ -363,6 +367,22 @@ async fn stopping(stopping: &mut Option<watch::Receiver<bool>>) {
     }
 }
 
+/// A request for a video says only what differs from the settings. Later, nobody could tell "the best" from
+/// nothing at all.
+fn with_defaults(mut params: Value, settings: &MediaSettings) -> Value {
+    if let Some(media) = params.get_mut("media").and_then(Value::as_object_mut) {
+        let defaults = [
+            ("format", json!(settings.format)),
+            ("max_height", json!(settings.max_height)),
+            ("subtitles", json!(settings.subtitles)),
+        ];
+        for (name, value) in defaults {
+            media.entry(name).or_insert(value);
+        }
+    }
+    params
+}
+
 fn parse<M: Method>(params: Value) -> Result<M::Params, RpcError> {
     // The details could quote a cookie, so they stay out of the message.
     serde_json::from_value(params)
@@ -397,4 +417,24 @@ fn answer<M: Method>(result: Result<M::Output, Error>) -> Result<Value, RpcError
 
 fn rpc_error(code: i64, message: impl Into<String>) -> RpcError {
     RpcError { code, message: message.into(), data: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn videos_as_the_settings_say() {
+        let settings =
+            MediaSettings { max_height: Some(720), subtitles: vec!["de".into()], ..Default::default() };
+        let media =
+            |media: Value| with_defaults(json!({ "url": "u", "media": media }), &settings)["media"].clone();
+        assert_eq!(media(json!({})), json!({ "format": "best", "max_height": 720, "subtitles": ["de"] }));
+        assert_eq!(
+            media(json!({ "format": "mp3", "max_height": null, "subtitles": [] })),
+            json!({ "format": "mp3", "max_height": null, "subtitles": [] })
+        );
+        assert_eq!(with_defaults(json!({ "url": "u" }), &settings), json!({ "url": "u" }));
+        assert_eq!(media(Value::Null), Value::Null);
+    }
 }

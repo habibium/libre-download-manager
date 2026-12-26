@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+
 use ldm_engine::types::{
     self as engine, Category, Kind, MediaRequest, MediaSettings, Priority, ProxySettings, TimeWindow,
+    ToolOrigin,
 };
 use ldm_engine::{self as core};
 
@@ -16,6 +19,45 @@ pub struct Config {
     /// Opens as after `hold`, for an app that starts without a network.
     #[uniffi(default)]
     pub held: bool,
+    /// The programs for videos that the app brings along. Without them, there are no videos from web pages.
+    #[uniffi(default)]
+    pub media: Option<MediaPrograms>,
+}
+
+/// How to start yt-dlp and what it needs. All paths are absolute. See `docs/videos.md`.
+#[derive(uniffi::Record)]
+pub struct MediaPrograms {
+    /// The program and its first arguments, such as Python and `{yt-dlp}`, which stands for the newest copy
+    /// of `yt_dlp_file`.
+    pub yt_dlp: Vec<String>,
+    /// The file `yt-dlp` of a release, which holds its code as an archive for Python.
+    #[uniffi(default)]
+    pub yt_dlp_file: Option<String>,
+    /// A folder for newer copies of that file, and for nothing else. Without it there are no updates.
+    #[uniffi(default)]
+    pub update_dir: Option<String>,
+    /// For yt-dlp and everything it starts, such as `PYTHONHOME` and `LD_LIBRARY_PATH`.
+    #[uniffi(default)]
+    pub environment: HashMap<String, String>,
+    #[uniffi(default)]
+    pub ffmpeg: Option<String>,
+    /// The kind and the path, as in `quickjs:/path/to/qjs`. Also possible are `deno`, `node` and `bun`.
+    #[uniffi(default)]
+    pub js_runtime: Option<String>,
+}
+
+#[cfg(all(feature = "videos", not(target_os = "ios")))]
+impl From<MediaPrograms> for ldm_media::Bundled {
+    fn from(programs: MediaPrograms) -> Self {
+        Self {
+            command: programs.yt_dlp.into_iter().map(Into::into).collect(),
+            environment: programs.environment.into_iter().map(|(name, value)| (name, value.into())).collect(),
+            yt_dlp: programs.yt_dlp_file.map(Into::into),
+            updates: programs.update_dir.map(Into::into),
+            ffmpeg: programs.ffmpeg.map(Into::into),
+            js_runtime: programs.js_runtime,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -481,6 +523,56 @@ impl From<engine::EngineEvent> for EngineEvent {
             engine::EngineEvent::Removed(id) => Self::Removed { id },
             engine::EngineEvent::Settings(settings) => Self::SettingsChanged { settings: settings.into() },
             engine::EngineEvent::Status(status) => Self::StatusChanged { status: status.into() },
+        }
+    }
+}
+
+/// The programs that fetch videos.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MediaTools {
+    /// False without `Config::media`, as on the iPhone. Then nothing about videos works.
+    pub is_supported: bool,
+    /// All that is required is there.
+    pub is_ready: bool,
+    pub tools: Vec<MediaTool>,
+    /// What `install_media_tools` would fetch, in bytes; `0` if everything is recent.
+    pub download_size: u64,
+    /// From 0 to 1 while that is running.
+    pub progress: Option<f64>,
+    /// Why the last attempt failed. Fit for the user.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MediaTool {
+    /// Such as "yt-dlp".
+    pub name: String,
+    /// What it is for, in a few words.
+    pub purpose: String,
+    pub is_required: bool,
+    pub origin: ToolOrigin,
+    pub version: Option<String>,
+    /// Such as "Old. Some sites may not work with it".
+    pub note: Option<String>,
+}
+
+impl From<engine::MediaTools> for MediaTools {
+    fn from(tools: engine::MediaTools) -> Self {
+        let tool = |tool: engine::MediaTool| MediaTool {
+            name: tool.name,
+            purpose: tool.purpose,
+            is_required: tool.is_required,
+            origin: tool.origin,
+            version: tool.version,
+            note: tool.note,
+        };
+        Self {
+            is_supported: tools.is_supported,
+            is_ready: tools.is_ready,
+            tools: tools.tools.into_iter().map(tool).collect(),
+            download_size: tools.download_size,
+            progress: tools.progress,
+            error: tools.error,
         }
     }
 }
