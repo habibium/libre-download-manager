@@ -88,9 +88,9 @@ twice a second at most.
 
 The Mac shows details or statistics in an inspector beside the list, the iPad in the second column of a split
 view, which the iPhone turns into pages. Both draw them with the same views in `Shared`, where a `DownloadHost`
-does what differs between the systems. `Engine.abilities` says what a system allows, and views leave out the rest:
-phones fetch no videos and hear nothing from a browser. The apps register for `magnet:` and `.torrent` with the lowest rank, so
-that they never replace another program without being asked.
+does what differs between the systems. `Engine.abilities` says what a system allows, and views leave out the
+rest: phones fetch no videos and hear nothing from a browser. The apps register for `magnet:` and `.torrent`
+with the lowest rank, so that they never replace another program without being asked.
 
 `scripts/pictures.sh` shows how all of this looks without taking over the screen: windows of the Mac app that are never
 opened are drawn into files, and simulators run without the Simulator app. Switches and bars are grey there, because
