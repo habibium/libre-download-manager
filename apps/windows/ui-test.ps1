@@ -662,6 +662,9 @@ try {
     Save-Screenshot 'dark-demo-video-qualities'
     $quality.GetCurrentPattern($Selection).Select()
     Invoke-Element (Wait-Element -Id 'PrimaryButton')
+    # Another download of the scene comes from the same page.
+    Save-Dialog 'dark-demo-known' 'AddAgain'
+    Invoke-Element (Wait-Element -Id 'AddAgain')
     Wait-NoElement -Id 'Links'
     $video = 'Big Buck Bunny.mp4'
     Wait-Details $video
@@ -669,13 +672,9 @@ try {
     [void](Wait-Element -Name '1080p60')
     Move-Details 100
     Save-Screenshot 'dark-demo-video'
-    Write-Step 'adds a video in the chosen quality'
+    Write-Step 'adds a video in the chosen quality, and asks because it is in the list already'
 
     Send-Keys '^n'
-    Set-Text (Wait-Element -Id 'Links') 'https://youtu.be/bunny'
-    [void](Wait-Element -Id 'VideoTitle')
-    Invoke-Element (Wait-Element -Id 'PrimaryButton')
-    Save-Dialog 'dark-demo-known' 'AddAgain'
     Set-Text (Wait-Element -Id 'Links') 'https://youtu.be/list'
     [void](Wait-Element -Name 'All 24 videos')
     Save-Screenshot 'dark-demo-playlist'
@@ -690,7 +689,7 @@ try {
     Save-Dialog 'dark-demo-start-later' 'StartDay'
     Invoke-Element (Wait-Element -Id 'CloseButton')
     Wait-NoElement -Id 'Links'
-    Write-Step 'asks before it adds something twice, and shows playlists, patterns and a time to start'
+    Write-Step 'shows playlists, patterns and a time to start'
 
     Send-Keys '^l'
     Set-Text (Wait-Element -Id 'PageAddress') 'https://example.org/course'

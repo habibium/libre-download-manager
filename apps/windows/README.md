@@ -116,8 +116,8 @@ The app does not start under Wine, which lacks a function that WinUI needs (`NtC
 
 | | Unpacked | Compressed (xz) |
 |---|---|---|
-| `LibreDownloadManager.exe`, Native AOT | 9 MB | 3 MB |
-| Published folder, with the WinUI runtime | 65 MB | 18 MB |
+| `LibreDownloadManager.exe`, Native AOT | 11 MB | 3 MB |
+| Published folder, with the WinUI runtime | 67 MB | 19 MB |
 | The same without Native AOT, but with .NET | 219 MB | |
 | Installer of the shared Windows App Runtime 2.7.2 | | 125 MB |
 
