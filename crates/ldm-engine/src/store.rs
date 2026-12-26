@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::checksum::{Checksum, announced};
 use crate::disk;
 use crate::engine::{Plan, TorrentRecord, TrackerLists};
+use crate::logins::SavedLogin;
 use crate::mirrors::Mirror;
 use crate::segments::{Span, Stretch};
 use crate::source::content_range;
@@ -80,6 +81,11 @@ impl Remote {
         new != self.media_type
             && new.is_some_and(|new| MESSAGE_TYPES.contains(&new.as_str()))
             && self.same_validator(response) != Some(true)
+    }
+
+    /// The server says itself that this is the same version of the file.
+    pub fn is_confirmed_by(&self, response: &Response) -> bool {
+        self.same_validator(response) == Some(true)
     }
 
     /// `None` if there is nothing to compare.
@@ -196,6 +202,32 @@ pub(crate) struct Record {
     pub torrent: Option<TorrentRecord>,
     #[serde(default)]
     pub plan: Plan,
+    #[serde(default)]
+    pub link: LinkRecord,
+}
+
+/// What there is to know about an address besides the file.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct LinkRecord {
+    /// The page on which it was.
+    pub page: Option<String>,
+    /// The server refuses it, although it has worked before.
+    pub needs_new: bool,
+    /// The finished file is a web page, and the address did not look like one.
+    pub is_page: bool,
+    /// The folder for the finished file, if it cannot get there before that.
+    pub move_later: Option<PathBuf>,
+    /// The file is on its way there. Known before that begins, so that a crash in between loses nothing.
+    pub moving_to: Option<Home>,
+}
+
+/// Where a file is, or will be.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Home {
+    pub directory: PathBuf,
+    pub filename: String,
+    pub part: Option<String>,
 }
 
 /// What belongs to a torrent, next to its record.
@@ -259,7 +291,14 @@ impl Record {
             verified: false,
             torrent: None,
             plan: Plan::default(),
+            link: LinkRecord::default(),
         }
+    }
+
+    fn directories(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        let LinkRecord { move_later, moving_to, .. } = &mut self.link;
+        let next = moving_to.as_mut().map(|home| &mut home.directory);
+        std::iter::once(&mut self.directory).chain(move_later.as_mut()).chain(next).chain(self.plan.places())
     }
 
     pub fn part_path(&self) -> Option<PathBuf> {
@@ -281,6 +320,15 @@ impl Record {
     pub fn referrer(&self) -> Option<&str> {
         let is_referrer = |(name, _): &&(String, String)| name.eq_ignore_ascii_case("referer");
         self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
+    }
+
+    /// The page on which the link was, without what is only for its server.
+    pub fn page_of_link(&self) -> Option<String> {
+        let (mut page, _) = crate::links::read(self.referrer()?)?;
+        page.set_fragment(None);
+        page.set_username("").ok()?;
+        page.set_password(None).ok()?;
+        matches!(page.scheme(), "http" | "https").then(|| page.into())
     }
 
     /// All that the finished file has to match. A strong one from the user settles it.
@@ -322,6 +370,7 @@ impl Record {
         self.remote = None;
         self.expected_size = None;
         self.finalizing = false;
+        (self.link.needs_new, self.link.is_page) = (false, false);
         if let Some(torrent) = &mut self.torrent {
             (torrent.is_claimed, torrent.is_complete, torrent.downloaded) = (false, false, 0);
         }
@@ -416,6 +465,15 @@ impl Store {
         write_json(&self.dir.join("statistics.json"), statistics)
     }
 
+    pub fn load_logins(&self) -> Vec<SavedLogin> {
+        read_json(&self.dir.join("logins.json")).unwrap_or_default()
+    }
+
+    pub fn save_logins(&self, logins: &[SavedLogin]) -> io::Result<()> {
+        self.check_open()?;
+        write_json(&self.dir.join("logins.json"), &logins)
+    }
+
     pub fn load_trackers(&self) -> TrackerLists {
         read_json(&self.dir.join("trackers.json")).unwrap_or_default()
     }
@@ -436,8 +494,7 @@ impl Store {
             }
             if path.extension().is_some_and(|extension| extension == "json") {
                 records.extend(read_json::<Record>(&path).map(|mut record| {
-                    self.make_absolute(&mut record.directory);
-                    record.plan.places().for_each(|place| self.make_absolute(place));
+                    record.directories().for_each(|directory| self.make_absolute(directory));
                     record
                 }));
             }
@@ -475,8 +532,7 @@ impl Store {
 
     pub fn save_download(&self, mut record: Record) -> io::Result<()> {
         self.check_open()?;
-        self.make_portable(&mut record.directory);
-        record.plan.places().for_each(|place| self.make_portable(place));
+        record.directories().for_each(|directory| self.make_portable(directory));
         write_json(&self.download_path(record.id), &record)
     }
 

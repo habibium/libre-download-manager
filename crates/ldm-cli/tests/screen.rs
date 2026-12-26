@@ -115,7 +115,7 @@ fn errors_stay_in_the_form() {
     let home = Home::new();
     let mut screen = home.screen(&[]);
     screen.wait_for("No downloads");
-    screen.send("aftp://example.com/x\r");
+    screen.send("asftp://example.com/x\r");
     screen.wait_until("the reason", |text| text.contains("✗") && text.contains("ftp"));
     screen.wait_for("Add download");
     screen.send("\x1b");

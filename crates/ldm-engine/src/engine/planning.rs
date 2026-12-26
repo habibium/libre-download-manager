@@ -135,6 +135,9 @@ impl Outlook {
         info.category = self.category(record);
         info.start_at = plan.start_at.filter(|_| record.state == DownloadState::Queued);
         info.unpacked.clone_from(&plan.unpacked);
+        if entry.copy_progress().is_some() {
+            return;
+        }
         let mut note = self.note(record);
         if record.state == DownloadState::Completed {
             if let Some(unpacking) = &entry.unpacking {
@@ -235,9 +238,11 @@ impl Engine {
         Some(action)
     }
 
-    /// Whether anything is loaded, sent, checked or unpacked right now.
+    /// Whether anything is loaded, sent, checked, unpacked or moved right now.
     pub fn is_running(&self) -> bool {
-        self.inner.lock().downloads.values().any(|entry| entry.live.is_some() || entry.unpacking.is_some())
+        let is_running =
+            |entry: &Entry| entry.live.is_some() || entry.unpacking.is_some() || entry.is_moving();
+        self.inner.lock().downloads.values().any(is_running)
     }
 
     /// Everything that is not on disk yet, for a computer that is about to stop.
@@ -402,7 +407,8 @@ impl State {
     fn is_pending(&self) -> bool {
         self.downloads.values().any(|entry| {
             let state = entry.record.state;
-            state.is_active() || state == DownloadState::Queued || entry.unpacking.is_some()
+            let is_local = entry.unpacking.is_some() || entry.is_moving();
+            state.is_active() || state == DownloadState::Queued || is_local
         })
     }
 }

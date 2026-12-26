@@ -147,7 +147,8 @@ impl State {
                 self.partial.insert(piece, blocks);
             }
         }
-        for entry in saved.list("names")? {
+        // The engine names a single file, and may have done so again since then.
+        for entry in saved.list("names")?.iter().filter(|_| !meta.is_file) {
             let [index, name] = entry.list()? else { return None };
             self.files.get_mut(number(index)? as usize)?.name =
                 String::from_utf8(name.bytes()?.to_vec()).ok()?;
