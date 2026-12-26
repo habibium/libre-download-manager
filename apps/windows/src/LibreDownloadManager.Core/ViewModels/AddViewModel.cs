@@ -1,19 +1,17 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
-using System.Text;
 using LibreDownloadManager.Core.Engine;
 using LibreDownloadManager.Core.Protocol;
 
 namespace LibreDownloadManager.Core.ViewModels;
 
+/// <summary>The dialog for links, torrents and videos.</summary>
 [SuppressMessage("Design", "CA1001", Justification = "Every token source is cancelled, and none has a timer.")]
-public sealed class AddViewModel : Observable
+public sealed class AddViewModel : AddingViewModel
 {
-    private const int ShownFailures = 3;
     /// <summary>Whoever types a link does not want an answer for every letter.</summary>
     private static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(400);
 
-    private readonly IEngine engine;
     private readonly IShell shell;
     private readonly Settings settings;
     private readonly Func<string, Drive?> driveOf;
@@ -25,32 +23,40 @@ public sealed class AddViewModel : Observable
     private string checksum = "";
     private string mirrors = "";
     private bool startPaused;
-    private bool isBusy;
-    private string error = "";
-    private bool isClosed;
-    private Task<bool> submission = Task.FromResult(true);
+    private bool startsLater;
+    private bool unpack;
+    /// <summary>What the engine has found in the text. Null until it has read the present one.</summary>
+    private IReadOnlyList<Link>? links;
+    private CancellationTokenSource reading = new();
+    /// <summary>The link that <see cref="Video"/> is about.</summary>
+    private string? videoLink;
+    private bool wantsVideo;
     /// <summary>The torrent whose files are listed or being looked for.</summary>
     private InspectParams? inspected;
     private CancellationTokenSource inspection = new();
     private bool isInspecting;
     private string inspectionProblem = "";
 
-    public AddViewModel(IEngine engine, IShell shell, Settings settings, Func<string, Drive?> driveOf)
+    public AddViewModel(IEngine engine, IShell shell, Settings settings, Func<string, Drive?> driveOf) : base(engine)
     {
-        this.engine = engine;
         this.shell = shell;
         this.settings = settings;
         this.driveOf = driveOf;
         connections = settings.Connections;
+        unpack = settings.Unpack;
+        Video = new VideoViewModel(engine, settings.Media, new MediaToolsViewModel(engine));
         Files.ChoiceChanged += Refresh;
+        Found.ChoiceChanged += Refresh;
+        Video.Changed += Refresh;
     }
 
     public SpeedLimitViewModel SpeedLimit { get; } = new();
     public FilesViewModel Files { get; } = new(showsProgress: false);
     public ObservableCollection<TorrentSource> Torrents { get; } = [];
-
-    /// <summary>The downloads that were added, the newest last.</summary>
-    public List<ulong> Added { get; } = [];
+    public VideoViewModel Video { get; }
+    /// <summary>All links if there are several, also those that a pattern stands for.</summary>
+    public ChoicesViewModel Found { get; } = new("link", "links");
+    public MomentViewModel Start { get; } = new();
 
     /// <summary>One link per line.</summary>
     public string Text
@@ -61,9 +67,12 @@ public sealed class AddViewModel : Observable
             // A text box answers with its own line ends, which must not count as an edit.
             if (Set(ref text, value.ReplaceLineEndings("\n")))
             {
-                Error = "";
+                links = null;
+                wantsVideo = false;
+                Found.Clear();
+                Forget();
                 Refresh();
-                _ = InspectAsync(TypingPause);
+                Look(TypingPause);
             }
         }
     }
@@ -125,26 +134,36 @@ public sealed class AddViewModel : Observable
 
     public bool StartPaused { get => startPaused; set => Set(ref startPaused, value); }
 
-    public bool IsBusy
+    /// <summary>Not together with a plan, which already waits.</summary>
+    public bool CanStartPaused => !StartsLater;
+
+    public bool StartsLater
     {
-        get => isBusy;
-        private set
+        get => startsLater;
+        set
         {
-            if (Set(ref isBusy, value))
+            if (Set(ref startsLater, value))
             {
-                Refresh();
+                Notify(nameof(CanStartPaused));
             }
         }
     }
 
-    public bool CanEdit => !IsBusy;
-    public bool HasTorrents => Torrents.Count > 0;
-    /// <summary>Name, checksum and mirrors belong to one file.</summary>
-    public bool IsSingleFile => Count <= 1 && !HasTorrents && !Links.Lines(Text).Any(Links.IsTorrent);
+    public bool Unpack { get => unpack; set => Set(ref unpack, value); }
 
-    public bool CanSubmit => !IsBusy && Count > 0
+    public bool HasTorrents => Torrents.Count > 0;
+    /// <summary>Checksum and mirrors belong to one file.</summary>
+    public bool IsSingleFile => Count <= 1 && !HasTorrents && !Links.Lines(Text).Any(Links.IsTorrent) && !IsVideo;
+    public bool HasName => IsSingleFile || (IsVideo && !Video.IsList);
+    public bool UsesConnections => !IsVideo;
+
+    public override bool CanSubmit => !IsBusy && Count > 0
         && (!Files.HasFiles || Files.Chosen.Count > 0)
+        && (!Found.HasAny || Found.ChosenCount > 0 || HasTorrents)
+        && (!IsVideo || !Video.IsList || Video.Entries.ChosenCount > 0)
         && (!IsSingleFile || (Checksum.Read(ChecksumText).Problem is null && WrongMirror is null));
+
+    public bool HasSeveralLinks => Found.HasSeveral;
 
     public bool IsInspecting { get => isInspecting; private set => Set(ref isInspecting, value); }
 
@@ -170,21 +189,10 @@ public sealed class AddViewModel : Observable
 
     public bool HasSpaceNote => SpaceNote.Length > 0;
 
-    public string Error
-    {
-        get => error;
-        private set
-        {
-            if (Set(ref error, value))
-            {
-                Notify(nameof(HasError));
-            }
-        }
-    }
+    private int Count => (links?.Count ?? Links.Lines(Text).Count) + Torrents.Count;
 
-    public bool HasError => Error.Length > 0;
-
-    private int Count => Links.Lines(Text).Count + Torrents.Count;
+    /// <summary>The only link leads to a video, as far as anybody knows.</summary>
+    private bool IsVideo => videoLink is not null && Video.IsWanted;
 
     private string? WrongMirror => Links.Lines(MirrorsText).FirstOrDefault(link => !Links.IsWebLink(link));
 
@@ -204,6 +212,7 @@ public sealed class AddViewModel : Observable
         if (offer.Links.Count > 0)
         {
             Text = string.Join('\n', Links.Lines(Text).Union(offer.Links));
+            wantsVideo = offer.WantsVideo;
         }
         foreach (var path in offer.TorrentPaths)
         {
@@ -221,14 +230,14 @@ public sealed class AddViewModel : Observable
             }
         }
         Refresh();
-        _ = InspectAsync(TimeSpan.Zero);
+        Look(TimeSpan.Zero);
     }
 
     public void Drop(TorrentSource torrent)
     {
         Torrents.Remove(torrent);
         Refresh();
-        _ = InspectAsync(TimeSpan.Zero);
+        Look(TimeSpan.Zero);
     }
 
     /// <summary>Offers links from the clipboard. Returns whether it did.</summary>
@@ -239,22 +248,128 @@ public sealed class AddViewModel : Observable
             return false;
         }
         Text = string.Join('\n', links);
+        Look(TimeSpan.Zero);
         return true;
     }
 
-    /// <summary>Returns whether the dialog is done. Otherwise it shows what went wrong.</summary>
-    public Task<bool> SubmitAsync() => CanSubmit ? submission = SubmitAsync(Requests()) : Task.FromResult(false);
-
-    /// <summary>
-    /// Adds nothing more, except what the engine is already working on. Returns what went wrong with
-    /// that, since the dialog can no longer show it.
-    /// </summary>
-    public async Task<string?> CloseAsync()
+    protected override void StopLooking()
     {
-        isClosed = true;
-        await inspection.CancelAsync();
-        return !submission.IsCompleted && !await submission ? Error : null;
+        reading.Cancel();
+        inspection.Cancel();
+        Video.Close();
     }
+
+    protected override void LackTools() => Video.NeedTools();
+
+    protected override void Keep(IReadOnlyList<Item> rest)
+    {
+        var urls = rest.Select(item => item.Request.Url).ToHashSet();
+        if (IsVideo)
+        {
+            Video.Keep(urls);
+            return;
+        }
+        Text = string.Join('\n', (links ?? []).Select(link => link.Url).Where(urls.Contains).Distinct());
+        var torrents = rest.Select(item => item.Request.Torrent).ToHashSet();
+        foreach (var added in Torrents.Where(torrent => !torrents.Contains(torrent.Content)).ToList())
+        {
+            Torrents.Remove(added);
+        }
+        Refresh();
+    }
+
+    private void Look(TimeSpan delay)
+    {
+        _ = InspectAsync(delay);
+        _ = ReadAsync(delay);
+    }
+
+    /// <summary>Asks what the links are, and looks at a single video at once.</summary>
+    private async Task ReadAsync(TimeSpan delay)
+    {
+        await reading.CancelAsync();
+        reading = new CancellationTokenSource();
+        var cancellation = reading.Token;
+        if (links is null)
+        {
+            try
+            {
+                await Task.Delay(delay, cancellation);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            var found = await FindAsync(Text);
+            if (cancellation.IsCancellationRequested)
+            {
+                return;
+            }
+            Show(found);
+        }
+        var only = Torrents.Count == 0 && links is [var link] ? link : null;
+        var video = only?.Kind is LinkKind.Media or LinkKind.Page || (only is not null && wantsVideo) ? only.Url : null;
+        if (video == videoLink && !wantsVideo)
+        {
+            return;
+        }
+        videoLink = video;
+        if (video is null)
+        {
+            Video.Clear();
+        }
+        else if (wantsVideo || only!.Kind == LinkKind.Media)
+        {
+            wantsVideo = false;
+            _ = Video.LookAsync(video);
+        }
+        else
+        {
+            Video.Offer(video);
+        }
+    }
+
+    /// <summary>What is no link at all stays in the list, so that the engine refuses it by name.</summary>
+    private async Task<IReadOnlyList<Link>> FindAsync(string text)
+    {
+        var lines = Links.Lines(text);
+        if (lines.Count == 0)
+        {
+            return [];
+        }
+        try
+        {
+            var found = await Engine.QueryAsync(Methods.ReadLinks, new TextParams(text));
+            return
+            [
+                .. found,
+                .. lines.Where(line => found.Length == 0 || !Links.HoldsLink(line)).Select(line => new Link { Url = line }),
+            ];
+        }
+        catch (EngineException)
+        {
+            // Then the engine judges each line when it is added.
+            return [.. lines.Select(line => new Link { Url = line })];
+        }
+    }
+
+    private void Show(IReadOnlyList<Link> found)
+    {
+        links = found;
+        if (found.Count > 1)
+        {
+            Found.Show(found.Select(link => (link.Filename ?? Links.NameOf(link.Url), DescribeKind(link))), _ => true);
+        }
+        Refresh();
+    }
+
+    internal static string DescribeKind(Link link) => link.Kind switch
+    {
+        LinkKind.Torrent => "Torrent",
+        LinkKind.Media => $"Video from {Links.HostOf(link.Url)}",
+        LinkKind.Page => $"Web page of {Links.HostOf(link.Url)}",
+        _ => Links.HostOf(link.Url),
+    };
 
     /// <summary>
     /// Lists the files of a torrent as soon as there is one. For several, the choice comes later in
@@ -288,7 +403,7 @@ public sealed class AddViewModel : Observable
         try
         {
             await Task.Delay(delay, cancellation);
-            var preview = await engine.InspectAsync(wanted, cancellation);
+            var preview = await Engine.AskAsync(Methods.InspectTorrent, wanted, cancellation);
             cancellation.ThrowIfCancellationRequested();
             Files.Show(preview.Files);
             IsInspecting = false;
@@ -311,96 +426,57 @@ public sealed class AddViewModel : Observable
         Refresh();
     }
 
-    private List<(string Name, AddRequest Request)> Requests()
+    protected override async Task<IReadOnlyList<Item>> ItemsAsync()
     {
         SpeedLimit.Commit();
-        var isSingle = Count == 1;
+        if (links is null)
+        {
+            // Whoever is faster than the pause for typing.
+            Show(await FindAsync(Text));
+        }
+        var isVideo = IsVideo && links is [var only] && only.Url == videoLink;
         var common = new AddRequest
         {
             Directory = folder,
-            Connections = connections == settings.Connections ? null : connections,
+            Connections = connections == settings.Connections || isVideo ? null : connections,
             SpeedLimit = SpeedLimit.Value,
-            StartPaused = StartPaused,
+            StartPaused = StartPaused && !StartsLater,
             Priority = (Priority)((int)Priority.High - PriorityIndex),
-            Files = isSingle && Files.HasFiles && !Files.AreAllChosen ? Files.Chosen : null,
+            Files = Count == 1 && Files.HasFiles && !Files.AreAllChosen ? Files.Chosen : null,
+            StartAt = StartsLater && !Start.IsOver ? Start.Value : null,
+            Unpack = Unpack == settings.Unpack ? null : Unpack,
+            Filename = HasName && Name.Trim() is { Length: > 0 } chosen ? chosen : null,
         };
+        if (isVideo)
+        {
+            return [.. Video.Requests(common).Select(video => new Item(video.Name, video.Request))];
+        }
         if (IsSingleFile)
         {
             common = common with
             {
-                Filename = Name.Trim() is { Length: > 0 } chosen ? chosen : null,
                 Checksum = Checksum.Read(ChecksumText).Checksum?.Value,
-                Mirrors = Links.Lines(MirrorsText) is { Count: > 0 } links ? links : null,
+                Mirrors = Links.Lines(MirrorsText) is { Count: > 0 } others ? others : null,
             };
         }
+        var wanted = Found.HasAny ? Found.Chosen.Select(position => links![position]) : links!;
         return
         [
-            .. Links.Lines(Text).Select(link => (link, common with { Url = link })),
-            .. Torrents.Select(torrent => (torrent.Name, common with { Torrent = torrent.Content })),
+            .. wanted.Select(link => new Item(link.Url, common with
+            {
+                Url = link.Url,
+                Media = link.Kind == LinkKind.Media ? VideoViewModel.Usual(settings.Media) : null,
+            })),
+            .. Torrents.Select(torrent => new Item(torrent.Name, common with { Torrent = torrent.Content })),
         ];
-    }
-
-    private async Task<bool> SubmitAsync(List<(string Name, AddRequest Request)> requests)
-    {
-        Error = "";
-        IsBusy = true;
-        var failures = new List<(string Name, string Message)>();
-        foreach (var (item, request) in requests)
-        {
-            if (isClosed)
-            {
-                break;
-            }
-            try
-            {
-                Added.Add((await engine.AddAsync(request)).Id);
-            }
-            catch (EngineException refusal)
-            {
-                failures.Add((item, refusal.Message));
-            }
-        }
-        IsBusy = false;
-        if (failures.Count == 0)
-        {
-            return true;
-        }
-        var failed = failures.Select(failure => failure.Name).ToHashSet();
-        Text = string.Join('\n', Links.Lines(Text).Where(failed.Contains));
-        foreach (var added in Torrents.Where(torrent => !failed.Contains(torrent.Name)).ToList())
-        {
-            Torrents.Remove(added);
-        }
-        Refresh();
-        Error = Describe(requests.Count, failures);
-        return false;
-    }
-
-    /// <summary>Names the downloads only if there is more than one it could be about.</summary>
-    internal static string Describe(int total, IReadOnlyList<(string Name, string Message)> failures)
-    {
-        if (total == 1)
-        {
-            return failures[0].Message;
-        }
-        var text = new StringBuilder($"{failures.Count} of {total} downloads could not be added:");
-        foreach (var (name, message) in failures.Take(ShownFailures))
-        {
-            text.Append('\n').Append(name).Append(": ").Append(message);
-        }
-        if (failures.Count > ShownFailures)
-        {
-            text.Append($"\n… and {failures.Count - ShownFailures} more");
-        }
-        return text.ToString();
     }
 
     private void Refresh()
     {
         foreach (var property in (ReadOnlySpan<string>)
         [
-            nameof(CanEdit), nameof(CanSubmit), nameof(IsSingleFile), nameof(HasTorrents), nameof(ChecksumNote),
-            nameof(MirrorsNote), nameof(SpaceNote), nameof(HasSpaceNote),
+            nameof(CanSubmit), nameof(IsSingleFile), nameof(HasName), nameof(UsesConnections), nameof(HasTorrents),
+            nameof(HasSeveralLinks), nameof(ChecksumNote), nameof(MirrorsNote), nameof(SpaceNote), nameof(HasSpaceNote),
         ])
         {
             Notify(property);
