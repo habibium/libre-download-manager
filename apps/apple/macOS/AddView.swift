@@ -99,7 +99,9 @@ struct AddView: View {
 
     /// Return adds a single link, but starts a new line once there are several.
     private func pressedReturn(_ press: KeyPress) -> KeyPress.Result {
-        let adds = press.modifiers.contains(.command) || (!press.modifiers.contains(.shift) && Links.lines(of: form.text).count == 1)
+        let adds =
+            press.modifiers.contains(.command)
+            || (!press.modifiers.contains(.shift) && Links.lines(of: form.text).count == 1)
         guard adds else { return .ignored }
         submit()
         return .handled

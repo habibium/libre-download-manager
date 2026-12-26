@@ -110,8 +110,8 @@ private struct HeroButtons: View {
 
     var body: some View {
         ButtonRow { buttons }
-        .controlSize(.large)
-        .buttonStyle(.bordered)
+            .controlSize(.large)
+            .buttonStyle(.bordered)
     }
 
     @ViewBuilder private var buttons: some View {

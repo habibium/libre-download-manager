@@ -68,7 +68,11 @@ struct AddScreen: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if form.isBusy {
-                        if let progress = form.adder.progress { Text(progress).monospacedDigit() } else { ProgressView() }
+                        if let progress = form.adder.progress {
+                            Text(progress).monospacedDigit()
+                        } else {
+                            ProgressView()
+                        }
                     } else {
                         Button("Add", action: submit).disabled(!form.canSubmit)
                     }

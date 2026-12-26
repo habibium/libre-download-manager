@@ -29,9 +29,11 @@ struct ProxySettingsRows: View {
                     .focused($focus, equals: .name)
                 SecureField("Password", text: $editor.proxy.password, prompt: Text("Optional"))
                     .focused($focus, equals: .password)
-                TextField("Reached directly", text: $editor.proxy.bypass, prompt: Text(verbatim: "example.org, 10.0.0.1"))
-                    .linkField()
-                    .focused($focus, equals: .bypass)
+                TextField(
+                    "Reached directly", text: $editor.proxy.bypass, prompt: Text(verbatim: "example.org, 10.0.0.1")
+                )
+                .linkField()
+                .focused($focus, equals: .bypass)
             }
         } footer: {
             if editor.proxy.mode == .manual {

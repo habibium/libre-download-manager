@@ -80,10 +80,16 @@ struct ManyLinksTests {
         #expect(await second == (true, [3]))
         #expect(form.adder.skipped == 7)
 
+        // As with links from the share sheet.
+        let silent = await form.submit(asks: false)
+        #expect(silent == (false, [4]))
+        #expect(form.text == "https://a.test/1.zip" && form.error?.contains("It is there") == true)
+        form.text = "https://a.test/1.zip\nhttps://a.test/2.zip"
+
         async let third = form.submit()
         #expect(await eventually { form.adder.question != nil })
         form.abandon()
-        #expect(await third.added == [4])
+        #expect(await third.added == [5])
     }
 }
 
@@ -110,9 +116,10 @@ struct PageFormTests {
         #expect(form.address == "https://a.test/course")
         #expect(await eventually { form.progress == .ready })
         #expect(form.folder == "Course")
-        #expect(form.filters.map { form.title(of: $0.filter) } == [
-            "All Files", "Documents", "Archives", "Pages With Videos", "Web Pages",
-        ])
+        #expect(
+            form.filters.map { form.title(of: $0.filter) } == [
+                "All Files", "Documents", "Archives", "Pages With Videos", "Web Pages",
+            ])
         #expect(form.filters.map(\.count) == [4, 2, 1, 1, 1])
         #expect(form.visible.map(\.link.title) == ["1.pdf", "2.zip", "Lecture", "4.pdf"])
         #expect(!form.canSubmit)
@@ -187,6 +194,8 @@ struct ClipboardTests {
         #expect(offers.finding == nil)
         await offers.consider("https://a.test/[1-3].zip", for: model)
         #expect(offers.finding?.text == "3 links in the clipboard")
+        offers.ignore(5)
+        #expect(!offers.isNews(5) && offers.isNews(4))
         // The next start of the app sees the same clipboard.
         #expect(!ClipboardOffers(memory: memory).isNews(4))
     }
@@ -245,7 +254,8 @@ struct FieldTests {
     }
 
     @Test func commandsAreSplitLikeInATerminal() {
-        #expect(CommandFields.split(#"-a "VLC media player" '{file}' x\ y"#) == ["-a", "VLC media player", "{file}", "x y"])
+        #expect(
+            CommandFields.split(#"-a "VLC media player" '{file}' x\ y"#) == ["-a", "VLC media player", "{file}", "x y"])
         #expect(CommandFields.split(#""a \" b" "c\d" 'e\' "" "#) == ["a \" b", #"c\d"#, #"e\"#, ""])
         #expect(CommandFields.split("  ").isEmpty)
         let words = ["/bin/x", "a b", "", #"q"\"#, "'", "{file}"]
@@ -271,7 +281,8 @@ struct FieldTests {
         fields.extensions = ".STEP, *.stl;step obj"
         #expect(
             fields.category
-                == FileCategory(id: fields.id, name: "CAD / 3D", folder: "CAD - 3D", extensions: ["step", "stl", "obj"]))
+                == FileCategory(
+                    id: fields.id, name: "CAD / 3D", folder: "CAD - 3D", extensions: ["step", "stl", "obj"]))
         #expect(CategoryFields.folder(for: "..") == "Other")
         let video = FileCategory.usual[0]
         #expect(CategoryFields(video).category == video)

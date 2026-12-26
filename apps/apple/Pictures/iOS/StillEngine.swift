@@ -34,7 +34,8 @@ actor StillEngine: PhoneEngine {
     }
 
     func statistics() async throws(EngineError) -> Statistics {
-        Statistics(speed: 6_200_000, speedHistory: (0..<300).map { UInt64(6_000_000 + 1_500_000 * cos(Double($0) / 7)) })
+        Statistics(
+            speed: 6_200_000, speedHistory: (0..<300).map { UInt64(6_000_000 + 1_500_000 * cos(Double($0) / 7)) })
     }
 
     func readLinks(in text: String) async throws(EngineError) -> [FoundLink] {
@@ -107,7 +108,9 @@ private enum Made {
             return download
         }
         return [
-            make("Invoice archive.zip", .failed, "archive", "Failed: the server answered 403 Forbidden", done: 90_000_000) {
+            make(
+                "Invoice archive.zip", .failed, "archive", "Failed: the server answered 403 Forbidden", done: 90_000_000
+            ) {
                 $0.error = "the server answered 403 Forbidden"
                 $0.page = "https://accounts.example.org/invoices"
                 $0.needsNewLink = true

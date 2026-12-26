@@ -36,7 +36,8 @@ struct FolderView: View {
             Section {
                 TextField("Folder", text: $form.name, prompt: Text(PhoneModel.appName)).autocorrectionDisabled()
             } footer: {
-                Text("A new or existing folder in the Files app. Without a name, files go back to \(PhoneModel.appName)")
+                Text(
+                    "A new or existing folder in the Files app. Without a name, files go back to \(PhoneModel.appName)")
             }
             if !form.existing.isEmpty {
                 Section("Existing folders") {

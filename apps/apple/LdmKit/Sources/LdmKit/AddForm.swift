@@ -109,7 +109,9 @@ public final class AddForm: Identifiable {
                 ? "One line has no link and is left out" : "\(unreadableLines) lines have no link and are left out"
         }
         let pages = settledLinks.contains { $0.kind == .media }
-        if pages, !fetchesVideos { return "Pages with videos are saved as they are. Fetching the videos needs a computer" }
+        if pages, !fetchesVideos {
+            return "Pages with videos are saved as they are. Fetching the videos needs a computer"
+        }
         if pages, settledLinks.count > 1 { return "Videos come as the settings say: \(defaults.media.quality.title)" }
         return nil
     }
@@ -202,7 +204,9 @@ public final class AddForm: Identifiable {
     // MARK: Videos
 
     /// A single web page may hold one, but nobody looks without being asked.
-    public var canLookForVideo: Bool { fetchesVideos && video == nil && settledLinks.count == 1 && single?.kind == .page }
+    public var canLookForVideo: Bool {
+        fetchesVideos && video == nil && settledLinks.count == 1 && single?.kind == .page
+    }
 
     public func lookForVideo() {
         guard let single else { return }
@@ -226,8 +230,8 @@ public final class AddForm: Identifiable {
     }
 
     /// Returns whether everything was added, and the new downloads, the newest last. What failed
-    /// stays in the form, with the reason in `error`.
-    public func submit() async -> (isDone: Bool, added: [DownloadID]) {
+    /// stays in the form, with the reason in `error`. Without a dialog on screen, nobody can be asked.
+    public func submit(asks: Bool = true) async -> (isDone: Bool, added: [DownloadID]) {
         guard canSubmit else { return (false, []) }
         isBusy = true
         defer { isBusy = false }
@@ -245,7 +249,7 @@ public final class AddForm: Identifiable {
             hasWrongOption = true
             return (false, [])
         }
-        let outcome = await adder.add(items, with: engine)
+        let outcome = await adder.add(items, with: engine, asks: asks)
         let failures = outcome.failures
         torrents.removeAll { torrent in
             torrent.isFile && !failures.contains { $0.item.file === torrent }

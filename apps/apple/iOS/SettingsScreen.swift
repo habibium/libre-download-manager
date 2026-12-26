@@ -56,7 +56,8 @@ private struct Groups: View {
                 }
                 page("Torrents", "point.3.connected.trianglepath.dotted") {
                     Section {
-                        Text("Torrents run while this app is open. The system does not let them go on in the background")
+                        Text(
+                            "Torrents run while this app is open. The system does not let them go on in the background")
                     }
                     TorrentSettings(editor: editor)
                 }

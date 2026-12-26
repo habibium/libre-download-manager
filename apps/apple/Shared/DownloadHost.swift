@@ -46,7 +46,8 @@ extension DownloadHost {
             openPage(download.pageToOpen)
         case .stopWaiting: downloads.awaitLink(id, false)
         case .enterLink: enterLink(for: id)
-        case .addLogin: sheet = .login(LoginFields(host: Links.host(of: download.url) ?? "", download: id))
+        case .addLogin:
+            sheet = .login(LoginFields(host: LoginFields(host: download.url).site ?? "", download: id))
         case .getPrograms:
             #if os(macOS)
                 openSettings(.videos)

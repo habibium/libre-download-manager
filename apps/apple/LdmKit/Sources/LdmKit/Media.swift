@@ -145,7 +145,9 @@ public struct MediaDetails: Decodable, Sendable, Equatable {
     /// Such as "1080p60 · VP9 · Opus".
     public var quality: String
 
-    public init(title: String = "", author: String = "", site: String = "", duration: UInt64? = nil, quality: String = "") {
+    public init(
+        title: String = "", author: String = "", site: String = "", duration: UInt64? = nil, quality: String = ""
+    ) {
         self.title = title
         self.author = author
         self.site = site

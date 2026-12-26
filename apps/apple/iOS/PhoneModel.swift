@@ -195,7 +195,9 @@ final class PhoneModel {
     /// The system tells whether there is a link, but asks the user before the app may read it.
     private func lookAtClipboard() async {
         let clipboard = UIPasteboard.general
-        guard isActive, downloads.offer == nil, form == nil, self.clipboard.isNews(clipboard.changeCount) else { return }
+        guard isActive, downloads.offer == nil, form == nil, self.clipboard.isNews(clipboard.changeCount) else {
+            return
+        }
         let found = try? await clipboard.detectedPatterns(for: [\.probableWebURL])
         if found?.isEmpty == false { self.clipboard.considerHidden() }
     }
@@ -218,7 +220,7 @@ final class PhoneModel {
             return downloads.open(offer)
         }
         let form = AddForm(engine: engine, settings: downloads.settings!, offer: offer)
-        let result = await form.submit()
+        let result = await form.submit(asks: false)
         added(result.added)
         if !result.isDone, self.form == nil { self.form = form }
     }
@@ -268,6 +270,7 @@ extension PhoneModel: DownloadHost {
 
     func copy(_ text: String) {
         UIPasteboard.general.string = text
+        clipboard.ignore(UIPasteboard.general.changeCount)
     }
 
     func note(on download: Download) -> String? {

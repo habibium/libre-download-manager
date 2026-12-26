@@ -45,6 +45,11 @@ public final class ClipboardOffers {
         return true
     }
 
+    /// For what this app has put there itself.
+    public func ignore(_ count: Int) {
+        _ = isNews(count)
+    }
+
     /// Not for prose that merely mentions a link, for mere web pages, or for what is in the list already.
     public func consider(_ text: String, for downloads: DownloadsModel) async {
         guard isOn, Links.only(in: text) != nil else { return }

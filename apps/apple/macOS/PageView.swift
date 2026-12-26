@@ -11,7 +11,11 @@ struct PageView: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section { PageAddressRow(form: form) } header: { Text("Links on a Page") }
+                Section {
+                    PageAddressRow(form: form)
+                } header: {
+                    Text("Links on a Page")
+                }
             }
             .formStyle(.grouped)
             .scrollDisabled(true)

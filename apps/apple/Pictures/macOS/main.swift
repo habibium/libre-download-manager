@@ -22,8 +22,9 @@ final class Studio {
     }
 
     /// In light and dark. Without a height it is the one of the content.
-    func add(_ name: String, width: Double, height: Double? = nil, title: String = "", _ view: @MainActor () -> some View)
-    {
+    func add(
+        _ name: String, width: Double, height: Double? = nil, title: String = "", _ view: @MainActor () -> some View
+    ) {
         for look in [NSAppearance.Name.aqua, .darkAqua] {
             let host = NSHostingController(rootView: view().environment(\.controlActiveState, .key))
             host.sceneBridgingOptions = .all

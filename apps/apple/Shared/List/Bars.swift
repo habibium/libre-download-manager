@@ -53,7 +53,10 @@ struct ListHeader: View {
     private var downloads: DownloadsModel { host.downloads }
 
     var body: some View {
-        if !downloads.list.isEmpty {
+        if downloads.list.isEmpty {
+            // What happens after the last download also has to be seen once the list is cleared.
+            VStack(spacing: 0) { PlanBanners(downloads: downloads) }
+        } else {
             VStack(spacing: 0) {
                 if case .lost(_, let details, let action) = downloads.connection {
                     Notice(text: details, symbol: "exclamationmark.triangle") {

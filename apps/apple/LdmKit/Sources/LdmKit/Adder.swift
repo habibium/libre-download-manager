@@ -47,7 +47,9 @@ public final class Adder {
         waiting = nil
     }
 
-    func add(_ items: [Item], with engine: any Engine) async -> Outcome {
+    /// Without `asks`, what is in the list already counts as failed: for calls without a dialog in which
+    /// somebody could answer.
+    func add(_ items: [Item], with engine: any Engine, asks: Bool = true) async -> Outcome {
         var outcome = Outcome()
         var known: [Item] = []
         skipped = nil
@@ -58,7 +60,7 @@ public final class Adder {
             do throws(EngineError) {
                 outcome.added.append(try await engine.add(item.request))
             } catch {
-                if case .known(let id) = error.kind {
+                if asks, case .known(let id) = error.kind {
                     known.append(item)
                     skipped = id ?? skipped
                 } else {

@@ -5,7 +5,8 @@ import Testing
 
 struct LinksTests {
     @Test(arguments: [
-        "https://example.com", "http://example.com/a.iso?x=1#f", "HTTPS://EXAMPLE.COM/a", "http://[::1]:80/", "ftp://example.com/a", "FTPS://example.com/a",
+        "https://example.com", "http://example.com/a.iso?x=1#f", "HTTPS://EXAMPLE.COM/a", "http://[::1]:80/",
+        "ftp://example.com/a", "FTPS://example.com/a",
         "https://example.com/[001-120].jpg",
     ])
     func webLinks(_ link: String) {
@@ -62,7 +63,9 @@ struct LinksTests {
 
     @Test func linesKeepWhatWasTyped() {
         #expect(
-            Links.lines(of: " sftp://a.test/1\r\n\r\nhello world \nsftp://a.test/1") == ["sftp://a.test/1", "hello world"])
+            Links.lines(of: " sftp://a.test/1\r\n\r\nhello world \nsftp://a.test/1") == [
+                "sftp://a.test/1", "hello world",
+            ])
     }
 }
 

@@ -58,7 +58,9 @@ struct Scenes {
         studio.add("add-video", width: 520) { addView(video) }
         let playlist = form("https://www.youtube.com/watch?v=x&list=demo")
         studio.add("add-playlist", width: 520, height: 700) { addView(playlist) }
-        let many = form("https://files.example.org/photos/[001-120].jpg", "https://youtu.be/one") { $0.text += "\nthanks" }
+        let many = form("https://files.example.org/photos/[001-120].jpg", "https://youtu.be/one") {
+            $0.text += "\nthanks"
+        }
         studio.add("add-many", width: 520) { addView(many) }
         let page = form("https://example.org/lectures/today")
         studio.add("add-page", width: 520) { addView(page) }
@@ -104,7 +106,8 @@ struct Scenes {
         }
         studio.add("sheet-category", width: 440) {
             CategoryView(
-                fields: CategoryFields(settings.categories[0]), editor: SettingsEditor(engine: app.engine, settings: settings)
+                fields: CategoryFields(settings.categories[0]),
+                editor: SettingsEditor(engine: app.engine, settings: settings)
             )
             .frame(width: 440)
             .fixedSize(horizontal: false, vertical: true)

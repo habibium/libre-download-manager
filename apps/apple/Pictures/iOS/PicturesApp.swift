@@ -78,7 +78,8 @@ struct PicturesApp: App {
         case "rename": if let item = item({ $0.state == .downloading }) { phone.rename(item.id) }
         case "link": if let item = item(\.needsNewLink) { phone.enterLink(for: item.id) }
         case "start": if let item = item({ $0.startAt != nil }) { phone.planStart(of: [item.id]) }
-        case "folder": if let item = item({ $0.state == .completed }) { phone.chooseFolder(for: [item.id], retries: false) }
+        case "folder":
+            if let item = item({ $0.state == .completed }) { phone.chooseFolder(for: [item.id], retries: false) }
         default: break
         }
     }

@@ -113,14 +113,18 @@ final class FakeEngine: Engine {
         try await record("inspect")
         return preview
     }
-    func move(_ id: DownloadID, to place: QueueMove) async throws(EngineError) { try await record("move \(id) \(place)") }
+    func move(_ id: DownloadID, to place: QueueMove) async throws(EngineError) {
+        try await record("move \(id) \(place)")
+    }
     func setStart(_ id: DownloadID, at time: Date?) async throws(EngineError) {
         try await record("start \(id) \(time.map { String($0.unixSeconds) } ?? "now")")
     }
     func relocate(_ id: DownloadID, filename: String?, directory: String?) async throws(EngineError) {
         try await record("relocate \(id) \(filename ?? directory ?? "")")
     }
-    func renew(_ id: DownloadID, with link: String) async throws(EngineError) { try await record("renew \(id) \(link)") }
+    func renew(_ id: DownloadID, with link: String) async throws(EngineError) {
+        try await record("renew \(id) \(link)")
+    }
     func awaitLink(_ id: DownloadID, _ awaits: Bool) async throws(EngineError) {
         try await record("await \(id) \(awaits)")
     }

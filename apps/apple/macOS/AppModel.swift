@@ -249,7 +249,10 @@ extension AppModel: DownloadHost {
     }
 
     private func open(folder: URL) {
-        if !NSWorkspace.shared.open(folder) {
+        // Strangers may have named it, and "Course.app" would be started instead of shown.
+        if NSWorkspace.shared.isFilePackage(atPath: folder.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
+        } else if !NSWorkspace.shared.open(folder) {
             downloads.notice = "The folder “\(folder.lastPathComponent)” has been moved or deleted"
         }
     }
@@ -272,5 +275,6 @@ extension AppModel: DownloadHost {
     func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        clipboard.ignore(NSPasteboard.general.changeCount)
     }
 }

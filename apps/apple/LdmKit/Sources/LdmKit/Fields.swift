@@ -46,7 +46,8 @@ public struct ProxyFields: Sendable, Equatable {
         return settings
     }
 
-    private static let complaint = EngineError("Enter the address of a proxy, such as “socks5://proxy.example.org:1080”")
+    private static let complaint = EngineError(
+        "Enter the address of a proxy, such as “socks5://proxy.example.org:1080”")
 
     private var credentials: String {
         // Everything else could end the name or the password too early.

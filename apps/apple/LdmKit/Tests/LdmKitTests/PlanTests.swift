@@ -32,7 +32,8 @@ struct TimeWindowTests {
         let calendar = Calendar.current
         let evening = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 22))!
         let start = StartTime.suggestion(now: evening)
-        #expect(calendar.dateComponents([.day, .hour, .minute], from: start) == DateComponents(day: 27, hour: 1, minute: 0))
+        #expect(
+            calendar.dateComponents([.day, .hour, .minute], from: start) == DateComponents(day: 27, hour: 1, minute: 0))
     }
 }
 

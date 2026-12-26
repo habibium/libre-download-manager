@@ -67,7 +67,9 @@ struct NotificationTests {
             {"jsonrpc":"2.0","method":"snapshot","params":{"downloads":[\#(full)],"settings":\#(settings),\#
             "status":{"waits_until":60,"is_slow":true,"when_done":"shut_down","when_done_at":null}}}
             """#)
-        guard case .message(.snapshot(let downloads, let current, let status)) = notification else { throw WaitedInVain(what: "") }
+        guard case .message(.snapshot(let downloads, let current, let status)) = notification else {
+            throw WaitedInVain(what: "")
+        }
         #expect(downloads.map(\.id) == [3])
         #expect(downloads[0].downloaded == .max)
         #expect(downloads[0].fraction == nil)
@@ -95,8 +97,9 @@ struct NotificationTests {
         #expect((download.state, download.text.summary) == (.downloading, "m"))
         guard case .message(.removed(7)) = try read(#"{"method":"event","params":{"type":"removed","data":7}}"#)
         else { throw WaitedInVain(what: "") }
-        guard case .message(.status(let status)) = try read(
-            #"{"method":"event","params":{"type":"status","data":{"when_done":"sleep","when_done_at":9}}}"#)
+        guard
+            case .message(.status(let status)) = try read(
+                #"{"method":"event","params":{"type":"status","data":{"when_done":"sleep","when_done_at":9}}}"#)
         else { throw WaitedInVain(what: "") }
         #expect(status == EngineStatus(whenDone: .sleep, whenDoneAt: Date(timeIntervalSince1970: 9)))
         guard case .shutdown = try read(#"{"jsonrpc":"2.0","method":"shutdown","params":null}"#)
