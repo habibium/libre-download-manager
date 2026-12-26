@@ -98,8 +98,10 @@ impl Progress {
 
     fn renew(&mut self) {
         let downloaded: u64 = self.parts.iter().map(|part| part.downloaded).sum();
-        let total: Option<u64> = self.parts.iter().map(Part::total).sum();
-        let Some(total) = total.filter(|total| *total > 0) else {
+        // The picture comes first. Next to it, sound of an unknown length hardly matters.
+        let is_known = self.parts.first().is_some_and(|picture| picture.total().is_some());
+        let total: u64 = self.parts.iter().map(|part| part.total().unwrap_or(part.downloaded)).sum();
+        let Some(total) = Some(total).filter(|total| is_known && *total > 0) else {
             self.downloaded = self.downloaded.max(downloaded);
             return;
         };
@@ -223,6 +225,18 @@ mod tests {
         progress.update("a", &loading(800, Some(1000)));
         progress.update("a", &loading(10, Some(1000)));
         assert_eq!(progress.shown(1).downloaded, 9800);
+    }
+
+    #[test]
+    fn sound_of_unknown_length() {
+        let mut progress = Progress::default();
+        progress.expect(vec![("v".into(), Some(1000)), ("a".into(), None)]);
+        progress.update("v", &loading(500, None));
+        assert_eq!((progress.shown(1).downloaded, progress.shown(1).total), (500, Some(1000)));
+        let mut progress = Progress::default();
+        progress.expect(vec![("v".into(), None), ("a".into(), Some(100))]);
+        progress.update("a", &loading(50, None));
+        assert_eq!(progress.shown(1).total, None);
     }
 
     #[test]

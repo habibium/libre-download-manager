@@ -97,7 +97,7 @@ pub async fn fetch(inner: Arc<Inner>, mut job: MediaJob) -> MediaOutcome {
                 continue;
             }
         }
-        return MediaOutcome::Failed(fetch.inner.explain(error, &fetch.kit));
+        return MediaOutcome::Failed(fetch.inner.explain(error, &fetch.kit, &fetch.job.context));
     }
 }
 

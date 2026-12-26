@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ldm_engine::types::{Cookie, MediaTool, MediaTools, ToolOrigin};
+use ldm_engine::types::{Cookie, MediaTool, MediaTools, ProxyMode, ToolOrigin};
 use ldm_engine::{
     BoxFuture, MediaClient, MediaContext, MediaError, MediaErrorKind, MediaFound, MediaJob, MediaOutcome,
 };
@@ -253,7 +253,7 @@ impl Inner {
                 kit = self.programs.kit(&context.state).await;
                 continue;
             }
-            return Err(self.explain(error, &kit));
+            return Err(self.explain(error, &kit, context));
         }
     }
 
@@ -321,15 +321,21 @@ impl Inner {
         })
     }
 
-    /// Adds what the user can do about a yt-dlp that is behind.
-    fn explain(&self, error: MediaError, kit: &Kit) -> MediaError {
-        let Some(tool) = kit.yt_dlp.as_ref().filter(|_| error.kind == MediaErrorKind::Outdated) else {
-            return error;
+    /// Adds what the user can do about it.
+    fn explain(&self, error: MediaError, kit: &Kit, context: &MediaContext) -> MediaError {
+        let uses_proxy = context.proxy.mode == ProxyMode::Manual;
+        let message = match (error.kind, &kit.yt_dlp) {
+            (MediaErrorKind::Outdated, Some(tool)) if tool.origin == ToolOrigin::System => {
+                format!("{}. A newer version than {} may help", error.message, tool.version.0)
+            }
+            (MediaErrorKind::Outdated, Some(_)) => {
+                format!("{}. A new version usually helps within days", error.message)
+            }
+            _ if uses_proxy && error.message == trouble::SILENCE => {
+                "the site or the proxy does not answer".to_owned()
+            }
+            _ => return error,
         };
-        let advice = match tool.origin {
-            ToolOrigin::System => format!("A newer version than {} may help", tool.version.0),
-            _ => "A new version usually helps within days".to_owned(),
-        };
-        MediaError { message: format!("{}. {advice}", error.message), ..error }
+        MediaError { message, ..error }
     }
 }

@@ -102,7 +102,13 @@ fn kill(pid: u32) {
     )
     .unwrap();
     #[cfg(windows)]
-    ldm_windows::process::Process::open(pid).unwrap().kill().unwrap();
+    assert!(
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 /// FFmpeg would get the cookies as arguments, or go around the proxy.

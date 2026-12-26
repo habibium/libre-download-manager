@@ -359,7 +359,7 @@ fn brought_along_by_an_app() {
         let id = fixture.add(video(&[("n", "2")])).await;
         fixture.completed(id).await;
         let copy = first(fixture.calls().last().unwrap());
-        assert_eq!(copy, root.join("updates/yt-dlp-2027.01.15").to_str().unwrap());
+        assert_eq!(Path::new(&copy), root.join("updates/yt-dlp-2027.01.15"));
         assert_eq!(fs::read_to_string(copy).unwrap(), "newer");
         let tools = fixture.engine.remove_media_tools().await.unwrap();
         assert_eq!(tools.tools[0].version.as_deref(), Some("2026.12.12"));

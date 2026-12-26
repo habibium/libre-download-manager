@@ -75,6 +75,7 @@ impl Call<'_> {
     }
 }
 
+#[expect(clippy::zombie_processes, reason = "whether it is left behind is what tests look at")]
 fn yt_dlp(program: &Path, arguments: &[String]) {
     let home = program.parent().unwrap();
     if arguments.last().is_some_and(|argument| argument == "--version") {

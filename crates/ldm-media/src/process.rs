@@ -163,9 +163,8 @@ async fn read_lines(
     let mut reader = BufReader::with_capacity(16 * 1024, output);
     let mut line = Vec::new();
     let mut is_too_long = false;
-    loop {
-        // The other end is gone if this fails.
-        let Ok(available) = reader.fill_buf().await else { break };
+    // The other end is gone if this fails.
+    while let Ok(available) = reader.fill_buf().await {
         if available.is_empty() {
             break;
         }

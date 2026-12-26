@@ -6,6 +6,7 @@ use ldm_engine::files::disk_error;
 use ldm_engine::{MediaError, MediaErrorKind as Kind};
 
 const MAX_MESSAGE: usize = 200;
+pub const SILENCE: &str = "the site does not answer";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -206,7 +207,7 @@ const KNOWN: [(&[&str], Kind, &str); 21] = [
             "eof occurred",
         ],
         Kind::Transient,
-        "the site does not answer",
+        SILENCE,
     ),
 ];
 
