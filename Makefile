@@ -46,7 +46,7 @@ if [ -f "$(DATADIR)/applications/mimeinfo.cache" ]; then \
 	update-desktop-database -q "$(DATADIR)/applications" || true; fi
 endef
 
-.PHONY: all build xpi dist dist-android install uninstall test test-rust test-extension test-extension-firefox test-install test-torrents test-linux-ui
+.PHONY: all build xpi dist dist-android dist-windows install uninstall test test-rust test-extension test-extension-firefox test-install test-torrents test-linux-ui
 
 all: build
 
@@ -82,6 +82,14 @@ dist-android:
 	for abi in arm64-v8a armeabi-v7a x86_64 universal; do \
 		cp "apps/android/app/build/outputs/apk/release/app-$$abi-release.apk" \
 			"$(DIST)/$(PACKAGE)-android-$$abi.apk" || exit 1; \
+	done
+
+# For Windows, x64 and ARM64; docs/windows-installer.md says what that needs.
+dist-windows:
+	scripts/windows/dist.sh
+	mkdir -p $(DIST)
+	for architecture in x64 arm64; do \
+		cp "target/installer/LibreDownloadManager-$(RELEASE)-$$architecture-setup.exe" $(DIST) || exit 1; \
 	done
 
 install: build

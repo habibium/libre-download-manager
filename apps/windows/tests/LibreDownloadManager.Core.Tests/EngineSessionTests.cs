@@ -175,7 +175,7 @@ public sealed class EngineSessionTests : IClassFixture<TestServer>, IDisposable
         await ReceiveAsync<EngineMessage.Snapshot>();
         using var patience = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         var magnet = new InspectParams(Url: $"magnet:?xt=urn:btih:{new string('a', 40)}");
-        await Assert.ThrowsAnyAsync<Exception>(() => session.InspectAsync(magnet, patience.Token));
+        await Assert.ThrowsAnyAsync<Exception>(() => session.AskAsync(Methods.InspectTorrent, magnet, patience.Token));
         Assert.Equal(Methods.ProtocolVersion, (await session.CallAsync(Methods.Info, new Empty())).Protocol);
     }
 

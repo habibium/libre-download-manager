@@ -1,0 +1,27 @@
+<Project>
+  <!-- What the build finds by itself on Windows. The paths are in build.sh. -->
+  <ItemGroup>
+    <!-- Without the path of this computer in the program. The symbols of the C runtime are not in xwin. -->
+    <LinkerArg Include="/PDBALTPATH:%25_PDB%25 /IGNORE:4099" />
+  </ItemGroup>
+
+  <Target Name="LeaveOutNamesOfOtherCase" AfterTargets="AddPriPayloadFilesToCopyToOutputDirectoryItems">
+    <!-- An index of the Windows App SDK spells a picture differently than the disk. Another list has it as well. -->
+    <ItemGroup>
+      <_AllChildProjectItemsWithTargetPath Remove="@(_ExtraPriPayloadFiles)" Condition="!Exists('%(FullPath)')" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Otherwise the app would look for 'Assets\AppIcon.png' and the index say 'Assets/AppIcon.png'. -->
+  <Target Name="NameFilesAsOnWindows" AfterTargets="_GenerateProjectPriConfigurationFiles">
+    <Exec Command="sed -i 'y|/|\\|' &quot;$(_FilteredLayoutResfilesPath)&quot;" />
+  </Target>
+
+  <!-- The Windows App SDK asks for 'restartAgent.exe'. -->
+  <Target Name="FindRestartAgent" BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"
+      DependsOnTargets="GetWindowsAppSDKNativePlatform">
+    <ItemGroup>
+      <MicrosoftWindowsAppSDKFiles Include="%(WindowsAppSdkComponentPackages.Identity)runtimes-framework/win-$(NativePlatform)/native/**/RestartAgent.exe" />
+    </ItemGroup>
+  </Target>
+</Project>

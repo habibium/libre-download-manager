@@ -26,7 +26,7 @@ public class AddViewModelTests
     {
         add.Text = " https://a.test/1 ";
         Assert.True(await add.SubmitAsync());
-        Assert.Equal([new AddRequest { Url = "https://a.test/1" }], Requests);
+        Assert.Equal([new AddRequest { Url = "https://a.test/1", IfKnown = IfKnown.Refuse }], Requests);
         Assert.Equal([7UL], add.Added);
     }
 
@@ -54,6 +54,7 @@ public class AddViewModelTests
             StartPaused = true,
             Priority = Priority.High,
             Checksum = $"md5:{new string('a', 32)}",
+            IfKnown = IfKnown.Refuse,
         };
         Assert.Equal([expected], Requests);
     }
@@ -97,9 +98,10 @@ public class AddViewModelTests
     [Fact]
     public void Failures_are_listed_but_not_endlessly()
     {
-        var failures = Enumerable.Range(1, 5).Select(n => ($"ftp://a.test/{n}", "Unsupported address")).ToList();
-        Assert.Equal("Unsupported address", AddViewModel.Describe(1, failures[..1]));
-        var text = AddViewModel.Describe(9, failures);
+        var failures = Enumerable.Range(1, 5).Select(
+            n => (new Item($"ftp://a.test/{n}", new AddRequest()), FakeEngine.Refusal("unsupported address"))).ToList();
+        Assert.Equal("Unsupported address", new Outcome(1, [], failures[..1]).Describe());
+        var text = new Outcome(9, [], failures).Describe();
         Assert.Equal(5, text.Split('\n').Length);
         Assert.EndsWith("… and 2 more", text, StringComparison.Ordinal);
     }

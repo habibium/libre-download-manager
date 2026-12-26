@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.ChoicesView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager"
+    xmlns:vm="using:LibreDownloadManager.Core.ViewModels"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ChoiceTemplate" x:DataType="vm:ChoiceRow">
+            <CheckBox
+                MinWidth="0"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch"
+                AutomationProperties.Name="{x:Bind Spoken}"
+                Click="Choice_Click"
+                IsChecked="{x:Bind local:ChoicesView.Checked(IsChosen), Mode=OneWay}"
+                Tag="{x:Bind}">
+                <StackPanel>
+                    <TextBlock
+                        Text="{x:Bind Name}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{x:Bind Name}" />
+                    <TextBlock
+                        Style="{StaticResource SecondaryTextStyle}"
+                        Text="{x:Bind Detail}"
+                        TextTrimming="CharacterEllipsis"
+                        Visibility="{x:Bind local:ChoicesView.WhenText(Detail)}" />
+                </StackPanel>
+            </CheckBox>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <StackPanel Spacing="4">
+        <CheckBox
+            AutomationProperties.AutomationId="AllChoices"
+            Click="All_Click"
+            Content="{x:Bind Choices.Summary, Mode=OneWay}"
+            IsChecked="{x:Bind Choices.Mark, Mode=OneWay}"
+            Visibility="{x:Bind Choices.HasSeveral, Mode=OneWay}" />
+        <ScrollViewer x:Name="Scroller" MaxHeight="240" IsTabStop="False">
+            <ItemsRepeater x:Name="Rows" ItemTemplate="{StaticResource ChoiceTemplate}" />
+        </ScrollViewer>
+    </StackPanel>
+</UserControl>

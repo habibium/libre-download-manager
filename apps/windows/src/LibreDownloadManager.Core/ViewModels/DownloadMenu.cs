@@ -22,10 +22,14 @@ public static class DownloadMenu
         [] => [],
         [var download] => Groups(
             Commands(
-                download, DownloadCommand.Open, DownloadCommand.ShowInExplorer, DownloadCommand.Pause,
-                DownloadCommand.Resume, DownloadCommand.StartOver, DownloadCommand.LimitSpeed),
+                download, DownloadCommand.Open, DownloadCommand.ShowInExplorer, DownloadCommand.OpenUnpacked,
+                DownloadCommand.Unpack, DownloadCommand.LookForVideo, DownloadCommand.GetNewLink,
+                DownloadCommand.StopWaiting, DownloadCommand.StartNow, DownloadCommand.Pause, DownloadCommand.Resume,
+                DownloadCommand.StartOver, DownloadCommand.EnterNewLink, DownloadCommand.ChangeTime,
+                DownloadCommand.LimitSpeed),
             PriorityOf(downloads),
-            Commands(download, DownloadCommand.CopyLink),
+            QueueOf(downloads),
+            Commands(download, DownloadCommand.Rename, DownloadCommand.MoveToFolder, DownloadCommand.CopyLink),
             Commands(download, DownloadCommand.Cancel, DownloadCommand.Remove, DownloadCommand.DeleteFile)),
         _ => Groups(
             new(null, [.. new[]
@@ -34,7 +38,8 @@ public static class DownloadMenu
                 new MenuEntry("Resume", DownloadCommand.Resume),
             }.Where(entry => downloads.Any(download => download.Allows(entry.Command!.Value)))]),
             PriorityOf(downloads),
-            new(null, [new("Copy links", DownloadCommand.CopyLink)]),
+            QueueOf(downloads),
+            new(null, [new("Move to folder…", DownloadCommand.MoveToFolder), new("Copy links", DownloadCommand.CopyLink)]),
             new(null, [new("Remove from list", DownloadCommand.Remove)])),
     };
 
@@ -50,6 +55,13 @@ public static class DownloadMenu
 
     private static MenuGroup Commands(DownloadViewModel download, params IEnumerable<DownloadCommand> commands) => new(
         null, [.. commands.Where(download.Allows).Select(command => new MenuEntry(download.LabelOf(command), command))]);
+
+    private static MenuGroup QueueOf(IReadOnlyList<DownloadViewModel> downloads) => new(
+        "Place in the queue", !downloads.All(download => download.Allows(DownloadCommand.MoveUp)) ? [] :
+        [
+            .. new[] { DownloadCommand.MoveToTop, DownloadCommand.MoveUp, DownloadCommand.MoveDown, DownloadCommand.MoveToEnd }
+                .Select(command => new MenuEntry(downloads[0].LabelOf(command), command)),
+        ]);
 
     private static MenuGroup PriorityOf(IReadOnlyList<DownloadViewModel> downloads) => new(
         "Priority", downloads.All(download => download.Info.State.HasFile) ? [] :
