@@ -15,7 +15,7 @@ use ldm_types::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use tokio::time::{MissedTickBehavior, interval, sleep};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use url::Url;
 
 use super::torrents::Ending;
@@ -35,6 +35,7 @@ use pace::Pace;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(300);
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+const SETTLING: Duration = Duration::from_secs(8);
 const MAX_THUMBNAIL: usize = 512 * 1024;
 const MAX_THUMBNAIL_ATTEMPTS: usize = 4;
 const MAX_SUBTITLES: usize = 20;
@@ -72,6 +73,8 @@ struct Numbers {
     /// Of the attempts before this one.
     received_before: u64,
     note: Option<&'static str>,
+    /// Since it began to load, or got another limit. Until some time after that, its speed says nothing.
+    paced_at: Option<Instant>,
 }
 
 impl Engine {
@@ -238,6 +241,14 @@ impl Entry {
         self.record.media.is_some() && self.record.state == DownloadState::Processing
     }
 
+    /// It takes what it may, as far as anybody can tell so far.
+    pub(super) fn is_settling_media(&self) -> bool {
+        self.media_numbers().is_some_and(|numbers| {
+            self.record.state != DownloadState::Retrying
+                && numbers.paced_at.is_none_or(|since| since.elapsed() < SETTLING)
+        })
+    }
+
     /// Loses nothing when it stops. A live stream would.
     pub(super) fn can_stop_media(&self, media: &MediaRecord) -> bool {
         self.record.state == DownloadState::Downloading && !media.is_live
@@ -369,6 +380,7 @@ impl Run {
             let mut numbers = self.media.0.lock().unwrap();
             numbers.received_before = self.shared.received.load(Ordering::Relaxed);
             numbers.progress = MediaProgress::default();
+            numbers.paced_at = None;
         }
         let host = Arc::new(Host {
             handle: self.handle.clone(),
@@ -406,7 +418,7 @@ impl Run {
         let mut ticks = interval(PROGRESS_INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut speed = SpeedMeter::new(self.shared.received.load(Ordering::Relaxed));
-        let mut saved = tokio::time::Instant::now();
+        let mut saved = Instant::now();
         let mut reported = None;
         loop {
             ticks.tick().await;
@@ -415,7 +427,8 @@ impl Run {
             let info = {
                 let mut state = self.handle.inner.lock();
                 let limits = state.pace_of(self.handle.id, self.handle.inner.limiter.rate());
-                if let Some(changed) = pace.follow(limits) {
+                if let Some(changed) = pace.follow(limits, self.shared.speed.load(Ordering::Relaxed)) {
+                    self.media.0.lock().unwrap().paced_at = Some(Instant::now());
                     rate.send_replace(changed);
                 }
                 state.entry(self.handle.id).ok().map(|entry| entry.info())
@@ -425,7 +438,7 @@ impl Run {
                 reported = info;
             }
             if saved.elapsed() >= SAVE_INTERVAL {
-                saved = tokio::time::Instant::now();
+                saved = Instant::now();
                 let _ = self.handle.save().await;
             }
         }
@@ -585,7 +598,13 @@ impl MediaHost for Host {
             MediaPhase::Downloading => (DownloadState::Downloading, None),
             MediaPhase::Processing(note) => (DownloadState::Processing, Some(note)),
         };
-        self.media.0.lock().unwrap().note = note;
+        {
+            let mut numbers = self.media.0.lock().unwrap();
+            numbers.note = note;
+            if phase == MediaPhase::Downloading {
+                numbers.paced_at = Some(Instant::now());
+            }
+        }
         self.handle.set_state(state, None);
     }
 

@@ -160,14 +160,16 @@ impl State {
             return;
         }
         let claims: Vec<Claim> = live()
-            .map(|(entry, live)| match entry.is_waiting_for_peers() || entry.is_processing_media() {
-                // As if it had far more than it can use.
-                true => Claim { priority: entry.record.priority, speed: 1, share: u64::MAX },
-                false => Claim {
-                    priority: entry.record.priority,
-                    speed: live.shared.speed.load(Ordering::Relaxed),
-                    share: live.shared.share.rate(),
-                },
+            .map(|(entry, live)| {
+                let (speed, share) = if entry.is_waiting_for_peers() || entry.is_processing_media() {
+                    // As if it had far more than it can use.
+                    (1, u64::MAX)
+                } else if entry.is_settling_media() {
+                    (0, 0)
+                } else {
+                    (live.shared.speed.load(Ordering::Relaxed), live.shared.share.rate())
+                };
+                Claim { priority: entry.record.priority, speed, share }
             })
             .collect();
         for ((_, live), share) in live().zip(divide(limit, &claims)) {

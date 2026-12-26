@@ -7,7 +7,9 @@ use tokio::time::Instant;
 
 /// Until the shares follow the limit that they are parts of.
 const SETTLING: Duration = Duration::from_millis(1500);
-const DRIFT: Duration = Duration::from_secs(5);
+/// A promise to the others counts more than the chance to be faster.
+const LESS_AFTER: Duration = Duration::from_secs(2);
+const MORE_AFTER: Duration = Duration::from_secs(5);
 const REST: Duration = Duration::from_secs(20);
 const TOLERANCE: f64 = 0.25;
 
@@ -46,7 +48,7 @@ impl Pace {
     }
 
     /// The limit to apply, if it is time for another one. Ask several times a second.
-    pub fn follow(&mut self, limits: Limits) -> Option<u64> {
+    pub fn follow(&mut self, limits: Limits, speed: u64) -> Option<u64> {
         let now = Instant::now();
         let wanted = Self::wanted(limits);
         if self.known != (limits.0, limits.1) {
@@ -61,12 +63,18 @@ impl Pace {
             return self.apply(wanted, now);
         }
         let is_close = (wanted as f64 - self.applied as f64).abs() <= self.applied as f64 * TOLERANCE;
-        if is_close {
+        let is_less = wanted < self.applied;
+        // Its server does not send as much anyway.
+        if is_close || (is_less && speed <= wanted) {
             self.drifts_since = None;
             return None;
         }
         let since = *self.drifts_since.get_or_insert(now);
-        (now - since >= DRIFT && now - self.applied_at >= REST).then(|| self.apply(wanted, now)).flatten()
+        let is_due = match is_less {
+            true => now - since >= LESS_AFTER,
+            false => now - since >= MORE_AFTER && now - self.applied_at >= REST,
+        };
+        is_due.then(|| self.apply(wanted, now)).flatten()
     }
 
     fn apply(&mut self, wanted: u64, now: Instant) -> Option<u64> {
@@ -90,7 +98,7 @@ mod tests {
         let start = Instant::now();
         let mut applied = Vec::new();
         while start.elapsed() < Duration::from_secs(seconds) {
-            applied.extend(pace.follow(limits).map(|limit| (start.elapsed().as_secs(), limit)));
+            applied.extend(pace.follow(limits, pace.applied).map(|limit| (start.elapsed().as_secs(), limit)));
             sleep(Duration::from_millis(300)).await;
         }
         applied
@@ -116,9 +124,20 @@ mod tests {
     async fn small_and_short_changes_of_the_share_do_not_count() {
         let mut pace = Pace::new((0, 1_000_000, 500_000));
         assert!(watch(&mut pace, (0, 1_000_000, 420_000), 60).await.is_empty());
-        assert!(watch(&mut pace, (0, 1_000_000, 100_000), 3).await.is_empty());
+        assert!(watch(&mut pace, (0, 1_000_000, 100_000), 1).await.is_empty());
         assert!(watch(&mut pace, (0, 1_000_000, 500_000), 3).await.is_empty());
         assert_eq!(watch(&mut pace, (0, 1_000_000, 1_000_000), 60).await, [(5, 1_000_000)]);
-        assert_eq!(watch(&mut pace, (0, 1_000_000, 500_000), 60).await.len(), 1);
+        // Others need it now, but then it takes a while until there is more again.
+        assert_eq!(watch(&mut pace, (0, 1_000_000, 500_000), 6).await, [(2, 500_000)]);
+        assert_eq!(watch(&mut pace, (0, 1_000_000, 1_000_000), 60).await, [(16, 1_000_000)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_server_needs_no_lower_limit() {
+        let mut pace = Pace::new((0, 1_000_000, 500_000));
+        for _ in 0..100 {
+            assert_eq!(pace.follow((0, 1_000_000, 200_000), 150_000), None);
+            sleep(Duration::from_millis(300)).await;
+        }
     }
 }
