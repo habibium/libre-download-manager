@@ -304,7 +304,7 @@ the sound, also as MP3. Of a playlist or a channel, you choose the videos. A liv
 you pause it.
 
 This is the work of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg, which know more than a thousand sites. If
-they are not on your computer, the app asks before it fetches them from their projects on GitHub, about 65 to 95 MB,
+they are not on your computer, the app asks before it fetches them from their projects on GitHub, about 80 to 100 MB,
 and keeps its own copies up to date. Videos are fetched without your login, unless the site insists on one and you
 have added the video from the browser. Videos with copy protection (DRM) cannot be fetched, and the iPhone allows none of
 this. [docs/videos.md](docs/videos.md) tells how it works and what is not possible.

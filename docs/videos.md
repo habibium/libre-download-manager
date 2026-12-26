@@ -94,7 +94,7 @@ is missing is no error. Without FFmpeg there is only what a site has in a single
 the Mac do not hear about. yt-dlp has to be from 2025-11-12 or later, Deno 2.3, Node.js 22, Bun 1.2.11, QuickJS-ng 0.12.
 Of a yt-dlp of the user and one of our own, the newer one is taken.
 
-**Nothing is fetched before `media.install_tools`.** That gets what is missing, about 65 to 95 MB, into the folder
+**Nothing is fetched before `media.install_tools`.** That gets what is missing, about 80 to 100 MB, into the folder
 `tools` of the state, over the transport of the engine. Every file has to match its SHA-256, is started once as a test, and
 is then moved into place in one step. A version that is in use stays until nobody needs it any more. `media.remove_tools`
 deletes everything again and also ends an installation that is still running.
