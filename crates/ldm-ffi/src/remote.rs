@@ -237,6 +237,8 @@ pub struct MediaRequest {
 
 #[uniffi::remote(Record)]
 pub struct MediaQuality {
+    /// Of the shorter side, so that a tall video of a phone has 1080 as well. `0` if the site does not tell,
+    /// and then it is the only one.
     pub height: u32,
     /// Pictures per second.
     pub fps: u32,
