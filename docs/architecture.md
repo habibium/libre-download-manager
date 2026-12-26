@@ -93,8 +93,8 @@ rest: phones fetch no videos and hear nothing from a browser. The apps register 
 with the lowest rank, so that they never replace another program without being asked.
 
 `scripts/pictures.sh` shows how all of this looks without taking over the screen: windows of the Mac app that are never
-opened are drawn into files, and simulators run without the Simulator app. Switches and bars are grey there, because
-the system draws them for an app in the background. `phone.yml`, the part of the project for iPhone and iPad, is left
+opened are drawn into files, and simulators run without the Simulator app. On the Mac, switches and bars are grey, because
+the system draws them as in the background. `phone.yml`, the part of the project for iPhone and iPad, is left
 out until its engine library is built, so that a build of the Mac app does not need that.
 
 ## Phones
