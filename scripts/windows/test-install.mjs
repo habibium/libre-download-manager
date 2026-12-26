@@ -16,6 +16,9 @@ const APP_ID = "io.github.habibium.LibreDownloadManager";
 const HOST = "io.github.habibium.libre_download_manager";
 /** Below the settings of the current user. */
 const key = (...parts) => ["HKCU", "Software", ...parts].join("\\");
+const RUN = key("Microsoft", "Windows", "CurrentVersion", "Run");
+/** The value that starts the engine when the user signs in. */
+const LOGIN = "Libre Download Manager";
 const UNINSTALL = key("Microsoft", "Windows", "CurrentVersion", "Uninstall", `${APP_ID}_is1`);
 const VENDORS = [
   "Chromium",
@@ -193,6 +196,19 @@ await step("takes over a download from a browser", async () => {
   }
 });
 
+const startsAtLogin = () => value(RUN, LOGIN);
+await step("starts when the user signs in, if that is wanted", async () => {
+  assert.equal(startsAtLogin(), "", "somebody has asked for that already");
+  ldm("stop");
+  await eventually("the end of the engine", () => enginePids().length === 0);
+  const file = outside(`${state}\\settings.json`);
+  const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {};
+  fs.writeFileSync(file, JSON.stringify({ ...settings, start_at_login: true }));
+  assert.equal(list().length, 1);
+  await eventually("the entry for the login", startsAtLogin);
+  assert(startsAtLogin().toLowerCase().includes(`${folder}\\ldmd.exe`.toLowerCase()), startsAtLogin());
+});
+
 await step("opens the app", async () => {
   if (hasApp) {
     // Stays open: uninstalling has to close it.
@@ -229,6 +245,7 @@ await step("replaces a running engine", async () => {
   assert(["downloading", "connecting"].includes(state), `the download is ${state}`);
   assert(downloaded >= before, `went back from ${before} to ${downloaded}`);
   assert.equal(userPath().toLowerCase().split(folder.toLowerCase()).length, 2, `twice in PATH: ${userPath()}`);
+  assert.notEqual(startsAtLogin(), "", "the entry for the login is gone");
   ldm("limit", String(id), "unlimited");
   ldm("follow", String(id));
   assert.equal(checksum(outside(list().at(-1).directory + "\\plain.bin")), expected("/plain.bin"));
@@ -240,6 +257,7 @@ await step("uninstalls", async () => {
   // Stays, because it belongs to another program.
   const other = hostKey("Google\\Chrome", "com.example.other");
   succeed("reg.exe", ["add", other, "/ve", "/d", "C:\\other.json", "/f"]);
+  succeed("reg.exe", ["add", RUN, "/v", "com.example.other", "/d", "C:\\other.exe", "/f"]);
   succeed(`${folder}\\unins000.exe`, SILENT);
   await eventually("the end of the uninstaller", () => !fs.existsSync(outside(folder)));
   assert.deepEqual(enginePids(), [], "the engine still runs");
@@ -248,6 +266,9 @@ await step("uninstalls", async () => {
   assert(!fs.existsSync(outside(`${startMenu}\\Libre Download Manager.lnk`)), "the shortcut is still there");
   assert(exists(other), "removed the entry of another program");
   succeed("reg.exe", ["delete", other, "/f"]);
+  assert.equal(startsAtLogin(), "", "the engine would still be started at login");
+  assert.equal(value(RUN, "com.example.other"), "C:\\other.exe", "removed what another program starts at login");
+  succeed("reg.exe", ["delete", RUN, "/v", "com.example.other", "/f"]);
   for (const vendor of VENDORS) {
     assert(!exists(hostKey(vendor)), `${vendor} is still registered`);
   }
