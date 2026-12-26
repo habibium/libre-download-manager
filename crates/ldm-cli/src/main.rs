@@ -1,15 +1,25 @@
+mod access;
 mod add;
+mod advice;
 mod args;
 mod calendar;
+mod category;
+mod change;
 mod chart;
 mod follow;
+mod help;
+mod links;
 mod look;
 mod output;
+mod plans;
 mod platform;
 mod report;
+mod secret;
+mod settings;
 mod show;
 mod torrent;
 mod tui;
+mod video;
 
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::process::ExitCode;
@@ -17,10 +27,10 @@ use std::time::{Duration, Instant};
 use std::{env, fmt, thread};
 
 use ldm_ipc::protocol::*;
-use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState, Settings, SettingsPatch};
+use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState, Settings};
 use ldm_ipc::{Client, Error as IpcError, Paths};
 
-use args::{Command, Key, Targets};
+use args::{Command, Targets};
 use output::{clean, priority_name};
 use platform::Process;
 use report::limit_text;
@@ -103,57 +113,62 @@ fn run(command: Command) -> Result<bool, Error> {
     let mut out = BufWriter::new(io::stdout().lock());
     let mut ok = true;
     match command {
-        Command::Help(text) => out.write_all(text.as_bytes())?,
+        Command::Help(help) => out.write_all(help.text().as_bytes())?,
         Command::Version => writeln!(out, "ldm {}", env!("CARGO_PKG_VERSION"))?,
-        Command::Start if !tui::is_possible() => out.write_all(args::HELP.as_bytes())?,
-        Command::Start => {
+        Command::Start if !tui::is_possible() => out.write_all(help::MAIN.as_bytes())?,
+        // These write to standard output themselves.
+        Command::Start | Command::Tui(_) | Command::Follow(_) => {
             drop(out);
-            return tui::run(Vec::new()).map(|()| true);
-        }
-        Command::Tui(links) => {
-            drop(out);
-            return tui::run(links).map(|()| true);
+            return match command {
+                Command::Follow(ids) => follow::follow(connect()?, &ids),
+                Command::Tui(links) => tui::run(links).map(|()| true),
+                _ => tui::run(Vec::new()).map(|()| true),
+            };
         }
         Command::Add(options) => {
-            // `follow` writes to standard output itself.
             drop(out);
             return add::add(*options);
         }
-        Command::Follow(ids) => {
+        Command::Video(options) => {
             drop(out);
-            return follow::follow(connect()?, &ids);
+            return video::video(*options);
         }
-        Command::List { json } => {
-            let downloads = connect()?.call::<List>(Empty {})?;
-            if json {
-                print_json(&mut out, &downloads)?;
-            } else {
-                output::table(&downloads, &mut out)?;
+        Command::Links(options) => {
+            drop(out);
+            return links::links(*options);
+        }
+        Command::List { json: true } => print_json(&mut out, &connect()?.call::<List>(Empty {})?)?,
+        Command::List { json: false } => {
+            let snapshot = plans::snapshot()?;
+            output::table(&snapshot.downloads, &mut out)?;
+            let notes = plans::notes(&snapshot, calendar::now());
+            if !notes.is_empty() {
+                writeln!(out, "\n{}", notes.join("\n"))?;
             }
         }
         Command::Info { id, json } => show::info(id, json, &mut out)?,
         Command::Files { target, select, json } => show::files(target, select, json, &mut out)?,
         Command::Stats { days, json } => show::stats(days, json, &mut out)?,
+        Command::Complete(what) => show::complete(what, &mut out)?,
         Command::Priority(ids, priority) => {
             let done = format!("{} priority for", priority_name(priority));
-            ok = for_each(&ids, &mut out, &done, |client, id| {
+            ok = change_each(&ids, &mut out, &done, |client, id| {
                 client.call::<SetPriority>(SetPriorityParams { id, priority })
             })?;
         }
-        Command::CompleteIds => show::complete_ids(&mut out)?,
         Command::Pause(Targets::All) => {
             connect()?.call::<PauseAll>(Empty {})?;
             writeln!(out, "Paused all downloads.")?;
         }
         Command::Pause(Targets::Ids(ids)) => {
-            ok = for_each(&ids, &mut out, "Paused", |client, id| client.call::<Pause>(Id { id }))?;
+            ok = change_each(&ids, &mut out, "Paused", |client, id| client.call::<Pause>(Id { id }))?;
         }
         Command::Resume(Targets::All) => {
             connect()?.call::<ResumeAll>(Empty {})?;
             writeln!(out, "Resumed all paused downloads.")?;
         }
         Command::Resume(Targets::Ids(ids)) => {
-            ok = for_each(&ids, &mut out, "Resumed", |client, id| client.call::<Resume>(Id { id }))?;
+            ok = change_each(&ids, &mut out, "Resumed", |client, id| client.call::<Resume>(Id { id }))?;
         }
         Command::Cancel(targets) => {
             let ids = match targets {
@@ -163,11 +178,11 @@ fn run(command: Command) -> Result<bool, Error> {
             if ids.is_empty() {
                 writeln!(out, "Nothing to cancel.")?;
             } else {
-                ok = for_each(&ids, &mut out, "Cancelled", |client, id| client.call::<Cancel>(Id { id }))?;
+                ok = change_each(&ids, &mut out, "Cancelled", |client, id| client.call::<Cancel>(Id { id }))?;
             }
         }
         Command::Remove { ids, delete_file } => {
-            ok = for_each(&ids, &mut out, "Removed", |client, id| {
+            ok = change_each(&ids, &mut out, "Removed", |client, id| {
                 let info = client.call::<Get>(Id { id })?;
                 client.call::<RemoveDownload>(Remove { id, delete_file })?;
                 Ok(info)
@@ -178,6 +193,14 @@ fn run(command: Command) -> Result<bool, Error> {
             let info = limited.map_err(|error| about(id, error))?;
             writeln!(out, "{}: {}", clean(&info.filename), limit_text(info.speed_limit))?;
         }
+        Command::Rename(id, name) => change::rename(id, name, &mut out)?,
+        Command::Move(ids, folder) => ok = change::move_to(&ids, &folder, &mut out)?,
+        Command::Renew(id, link) => change::renew(id, link, &mut out)?,
+        Command::Unpack(ids) => ok = change::unpack(&ids, &mut out)?,
+        Command::StartAt(ids, when) => ok = change::start(&ids, &when, &mut out)?,
+        Command::Queue(id, to) => change::queue(id, to, &mut out)?,
+        Command::Slow { on, json } => plans::change_slow(on, json, &mut out)?,
+        Command::WhenDone { action, json } => plans::change_when_done(action, json, &mut out)?,
         Command::Clear => {
             connect()?.call::<ClearFinished>(Empty {})?;
             writeln!(out, "Cleared the finished downloads. The files stay on disk.")?;
@@ -185,30 +208,49 @@ fn run(command: Command) -> Result<bool, Error> {
         Command::ShowSettings { key, json } => {
             let settings = connect()?.call::<GetSettings>(Empty {})?;
             match key {
-                Some(key) => writeln!(out, "{}", setting_text(&settings, key))?,
-                None if json => print_json(&mut out, &settings)?,
-                None => {
-                    for key in Key::ALL {
-                        writeln!(out, "{:<14}  {}", key.name(), setting_text(&settings, key))?;
-                    }
-                }
+                Some(key) => writeln!(out, "{}", key.text(&settings))?,
+                None if json => print_json(&mut out, &settings::to_json(&settings))?,
+                None => show_settings(&settings, &mut out)?,
             }
         }
         Command::ChangeSetting(key, value) => {
-            let mut patch = key.patch(&value)?;
+            let mut client = connect()?;
+            let mut patch =
+                key.patch(&value, &client.call::<GetSettings>(Empty {})?).map_err(Error::Usage)?;
             if let Some(directory) = &mut patch.download_dir {
                 *directory = add::absolute(directory)?;
             }
-            let settings = connect()?.call::<UpdateSettings>(patch.clone())?;
-            writeln!(out, "{}  {}", key.name(), setting_text(&settings, key))?;
-            if !applied(&patch, &settings) {
+            let settings = client.call::<UpdateSettings>(patch.clone())?;
+            writeln!(out, "{}  {}", key.name(), key.text(&settings))?;
+            if !settings::is_applied(&patch, &settings) {
                 eprintln!("ldm: '{}' is out of range, the closest possible value was set", clean(&value));
             }
         }
+        Command::Categories { json } => category::list(json, &mut out)?,
+        Command::ChangeCategory(name, change) => category::change(&name, change, &mut out)?,
+        Command::Logins { json } => access::list_logins(json, &mut out)?,
+        Command::SaveLogin { host, user, password } => access::save_login(host, user, password, &mut out)?,
+        Command::RemoveLogin(host) => access::remove_login(host, &mut out)?,
+        Command::ShowProxy { json } => access::show_proxy(json, &mut out)?,
+        Command::ChangeProxy { value, except } => access::change_proxy(value, except, &mut out)?,
+        Command::VideoTools { action, json } => video::tools(action, json, &mut out)?,
         Command::Stop => writeln!(out, "{}", stop()?)?,
     }
     out.flush()?;
     Ok(ok)
+}
+
+fn show_settings(settings: &Settings, out: &mut impl Write) -> io::Result<()> {
+    let look = show::page().look;
+    for (title, keys) in settings::GROUPS {
+        writeln!(out, "{}", look.paint(&report::heading(title, "")))?;
+        for key in keys {
+            writeln!(out, "  {:<17}  {}", key.name(), key.text(settings))?;
+        }
+        writeln!(out)?;
+    }
+    let names: Vec<String> = settings.categories.iter().map(|category| clean(&category.name)).collect();
+    writeln!(out, "Categories: {}. 'ldm category' tells more", names.join(", "))
 }
 
 pub fn print_json(out: &mut impl Write, value: &impl serde::Serialize) -> io::Result<()> {
@@ -238,17 +280,32 @@ pub fn connect() -> Result<Client, Error> {
     Ok(client)
 }
 
-fn for_each(
+fn change_each(
     ids: &[DownloadId],
     out: &mut impl Write,
     done: &str,
     mut action: impl FnMut(&mut Client, DownloadId) -> Result<DownloadInfo, IpcError>,
 ) -> Result<bool, Error> {
+    for_each(ids, out, |client, id| {
+        action(client, id).map(|info| format!("{done} {id}: {}", clean(&info.filename)))
+    })
+}
+
+/// The action says what it has done.
+pub fn for_each(
+    ids: &[DownloadId],
+    out: &mut impl Write,
+    mut action: impl FnMut(&mut Client, DownloadId) -> Result<String, IpcError>,
+) -> Result<bool, Error> {
     let mut client = connect()?;
     let mut ok = true;
     for &id in ids {
         match action(&mut client, id) {
-            Ok(info) => writeln!(out, "{done} {id}: {}", clean(&info.filename))?,
+            Ok(done) => {
+                writeln!(out, "{done}")?;
+                // The next one may take long.
+                out.flush()?;
+            }
             Err(IpcError::Rpc(error)) => {
                 match error.code {
                     error_code::NOT_FOUND => eprintln!("ldm: {}", no_download(id)),
@@ -266,36 +323,6 @@ fn unfinished(client: &mut Client) -> Result<Vec<DownloadId>, Error> {
     let downloads = client.call::<List>(Empty {})?;
     let wanted = |info: &&DownloadInfo| info.state.can_cancel() && info.state != DownloadState::Failed;
     Ok(downloads.iter().filter(wanted).map(|info| info.id).collect())
-}
-
-fn setting_text(settings: &Settings, key: Key) -> String {
-    match key {
-        Key::DownloadDir => clean(&settings.download_dir.to_string_lossy()),
-        Key::Connections => settings.connections.to_string(),
-        Key::MaxConcurrent => settings.max_concurrent.to_string(),
-        Key::SpeedLimit => limit_text(settings.speed_limit),
-        Key::MaxRetries => settings.max_retries.to_string(),
-        Key::Mirrors => switch_text(settings.use_mirrors).into(),
-        Key::GithubProxies if settings.github_proxies.is_empty() => "none".into(),
-        Key::GithubProxies => clean(&settings.github_proxies.join(",")),
-        Key::UploadLimit => limit_text(settings.upload_limit),
-        Key::SeedRatio => format!("{}%", settings.seed_ratio),
-        Key::TorrentPort if settings.torrent_port == 0 => "any".into(),
-        Key::TorrentPort => settings.torrent_port.to_string(),
-        Key::TorrentUpnp => switch_text(settings.torrent_upnp).into(),
-    }
-}
-
-fn switch_text(on: bool) -> &'static str {
-    if on { "on" } else { "off" }
-}
-
-/// The engine clamps numbers to what it supports.
-fn applied(patch: &SettingsPatch, settings: &Settings) -> bool {
-    patch.connections.is_none_or(|value| value == settings.connections)
-        && patch.max_concurrent.is_none_or(|value| value == settings.max_concurrent)
-        && patch.max_retries.is_none_or(|value| value == settings.max_retries)
-        && patch.seed_ratio.is_none_or(|value| value == settings.seed_ratio)
 }
 
 /// Returns once the engine process is gone, so that it can be replaced or started again.

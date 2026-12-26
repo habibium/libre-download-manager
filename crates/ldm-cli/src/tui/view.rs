@@ -494,7 +494,8 @@ fn draw_details(app: &mut App, canvas: &mut Canvas<'_>, area: Rect, now: u64) {
                 _ => {
                     // Even, so that the axis has a middle.
                     let height = (usize::from(body.height) / 5).clamp(2, 5) * 2;
-                    report::overview(&info, &details, page, height)
+                    let categories = app.settings.as_ref().map(|settings| settings.categories.as_slice());
+                    report::overview(&info, &details, categories.unwrap_or_default(), page, height)
                 }
             };
             let height = usize::from(body.height);
