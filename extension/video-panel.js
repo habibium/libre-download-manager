@@ -456,3 +456,6 @@ globalThis.ldmVideoPanel ??= (() => {
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
   }
 })();
+
+// Firefox wants to pass on the last value, which it cannot do with functions.
+undefined;

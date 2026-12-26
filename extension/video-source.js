@@ -167,3 +167,6 @@ globalThis.ldmVideoSource ??= (() => {
 
   return { describe, describeAll, shadowOf };
 })();
+
+// Firefox wants to pass on the last value, which it cannot do with functions.
+undefined;
