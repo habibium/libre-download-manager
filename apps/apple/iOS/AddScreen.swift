@@ -7,6 +7,8 @@ struct AddScreen: View {
     let folders: AppFolders
     /// Receives what was added, the newest last.
     let done: @MainActor ([DownloadID]) -> Void
+    /// Shows one that was in the list already.
+    let reveal: @MainActor (DownloadID) -> Void
 
     @State private var folder = ""
     @State private var showsOptions = false
@@ -25,23 +27,29 @@ struct AddScreen: View {
                         .autocorrectionDisabled()
                         .focused($isEditingLinks)
                         .accessibilityIdentifier("links")
+                    LinkRows(form: form)
                     FormErrorRow(form: form)
                     ViewThatFits(in: .horizontal) {
                         HStack { sources }
                         VStack(alignment: .leading) { sources }
                     }
                 } footer: {
-                    Text("Web and magnet links, each on its own line")
+                    if form.text.isEmpty {
+                        Text("One link per line. [001-120] in a link stands for all numbers from 1 to 120")
+                    }
                 }
 
                 TorrentSections(form: form)
 
                 Section {
                     PriorityRow(form: form)
-                    LabeledContent("Folder") {
+                    LabeledContent {
                         TextField("Folder", text: $folder, prompt: Text("Optional"))
                             .multilineTextAlignment(.trailing)
                             .autocorrectionDisabled()
+                    } label: {
+                        Text("Folder")
+                        if folder.isEmpty, let hint = form.folderHint { Text(hint) }
                     }
                 } footer: {
                     Text("You find it in the Files app under On My \(UIDevice.current.model), \(PhoneModel.appName)")
@@ -63,7 +71,7 @@ struct AddScreen: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if form.isBusy {
-                        ProgressView()
+                        if let progress = form.adder.progress { Text(progress).monospacedDigit() } else { ProgressView() }
                     } else {
                         Button("Add", action: submit).disabled(!form.canSubmit)
                     }
@@ -72,6 +80,7 @@ struct AddScreen: View {
             .onAppear { isEditingLinks = form.links.isEmpty && form.torrents.isEmpty }
             .onChange(of: form.hasWrongOption) { if form.hasWrongOption { showsOptions = true } }
             .interactiveDismissDisabled(form.isBusy)
+            .modifier(KnownLinksAlert(adder: form.adder))
         }
     }
 
@@ -99,6 +108,7 @@ struct AddScreen: View {
         Task {
             let result = await form.submit()
             if result.isDone || !result.added.isEmpty { done(result.added) }
+            if result.added.isEmpty, let known = form.adder.skipped { reveal(known) }
             if result.isDone { dismiss() }
         }
     }

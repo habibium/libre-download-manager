@@ -31,8 +31,10 @@ final class PhoneModel {
     var chosen: Set<DownloadID>?
     /// The add dialog on screen.
     var form: AddForm?
-    /// The downloads whose speed limit is being edited.
-    var limited: SpeedLimitForm?
+    var sheet: DownloadSheet?
+    /// The page whose links are being chosen.
+    var linkPage: PageForm?
+    let clipboard = ClipboardOffers()
     var preview: URL?
     private(set) var isOnline = true
 
@@ -88,6 +90,7 @@ final class PhoneModel {
         Task {
             await handOver.comeBack()
             await add(SharedOffers()?.take() ?? Offer())
+            await lookAtClipboard()
         }
     }
 
@@ -129,7 +132,7 @@ final class PhoneModel {
         let ended = ended.update(with: message)
         if !isActive { ended.forEach(Notifications.show) }
         switch message {
-        case .snapshot(let all, _): bound = Set(all.filter { $0.continuesInBackground == false }.map(\.id))
+        case .snapshot(let all, _, _): bound = Set(all.filter { $0.continuesInBackground == false }.map(\.id))
         case .added(let download), .updated(let download):
             if download.continuesInBackground == false {
                 bound.insert(download.id)
@@ -175,11 +178,25 @@ final class PhoneModel {
 
     func showOffer() {
         guard let settings = downloads.settings, let offer = downloads.takeOffer() else { return }
+        clipboard.dismiss()
         if let form {
             form.add(offer)
         } else {
             form = AddForm(engine: engine, settings: settings, offer: offer)
         }
+    }
+
+    func openPageLinks() {
+        guard let settings = downloads.settings else { return }
+        linkPage = PageForm(engine: engine, settings: settings)
+    }
+
+    /// The system tells whether there is a link, but asks the user before the app may read it.
+    private func lookAtClipboard() async {
+        let clipboard = UIPasteboard.general
+        guard isActive, downloads.offer == nil, form == nil, self.clipboard.isNews(clipboard.changeCount) else { return }
+        let found = try? await clipboard.detectedPatterns(for: [\.probableWebURL])
+        if found?.isEmpty == false { self.clipboard.considerHidden() }
     }
 
     func added(_ ids: [DownloadID]) {
@@ -207,10 +224,23 @@ final class PhoneModel {
 }
 
 extension PhoneModel: DownloadHost {
-    /// All folders are on the same drive.
-    var canChooseFolder: Bool { false }
+    func chooseFolder(for ids: Set<DownloadID>, retries: Bool) {
+        sheet = .folder(FolderForm(ids: ids, folders: folders))
+    }
 
-    func chooseFolder(for id: DownloadID) {}
+    func openUnpacked(_ id: DownloadID) {
+        guard let folder = downloads.list[id]?.base.unpacked else { return }
+        // Shows it in the Files app.
+        let place = URLComponents(string: "shareddocuments:").flatMap { address in
+            var address = address
+            address.path = folder
+            return address.url
+        }
+        guard let place else { return }
+        UIApplication.shared.open(place) { [downloads, name = folderName(folder)] isOpen in
+            if !isOpen { downloads.notice = "You find it in the Files app under \(name)" }
+        }
+    }
 
     func open(_ ids: Set<DownloadID>) {
         guard let download = downloads.targets(of: .removeWithFile, in: ids).first?.download else { return }
@@ -222,10 +252,6 @@ extension PhoneModel: DownloadHost {
     }
 
     func showFiles(of ids: Set<DownloadID>) { open(ids) }
-
-    func limitSpeed(of ids: Set<DownloadID>) {
-        limited = SpeedLimitForm(downloads.targets(of: .limitSpeed, in: ids))
-    }
 
     func freeUpSpace() {
         // There is no link to that page.
