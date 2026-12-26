@@ -6,6 +6,7 @@
     <title>Libre Download Manager</title>
     <link rel="stylesheet" href="look.css">
     <link rel="stylesheet" href="popup.css">
+    <script src="direction.js" defer></script>
     <script src="video-panel.js" defer></script>
     <script type="module" src="popup.js"></script>
   </head>
@@ -29,7 +30,7 @@
         <ul id="videos"></ul>
         <div id="panel" hidden></div>
         <button id="look" class="row" type="button" hidden>Look for a video</button>
-        <button id="links" class="row" type="button">Links on this page…</button>
+        <button id="links" class="row" type="button"><span dir="auto">Links on this page…</span></button>
       </section>
       <section aria-label="Settings">
         <label>
@@ -47,7 +48,7 @@
             </select>
           </label>
           <label>
-            <span>Alt+click leaves it to the browser
+            <span>Leave Alt+clicks to the browser
               <small>Hold Alt while you click a download</small></span>
             <input id="alt-click" type="checkbox" role="switch" disabled>
           </label>
@@ -68,7 +69,7 @@
           <input id="video-button" type="checkbox" role="switch" disabled>
         </label>
         <label id="site-row" hidden>
-          <span>On <bdi id="site"></bdi></span>
+          <span dir="auto">On <bdi id="site"></bdi></span>
           <input id="site-button" type="checkbox" role="switch" disabled>
         </label>
         <label id="magnets-row" title="Off, your system decides which program opens them" hidden>

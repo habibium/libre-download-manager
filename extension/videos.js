@@ -6,7 +6,7 @@ import { addDownload, callHost, callSlowHost, HostError } from "./host.js";
 import { isListed, loadSettings, saveSettings, siteOf } from "./settings.js";
 import { streamsOf } from "./streams.js";
 
-const SCRIPTS = ["video-source.js", "video-panel.js", "video-overlay.js"];
+const SCRIPTS = ["direction.js", "video-source.js", "video-panel.js", "video-overlay.js"];
 const FOUND_MS = 5 * 60_000;
 const MOST_FOUND = 20;
 const MOST_STREAMS = 3;

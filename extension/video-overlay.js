@@ -1,7 +1,7 @@
 // The button on a video and the panel behind it. Both live in one element with a closed shadow root, which is
 // only in the page while there is something to see, and in the top layer, so that nothing of the page moves.
 globalThis.ldmVideoOverlay ??= (() => {
-  const { ldmVideoPanel: Panel, ldmVideoWatch: watch } = globalThis;
+  const { ldmDirection: direction, ldmVideoPanel: Panel, ldmVideoWatch: watch } = globalThis;
   const { describe, shadowOf } = globalThis.ldmVideoSource;
 
   /** Like the controls of a player. */
@@ -60,7 +60,7 @@ globalThis.ldmVideoOverlay ??= (() => {
     }
     @media (forced-colors: active) { .button { border: 1px solid ButtonBorder; } }`;
 
-  const isRtl = Panel.direction === "rtl";
+  const isRtl = direction === "rtl";
 
   let host;
   let root;
@@ -262,7 +262,7 @@ globalThis.ldmVideoOverlay ??= (() => {
     button = document.createElement("button");
     button.type = "button";
     button.className = "button";
-    button.dir = Panel.direction;
+    button.dir = direction;
     button.setAttribute("aria-label", "Download this video");
     const label = document.createElement("span");
     label.textContent = "Download";

@@ -343,6 +343,7 @@ find("#get-tools").addEventListener("click", async ({ target }) => {
 
 find("#open").addEventListener("click", () => callHost({ type: "open" }).catch((error) => say(error.message, true)));
 
+document.documentElement.dir = globalThis.ldmDirection;
 count();
 try {
   await read();

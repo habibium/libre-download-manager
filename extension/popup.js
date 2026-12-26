@@ -34,7 +34,7 @@ async function currentTab() {
 function createRow({ id }) {
   const name = create("p", { className: "name", dir: "auto" });
   const progress = create("progress");
-  const summary = create("p", { className: "summary" });
+  const summary = create("p", { className: "summary", dir: "auto" });
   const button = create("button", { type: "button" });
   const row = create("li", {}, name, progress, summary, button);
   row.dataset.id = id;
@@ -270,7 +270,7 @@ find("#open").addEventListener("click", async ({ target }) => {
 
 find("#allow").addEventListener("click", () => requestWebsiteAccess().finally(showAccess));
 
-document.documentElement.dir = globalThis.ldmVideoPanel?.direction ?? "ltr";
+document.documentElement.dir = globalThis.ldmDirection;
 showAccess();
 await bindSettings();
 showPage();

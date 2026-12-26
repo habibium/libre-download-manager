@@ -23,6 +23,8 @@ globalThis.ldmVideoPanel ??= (() => {
       text-align: start;
     }
     [hidden] { display: none !important; }
+    /* A title in another direction still begins where everything does. */
+    [dir=auto] { text-align: -webkit-match-parent; text-align: match-parent; }
     header { display: flex; align-items: flex-start; gap: 4px; padding: 12px 8px 10px 16px; }
     :dir(rtl) header, header:dir(rtl) { padding: 12px 16px 10px 8px; }
     .about { flex: 1; min-inline-size: 0; }
@@ -129,6 +131,8 @@ globalThis.ldmVideoPanel ??= (() => {
     return element;
   }
 
+  const waiting = (text) => create("p", { className: "waiting" }, create("span", { dir: "auto", text }));
+
   function icon(name) {
     const [svg, line] = ["svg", "path"].map((tag) => document.createElementNS("http://www.w3.org/2000/svg", tag));
     const attributes = { viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", "aria-hidden": "true" };
@@ -163,12 +167,7 @@ globalThis.ldmVideoPanel ??= (() => {
 
   const listNames = (names) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 
-  /** The languages in which browsers come and that are written from the right. */
-  const direction = /^(?:ar|ckb|dv|fa|he|iw|ks|ps|sd|ug|ur|yi)\b/i.test(chrome.i18n.getUILanguage()) ? "rtl" : "ltr";
-
   return class VideoPanel {
-    static direction = direction;
-
     #port;
     #actions = new WeakMap();
     #parts = {};
@@ -201,11 +200,11 @@ globalThis.ldmVideoPanel ??= (() => {
       );
       const openApp = this.#button("", () => this.#openApp(true), "More options in the app");
       const footer = create("footer", {}, openApp);
-      const status = create("p", { role: "status", className: "message", hidden: "" });
+      const status = create("p", { role: "status", className: "message", dir: "auto", hidden: "" });
       this.#parts = { title, facts, menuButton, menu, main, status, footer };
       this.element = create(
         "div",
-        { className: "panel", role: "dialog", "aria-labelledby": "title", dir: direction },
+        { className: "panel", role: "dialog", "aria-labelledby": "title", dir: globalThis.ldmDirection },
         header,
         menu,
         status,
@@ -288,8 +287,8 @@ globalThis.ldmVideoPanel ??= (() => {
       const button = this.#button(
         isFirst ? "choice first" : "choice",
         () => this.#choose(choice),
-        create("span", { text: label }),
-        create("span", { className: "size", text: size }),
+        create("span", { dir: "auto", text: label }),
+        create("span", { className: "size", dir: "auto", text: size }),
       );
       button.dataset.choice = [choice.format, choice.height].filter(Boolean).join("-");
       return button;
@@ -316,7 +315,7 @@ globalThis.ldmVideoPanel ??= (() => {
         this.#choiceButton("Best quality", "", { format: "best" }, true),
         this.#choiceButton("Sound only", "", { format: "audio" }),
       ];
-      const more = create("div", { className: "more" }, create("p", { className: "waiting", text: "Looking for more…" }));
+      const more = create("div", { className: "more" }, waiting("Looking for more…"));
       Object.assign(this.#parts, { best, sound, more });
       this.#show(undefined, best, sound, more);
       if (this.#video) this.#showVideo(this.#video);
@@ -339,7 +338,7 @@ globalThis.ldmVideoPanel ??= (() => {
       if (video.count > 0) {
         best.firstChild.textContent = "All in the best quality";
         sound.firstChild.textContent = "Only the sound of all";
-        more.replaceChildren(create("p", { className: "note", text: "To choose some of them, use the app." }));
+        more.replaceChildren(create("p", { className: "note", dir: "auto", text: "To choose some of them, use the app." }));
       } else {
         const [highest, ...others] = video.qualities;
         const size = (quality) => formatSize(quality?.size);
@@ -354,7 +353,7 @@ globalThis.ldmVideoPanel ??= (() => {
     }
 
     #showFile({ file, isOnlyWhole }) {
-      const size = create("p", { className: "note", text: file });
+      const size = create("p", { className: "note", dir: "auto", text: file });
       const button = this.#choiceButton("Download the file", "", { format: "best", wholeFile: true }, true);
       this.#show(isOnlyWhole ? "The sound alone cannot be fetched here, only the whole file." : undefined, button, size);
     }
@@ -366,7 +365,7 @@ globalThis.ldmVideoPanel ??= (() => {
     }
 
     #wait(text) {
-      this.#show(undefined, create("p", { className: "waiting", text }));
+      this.#show(undefined, waiting(text));
     }
 
     #showAdded({ added, known, failed }) {
@@ -420,7 +419,7 @@ globalThis.ldmVideoPanel ??= (() => {
     }
 
     #problem(message, { code, hasFile } = {}) {
-      const help = HELP[code] && create("p", { className: "note", text: HELP[code] });
+      const help = HELP[code] && create("p", { className: "note", dir: "auto", text: HELP[code] });
       const again = this.#actionButton("Try again", () => {
         const choice = this.#choice;
         if (choice) return this.#choose(choice);
