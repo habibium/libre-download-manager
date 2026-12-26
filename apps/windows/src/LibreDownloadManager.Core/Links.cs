@@ -7,7 +7,11 @@ public static class Links
 {
     private const string MagnetStart = "magnet:?";
 
-    public static bool IsLink(string text) => IsWebLink(text) || IsMagnet(text);
+    public static bool IsLink(string text) => IsWebLink(text) || IsMagnet(text) || HasScheme(text, "ftp", "ftps");
+
+    /// <summary>Whether a line has something in it that is meant as a link, also with other words around it.</summary>
+    public static bool HoldsLink(string line) => line.Split((char[]?)null).Any(
+        word => word.Contains("://", StringComparison.Ordinal) || word.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether it names a torrent, not just any magnet link.</summary>
     public static bool IsMagnet(string text) =>
@@ -30,7 +34,9 @@ public static class Links
         return name.Length > 0 ? name : link;
     }
 
-    public static bool IsWebLink(string text)
+    public static bool IsWebLink(string text) => HasScheme(text, "http", "https");
+
+    private static bool HasScheme(string text, params ReadOnlySpan<string> schemes)
     {
         var separator = text.IndexOf("://", StringComparison.Ordinal);
         if (separator < 0 || text.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
@@ -39,10 +45,23 @@ public static class Links
         }
         var scheme = text[..separator];
         var rest = text.AsSpan(separator + 3);
-        return (scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
-                || scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
-            && rest.Length > 0 && rest[0] is not ('/' or '?' or '#');
+        if (rest.Length == 0 || rest[0] is '/' or '?' or '#')
+        {
+            return false;
+        }
+        foreach (var known in schemes)
+        {
+            if (scheme.Equals(known, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
+
+    /// <summary>The site of a link, or the link itself if it has none.</summary>
+    public static string HostOf(string link) =>
+        Uri.TryCreate(link, UriKind.Absolute, out var address) && address.Host.Length > 0 ? address.Host : link;
 
     /// <summary>Every link in the text, without duplicates.</summary>
     public static IReadOnlyList<string> Find(string text) =>
