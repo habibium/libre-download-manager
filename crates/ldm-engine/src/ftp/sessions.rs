@@ -16,6 +16,8 @@ use crate::transport::Route;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 /// For what the server says about the end of a file.
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Until another login is tried instead of waiting for a session that settles.
+const TAKE_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct Sessions {
@@ -62,7 +64,7 @@ impl Sessions {
 
     /// Waits for one that is about to become free, because another login might be one too many.
     pub async fn take(&self, place: &Place, route: &Route, generation: u64) -> Option<Session> {
-        let give_up = Instant::now() + SETTLE_TIMEOUT;
+        let give_up = Instant::now() + TAKE_TIMEOUT;
         loop {
             let changed = self.changed.notified();
             let mut changed = std::pin::pin!(changed);

@@ -56,7 +56,6 @@ impl Engine {
     pub async fn renew(&self, id: DownloadId, request: AddRequest) -> Result<DownloadInfo> {
         let headers = request_headers(&request)?;
         let url = links::parse(&request.url)?;
-        let _turn = self.inner.turn(id).await?;
         let request = {
             let mut state = self.inner.lock();
             let entry = state.entry(id)?;
@@ -66,6 +65,9 @@ impl Engine {
             AddRequest { expected_size: total, filename: Some(entry.record.filename.clone()), ..request }
         };
         let (response, length) = self.verify(&request, &url, &headers).await?;
+        // Only now, because a server may take its time, and others may want to pause the download.
+        let _turn = self.inner.turn(id).await?;
+        self.inner.lock().entry(id)?.check_renewable()?;
         match self.inner.take_offer(id, Offer { url, headers, response, length }).await? {
             None => self.get(id),
             Some(_) => Err(Error::Rejected(OTHER_FILE.into())),

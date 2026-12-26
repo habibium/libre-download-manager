@@ -1,7 +1,7 @@
 # Libre Download Manager
 
-A download manager for Linux, Windows, Mac, iPhone, iPad and Android. It fetches files over several
-connections at once, pauses and resumes them, survives restarts, and takes over downloads from your
+A download manager for Linux, Windows, Mac, iPhone, iPad and Android. It fetches files from web and FTP servers
+over several connections at once, pauses and resumes them, survives restarts, and takes over downloads from your
 browser. It also loads torrents, from magnet links and `.torrent` files. On a computer it consists of:
 
 - the app, `ldm-gtk` on Linux
@@ -282,6 +282,21 @@ If other servers have the same file, the app loads from the fastest of them at t
 A server that you have not named yourself only takes part if a SHA-256 or SHA-512 checksum from the original site
 can reveal a manipulated file. `ldm settings mirrors off`, or the switch in the settings of every app, leaves only
 your own mirrors. `ldm settings github-proxies none` keeps the others but no proxies.
+
+## More than web links
+
+- **FTP.** Links that start with `ftp://` or `ftps://` work like all others, over several connections if the server
+  allows them.
+- **Many links at once.** Paste a whole text: the app finds the links in it. A pattern stands for many:
+  `https://example.com/photo-[001-120].jpg`, `[1-9:2]` for every second one, `[a-f]`, or `{jpg,png}`. It also lists
+  everything that a web page or an FTP folder leads to.
+- **Logins.** Save a name and password for a server that asks for them. They stay on your computer, readable for
+  you only, and go to that server and nobody else.
+- **Links that have expired.** If a site refuses a link that has worked before, get a new one, or click the
+  download in your browser once more. It goes on where it was, if the file is the same.
+- **Proxies.** The engine uses the proxy of your system: that of Windows or the Mac, or `https_proxy` and the like in
+  the environment. Or enter one in the settings, for HTTP or SOCKS5. Configuration scripts (PAC) do not work.
+  Torrents reach other users directly, whatever proxy is set.
 
 ## Torrents
 

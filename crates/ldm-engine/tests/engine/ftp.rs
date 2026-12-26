@@ -143,6 +143,8 @@ fn broken_connections() {
             ftp.file("/a.bin", content);
             let id = t.add(ftp.url("/a.bin")).await;
             t.delivers(id, content).await;
+            // The login outlives a file that was cut off.
+            assert!(ftp.logins() <= 2, "{} logins", ftp.logins());
         }
     });
 }

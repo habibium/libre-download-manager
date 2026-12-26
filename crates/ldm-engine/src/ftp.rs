@@ -469,19 +469,23 @@ impl FileBody {
     async fn end(&mut self) -> Result<(), TransportError> {
         self.data = None;
         let Some(mut session) = self.session.take() else { return Ok(()) };
-        let reply = session.control.reply_within(LAST_WORD).await;
-        match reply {
-            Ok(reply) if reply.is_positive() && self.left.is_none() => {
-                self.sessions.put(session);
-                Ok(())
+        let is_open_end = self.left.is_none();
+        match session.control.reply_within(LAST_WORD).await {
+            Ok(reply) => {
+                if reply.code != 421 {
+                    // Only the file has ended early, and the login still holds.
+                    self.sessions.put(session);
+                }
+                match reply.is_positive() {
+                    true if is_open_end => Ok(()),
+                    true => Err(transient("the connection was closed early")),
+                    false => Err(transient(reply.describe())),
+                }
             }
-            Ok(reply) if !reply.is_positive() => Err(transient(reply.describe())),
             // Routers forget the connection for commands while a large file takes its time.
-            Err(error) if error.kind() == io::ErrorKind::TimedOut && self.left.is_none() => Ok(()),
-            Err(error) if self.left.is_none() => {
-                Err(transient(format!("connection lost: {}", io_text(&error))))
-            }
-            _ => Err(transient("the connection was closed early")),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut && is_open_end => Ok(()),
+            Err(error) if is_open_end => Err(transient(format!("connection lost: {}", io_text(&error)))),
+            Err(_) => Err(transient("the connection was closed early")),
         }
     }
 }

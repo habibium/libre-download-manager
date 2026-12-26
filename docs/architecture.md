@@ -2,7 +2,7 @@
 
 ```
  GTK app ─────┐
- ldm (CLI) ───┼── JSON-RPC over a Unix socket ── ldmd ── ldm-engine ── HTTP
+ ldm (CLI) ───┼── JSON-RPC over a Unix socket ── ldmd ── ldm-engine ── HTTP, FTP
  browser ─────┘                                    │
    └ extension ── native messaging ── ldm-native-host
 ```
@@ -26,7 +26,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `extension` | Browser extension, Manifest V3 |
 | `crates/ldm-ffi` | The engine as a library for phones, with Kotlin and Swift bindings made by UniFFI |
 | `crates/ldm-windows` | What the Windows programs need from the system; empty elsewhere |
-| `crates/ldm-testserver` | HTTP server that misbehaves on request, also as a set of mirrors |
+| `crates/ldm-testserver` | HTTP and FTP servers that misbehave on request, also as a set of mirrors, and proxies |
 | `crates/ldm-demo` | Engine that only pretends, with torrents, mirrors and errors for trying views |
 
 ## Terminal
@@ -100,7 +100,8 @@ iOS suspends apps, and only its own background `URLSession` goes on. When the ap
 as files, `take_back` checks each one against the known version of the file and copies it into place,
 and `end_hand_over` lets the engine continue with whatever is missing. Until then the downloads keep
 their place among the simultaneous ones. Downloads without range support and those with cookies or
-other credentials are not handed over: the system may send these to the target of a redirect.
+other credentials are not handed over: the system may send these to the target of a redirect. Neither are
+those over FTP or through a proxy from the settings of the engine, which the system does not know.
 
 The app hands over as soon as it becomes inactive, not when it is in the background: transfers that start
 there are discretionary, and iOS may delay them until the phone is charging on Wi-Fi. Without a network the
@@ -169,6 +170,77 @@ later, then after twice that time. (`sources/growth.rs`)
 - **A drive that hangs** only holds up its own downloads. Commands take turns for each download, not for all of
   them (`Inner::turn`), and give up waiting after `Timing::ending`.
 
+## Protocols and proxies
+
+Everything goes through `Transport`, which takes an address with some headers and returns a status, headers and
+a body. `net.rs` opens the connections below it: names, proxies and TLS are the same for all protocols.
+
+**FTP** (`ftp.rs`) answers in the terms of HTTP, so that parts, retries, limits and resuming work as they are.
+`REST` becomes a range, `SIZE` the length and `MDTM` the validator. "550" becomes 404 or 403, a refused login 401,
+and whatever is over in a moment 503, always with a text of its own (`MESSAGE`). A folder becomes a web page with
+its files.
+
+- Every part needs a session of its own. One that is free is used again, also after its file was cut off in the
+  middle. So a server that allows a single session still gets one part after the other. A refusal of a login that
+  has worked before counts as "too many connections", and the download goes on with fewer.
+- Files come from the same address as the answers, whatever `PASV` says.
+- `ftps` begins in the clear at port 21 and turns to TLS before the login, or begins with TLS at port 990. If the
+  address names no port, the second one is tried when the first does not work. Without encryption, also of the
+  files, the download fails. Their connections continue the TLS session of the commands, as many servers demand.
+- A path is relative to the folder of the login, as in RFC 1738. If nothing is there, it is taken from the top
+  folder. Names that are not UTF-8 stay as they are; for old servers, a name is tried in Latin-1 as well.
+
+**Proxies** (`net/proxy.rs`). `Settings::proxy` counts for new connections at once.
+
+| Mode | |
+|---|---|
+| `system` | `http_proxy`, `https_proxy`, `ftp_proxy`, `all_proxy` and `no_proxy` of the environment in which the engine was started, in small or capital letters. If none is set, the settings of Windows or of the network on a Mac. Scripts (PAC) are ignored. Desktops on Linux keep their proxy elsewhere, so there it has to be entered |
+| `manual` | `http://`, `https://`, `socks5://` (names are looked up here) or `socks5h://` (names are looked up by the proxy). Without a scheme, `http` |
+| `none` | |
+
+- This computer and its network are always reached directly: names without a dot, those that end in `.local`,
+  `.lan`, `.internal`, `.home.arpa` or `.localhost`, and private addresses. `bypass` holds more: names, with
+  those below them, `*` for anything, addresses, networks such as `10.0.0.0/8`, each with a port if wanted.
+- An address that makes no sense is an error, and never a reason to go around the proxy.
+- A proxy for HTTP gets requests for `http` as a whole and is asked for a connection (`CONNECT`) for everything
+  else. If it refuses that for FTP, it is asked to fetch the file itself.
+- It hears the password only after it has asked, and in the way that it has asked for.
+- **Strangers stay outside.** With `Route::public_only`, the engine looks up the name itself, and the proxy gets the
+  address that was judged instead of the name. With `socks5h` nobody may look up the name here, so these sources
+  are left out: announced mirrors, proxies for GitHub, and redirects of trackers. Checksums of GitHub still
+  come, as no stranger chooses the address of its API.
+
+**Logins** (`logins.rs`) are in `logins.json`, not in the settings, and only leave the engine towards their server.
+
+- They are for exactly one host and port, and only for the address that a download was added with: neither for
+  mirrors nor after a redirect to another host, even if there is a login for that one. Otherwise any site could
+  have the user's name sent around.
+- HTTP servers get them after a 401, as Digest (SHA-256, then MD5) if they offer it, else as Basic. How a server
+  has asked is remembered, so that the parts of a file do not cost a question each.
+- Once they went over an encrypted connection, they never go over another one.
+- A login in the address of a download wins.
+
+## Addresses
+
+`links.rs` knows which addresses the engine takes, when two of them are the same, and what they lead to. The list
+of sites with videos is in `links/kind.rs`, with the shape of their addresses. `links/page.rs` reads a web page as
+a sequence of tags, without building a tree, so it gets along with pages that are not well-formed.
+
+**Known.** Two addresses are the same without regard to `http` or `https`, the fragment, the usual port, needless
+escapes and parameters of advertisers (`utm_…`).
+
+**A new link for the same file** has to lead to the same length. If its server confirms the version (`ETag`,
+`Last-Modified`), that suffices. Otherwise the first 64 kB and three random stretches of what is there have to be
+the same. Then the download goes on with it, without waiting in the queue, because such links may expire soon.
+
+**Which failures a new link cures**: 400, 401, 403, 404, 410, 419, 498, and a web page in place of the file, if
+the address has worked before or carries a signature.
+
+**Moving a file.** Within a drive it gets another name. To another drive it is copied, as `.part` until it is
+complete there, and only then deleted here. The state knows the target before anything moves, so after a crash
+it is clear where the file is. While a download runs, a new name waits for the end, and for another folder it is
+interrupted for a moment. If it cannot be resumed, it moves when it is complete.
+
 ## Checksums
 
 A checksum comes from the user, from the server (`Repr-Digest`, `Digest`, Metalink) or, for release files of
@@ -209,7 +281,8 @@ from elsewhere.
 - The browser extension hands over the permanent address of a release file instead of the signed one, to which
   GitHub redirects and which works for an hour only.
 - Strangers must use HTTPS and cannot lead the engine to this computer or its network, neither by address nor
-  by name or redirect, unless the origin is there itself. The check sits where the connection is made
+  by name or redirect, unless the origin is there itself. That holds behind a proxy as well, see
+  [above](#protocols-and-proxies). The check sits where the connection is made
   (`Route::public_only`, and `public_redirects` for whoever may be inside but must not
   choose where else to go).
 - GitHub hears one question per release and hour, without anything about the user. If it refuses, because it
@@ -274,7 +347,7 @@ data and can be resumed.
 ## Privacy
 
 Cookies and other headers are stored with the download, because a resume needs them, and are deleted
-once it has completed. State files are `0600` in a `0700` directory. Headers never appear in logs or
+once it has completed. The address of the page, without its login, stays. State files are `0600` in a `0700` directory. Headers never appear in logs or
 error messages, and after a redirect to another origin only harmless ones are sent along. What mirrors, proxies
 and GitHub learn is described under [several sources](#several-sources-for-one-file).
 

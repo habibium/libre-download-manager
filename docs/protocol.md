@@ -173,7 +173,15 @@ programs along, or has `is_supported` false.
 `links.read` finds the links in a text, as somebody pastes it, and tells by their addresses what they are: a
 `file`, a `torrent`, `media` for a page of a site that is known for videos, or a `page`. A pattern in square or
 curly brackets makes many of one: `[001-120]`, `[a-f]`, `{jpg,png}`. `page.links` does the same for all links,
-pictures and videos of a web page.
+pictures and videos of a web page, and for the files of an FTP folder. Both return at most 10,000 links, each once.
+It takes as long as the site does, 45 seconds at most; closing the connection ends it.
+
+`url` takes `http`, `https`, `ftp` and `ftps` everywhere. A name and password in it are for that download alone;
+`logins.set` keeps them for a server, for HTTP and FTP. `host` may be a whole address, of which the host and port
+count. A wrong login fails with a text that says so, not with `8`.
+
+`settings.proxy` holds an address with a password in it, if the proxy wants one, and is returned like that. A wrong
+address is refused with `2`. [architecture.md](architecture.md#protocols-and-proxies) tells what goes through it.
 
 `if_known: "refuse"` makes `download.add` fail with `5` if the same address is in the list, so that the client can
 ask whether to load it again.
@@ -181,7 +189,19 @@ ask whether to load it again.
 **When a link has expired.** `needs_new_link` marks a failed download whose server refuses the address. With a new
 one, `download.renew` goes on where it was, if the file is the same. If the user would rather click the link on
 its `page` again, `download.await_link` waits ten minutes for it: the next verified add with the same name or
-length renews this download instead of making another one.
+length renews this download instead of making another one. That add returns the renewed download, which stays if
+the client disconnects. With something else, `renew` fails with `3`, and the download is as it was. `page` is the
+`referrer` of the request. The wait ends with the engine, which stays as long as somebody waits.
+
+**Renaming and moving.** `download.relocate` works in every state, for torrents as well; only a video has to be
+complete. A name that is taken gets a number, and the extension stays if it is left out, so look at the answer. It
+comes when the file is there. To another drive this takes as long as copying does, so use a connection of its own:
+meanwhile the state is `processing`, `downloaded` counts what is copied, and `download.pause` or `.cancel` ends it
+without harm. A running download that cannot be resumed is moved when it is complete; `directory` names the new
+folder at once.
+
+`is_page` marks a finished download that turned out to be a web page, by its content, although its address or name
+promised a file.
 
 ## Plans
 
@@ -214,5 +234,5 @@ relies on this and gives up the browser's own download only after the engine has
 A verified download starts at once, even if `max_concurrent` is reached, because its link may work only
 this once.
 
-If the client disconnects before it has received the answer, the engine drops the download again, unless it is
-a torrent that was in the list before.
+If the client disconnects before it has received the answer, the engine drops the download again, unless it was
+in the list before: a torrent, or a download that has waited for this link.
