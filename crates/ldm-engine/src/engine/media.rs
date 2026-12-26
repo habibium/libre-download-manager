@@ -299,8 +299,10 @@ impl Inner {
 
         let inner = self.clone();
         self.runtime.spawn(async move {
-            let run = Run { handle: Handle { inner: inner.clone(), id }, shared, media, stop: stopped };
+            let handle = Handle { inner: inner.clone(), id };
+            let run = Run { handle: handle.clone(), shared, media, stop: stopped };
             let outcome = run.run().await;
+            handle.forget_empty_folder().await;
             inner.ended(id, outcome).await;
             drop(running);
         });
@@ -582,6 +584,19 @@ impl Run {
             let _ = blocking(move || fs::remove_dir_all(folder)).await;
         }
         Ok(())
+    }
+}
+
+impl Handle {
+    /// Nothing has arrived, so there is nothing to go on from.
+    async fn forget_empty_folder(&self) {
+        let folder = self.record(|record| record.part.as_ref().map(|part| record.directory.join(part)));
+        // Fails if there is anything in it.
+        if let Some(folder) = folder
+            && blocking(move || fs::remove_dir(folder)).await.is_ok()
+        {
+            self.record(|record| record.part = None);
+        }
     }
 }
 
