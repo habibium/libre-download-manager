@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 const MAX_ENTRIES: usize = 1000;
+const MAX_INNER_LISTS: usize = 6;
 const MAX_TEXT: usize = 500;
 const MAX_SUBTITLES: usize = 200;
 /// YouTube translates into every language there is.
@@ -208,16 +209,35 @@ impl Page {
         names.into_iter().find(|name| !name.is_empty()).cloned().unwrap_or_default()
     }
 
-    /// The addresses of lists within this one, as a channel has them for videos and streams.
+    /// The addresses of lists within this one, if it holds nothing else and yt-dlp has not looked into them.
     pub fn inner_lists(&self) -> Vec<String> {
-        let is_list = |entry: &Page| entry.formats.is_empty() && entry.ie_key == "YoutubeTab";
-        let is_nested = (1..=6).contains(&self.entries.len()) && self.entries.iter().all(is_list);
-        if is_nested { self.entries.iter().map(|entry| entry.url.clone()).collect() } else { Vec::new() }
+        let is_list = |entry: &Page| entry.is_unread_list();
+        if self.entries.is_empty() || !self.entries.iter().all(is_list) {
+            return Vec::new();
+        }
+        self.entries.iter().take(MAX_INNER_LISTS).map(|entry| entry.url.clone()).collect()
+    }
+
+    fn is_unread_list(&self) -> bool {
+        self.entries.is_empty() && self.formats.is_empty() && self.ie_key == "YoutubeTab"
     }
 
     /// Those of `lists` take the place of its own.
     pub fn replace_entries(&mut self, lists: Vec<Page>) {
-        self.entries = lists.into_iter().flat_map(|list| list.entries).collect();
+        self.entries = lists;
+    }
+
+    /// Its videos, with those of the lists in it: a channel has one for videos and another for streams.
+    fn videos(&self) -> Vec<&Page> {
+        let mut videos = Vec::new();
+        for entry in &self.entries {
+            match entry.entries.is_empty() {
+                true if entry.is_unread_list() || entry.kind.ends_with("playlist") => {}
+                true => videos.push(entry),
+                false => videos.extend(entry.videos()),
+            }
+        }
+        videos
     }
 
     /// Of a page that was read for `address`. `None` if there is nothing on it.
@@ -270,11 +290,13 @@ impl Page {
                 duration: entry.duration.map(|seconds| seconds as u64),
             })
         };
-        let entries: Vec<MediaEntry> = self.entries.iter().filter_map(entry).take(MAX_ENTRIES).collect();
+        let videos = self.videos();
+        let entries: Vec<MediaEntry> =
+            videos.iter().filter_map(|video| entry(video)).take(MAX_ENTRIES).collect();
         if entries.is_empty() {
             return None;
         }
-        let first = self.entries.first().map(Page::thumbnails).unwrap_or_default();
+        let first = videos.first().map(|video| video.thumbnails()).unwrap_or_default();
         let own = self.thumbnails();
         let preview = MediaPreview {
             url: if self.webpage_url.is_empty() { address.to_owned() } else { self.webpage_url.clone() },
@@ -526,6 +548,25 @@ mod tests {
         );
         assert!(preview.qualities.is_empty());
         assert_eq!(thumbnails, ["https://i.example/1.jpg"]);
+    }
+
+    #[test]
+    fn a_channel() {
+        let video =
+            |id: &str| json!({ "_type": "url", "url": format!("https://a.example/{id}"), "title": id });
+        let list =
+            |entries: Value| json!({ "_type": "playlist", "title": "Blender - Videos", "entries": entries });
+        let unread = json!({ "_type": "url", "ie_key": "YoutubeTab", "url": "https://a.example/list" });
+        let channel = json!({
+            "_type": "playlist", "title": "Blender",
+            "entries": [list(json!([video("1"), video("2")])), list(json!([])), list(json!([video("3")])), unread],
+        });
+        let titles: Vec<String> =
+            preview(channel).unwrap().preview.entries.into_iter().map(|entry| entry.title).collect();
+        assert_eq!(titles, ["1", "2", "3"]);
+
+        let lists: Page = serde_json::from_value(json!({ "entries": vec![unread; 9] })).unwrap();
+        assert_eq!(lists.inner_lists(), ["https://a.example/list"; 6]);
     }
 
     #[test]
