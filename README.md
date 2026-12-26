@@ -365,6 +365,20 @@ only talk to their own tracker. A port that is open in the router helps to find 
 or switch on `torrent-upnp` to let the engine ask the router. [docs/torrents.md](docs/torrents.md) tells how it
 works and what is missing.
 
+## Videos
+
+Paste the address of a page with a video. The app shows what is there, and you choose the quality, subtitles, or only
+the sound, also as MP3. Of a playlist or a channel, you choose the videos. A live stream is recorded until it ends or
+you pause it.
+
+This is the work of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg, which know more than a thousand sites. If
+they are not on your computer, the app asks before it fetches them from their projects on GitHub, about 80 to 100 MB,
+and keeps its own copies up to date. Videos are fetched without your login, unless the site insists on one and you
+have added the video from the browser. Videos with copy protection (DRM) cannot be fetched, and the iPhone allows none of
+this. [docs/videos.md](docs/videos.md) tells how it works and what is not possible.
+
+Load only what you may: the rights of the authors and the rules of the site hold here as well.
+
 ## Times, folders and archives
 
 All of this is in the settings of the app:

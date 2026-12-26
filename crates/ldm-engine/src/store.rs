@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::checksum::{Checksum, announced};
 use crate::disk;
-use crate::engine::{Plan, TorrentRecord, TrackerLists};
+use crate::engine::{MediaRecord, Plan, TorrentRecord, TrackerLists, likely_name};
 use crate::logins::SavedLogin;
 use crate::mirrors::Mirror;
 use crate::segments::{Span, Stretch};
@@ -201,9 +201,27 @@ pub(crate) struct Record {
     #[serde(default)]
     pub torrent: Option<TorrentRecord>,
     #[serde(default)]
+    pub media: Option<MediaRecord>,
+    #[serde(default)]
     pub plan: Plan,
     #[serde(default)]
     pub link: LinkRecord,
+}
+
+/// What an unfinished download has on disk.
+pub(crate) enum Leftover {
+    File(PathBuf),
+    /// With everything in it.
+    Folder(PathBuf),
+}
+
+impl Leftover {
+    pub fn delete(&self) -> io::Result<()> {
+        ignore_missing(match self {
+            Self::File(path) => fs::remove_file(path),
+            Self::Folder(path) => fs::remove_dir_all(path),
+        })
+    }
 }
 
 /// What there is to know about an address besides the file.
@@ -290,6 +308,7 @@ impl Record {
             peak_speed: 0,
             verified: false,
             torrent: None,
+            media: None,
             plan: Plan::default(),
             link: LinkRecord::default(),
         }
@@ -305,16 +324,27 @@ impl Record {
         self.part.as_ref().map(|part| self.directory.join(part))
     }
 
-    /// The name of the file, or `None` if a torrent makes a folder.
+    /// The name of the file, or `None` if a torrent makes a folder. For its kind only, as that of a video is
+    /// not known at first.
     pub fn content_name(&self) -> Option<&str> {
+        if let Some(media) = self.media.as_ref().filter(|media| media.formats.is_none()) {
+            return Some(likely_name(media.request.format));
+        }
         let is_folder = self.torrent.as_ref().is_some_and(|torrent| torrent.is_folder);
         (!is_folder).then_some(self.filename.as_str())
     }
 
     /// To delete with the download. The client of torrents deletes theirs, as only it knows which
     /// files are not somebody else's.
-    pub fn own_part_path(&self) -> Option<PathBuf> {
-        self.part_path().filter(|_| self.torrent.is_none())
+    pub fn own_part(&self) -> Option<Leftover> {
+        let part = self.part_path().filter(|_| self.torrent.is_none())?;
+        Some(if self.media.is_some() { Leftover::Folder(part) } else { Leftover::File(part) })
+    }
+
+    /// Cookies are not needed any more once the file is there.
+    pub fn forget_secrets(&mut self) {
+        self.headers.clear();
+        self.media.iter_mut().for_each(|media| media.request.cookies.clear());
     }
 
     pub fn referrer(&self) -> Option<&str> {
@@ -374,6 +404,7 @@ impl Record {
         if let Some(torrent) = &mut self.torrent {
             (torrent.is_claimed, torrent.is_complete, torrent.downloaded) = (false, false, 0);
         }
+        self.media.iter_mut().for_each(MediaRecord::forget_progress);
     }
 
     /// Unfinished without a transfer of our own.

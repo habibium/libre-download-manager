@@ -449,7 +449,7 @@ fn choose(
     host: &str,
     port: u16,
 ) -> Result<Option<Arc<Proxy>>, String> {
-    if settings.mode == ProxyMode::None || is_private(host) || is_listed(&settings.bypass, host, port) {
+    if settings.mode == ProxyMode::None || is_here(host) || is_listed(&settings.bypass, host, port) {
         return Ok(None);
     }
     if settings.mode == ProxyMode::Manual {
@@ -467,7 +467,18 @@ fn choose(
     choice.transpose().map_err(|error| format!("the proxy of the system cannot be used: {error}"))
 }
 
-/// This computer and its network, which a proxy could not reach, or not the right one.
+/// This computer, which a proxy could only take for itself.
+fn is_here(host: &str) -> bool {
+    match host.parse::<IpAddr>() {
+        Ok(address) => address.is_loopback() || address.is_unspecified(),
+        Err(_) => {
+            let host = host.trim_end_matches('.').to_ascii_lowercase();
+            host == "localhost" || host.ends_with(".localhost")
+        }
+    }
+}
+
+/// What [`ProxySettings::LOCAL`] stands for: the network around, which most proxies do not reach.
 fn is_private(host: &str) -> bool {
     match host.parse::<IpAddr>() {
         Ok(address) => !is_public(address),
@@ -483,6 +494,9 @@ fn is_listed(list: &[String], host: &str, port: u16) -> bool {
     let address = host.parse::<IpAddr>().ok();
     list.iter().any(|entry| {
         let entry = entry.trim().to_ascii_lowercase();
+        if entry == ProxySettings::LOCAL {
+            return is_private(&host);
+        }
         let entry = entry.split_once("://").map_or(entry.as_str(), |(_, rest)| rest).trim_end_matches('/');
         // Those of IPv6 have more than one colon, or brackets.
         let (entry, wanted_port) = match entry.rsplit_once(':') {
@@ -622,6 +636,16 @@ mod tests {
     }
 
     #[test]
+    fn the_own_network_needs_a_proxy_only_without_the_entry() {
+        for host in ["192.168.1.5", "fd00::1", "nas", "nas.local"] {
+            assert!(!is_direct(&manual(&[]), host, 80), "{host}");
+        }
+        for host in ["localhost", "a.localhost", "127.0.0.1", "::1"] {
+            assert!(is_direct(&manual(&[]), host, 80), "{host}");
+        }
+    }
+
+    #[test]
     fn the_own_network_needs_no_proxy() {
         for host in [
             "localhost",
@@ -634,10 +658,11 @@ mod tests {
             "Nas.local.",
             "x.home.arpa",
         ] {
-            assert!(is_direct(&manual(&[]), host, 80), "{host}");
+            assert!(is_direct(&manual(&[ProxySettings::LOCAL]), host, 80), "{host}");
         }
         for host in ["example.org", "notlocal", "1.1.1.1", "2606:4700::1", "local.example"] {
-            assert_eq!(is_direct(&manual(&[]), host, 80), host == "notlocal", "{host}");
+            let settings = manual(&[ProxySettings::LOCAL]);
+            assert_eq!(is_direct(&settings, host, 80), host == "notlocal", "{host}");
         }
     }
 

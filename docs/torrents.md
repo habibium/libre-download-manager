@@ -180,7 +180,7 @@ magnet link. Both probably used all that the line had.
 
 | | In practice |
 |---|---|
-| Proxies | A proxy only covers trackers with `http` and `https`. Users, the DHT and trackers with `udp` are reached directly, and everybody there sees the address of this computer. With `socks5h`, a tracker whose address holds anything but `/announce` is left out, such as those of private communities: nobody could tell where its name leads |
+| Proxies | A proxy only covers trackers with `http` and `https`. Users, the DHT and trackers with `udp` are reached directly, and everybody there sees the address of this computer. A tracker behind a proxy cannot name users on this computer or in its network. With `socks5h`, a tracker whose address holds anything but `/announce` is left out, such as those of private communities: nobody could tell where its name leads |
 | uTP (BEP 29) | Only TCP. Users behind a router without an open port can still call us if ours is open. libtorrent tries uTP first and reaches us four seconds later. A torrent competes with other traffic instead of stepping aside; set limits if that disturbs |
 | Encryption (MSE) | Users who insist on it are out of reach: 6 of 59 and 4 of 64 who answered in two swarms. Providers that slow down BitTorrent recognise it |
 | Version 2 (BEP 52) | Hybrid torrents work through their first version. Those with version 2 alone are refused, with that reason |

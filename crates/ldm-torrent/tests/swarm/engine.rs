@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ldm_engine::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, Priority, SettingsPatch};
+use ldm_engine::types::{
+    AddRequest, DownloadId, DownloadInfo, DownloadState, Priority, ProxyMode, ProxySettings, SettingsPatch,
+};
 use ldm_engine::{Engine, EngineConfig, HttpTransport, TorrentPatience};
 use ldm_testserver::torrent::{TestTorrent, Tracker};
-use ldm_testserver::{Content, Resource, TestServer};
+use ldm_testserver::{Content, ProxyOptions, ProxyServer, Resource, TestServer};
 use ldm_torrent::Client;
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
@@ -118,6 +120,35 @@ fn from_the_list_to_the_disk() {
         assert_eq!(seed.traffic.sent(), torrent.size());
         b.engine.remove(id, true).await.unwrap();
         assert!(b.files().is_empty());
+    });
+}
+
+/// Its name only exists behind the proxy. Nobody knows where it is, so it cannot send anybody to this
+/// computer, on which the other user is.
+#[test]
+fn a_tracker_behind_a_proxy() {
+    run(async {
+        let tracker = Tracker::start().await;
+        let at = tracker.http().split('/').nth(2).unwrap().parse().unwrap();
+        let torrent = folder().tracker("http://tracker.test/announce");
+        let seed = User::seed(&torrent).started();
+        seed.complete().await;
+        tracker.add_peer(&torrent, seed.address());
+        for (is_socks, scheme) in [(false, "http"), (true, "socks5h")] {
+            let mut options = ProxyOptions { is_socks, ..ProxyOptions::default() };
+            options.hosts.insert("tracker.test:80".into(), at);
+            let proxy = ProxyServer::start(options);
+            let url = format!("{scheme}://127.0.0.1:{}", proxy.port());
+            let b = Bench::new().await;
+            let proxied = ProxySettings { mode: ProxyMode::Manual, url, bypass: Vec::new() };
+            b.settings(|s| s.proxy = Some(proxied)).await;
+            let before = tracker.announces().len();
+            let id = b.add(&torrent).await;
+            b.wait(id, "the tracker", |_| tracker.announces().len() > before).await;
+            sleep(Duration::from_millis(300)).await;
+            assert!(proxy.asked().iter().all(|one| one.contains("tracker.test")), "{:?}", proxy.asked());
+            assert_eq!((b.engine.get(id).unwrap().connections, seed.traffic.sent()), (0, 0));
+        }
     });
 }
 

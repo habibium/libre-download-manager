@@ -25,6 +25,9 @@ impl Engine {
         if let Some(details) = self.torrent_details(id)? {
             return Ok(details);
         }
+        if let Some(details) = self.media_details(id)? {
+            return Ok(details);
+        }
         let mut state = self.inner.lock();
         let uses_mirrors = state.settings.use_mirrors;
         let entry = state.entry(id)?;
@@ -148,7 +151,7 @@ impl State {
     }
 
     /// Without a limit, lower priorities only get fewer connections.
-    fn share_speed(&self) {
+    pub(super) fn share_speed(&self) {
         let limit = self.plans.speed_limit(&self.settings);
         let loading = || self.downloads.values().filter(|entry| entry.record.state.is_active());
         let live = || loading().filter_map(|entry| Some((entry, entry.live.as_ref()?)));
@@ -157,14 +160,16 @@ impl State {
             return;
         }
         let claims: Vec<Claim> = live()
-            .map(|(entry, live)| match entry.is_waiting_for_peers() {
-                // As if it had far more than it can use.
-                true => Claim { priority: entry.record.priority, speed: 1, share: u64::MAX },
-                false => Claim {
-                    priority: entry.record.priority,
-                    speed: live.shared.speed.load(Ordering::Relaxed),
-                    share: live.shared.share.rate(),
-                },
+            .map(|(entry, live)| {
+                let (speed, share) = if entry.is_waiting_for_peers() || entry.is_processing_media() {
+                    // As if it had far more than it can use.
+                    (1, u64::MAX)
+                } else if entry.is_settling_media() {
+                    (0, 0)
+                } else {
+                    (live.shared.speed.load(Ordering::Relaxed), live.shared.share.rate())
+                };
+                Claim { priority: entry.record.priority, speed, share }
             })
             .collect();
         for ((_, live), share) in live().zip(divide(limit, &claims)) {
