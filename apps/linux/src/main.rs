@@ -1,7 +1,9 @@
 mod add;
 mod advice;
 mod application;
+mod category;
 mod chart;
+mod checklist;
 mod checksum;
 mod details;
 mod engine;
@@ -20,6 +22,8 @@ mod space;
 mod speed;
 mod statistics;
 mod ticker;
+mod times;
+mod video;
 mod widgets;
 mod window;
 

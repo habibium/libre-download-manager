@@ -98,7 +98,7 @@ impl Window {
                         window.reveal(added.id);
                         window.send::<RemoveDownload>(Remove { id: info.id, delete_file: false });
                     }
-                    Err(message) => window.show_message(&message),
+                    Err(problem) => window.show_message(&problem.message),
                 }
             }
         ));

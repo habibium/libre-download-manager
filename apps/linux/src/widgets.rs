@@ -144,6 +144,19 @@ pub fn spin_row(title: &str, adjustment: &gtk::Adjustment) -> adw::SpinRow {
     row
 }
 
+/// Shows and reads a number together with its unit.
+pub fn with_text(row: &adw::SpinRow, show: fn(u32) -> String, read: fn(&str) -> Option<u32>) {
+    row.connect_input(move |row| Some(read(row.text().trim()).map(f64::from).ok_or(())));
+    row.set_text(&show(row.value() as u32));
+    row.connect_output(move |row| {
+        let text = show(row.value() as u32);
+        if row.text() != text {
+            row.set_text(&text);
+        }
+        true
+    });
+}
+
 fn find_label(widget: &gtk::Widget, class: &str) -> Option<gtk::Label> {
     find(widget, |label: &gtk::Label| label.has_css_class(class))
 }
@@ -197,6 +210,63 @@ pub fn unbreakable(text: &str) -> String {
         result.push_str(word);
     }
     result
+}
+
+pub fn wrapped_label(text: &str) -> gtk::Label {
+    gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build()
+}
+
+/// What has gone wrong or is worth knowing, and what can be done about it.
+pub struct Notice {
+    pub root: gtk::Box,
+    icon: gtk::Image,
+    reason: gtk::Label,
+    hint: gtk::Label,
+    pub steps: adw::WrapBox,
+}
+
+impl Default for Notice {
+    fn default() -> Self {
+        let icon = gtk::Image::builder()
+            .valign(gtk::Align::Start)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        let reason = wrapped_label("");
+        reason.set_css_classes(&["heading"]);
+        reason.set_selectable(true);
+        reason.set_can_focus(false);
+        let hint = wrapped_label("");
+        let steps = adw::WrapBox::builder().child_spacing(6).line_spacing(6).margin_top(6).build();
+        let text =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).hexpand(true).build();
+        text.append(&reason);
+        text.append(&hint);
+        text.append(&steps);
+        let root = gtk::Box::builder().spacing(12).css_classes(["notice"]).build();
+        root.append(&icon);
+        root.append(&text);
+        Self { root, icon, reason, hint, steps }
+    }
+}
+
+impl Notice {
+    /// Without a hint, there is only the reason.
+    pub fn show(&self, icon: &str, reason: &str, hint: &str) {
+        self.icon.set_icon_name(Some(icon));
+        set_text(&self.reason, reason);
+        set_text(&self.hint, hint);
+        self.hint.set_visible(!hint.is_empty());
+    }
+
+    pub fn set_is_error(&self, is_error: bool) {
+        let classes: &[&str] = if is_error { &["error"] } else { &["warning"] };
+        self.icon.set_css_classes(classes);
+    }
+
+    pub fn announce(&self) {
+        let text = format!("{}. {}", self.reason.text(), self.hint.text());
+        self.root.announce(&text, gtk::AccessibleAnnouncementPriority::High);
+    }
 }
 
 /// Changes a label only if that changes anything, because GTK lays out again in any case.

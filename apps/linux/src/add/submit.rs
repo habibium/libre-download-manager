@@ -111,7 +111,7 @@ impl AddDialog {
                                 dialog.forget_torrent(&source);
                             }
                         }
-                        Err(message) => failures.push(Failure { name, is_link: torrent.is_none(), message }),
+                        Err(problem) => failures.push(Failure { name, is_link: torrent.is_none(), message: problem.message }),
                     }
                 }
                 dialog.finished(total, newest, &failures);

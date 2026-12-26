@@ -13,7 +13,7 @@ use crate::engine::Engine;
 use crate::folder;
 use crate::links::is_web_link;
 use crate::speed::SpeedLimit;
-use crate::widgets::spin_row;
+use crate::widgets::{spin_row, with_text};
 
 /// Turns a series of clicks on + into one update.
 const SETTLE: Duration = Duration::from_millis(250);
@@ -351,19 +351,6 @@ fn group(title: &str, description: &str, rows: &[&gtk::Widget]) -> adw::Preferen
         group.add(*row);
     }
     group
-}
-
-/// Shows and reads a number together with its unit.
-fn with_text(row: &adw::SpinRow, show: fn(u32) -> String, read: fn(&str) -> Option<u32>) {
-    row.connect_input(move |row| Some(read(row.text().trim()).map(f64::from).ok_or(())));
-    row.set_text(&show(row.value() as u32));
-    row.connect_output(move |row| {
-        let text = show(row.value() as u32);
-        if row.text() != text {
-            row.set_text(&text);
-        }
-        true
-    });
 }
 
 /// Services that pass on files of GitHub, as rows that can be edited.

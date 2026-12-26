@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use ldm_ipc::protocol::InspectParams;
+use ldm_ipc::protocol::{InspectParams, InspectTorrent};
 use ldm_ipc::types::{AddRequest, TorrentPreview};
 
 use crate::engine::Engine;
@@ -84,12 +84,12 @@ impl Torrent {
             Source::Magnet(url) => InspectParams { url: Some(url), torrent: None },
             Source::File(torrent) => InspectParams { url: None, torrent: Some(torrent) },
         };
-        let answer = engine.inspect(torrent).await;
+        let answer = engine.search::<InspectTorrent>(torrent).await;
         self.spinner.set_visible(false);
         match answer {
             Ok(preview) => self.show(preview),
             // The engine may still manage to add it.
-            Err(message) => self.root.set_subtitle(&message),
+            Err(problem) => self.root.set_subtitle(&problem.message),
         }
     }
 
