@@ -118,7 +118,7 @@ struct VideoTests {
     @Test func phonesSaveThePageAndSayItBefore() async {
         let phone = FakeEngine(.phone)
         let form = AddForm(engine: phone, settings: phone.settings, offer: Offer(links: ["https://video.test/1"]))
-        #expect(await eventually { form.linkHint?.hasPrefix("Only the web page") == true })
+        #expect(await eventually { form.linkHint?.hasPrefix("Pages with videos") == true })
         #expect(form.video == nil && !form.canLookForVideo)
         #expect(await form.submit().isDone)
         #expect(phone.requests.map(\.media) == [nil])

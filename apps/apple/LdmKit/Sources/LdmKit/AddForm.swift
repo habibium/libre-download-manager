@@ -109,7 +109,7 @@ public final class AddForm: Identifiable {
                 ? "One line has no link and is left out" : "\(unreadableLines) lines have no link and are left out"
         }
         let pages = settledLinks.contains { $0.kind == .media }
-        if pages, !fetchesVideos { return "Only the web page is saved. Videos on it need a computer" }
+        if pages, !fetchesVideos { return "Pages with videos are saved as they are. Fetching the videos needs a computer" }
         if pages, settledLinks.count > 1 { return "Videos come as the settings say: \(defaults.media.quality.title)" }
         return nil
     }

@@ -29,10 +29,7 @@ struct AddScreen: View {
                         .accessibilityIdentifier("links")
                     LinkRows(form: form)
                     FormErrorRow(form: form)
-                    ViewThatFits(in: .horizontal) {
-                        HStack { sources }
-                        VStack(alignment: .leading) { sources }
-                    }
+                    ButtonRow { sources }
                 } footer: {
                     if form.text.isEmpty {
                         Text("One link per line. [001-120] in a link stands for all numbers from 1 to 120")

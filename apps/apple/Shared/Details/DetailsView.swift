@@ -109,10 +109,7 @@ private struct HeroButtons: View {
     let host: any DownloadHost
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { buttons }
-            VStack(alignment: .leading) { buttons }
-        }
+        ButtonRow { buttons }
         .controlSize(.large)
         .buttonStyle(.bordered)
     }
@@ -151,10 +148,7 @@ private struct PageCard: View {
                     : "The download may start with a click there."
             )
             .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack { steps }
-                VStack(alignment: .leading) { steps }
-            }
+            ButtonRow { steps }
         }
         .accessibilityElement(children: .contain)
     }
@@ -193,10 +187,7 @@ private struct FailureCard: View {
             if !advice.hint.isEmpty {
                 Text(advice.hint).fixedSize(horizontal: false, vertical: true)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { steps(advice) }
-                VStack(alignment: .leading) { steps(advice) }
-            }
+            ButtonRow { steps(advice) }
             if !download.amountLine.isEmpty {
                 Text(download.amountLine).font(.callout).monospacedDigit().foregroundStyle(.secondary)
             }

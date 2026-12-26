@@ -271,7 +271,7 @@ public enum PlanBanner: Sendable, Equatable, Identifiable {
                 ? "\(action.sentence) in \(Format.count(seconds, "second", "seconds"))" : "\(action.sentence) now"
         case .afterwards(let action): return "\(action.sentence) when everything is done"
         case .waiting(let date): return "Downloads wait until \(Format.moment(date, now: now))"
-        case .slow(let limit, _): return "Slow mode is on, with \(Format.speed(limit)) at most"
+        case .slow(let limit, _): return "Slow mode: \(Format.speed(limit)) at most"
         }
     }
 

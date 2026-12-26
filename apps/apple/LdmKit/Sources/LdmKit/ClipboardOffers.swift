@@ -14,7 +14,7 @@ public final class ClipboardOffers {
         public var text: String {
             switch self {
             case .links(_, let title): title
-            case .hidden: "There is a link in the clipboard"
+            case .hidden: "Link in the clipboard"
             }
         }
     }

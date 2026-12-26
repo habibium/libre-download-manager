@@ -9,16 +9,22 @@ struct CheckRow<Detail: View>: View {
     let isOn: Bool
     let toggle: @MainActor () -> Void
     @ViewBuilder let detail: Detail
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let isLarge = typeSize.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 8))
         Button(action: toggle) {
             HStack(spacing: 8) {
                 Image(systemName: isOn ? "checkmark.square.fill" : "square")
                     .foregroundStyle(isOn ? Theme.received : Color.secondary)
-                if let symbol { Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20) }
-                Text(title).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 8)
-                detail.font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                if let symbol, !isLarge { Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20) }
+                layout {
+                    Text(title).lineLimit(isLarge ? 3 : 1).truncationMode(.middle)
+                    if !isLarge { Spacer(minLength: 8) }
+                    detail.font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                }
+                if isLarge { Spacer(minLength: 0) }
             }
             .contentShape(.rect)
         }

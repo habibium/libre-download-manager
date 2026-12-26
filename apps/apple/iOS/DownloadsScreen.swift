@@ -99,7 +99,10 @@ private struct DownloadsList: View {
         .offersUndo(of: downloads)
         .topBar {
             VStack(spacing: 0) {
-                ClipboardNotice(offers: phone.clipboard, downloads: downloads)
+                if phone.clipboard.finding != nil {
+                    ClipboardNotice(offers: phone.clipboard, downloads: downloads)
+                    Divider()
+                }
                 ListHeader(host: phone, connect: phone.connect) { phone.show(.statistics) }
             }
         }

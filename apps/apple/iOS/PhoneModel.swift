@@ -18,7 +18,7 @@ final class PhoneModel {
     private static let session = "io.github.habibium.LibreDownloadManager.downloads"
 
     let folders = AppFolders()
-    let engine: EmbeddedEngine
+    let engine: any PhoneEngine
     let downloads: DownloadsModel
     var page: Page? {
         didSet { if let page { lastPage = page } }
@@ -50,8 +50,9 @@ final class PhoneModel {
     /// The system has reported everything before it said that it would.
     @ObservationIgnored private var hasDeliveredEarly = false
 
-    init() {
-        engine = EmbeddedEngine(folders: folders)
+    init(engine: (any PhoneEngine)? = nil) {
+        let engine = engine ?? EmbeddedEngine(folders: folders)
+        self.engine = engine
         downloads = DownloadsModel(engine: engine)
         let inbox = PieceInbox(folder: folders.pieces)
         let (deliveries, delivered) = AsyncStream.makeStream(of: Void.self)

@@ -49,7 +49,7 @@ struct BannerTests {
         let status = EngineStatus(waitsUntil: now + 3600)
         #expect(banners(status) == ["Downloads wait until \(Format.moment(now + 3600, now: now))"])
         #expect(banners(status, hasWaiting: false).isEmpty)
-        #expect(banners(EngineStatus(isSlow: true)) == ["Slow mode is on, with 1.0 MB/s at most"])
+        #expect(banners(EngineStatus(isSlow: true)) == ["Slow mode: 1.0 MB/s at most"])
         #expect(banners(EngineStatus(isSlow: true), isBusy: false).isEmpty)
     }
 

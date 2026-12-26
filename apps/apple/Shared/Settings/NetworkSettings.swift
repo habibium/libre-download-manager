@@ -60,26 +60,9 @@ struct LoginSettings: View {
     var body: some View {
         Section {
             ForEach(logins.all ?? []) { login in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(login.host)
-                        Text(login.username).font(.callout).foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .accessibilityElement(children: .combine)
-                    Spacer()
-                    Button("Change the login for \(login.host)", systemImage: "pencil") {
-                        edited = LoginFields(host: login.host, username: login.username)
-                    }
-                    .help("Change")
-                    Button("Remove the login for \(login.host)", systemImage: "minus.circle") {
-                        Task { await logins.remove(login.host) }
-                    }
-                    .help("Remove")
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                LoginRow(
+                    login: login, edit: { edited = LoginFields(host: login.host, username: login.username) },
+                    remove: { Task { await logins.remove(login.host) } })
             }
             Button("Add Login…") { edited = LoginFields() }
         } header: {
@@ -97,6 +80,49 @@ struct LoginSettings: View {
                 NavigationStack { LoginView(fields: fields, logins: logins).navigationBarTitleDisplayMode(.inline) }
             #endif
         }
+    }
+}
+
+private struct LoginRow: View {
+    let login: Login
+    let edit: @MainActor () -> Void
+    let remove: @MainActor () -> Void
+
+    var body: some View {
+        #if os(iOS)
+            Button(action: edit) {
+                names.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Changes the login")
+            .swipeActions {
+                Button("Remove", systemImage: "trash", role: .destructive, action: remove)
+            }
+            .contextMenu {
+                Button("Change…", systemImage: "pencil", action: edit)
+                Button("Remove", systemImage: "trash", role: .destructive, action: remove)
+            }
+        #else
+            HStack {
+                names
+                Spacer()
+                Button("Change the login for \(login.host)", systemImage: "pencil", action: edit).help("Change")
+                Button("Remove the login for \(login.host)", systemImage: "minus.circle", action: remove)
+                    .help("Remove")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+        #endif
+    }
+
+    private var names: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(login.host)
+            Text(login.username).font(.callout).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .accessibilityElement(children: .combine)
     }
 }
 

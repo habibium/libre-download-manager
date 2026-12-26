@@ -14,13 +14,17 @@ struct Notice<Actions: View>: View {
             HStack(spacing: 10) {
                 message.lineLimit(1)
                 Spacer(minLength: 0)
-                buttons
+                actions.controlSize(.regular)
+                close
             }
             VStack(alignment: .leading, spacing: 8) {
-                message
-                HStack { buttons }
+                HStack(alignment: .firstTextBaseline) {
+                    message.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    close
+                }
+                HStack { actions.controlSize(.regular) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -30,8 +34,7 @@ struct Notice<Actions: View>: View {
         Label(text, systemImage: symbol)
     }
 
-    @ViewBuilder private var buttons: some View {
-        actions.controlSize(.regular)
+    @ViewBuilder private var close: some View {
         if let dismiss {
             Button("Close", systemImage: "xmark", action: dismiss)
                 .labelStyle(.iconOnly)
@@ -80,6 +83,20 @@ struct ListHeader: View {
                 if #unavailable(macOS 26, iOS 26) { Divider() }
             }
         }
+    }
+}
+
+/// Beside each other, or one below the other rather than with broken names.
+struct ButtonRow<Buttons: View>: View {
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { buttons }.lineLimit(1)
+            VStack(alignment: .leading) { buttons }
+        }
+        // The one that forms use stretches, so everything would seem to fit.
+        .labelStyle(.titleAndIcon)
     }
 }
 

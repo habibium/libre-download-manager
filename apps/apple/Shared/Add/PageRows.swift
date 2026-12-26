@@ -5,9 +5,12 @@ import SwiftUI
 struct PageAddressRow: View {
     @Bindable var form: PageForm
     @FocusState private var isEditing: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack {
+        let isLarge = typeSize.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        layout {
             TextField("Address of the page", text: $form.address, prompt: Text(verbatim: "https://"))
                 .labelsHidden()
                 .linkField()
