@@ -44,6 +44,11 @@ impl Desk {
         self.folder.join("address")
     }
 
+    /// For the temporary files of the programs, which would stay after a kill.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// yt-dlp writes to it as well.
     pub fn cookies(&self) -> Option<PathBuf> {
         self.has_cookies.then(|| self.folder.join("cookies"))

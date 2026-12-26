@@ -203,8 +203,12 @@ impl Programs {
             Some(own) => Some(own),
             None => self.of_the_system(Kind::Ffmpeg).await.ok(),
         };
-        let mut runtime = self.own(folder, Kind::QuickJs).await.map(|tool| (Kind::QuickJs, tool));
+        let mut runtime = None;
         for kind in Kind::RUNTIMES {
+            // Ours is small, but takes five times as long as the others.
+            if runtime.is_none() && kind == Kind::QuickJs {
+                runtime = self.own(folder, kind).await.map(|tool| (kind, tool));
+            }
             if runtime.is_none() {
                 runtime = self.of_the_system(kind).await.ok().map(|tool| (kind, tool));
             }

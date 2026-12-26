@@ -155,6 +155,7 @@ fn trouble_that_stays() {
         // Another attempt would change nothing.
         let id = fixture.add(video(&[("error", "[x] 1: This video is DRM protected")])).await;
         assert_eq!(fixture.failed(id).await, "this video is protected against copying (DRM)");
+        assert!(fixture.files().is_empty(), "an empty folder");
         let id = fixture.add(video(&[("unjoinable", "1")])).await;
         assert_eq!(fixture.failed(id).await, "FFmpeg could not make a file of picture and sound");
         assert_eq!(fixture.calls().len(), 5);

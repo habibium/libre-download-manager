@@ -101,6 +101,8 @@ fn nobody_waits_for_the_answer_any_more() {
         let url = video(&[("hang", "page"), ("child", "1")]);
         let search = fixture.engine.inspect_media(&url, Vec::new());
         assert!(timeout(Duration::from_secs(1), search).await.is_err());
+        let temporary = fixture.calls()[0].variable("TMPDIR").unwrap().to_owned();
+        assert!(temporary.starts_with(fixture.root.join("state/media").to_str().unwrap()));
         let pids: Vec<u32> = fixture.calls().iter().map(Call::pid).chain(fixture.children()).collect();
         assert_eq!(pids.len(), 2);
         eventually("the end of all processes", || pids.iter().all(|pid| !is_alive(*pid))).await;

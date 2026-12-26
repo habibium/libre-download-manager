@@ -141,7 +141,7 @@ const KNOWN: [(&[&str], Kind, &str); 21] = [
             "http error 410",
         ],
         Kind::Refused,
-        "this video does not exist any more",
+        "this video is not available any more",
     ),
     (&["http error 404"], Kind::Refused, "there is nothing at this address"),
     (

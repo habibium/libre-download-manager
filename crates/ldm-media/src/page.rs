@@ -294,6 +294,10 @@ impl Page {
         for format in self.formats.iter().filter(is_usable) {
             best.insert(format.lines(), format);
         }
+        // Without a height only if there is nothing better to choose by.
+        if best.len() > 1 {
+            best.remove(&0);
+        }
         let quality = |(height, format): (u32, &Format)| MediaQuality {
             height,
             fps: format.fps.unwrap_or(0.0).round() as u32,
@@ -446,6 +450,7 @@ mod tests {
             ],
             "formats": [
                 { "format_id": "sb0", "vcodec": "none", "acodec": "none", "height": 90, "width": 160 },
+                { "format_id": "233", "vcodec": null, "acodec": null, "protocol": "m3u8_native" },
                 { "format_id": "139", "vcodec": "none", "acodec": "mp4a.40.5", "filesize": 500_000 },
                 { "format_id": "251", "vcodec": "none", "acodec": "opus", "filesize": 1_000_000 },
                 { "format_id": "18", "vcodec": "avc1.42001E", "acodec": "mp4a.40.2", "height": 360, "width": 640, "fps": 25, "filesize_approx": 7_000_000 },
@@ -543,7 +548,7 @@ mod tests {
         }));
         let preview = found.unwrap().preview;
         assert_eq!((preview.title.as_str(), preview.duration, preview.is_live), ("", None, false));
-        assert_eq!(preview.qualities.len(), 2);
+        assert_eq!(preview.qualities.len(), 1);
     }
 
     #[test]

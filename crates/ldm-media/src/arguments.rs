@@ -84,6 +84,9 @@ fn common(kit: &Kit, desk: &Desk, context: &MediaContext) -> Call {
     }
     call.environment =
         kit.environment.iter().map(|(name, value)| (name.clone(), Some(value.clone()))).collect();
+    for name in ["TMPDIR", "TEMP", "TMP"] {
+        call.environment.push((name.to_owned(), Some(desk.folder().into())));
+    }
     call.environment.push(("YTDLP_NO_PLUGINS".to_owned(), Some("1".into())));
     call.environment.push(("PYTHONUTF8".to_owned(), Some("1".into())));
     call.environment.extend(proxy_variables(&context.proxy));
