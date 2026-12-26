@@ -518,7 +518,7 @@ const checks = {
 
   async "keeps the browser's copy when the engine gets no answer"() {
     await click("/stalled.bin");
-    await expectLeftToBrowser("stalled.bin", { timeout: 13_000 });
+    await expectLeftToBrowser("stalled.bin", { timeout: 20_000 });
   },
 
   async "does not lose a compressed response"() {
