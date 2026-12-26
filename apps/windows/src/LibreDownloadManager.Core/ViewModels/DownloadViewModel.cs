@@ -14,6 +14,8 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         ".zip", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz", ".tbz2", ".xz", ".txz", ".zst", ".tzst",
     };
 
+    private bool isClosed;
+
     public ulong Id => Info.Id;
     public DownloadInfo Info { get; private set; } = info;
 
@@ -67,7 +69,7 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     {
         DownloadState.Failed => Advice!.Remedies.First(Allows),
         DownloadState.Completed => Info.IsPage ? DownloadCommand.LookForVideo : DownloadCommand.ShowInExplorer,
-        DownloadState.Queued when Info.StartAt is not null => DownloadCommand.StartNow,
+        DownloadState.Queued when IsHeld => DownloadCommand.StartNow,
         { CanResume: true } => DownloadCommand.Resume,
         _ => DownloadCommand.Pause,
     };
@@ -83,7 +85,8 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.Pause => Info.State.CanPause,
         DownloadCommand.Resume => Info.State.CanResume,
         DownloadCommand.LimitSpeed => !Info.State.HasFile && !Info.State.IsFinished,
-        DownloadCommand.Cancel => Info.State.CanCancel,
+        // What it would stop leaves a file that is complete or can go on, and so does the button for that.
+        DownloadCommand.Cancel => Info.State.CanCancel && !IsHandlingFile,
         DownloadCommand.StartOver => HasFailed,
         DownloadCommand.ChooseFolder => HasFailed && Info.Kind != DownloadKind.Media,
         DownloadCommand.OpenPage => Links.IsWebLink(Page),
@@ -91,7 +94,8 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.GetNewLink => HasFailed && Info.NeedsNewLink && Links.IsWebLink(Info.Page ?? ""),
         DownloadCommand.EnterNewLink => HasFailed && Info.Kind == DownloadKind.Http,
         DownloadCommand.StopWaiting => AwaitsLink,
-        DownloadCommand.StartNow => Info is { State: DownloadState.Queued, StartAt: not null },
+        DownloadCommand.StartNow => Info.State == DownloadState.Queued && IsHeld,
+        DownloadCommand.EnterLogin => HasFailed && Info.Kind == DownloadKind.Http,
         // A running one goes back into the queue. When everything is there, nothing is left to wait for.
         DownloadCommand.ChangeTime => Info.State is DownloadState.Queued or DownloadState.Paused or DownloadState.Connecting
             or DownloadState.Downloading or DownloadState.Retrying,
@@ -109,7 +113,7 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     {
         DownloadCommand.Open => "Open",
         DownloadCommand.ShowInExplorer => "Show in Explorer",
-        DownloadCommand.Pause => Info.State == DownloadState.Seeding ? "Stop seeding" : "Pause",
+        DownloadCommand.Pause => Info.State == DownloadState.Seeding ? "Stop seeding" : IsHandlingFile ? "Stop" : "Pause",
         DownloadCommand.Resume => Info.State switch
         {
             DownloadState.Failed => "Retry",
@@ -129,6 +133,8 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.EnterNewLink => "Enter new link…",
         DownloadCommand.StopWaiting => "Stop waiting for a link",
         DownloadCommand.ShowVideoPrograms => "Programs for videos",
+        DownloadCommand.EnterLogin => "Enter login…",
+        DownloadCommand.ShowProxySettings => "Proxy settings",
         DownloadCommand.StartNow => "Start now",
         DownloadCommand.ChangeTime => Info.StartAt is null ? "Start later…" : "Change time…",
         DownloadCommand.MoveToTop => "To the top",
@@ -142,6 +148,26 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.LookForVideo => "Look for a video",
         _ => "",
     };
+
+    /// <summary>Outside of the hours for downloads, only those start that somebody wants at once.</summary>
+    internal bool IsClosed
+    {
+        set
+        {
+            if (value != isClosed)
+            {
+                isClosed = value;
+                Notify(nameof(MainCommand));
+                Notify(nameof(MainLabel));
+            }
+        }
+    }
+
+    /// <summary>It has a time to start, or the hours for downloads have not begun.</summary>
+    private bool IsHeld => Info.StartAt is not null || isClosed;
+
+    /// <summary>The file is being unpacked or copied to another drive.</summary>
+    private bool IsHandlingFile => Info.State == DownloadState.Processing && Info.Kind != DownloadKind.Media;
 
     /// <summary>
     /// Whether the update differs in nothing that moves the download between filters or changes what

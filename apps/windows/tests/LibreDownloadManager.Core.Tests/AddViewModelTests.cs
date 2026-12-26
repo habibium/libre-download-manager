@@ -180,15 +180,15 @@ public class AddViewModelTests
     public async Task Mirrors_and_checksums_are_checked_before_adding()
     {
         add.Text = "https://a.test/1";
-        add.MirrorsText = "https://b.test/1\r\nftp://c.test/1";
+        add.MirrorsText = "https://b.test/1\r\ngopher://c.test/1";
         Assert.False(add.CanSubmit);
-        Assert.StartsWith("“ftp://c.test/1” is not a web link", add.MirrorsNote, StringComparison.Ordinal);
-        add.MirrorsText = "https://b.test/1\rhttps://c.test/1";
+        Assert.StartsWith("“gopher://c.test/1” is not a link to a file", add.MirrorsNote, StringComparison.Ordinal);
+        add.MirrorsText = "https://b.test/1\rftp://c.test/1";
         add.ChecksumText = "sha256:12";
         Assert.False(add.CanSubmit);
         add.ChecksumText = "";
         Assert.True(await add.SubmitAsync());
-        Assert.Equal(["https://b.test/1", "https://c.test/1"], Requests.Single().Mirrors);
+        Assert.Equal(["https://b.test/1", "ftp://c.test/1"], Requests.Single().Mirrors);
         // They belong to one file.
         add.ChecksumText = "sha256:12";
         add.Text = "https://a.test/1\nhttps://a.test/2";

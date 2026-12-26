@@ -75,25 +75,14 @@ public sealed class LoginDraft : Observable
     private string username = "";
     private string password = "";
 
-    /// <summary>A whole address will do, because that is what people copy.</summary>
+    /// <summary>A whole address will do, because that is what people copy. The engine takes what it needs.</summary>
     public string Host { get => host; set => Change(ref host, value); }
     public string Username { get => username; set => Change(ref username, value); }
     public string Password { get => password; set => Change(ref password, value); }
 
-    public bool CanSave => Value.Host.Length > 0 && Username.Length > 0;
+    public bool CanSave => Host.Trim().Length > 0 && Username.Length > 0;
 
-    public LoginParams Value
-    {
-        get
-        {
-            var site = Host.Trim();
-            if (Uri.TryCreate(site.Contains("://", StringComparison.Ordinal) ? site : $"https://{site}", UriKind.Absolute, out var address))
-            {
-                site = address.IsDefaultPort ? address.Host : $"{address.Host}:{address.Port}";
-            }
-            return new LoginParams(site, Username, Password);
-        }
-    }
+    public LoginParams Value => new(Host.Trim(), Username, Password);
 
     private void Change(ref string field, string value)
     {

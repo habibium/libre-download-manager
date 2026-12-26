@@ -48,7 +48,14 @@ public sealed partial record Advice(string Hint, params IReadOnlyList<DownloadCo
     private static readonly Advice NotPlayable = new(
         "Open the page in the browser to see whether it plays there.", DownloadCommand.OpenPage, DownloadCommand.Resume);
     private static readonly Advice NoProxy = new(
-        "Look at the proxy in the settings, under Network.", DownloadCommand.Resume);
+        "The settings say which proxy is used, and with which name and password.",
+        DownloadCommand.ShowProxySettings, DownloadCommand.Resume);
+    private static readonly Advice WrongLogin = new(
+        "The server gives this file only to people it knows. Your name and password are kept for the next time.",
+        DownloadCommand.EnterLogin, DownloadCommand.Resume, DownloadCommand.OpenPage);
+    private static readonly Advice OpenToAll = new(
+        "Others could read the password on the way. The site may have a link that begins with https:// or ftps://.",
+        DownloadCommand.EnterNewLink, DownloadCommand.OpenPage);
     private static readonly Advice Unknown = new("", DownloadCommand.Resume);
 
     /// <summary>The engine says itself when this is the reason.</summary>
@@ -59,11 +66,13 @@ public sealed partial record Advice(string Hint, params IReadOnlyList<DownloadCo
     private static readonly (string[] Words, Advice Advice)[] Reasons =
     [
         (["checksum", "does not match", "damaged"], Damaged),
+        (["proxy"], NoProxy),
+        (["name or password", "name and a password"], WrongLogin),
+        (["over a secure connection"], OpenToAll),
         (["programs for videos", "needs ffmpeg"], NoPrograms),
         (["log in", "logged in", "a login", "only accounts"], LogIn),
         (["no video", "this video", "not live"], NotPlayable),
         (["too many requests"], Later),
-        (["proxy"], NoProxy),
         (["nobody who", "nobody is there"], NobodyThere),
         (["torrent file is gone"], AddAgain),
         (["disk is full", "not enough space", "no space left", "quota"], NoSpace),

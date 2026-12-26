@@ -222,7 +222,7 @@
                     <ToggleSwitch AutomationProperties.AutomationId="UpdateTools" IsOn="{x:Bind ViewModel.UpdateTools, Mode=TwoWay}" />
                 </local:SettingCard>
 
-                <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Network" />
+                <TextBlock x:Name="NetworkTitle" Style="{StaticResource GroupTitleStyle}" Text="Network" />
                 <local:SettingCard Description="Passes everything on, for example in a company" Header="Proxy">
                     <ComboBox
                         Width="{StaticResource WideFieldWidth}"

@@ -10,6 +10,7 @@
     PrimaryButtonText="Save">
     <StackPanel MinWidth="300" Spacing="16">
         <TextBox
+            x:Name="SiteBox"
             AutomationProperties.AutomationId="LoginSite"
             FlowDirection="LeftToRight"
             Header="Site"
@@ -18,6 +19,7 @@
             PlaceholderText="files.example.org"
             Text="{x:Bind Draft.Host, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
         <TextBox
+            x:Name="NameBox"
             AutomationProperties.AutomationId="LoginName"
             Header="Name"
             IsSpellCheckEnabled="False"
