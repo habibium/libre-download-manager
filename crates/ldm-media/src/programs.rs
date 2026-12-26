@@ -309,6 +309,7 @@ impl Programs {
                 .map(|(name, value)| (name.clone(), Some(value.clone())))
                 .collect(),
             longest_line: MAX_ANSWER,
+            folder: None,
         };
         let answer = call.output(PROBE_PATIENCE).await.ok().flatten();
         let version = answer.and_then(|(_, answer)| kind.version_in(&answer));

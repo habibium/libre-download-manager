@@ -26,6 +26,8 @@ pub struct Call {
     pub arguments: Vec<OsString>,
     /// Set, or removed without a value.
     pub environment: Vec<(String, Option<OsString>)>,
+    /// To run in, if it matters.
+    pub folder: Option<PathBuf>,
     /// Longer lines of its output are dropped.
     pub longest_line: usize,
 }
@@ -69,6 +71,9 @@ impl Call {
                 Some(value) => command.env(name, value),
                 None => command.env_remove(name),
             };
+        }
+        if let Some(folder) = &self.folder {
+            command.current_dir(folder);
         }
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut command = Command::from(command);

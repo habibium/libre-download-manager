@@ -156,8 +156,14 @@ impl Fetch {
             Err(error) => return End::Failed(cannot_start(&error)),
         };
         let mark = format!("LDM{}:", nonce());
-        let limit = *self.job.speed_limit.borrow_and_update();
-        let formats = self.facts.as_ref().map(|facts| facts.formats.clone()).or(self.job.formats.clone());
+        let mut speed_limit = self.job.speed_limit.clone();
+        let limit = *speed_limit.borrow_and_update();
+        let before: u64 = self.files().await.iter().map(|(_, length, _)| length).sum();
+        self.progress.begin_with(before);
+        if before == 0 {
+            // Any formats will do.
+            self.job.formats = None;
+        }
         let call = arguments::download(
             &self.kit,
             &desk,
@@ -166,7 +172,7 @@ impl Fetch {
                 request: &self.job.request,
                 folder: &self.job.folder,
                 mark: &mark,
-                formats: formats.as_deref(),
+                formats: self.job.formats.as_deref(),
                 connections: self.job.connections,
                 speed_limit: limit,
                 is_fragmented: self.is_fragmented,
@@ -182,8 +188,6 @@ impl Fetch {
         let mut phase = MediaPhase::Reading;
         let (mut file, mut complaint, mut is_skipped, mut has_begun) = (None, None, false, false);
         let mut stop = self.job.stop.clone();
-        let mut speed_limit = self.job.speed_limit.clone();
-        speed_limit.borrow_and_update();
         loop {
             let is_live = self.facts.as_ref().is_some_and(|facts| facts.is_live);
             tokio::select! {
@@ -243,18 +247,16 @@ impl Fetch {
                         return End::Failed(self.why(complaint, is_skipped, is_fine, has_begun, phase));
                     }
                 },
-                changed = speed_limit.changed(), if phase == MediaPhase::Downloading && !is_live => {
-                    if changed.is_ok() {
-                        self.end(&mut running, true).await;
-                        return End::Again;
-                    }
+                Ok(()) = speed_limit.changed(), if phase == MediaPhase::Downloading && !is_live => {
+                    self.end(&mut running, true).await;
+                    return End::Again;
                 }
                 _ = ticks.tick() => {
                     let files = self.files().await;
                     let length = files.iter().map(|(_, length, _)| length).sum();
                     watchdog.looks(files);
                     // FFmpeg fetches live streams, and says nothing that could be relied on.
-                    if self.facts.is_some() && length > 0 && !self.progress.has_reports() && !matches!(phase, MediaPhase::Processing(_)) {
+                    if has_begun && length > before && !self.progress.has_reports() && !matches!(phase, MediaPhase::Processing(_)) {
                         if phase != MediaPhase::Downloading {
                             phase = MediaPhase::Downloading;
                             self.job.host.enter(phase);
@@ -285,8 +287,7 @@ impl Fetch {
         let request = &self.job.request;
         let is_mp3 = request.format == MediaFormat::Mp3;
         let facts = page.facts(&whole, &parts, request.format.has_picture(), is_mp3);
-        let known = self.facts.as_ref().map(|facts| &facts.formats).or(self.job.formats.as_ref());
-        let is_same = known.is_none_or(|known| *known == facts.formats);
+        let is_same = self.job.formats.as_ref().is_none_or(|known| *known == facts.formats);
         let pieces = if parts.is_empty() { vec![whole] } else { parts };
         self.is_fragmented = pieces.iter().any(Format::is_fragmented);
         let size = |format: &Format| format.size(page.duration()).filter(|_| !page.is_live());
@@ -465,6 +466,7 @@ impl Fetch {
             arguments.extend(["-map", "0:v?", "-map", "0:a?", "-c", "copy"].map(OsString::from));
             arguments.push(target.clone().into());
             let call = Call {
+                folder: None,
                 program: ffmpeg.path.clone(),
                 arguments,
                 environment: self

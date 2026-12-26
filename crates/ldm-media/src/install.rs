@@ -473,6 +473,46 @@ mod tests {
         assert_eq!(tag("https://evil.example/releases/download/../x"), None);
     }
 
+    /// For whoever changes the catalogue: fetches the files for all computers, about 700 MB from GitHub.
+    #[tokio::test]
+    #[ignore = "asks GitHub for a lot"]
+    async fn everything_in_the_catalogue() {
+        use crate::catalogue::{YT_DLP, YT_DLP_NIGHTLY, tests::TARGETS};
+
+        let transport: Arc<dyn ldm_engine::Transport> = Arc::new(ldm_engine::HttpTransport::new());
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let path = root.path().join("file");
+        let mut known = std::collections::BTreeSet::new();
+        for file in TARGETS.iter().flat_map(|target| target.ffmpeg().iter().chain(target.quickjs())) {
+            if known.insert(file.url) {
+                fetch::file(&transport, file.url, file.sha256, &path, &|_, _| {}).await.expect(file.url);
+                assert_eq!(fs::metadata(&path).unwrap().len(), file.size, "{}", file.url);
+                fs::remove_file(&path).unwrap();
+            }
+        }
+        for project in [YT_DLP, YT_DLP_NIGHTLY] {
+            let latest = format!("{project}/releases/latest/download/{YT_DLP_CHECKSUMS}");
+            let (list, steps) = fetch::text(&transport, &latest).await.unwrap();
+            let version = steps.iter().find_map(|step| tag_in(step)).unwrap();
+            let releases = TARGETS.iter().filter_map(|target| target.yt_dlp()).chain([YT_DLP_PORTABLE]);
+            for release in releases.filter(|release| known.insert(release.file) || project != YT_DLP) {
+                let sha256 = checksum_of(release.file, &list).expect(release.file);
+                if project != YT_DLP {
+                    continue;
+                }
+                let url = format!("{project}/releases/download/{}/{}", version.0, release.file);
+                fetch::file(&transport, &url, &sha256, &path, &|_, _| {}).await.expect(&url);
+                if release != YT_DLP_PORTABLE {
+                    let folder = root.path().join("content");
+                    unzip(&path, &folder).unwrap();
+                    assert!(folder.join(release.program).is_file(), "{url}");
+                    fs::remove_dir_all(folder).unwrap();
+                }
+                fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn once_in_a_while() {
         let root = tempfile::tempdir().unwrap();

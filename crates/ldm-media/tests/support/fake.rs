@@ -197,6 +197,7 @@ fn download(call: &Call<'_>) {
         return say("[download] A video does not pass filter (!is_live), skipping ..");
     }
     let ids = match (call.attempt, call.wish("then")) {
+        (_, Some("others")) => vec![(call.attempt.to_string(), 300_000)],
         (1.., Some(then)) => then
             .split(',')
             .map(|part| part.split_once(':').unwrap())

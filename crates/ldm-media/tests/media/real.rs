@@ -91,7 +91,9 @@ fn a_plain_file() {
         assert_eq!((preview.title.as_str(), preview.is_live, preview.qualities.len()), ("clip", false, 1));
 
         file.update(|resource| resource.throttle = 500_000);
-        let id = fixture.add(file.url()).await;
+        // Fields and variables, if yt-dlp got to read it.
+        let folder = fixture.root.join("100% %(id)s $HOME ~");
+        let id = fixture.request(file.url(), |request| request.directory = Some(folder.clone())).await;
         fixture.progress(id, 400_000).await;
         let paused = fixture.engine.pause(id).await.unwrap();
         assert_eq!((paused.state, paused.total), (DownloadState::Paused, Some(size)));
@@ -102,7 +104,7 @@ fn a_plain_file() {
         assert!(fs::read(info.path()).unwrap() == clip);
         assert_eq!((info.filename.as_str(), info.downloaded), ("clip.mp4", size));
         assert!(file.hits().iter().any(|hit| hit.range().is_some_and(|(start, _)| start >= 300_000)));
-        assert_eq!(fixture.files(), ["clip.mp4"]);
+        assert_eq!(files_in(&folder), ["clip.mp4"]);
     });
 }
 

@@ -40,6 +40,8 @@ pub struct Progress {
     /// Of the total. Never goes back.
     fraction: f64,
     downloaded: u64,
+    /// What [`Self::measure`] has seen.
+    measured: u64,
 }
 
 impl Progress {
@@ -51,8 +53,12 @@ impl Progress {
             return;
         }
         let part = |(id, expected)| Part { id, expected, ..Part::default() };
-        *self =
-            Self { parts: parts.into_iter().map(part).collect(), received: self.received, ..Self::default() };
+        *self = Self {
+            parts: parts.into_iter().map(part).collect(),
+            received: self.received,
+            measured: self.measured,
+            ..Self::default()
+        };
     }
 
     pub fn update(&mut self, id: &str, report: &Report) {
@@ -86,9 +92,15 @@ impl Progress {
         self.renew();
     }
 
-    /// For what reports nothing: the length of its file so far.
+    /// What is in the folder before a run.
+    pub fn begin_with(&mut self, length: u64) {
+        self.measured = length;
+    }
+
+    /// For what reports nothing: the length of its files so far.
     pub fn measure(&mut self, length: u64) {
-        self.received += length.saturating_sub(self.downloaded);
+        self.received += length.saturating_sub(self.measured);
+        self.measured = self.measured.max(length);
         self.downloaded = self.downloaded.max(length);
     }
 
@@ -246,6 +258,17 @@ mod tests {
         progress.update("v", &finished(100));
         progress.expect(vec![("w".into(), Some(400))]);
         assert_eq!((progress.shown(1).downloaded, progress.shown(1).received), (0, 100));
+    }
+
+    #[test]
+    fn what_reports_nothing() {
+        let mut progress = Progress::default();
+        progress.begin_with(1000);
+        progress.expect(vec![("live".into(), None)]);
+        progress.measure(1500);
+        progress.measure(1200);
+        progress.measure(1700);
+        assert_eq!((progress.shown(1).received, progress.shown(1).downloaded), (700, 1700));
     }
 
     #[test]

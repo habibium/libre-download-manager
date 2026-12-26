@@ -4,7 +4,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use ldm_engine::Engine;
-use ldm_engine::types::{AddRequest, DownloadState, MediaRequest};
+use ldm_engine::types::{AddRequest, DownloadState, EngineEvent, MediaRequest};
 
 use crate::support::*;
 
@@ -36,6 +36,31 @@ fn pause_and_resume() {
                 || starts.iter().any(|start| start.starts_with("137-") && start != "137-0")
         );
         assert_eq!(fixture.files(), ["A video.mp4"]);
+    });
+}
+
+/// The picture is complete, and part of the sound there, when it stops.
+#[test]
+fn the_bar_never_goes_back() {
+    run(async {
+        let mut fixture = Fixture::new().await;
+        let url = video(&[("parts", "137:200000,251:200000"), ("rate", "400000")]);
+        let id = fixture.add(url).await;
+        fixture.progress(id, 300_000).await;
+        fixture.engine.pause(id).await.unwrap();
+        let before = fixture.engine.stats().await.total_downloaded;
+        fixture.restart().await;
+        let (_, mut events) = fixture.engine.subscribe();
+        fixture.engine.resume(id).await.unwrap();
+        fixture.completed(id).await;
+        while let Ok(event) = events.try_recv() {
+            if let EngineEvent::Updated(info) = event {
+                assert!(info.downloaded >= 300_000, "{info:#?}");
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let received = fixture.engine.stats().await.total_downloaded - before;
+        assert!(received <= 100_000, "{received} bytes, although most of it was there");
     });
 }
 

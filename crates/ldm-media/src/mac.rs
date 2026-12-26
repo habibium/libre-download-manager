@@ -33,6 +33,7 @@ pub async fn sign(program: &Path) -> bool {
             .collect(),
         environment: Vec::new(),
         longest_line: 4096,
+        folder: None,
     };
     let answer = call.output(PATIENCE).await.ok().flatten();
     answer.is_some_and(|(status, _)| status.is_some_and(|status| status.success()))

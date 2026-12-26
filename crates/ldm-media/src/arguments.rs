@@ -31,6 +31,7 @@ const PROGRESS: &str =
 
 pub struct Download<'a> {
     pub request: &'a MediaRequest,
+    /// Is no argument: yt-dlp would look for fields and variables in its name.
     pub folder: &'a Path,
     /// Nobody else can write a line that begins like this.
     pub mark: &'a str,
@@ -43,7 +44,8 @@ pub struct Download<'a> {
 }
 
 fn common(kit: &Kit, desk: &Desk, context: &MediaContext) -> Call {
-    let mut call = Call { longest_line: LONGEST_LINE, ..Call::default() };
+    let folder = Some(desk.folder().to_owned());
+    let mut call = Call { longest_line: LONGEST_LINE, folder, ..Call::default() };
     call.program = kit.yt_dlp.as_ref().map(|tool| tool.path.clone()).unwrap_or_default();
     call.arguments = kit.leading.clone();
     call.arguments.extend(
@@ -130,8 +132,7 @@ pub fn download(kit: &Kit, desk: &Desk, context: &MediaContext, download: &Downl
     let mut call = common(kit, desk, context);
     let mark = download.mark;
     let (fragments, rate) = share(download.connections, download.speed_limit, download.is_fragmented);
-    let mut output = download.folder.join(NAME).into_os_string();
-    output.push(".%(ext)s");
+    call.folder = Some(download.folder.to_owned());
     call.arguments.extend(
         [
             // A page can hold several. The others are downloads of their own.
@@ -163,7 +164,7 @@ pub fn download(kit: &Kit, desk: &Desk, context: &MediaContext, download: &Downl
         .map(OsString::from),
     );
     let mut add = |option: &str, value: OsString| call.arguments.extend([option.into(), value]);
-    add("--output", output);
+    add("--output", format!("{NAME}.%(ext)s").into());
     add("--print", format!("before_dl:{mark}I{FACTS} {PARTS}").into());
     add("--progress-template", format!("download:{mark}P%(info.{{format_id}})j {PROGRESS}").into());
     add("--progress-template", format!("postprocess:{mark}W%(progress.{{status,postprocessor}})j").into());

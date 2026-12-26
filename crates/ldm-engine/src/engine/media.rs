@@ -58,6 +58,18 @@ pub(crate) struct MediaRecord {
 }
 
 impl MediaRecord {
+    /// A new attempt reports the picture again before it comes to the sound, where it was already.
+    fn is_further_than(&self, progress: &MediaProgress) -> bool {
+        let fraction = |downloaded: u64, total: Option<u64>| {
+            total.filter(|total| *total > 0).map(|total| downloaded as f64 / total as f64)
+        };
+        match (fraction(self.downloaded, self.total), fraction(progress.downloaded, progress.total)) {
+            (Some(own), Some(new)) => own > new,
+            (Some(_), None) => true,
+            (None, _) => self.total.is_none() && self.downloaded > progress.downloaded,
+        }
+    }
+
     pub fn forget_progress(&mut self) {
         (self.formats, self.total, self.downloaded, self.is_live) = (None, None, 0, false);
     }
@@ -659,7 +671,9 @@ impl MediaHost for Host {
         };
         self.shared.received.fetch_max(received, Ordering::Relaxed);
         self.handle.record(|record| {
-            if let Some(media) = &mut record.media {
+            if let Some(media) = &mut record.media
+                && !media.is_further_than(&progress)
+            {
                 (media.downloaded, media.total) = (progress.downloaded, progress.total);
             }
         });

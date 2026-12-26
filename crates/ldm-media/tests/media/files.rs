@@ -150,7 +150,7 @@ fn what_yt_dlp_is_asked_for() {
             // Everybody on the computer can read arguments.
             assert!(arguments.iter().all(|argument| !argument.as_str().unwrap().contains("fake.example")));
             assert_eq!(call.variable("YTDLP_NO_PLUGINS"), Some("1"));
-            assert!(call.option("--output").unwrap().ends_with("media.%(ext)s"));
+            assert!(call.option("--output") == Some("media.%(ext)s"));
         }
     });
 }
@@ -209,5 +209,32 @@ fn other_formats_start_over() {
         let info = fixture.completed(id).await;
         assert!(fs::read(info.path()).unwrap() == content("22", 0, 300_000), "a mixture of both");
         assert!(fixture.calls()[1].option("--format").unwrap().starts_with("18/bv*"));
+    });
+}
+
+/// A site that offers something else every time is not asked for ever.
+#[test]
+fn formats_that_keep_changing() {
+    run(async {
+        let fixture = Fixture::new().await;
+        let id = fixture.add(video(&[("then", "others"), ("rate", "300000")])).await;
+        fixture.progress(id, 50_000).await;
+        fixture.engine.pause(id).await.unwrap();
+        fixture.engine.resume(id).await.unwrap();
+        fixture.completed(id).await;
+        assert_eq!(fixture.calls().len(), 3);
+    });
+}
+
+/// yt-dlp fills in fields and variables wherever it finds them.
+#[test]
+fn a_folder_with_an_odd_name() {
+    run(async {
+        let fixture = Fixture::new().await;
+        let folder = fixture.root.join("100% (title)s %(id)s $HOME ~");
+        let id = fixture.request(video(&[]), |request| request.directory = Some(folder.clone())).await;
+        fixture.completed(id).await;
+        assert_eq!(files_in(&folder), ["A video.mp4"]);
+        assert_eq!(fixture.calls()[0].option("--output"), Some("media.%(ext)s"));
     });
 }
