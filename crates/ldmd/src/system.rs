@@ -88,12 +88,9 @@ pub async fn run(engine: Engine, computer: Arc<dyn Computer>) {
         let status = engine.status();
         if status.when_done != prepared {
             prepared = status.when_done;
-            let action = status.when_done;
-            let _ = call(&computer, move |computer| {
-                computer.prepare(action);
-                Ok(())
-            })
-            .await;
+            let computer = computer.clone();
+            // Nobody waits, because the user may take their time with the answer.
+            spawn_blocking(move || computer.prepare(prepared));
         }
         if let Some(action) = engine.take_when_done() {
             engine.save().await;

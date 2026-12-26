@@ -269,6 +269,8 @@ The decoders are written in Rust: `flate2` with `miniz_oxide`, `bzip2`, `lzma-ru
 `sevenz-rust2`. The readers for ZIP and tar are our own, because the rules above have to hold in them. A test damages
 archives in random ways; `LDM_FUZZ_SECONDS=600 cargo test -p ldm-archive damaged` goes on for longer.
 
+All of this makes `ldmd` 520 kB larger in the release profile on Linux, from 3.84 to 4.36 MB.
+
 There is no RAR, see [protocol.md](protocol.md#unpacking).
 
 ## Around downloads
