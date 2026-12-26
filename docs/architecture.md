@@ -15,6 +15,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-types` | Data model and text formatting shared by everything below |
 | `crates/ldm-engine` | The engine as a library. No processes, sockets or IPC in here |
 | `crates/ldm-torrent` | BitTorrent client that the engine uses for torrents, see [torrents.md](torrents.md) |
+| `crates/ldm-archive` | Unpacks archives from strangers. Knows nothing of the engine |
 | `crates/ldm-media` | Runs yt-dlp for videos and fetches the programs for that |
 | `crates/ldm-ipc` | Protocol, blocking client, starting the engine on demand |
 | `crates/ldmd` | Background process: engine plus API server |
@@ -222,6 +223,79 @@ openSUSE uses, only says `Vary: Accept` in its redirect, so the engine asks agai
 The state remembers which stretches of the file are from which mirror. That is what allows to repair a damaged
 file without fetching all of it, and to compare mirrors with bytes that are certainly from the origin.
 
+## Plans
+
+`engine/planning.rs` holds what depends on the clock. `follow_plans` brings everything in line with it: the status,
+the limit, the reasons for waiting, and which downloads have to go back into the queue. `start_queued` calls it first,
+so it runs after every change of the list and the settings. In between, one task watches the clock, but only while
+something depends on it.
+
+- **Timers are not trusted.** They stand still while a computer sleeps and know nothing of clocks that are set. The
+  task sleeps until the next event at the longest, but never more than 20 seconds, and then looks at the clock on
+  the wall.
+- **Hours are intervals**, not times on the clock. `clock.rs` turns the window of each day into a beginning and an end
+  in Unix time. That is why nothing is interrupted when an hour comes twice in autumn.
+- **Tests set the clock.** `EngineConfig::clock` is one that they bring along, with its own time zone.
+
+## Unpacking
+
+A download is completed before its archive is unpacked, and the saved state says so. Only clients see it as being
+processed. So nothing that happens here can cost the file, and it takes no place among the simultaneous downloads.
+One archive is unpacked at a time.
+
+It goes into a hidden folder next to the archive, whose name the state knows before it exists. When all of it is
+there, the folder gets its name, without replacing anything. If something goes wrong, or after a crash, it is deleted.
+After two attempts that took the engine down, there is no third one.
+
+Whoever made an archive is a stranger, so `ldm-archive` keeps to these rules:
+
+| | |
+|---|---|
+| Names | A `..` in one makes the whole archive unacceptable. Absolute ones begin in the folder. What Windows cannot have or acts upon is renamed there |
+| Links | They are made at the very end, so nothing is written through one. Those that lead out of the folder are left out, and those that go up after another name, because that could be a link itself |
+| Hard links | Only to files from the same archive |
+| Devices, pipes | Left out |
+| The same name twice | The second one gets a number |
+| Size | At most 200 times the archive or 10 GB, whichever is more, and never more than there is space. What an archive says about itself is checked before the first file, and counted all the same |
+| Number of files | At most a million, and 10,000 plus one for every 20 bytes of the archive |
+| Memory | 512 MB for the dictionary of a decoder, 128 MB on phones |
+| Parts of a ZIP archive that overlap | Refused, as that is how a small one becomes endless |
+| Encrypted archives | Refused before anything is written |
+
+Files that come out of it carry the mark of a download like the archive itself. Only whether a file can be executed is
+taken from its permissions.
+
+The decoders are written in Rust: `flate2` with `miniz_oxide`, `bzip2`, `lzma-rust2`, `ruzstd`, `deflate64` and, for 7z,
+`sevenz-rust2`. The readers for ZIP and tar are our own, because the rules above have to hold in them. A test damages
+archives in random ways; `LDM_FUZZ_SECONDS=600 cargo test -p ldm-archive damaged` goes on for longer.
+
+All of this makes `ldmd` 520 kB larger in the release profile on Linux, from 3.84 to 4.36 MB.
+
+There is no RAR, see [protocol.md](protocol.md#unpacking).
+
+## Around downloads
+
+`ldmd` does what concerns the whole computer (`system.rs`), so none of it exists on phones. It uses programs that
+belong to the system instead of libraries of our own for D-Bus and the like.
+
+| | Linux | Mac | Windows |
+|---|---|---|---|
+| Stay awake | `gnome-session-inhibit` or `kde-inhibit`, elsewhere `systemd-inhibit` | `caffeinate` | `SetThreadExecutionState` |
+| Start at login | entry in `~/.config/autostart` | agent in `~/Library/LaunchAgents` | value in the `Run` key of the user |
+| Sleep, shut down | `systemctl`, which asks logind | `pmset`, System Events | `SetSuspendState`, `ExitWindowsEx` |
+
+- **Awake** means that something is loaded, sent, checked or unpacked. What waits for its time does not keep the
+  computer awake. The screen may go dark and lock. Whatever keeps the computer awake ends with the engine, even if
+  that is killed.
+- GNOME and KDE only keep the automatic sleep away. With logind alone, as under Hyprland, `systemctl suspend` is
+  refused as well while something runs. Closing a laptop still works.
+- **At login** the engine starts and leaves again after two minutes if nothing is left to do. The entry is corrected
+  at every start of the engine. A program that runs from a build folder, a temporary one or a disk image never writes
+  one. Desktops that switch the entry off themselves are left alone.
+- **Nobody is overruled.** Other programs can keep the computer from sleeping or shutting down, and programs with
+  unsaved work can object, as when the user does it. There is no administrator involved. macOS asks once whether the
+  engine may control System Events; that question appears when the user chooses to shut down later.
+
 ## Torrents
 
 The engine treats a torrent as a download with another way to get its data. `engine/torrents.rs` does for it what
@@ -282,4 +356,4 @@ and GitHub learn is described under [several sources](#several-sources-for-one-f
 
 Every connection has fixed buffers (64 kB for reading, 256 kB for writing). Progress events are
 limited to about three per second and download. An engine without clients and work exits after two
-minutes.
+minutes. While something is planned, it looks at the clock three times a minute.

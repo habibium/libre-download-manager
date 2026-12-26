@@ -642,10 +642,11 @@ impl Transfer {
     /// Settles the file name. The state knows about the partial file before it
     /// exists, otherwise a crash in between would leave it behind.
     async fn create_part(&self, suggested: String) -> Result<File, Fault> {
-        let (directory, wanted) = self.handle.record(|record| {
-            let wanted = if record.filename_fixed { record.filename.clone() } else { suggested };
-            (record.directory.clone(), wanted)
+        let wanted = self.handle.record(|record| match record.filename_fixed {
+            true => record.filename.clone(),
+            false => suggested,
         });
+        let directory = self.handle.settle_directory(&wanted);
         let mut number = 0;
         loop {
             let (folder, name) = (directory.clone(), wanted.clone());

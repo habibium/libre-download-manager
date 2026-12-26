@@ -20,10 +20,11 @@ pub fn from_env() -> Paths {
             security::current_user().map(|user| format!(r"\\.\pipe\{APP}-{user}").into()).unwrap_or_default()
         }
     };
-    let state_dir = own_state.unwrap_or_else(|| {
-        dir_from("LOCALAPPDATA").or_else(folders::local_app_data).unwrap_or_else(env::temp_dir).join(APP)
-    });
-    Paths { socket, state_dir }
+    Paths { socket, state_dir: own_state.unwrap_or_else(default_state_dir) }
+}
+
+pub fn default_state_dir() -> PathBuf {
+    dir_from("LOCALAPPDATA").or_else(folders::local_app_data).unwrap_or_else(env::temp_dir).join(APP)
 }
 
 /// Next to the running program, then in `PATH`, but never in the current folder, which the

@@ -1,9 +1,12 @@
+mod checks;
 mod handover;
 mod insight;
 mod links;
 mod media;
 mod planning;
 mod torrents;
+mod trackers;
+mod unpacking;
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -15,15 +18,16 @@ use std::{fs, io};
 
 use ldm_types::format::{TextInput, display_text};
 use ldm_types::{
-    AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, EngineStatus, Kind, Priority, Settings,
+    AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind, Priority, Settings,
     SettingsPatch, Snapshot, SourceRole,
 };
 use tokio::runtime;
-use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, broadcast, watch};
+use tokio::sync::{Notify, OwnedMutexGuard, OwnedRwLockReadGuard, Semaphore, broadcast, watch};
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, sleep};
 
 use crate::checksum::Checksum;
+use crate::clock::{Clock, SystemClock};
 use crate::error::Error;
 use crate::history::History;
 use crate::http::{HttpTransport, has_credentials};
@@ -41,8 +45,11 @@ use crate::worker::Shared;
 use crate::{Result, filename};
 
 pub use handover::{FetchedPiece, HandOver, Piece};
+pub(crate) use planning::Plan;
+pub use planning::PlanTiming;
 pub use torrents::TorrentPatience;
 pub(crate) use torrents::TorrentRecord;
+pub(crate) use trackers::TrackerLists;
 
 const EVENT_BACKLOG: usize = 256;
 const MAX_MIRRORS: usize = 32;
@@ -82,6 +89,9 @@ pub struct EngineConfig {
     /// Without one, magnet links are refused and `.torrent` files are files like any other.
     pub torrents: Option<Arc<dyn TorrentClient>>,
     pub torrent_patience: TorrentPatience,
+    /// For the hours of the week and planned downloads.
+    pub clock: Arc<dyn Clock>,
+    pub plan_timing: PlanTiming,
 }
 
 impl EngineConfig {
@@ -94,6 +104,8 @@ impl EngineConfig {
             timing: Timing::default(),
             torrents: None,
             torrent_patience: TorrentPatience::default(),
+            clock: Arc::new(SystemClock),
+            plan_timing: PlanTiming::default(),
         }
     }
 }
@@ -165,6 +177,10 @@ struct Inner {
     changes: Arc<tokio::sync::RwLock<()>>,
     /// Two requests for the same torrent must not both find that it is new.
     adding: tokio::sync::Mutex<()>,
+    /// Wakes up whoever watches the clock.
+    planner: Arc<Notify>,
+    /// One archive at a time.
+    unpacking: Semaphore,
 }
 
 /// The right to change a download, which only one has at a time, so that nobody restarts what is being
@@ -190,6 +206,7 @@ struct State {
     received_since: u64,
     sent_since: u64,
     previews: Vec<torrents::Preview>,
+    plans: planning::Plans,
 }
 
 struct Entry {
@@ -208,6 +225,10 @@ struct Entry {
     dry_spells: u32,
     /// It gave its place to others for that reason, and waits behind all of them.
     has_yielded: bool,
+    outlook: Arc<planning::Outlook>,
+    /// Why it waits, as clients know it.
+    note: Option<String>,
+    unpacking: Option<Arc<unpacking::Unpacking>>,
 }
 
 struct Live {
@@ -276,6 +297,7 @@ impl Engine {
             upload_limiter: Arc::new(Limiter::new(0)),
             patience: config.torrent_patience,
             cache: config.state_dir,
+            lists: trackers::Lists::default(),
         };
         let (store, settings, mut records, statistics) =
             run_blocking(&runtime::Handle::current(), move || {
@@ -293,7 +315,10 @@ impl Engine {
             settings.download_dir = config.default_download_dir;
         }
         clamp(&mut settings);
+        checks::repair(&mut settings);
         torrents.follow(&settings);
+        let plans = planning::Plans::new(config.clock, config.plan_timing);
+        let outlook = &plans.outlook;
         records.sort_by_key(|record| record.queue_position);
         let next_id = records.iter().map(|record| record.id).max().unwrap_or(0) + 1;
         let next_queue_position = records.iter().map(|record| record.queue_position).max().unwrap_or(0) + 1;
@@ -301,7 +326,10 @@ impl Engine {
         let inner = Arc::new(Inner {
             limiter: Arc::new(Limiter::new(settings.speed_limit)),
             state: Mutex::new(State {
-                downloads: records.into_iter().map(|record| (record.id, Entry::new(record, None))).collect(),
+                downloads: records
+                    .into_iter()
+                    .map(|record| (record.id, Entry::new(record, None, outlook)))
+                    .collect(),
                 settings,
                 next_id,
                 next_queue_position,
@@ -315,6 +343,7 @@ impl Engine {
                 received_since: 0,
                 sent_since: 0,
                 previews: Vec::new(),
+                plans,
             }),
             store: RwLock::new(store),
             save_lanes: Default::default(),
@@ -326,8 +355,15 @@ impl Engine {
             torrents,
             changes: Arc::default(),
             adding: tokio::sync::Mutex::default(),
+            planner: Arc::default(),
+            unpacking: Semaphore::new(1),
         });
-        inner.start_queued(&mut inner.lock());
+        {
+            let mut state = inner.lock();
+            inner.continue_unpacking(&mut state);
+            inner.start_queued(&mut state);
+        }
+        inner.watch_the_clock();
         Ok(Self { _stop_on_drop: Arc::new(StopOnDrop(inner.clone())), inner })
     }
 
@@ -368,16 +404,18 @@ impl Engine {
             let remote = initial.as_ref().map(|(response, length)| Remote::new(response, *length, false));
             let queue_position = state.take_queue_position();
             let suggestion = request.filename.as_deref().and_then(filename::sanitize);
+            let filename = match (&suggestion, &initial) {
+                (None, Some((response, _))) => suggested_name(response),
+                _ => filename::provisional(suggestion.as_deref(), &url),
+            };
+            let (plan, directory) = state.plan(&request, &filename, false)?;
             let record = Record {
                 id,
                 filename_fixed: suggestion.is_some(),
-                filename: match (&suggestion, &initial) {
-                    (None, Some((response, _))) => suggested_name(response),
-                    _ => filename::provisional(suggestion.as_deref(), &url),
-                },
+                filename,
                 url,
                 headers,
-                directory: request.directory.unwrap_or_else(|| state.settings.download_dir.clone()),
+                directory,
                 part: None,
                 expected_size: initial.as_ref().and_then(|(_, length)| *length),
                 remote,
@@ -401,12 +439,15 @@ impl Engine {
                 peak_speed: 0,
                 verified: false,
                 torrent: None,
+                plan,
             };
-            let entry = Entry::new(record, initial.map(|(response, _)| response));
+            let outlook = state.plans.outlook.clone();
+            let entry = Entry::new(record, initial.map(|(response, _)| response), &outlook);
             self.inner.send(EngineEvent::Added(entry.info()));
+            let has_to_wait = state.has_to_wait(&entry.record);
             let entry = state.downloads.entry(id).insert_entry(entry).into_mut();
             // A verified link may work only this once, so it does not queue.
-            if verified && entry.record.state == DownloadState::Queued {
+            if verified && entry.record.state == DownloadState::Queued && !has_to_wait {
                 self.inner.start(entry);
                 self.inner.measure_regularly(&mut state);
             }
@@ -486,6 +527,9 @@ impl Engine {
     /// it is paused as soon as that has answered.
     pub async fn pause(&self, id: DownloadId) -> Result<DownloadInfo> {
         let _turn = self.inner.turn(id).await?;
+        if self.inner.stop_unpacking(&[id]).await {
+            return self.get(id);
+        }
         if !self.inner.lock().entry(id)?.record.state.can_pause() {
             return Err(Error::WrongState("only queued and running downloads can be paused"));
         }
@@ -493,22 +537,35 @@ impl Engine {
         self.get(id)
     }
 
-    /// Continues a paused, retries a failed, restarts a cancelled download.
+    /// Continues a paused, retries a failed, restarts a cancelled download. One that waits for its time
+    /// need not do so any more.
     pub async fn resume(&self, id: DownloadId) -> Result<DownloadInfo> {
         let _turn = self.inner.turn(id).await?;
-        if self.inner.lock().entry(id)?.goes_on_after_all() {
-            return self.get(id);
+        let goes_on = {
+            let mut state = self.inner.lock();
+            let entry = state.entry(id)?;
+            let can_resume = entry.record.state.can_resume();
+            let goes_on = entry.goes_on_after_all() | state.waive_plans(id)?;
+            if !goes_on && !can_resume {
+                return Err(Error::WrongState("this download is not paused, failed or cancelled"));
+            }
+            self.inner.start_queued(&mut state);
+            goes_on
+        };
+        if goes_on {
+            let _ = self.inner.save(id).await;
+        } else {
+            self.inner.enqueue(&[id]).await;
         }
-        if !self.inner.lock().entry(id)?.record.state.can_resume() {
-            return Err(Error::WrongState("this download is not paused, failed or cancelled"));
-        }
-        self.inner.enqueue(&[id]).await;
         self.get(id)
     }
 
     /// Stops and deletes the partial data, but keeps the entry.
     pub async fn cancel(&self, id: DownloadId) -> Result<DownloadInfo> {
         let _turn = self.inner.turn(id).await?;
+        if self.inner.stop_unpacking(&[id]).await {
+            return self.get(id);
+        }
         if !self.inner.lock().entry(id)?.record.state.can_cancel() {
             return Err(Error::WrongState("this download is already finished"));
         }
@@ -598,7 +655,10 @@ impl Engine {
         // Somebody may be starting one of them again, or still be deleting what is left of it.
         let (ids, _turns): (Vec<_>, Vec<_>) = {
             let state = self.inner.lock();
-            let finished = state.downloads.values().filter(|entry| entry.record.state.is_finished());
+            let finished = state
+                .downloads
+                .values()
+                .filter(|entry| entry.record.state.is_finished() && entry.unpacking.is_none());
             finished
                 .filter_map(|entry| Some((entry.record.id, entry.turn.clone().try_lock_owned().ok()?)))
                 .unzip()
@@ -612,6 +672,7 @@ impl Engine {
 
     /// Takes effect immediately, including on running downloads.
     pub async fn update_settings(&self, patch: SettingsPatch) -> Result<Settings> {
+        let patch = checks::checked(patch)?;
         if let Some(directory) = patch.download_dir.clone() {
             if !directory.is_absolute() {
                 return Err(Error::Invalid("the download folder must be an absolute path".into()));
@@ -662,7 +723,6 @@ impl Engine {
             }
             clamp(settings);
             let settings = settings.clone();
-            self.inner.limiter.set_rate(settings.speed_limit);
             self.inner.torrents.follow(&settings);
             self.inner.send(EngineEvent::Settings(settings.clone()));
             self.inner.start_queued(&mut state);
@@ -686,14 +746,19 @@ impl Engine {
         let snapshot = Snapshot {
             downloads: state.downloads.values().map(Entry::info).collect(),
             settings: state.settings.clone(),
-            status: EngineStatus::default(),
+            status: state.plans.status.clone(),
         };
         (snapshot, self.inner.events.subscribe())
     }
 
-    /// Whether anything is running or queued.
+    /// Whether anything is running, queued or planned.
     pub fn is_busy(&self) -> bool {
-        self.inner.lock().downloads.values().any(|entry| entry.record.state.can_pause())
+        let state = self.inner.lock();
+        state.plans.status.when_done_at.is_some()
+            || state
+                .downloads
+                .values()
+                .any(|entry| entry.record.state.can_pause() || entry.unpacking.is_some())
     }
 
     /// For devices that lose their network. All transfers stop, and none starts
@@ -778,6 +843,7 @@ impl Inner {
 
     /// Fills free slots from the queue.
     fn start_queued(self: &Arc<Self>, state: &mut State) {
+        self.follow_plans(state);
         self.start_seeding(state);
         while !state.shutting_down && !state.held {
             let active = state.downloads.values().filter(|entry| entry.record.state.is_active()).count();
@@ -785,6 +851,7 @@ impl Inner {
                 .downloads
                 .values()
                 .filter(|entry| entry.record.state == DownloadState::Queued && entry.live.is_none())
+                .filter(|entry| !state.has_to_wait(&entry.record))
                 .min_by_key(|entry| {
                     // Among those that have yielded, the priority would always bring back the same one.
                     let priority = (!entry.has_yielded).then_some(entry.record.priority);
@@ -810,14 +877,18 @@ impl Inner {
         if state.shutting_down || state.held {
             return;
         }
-        let mut has_started = false;
-        for entry in state.downloads.values_mut() {
-            if entry.record.state == DownloadState::Seeding && entry.live.is_none() {
+        let is_resting = |entry: &&Entry| {
+            entry.record.state == DownloadState::Seeding
+                && entry.live.is_none()
+                && !state.has_to_wait(&entry.record)
+        };
+        let ids: Vec<_> = state.downloads.values().filter(is_resting).map(|entry| entry.record.id).collect();
+        for id in &ids {
+            if let Some(entry) = state.downloads.get_mut(id) {
                 self.start(entry);
-                has_started = true;
             }
         }
-        if has_started {
+        if !ids.is_empty() {
             self.measure_regularly(state);
         }
     }
@@ -864,6 +935,8 @@ impl Inner {
             if matches!(outcome, Outcome::Completed) {
                 state.statistics.count(now(), 0, 0, 1);
             }
+            let unpacks = state.downloads.get(&id).is_some_and(|entry| state.is_to_unpack(&entry.record));
+            let deletes = state.settings.delete_unpacked;
             if let Some(entry) = state.downloads.get_mut(&id) {
                 let then = entry.live.take().map_or(DownloadState::Paused, |live| live.then);
                 let record = &mut entry.record;
@@ -872,8 +945,11 @@ impl Inner {
                     Outcome::Completed => {
                         record.state = DownloadState::Completed;
                         record.finished_at = Some(now());
+                        if unpacks {
+                            self.start_unpacking(entry, deletes);
+                        }
                         // Cookies are not needed any more.
-                        record.headers.clear();
+                        entry.record.headers.clear();
                     }
                     Outcome::Stopped | Outcome::Torrent(_) => record.state = then,
                     Outcome::Failed(message) => {
@@ -925,13 +1001,19 @@ impl Inner {
         if !self.wait_for(ended).await {
             return false;
         }
+        self.follow_plans(&mut self.lock());
         let _ = self.save_all(ids).await;
         true
     }
 
     /// Before the files are deleted, which nobody may write to any more.
     async fn stop_for_good(self: &Arc<Self>, ids: &[DownloadId]) -> Result<()> {
-        if self.stop(ids, DownloadState::Cancelled).await {
+        self.stop_unpacking(ids).await;
+        let is_unpacking = {
+            let state = self.lock();
+            ids.iter().filter_map(|id| state.downloads.get(id)).any(|entry| entry.unpacking.is_some())
+        };
+        if !is_unpacking && self.stop(ids, DownloadState::Cancelled).await {
             return Ok(());
         }
         let message = "the drive with this file does not respond. Try again when it does";
@@ -965,13 +1047,15 @@ impl Inner {
             for id in ids {
                 let Some(entry) = state.downloads.remove(id) else { continue };
                 files.extend(entry.record.own_part_path());
-                let is_file =
-                    entry.record.torrent.is_none() && entry.record.state == DownloadState::Completed;
+                let is_file = entry.record.torrent.is_none()
+                    && entry.record.state == DownloadState::Completed
+                    && !entry.record.plan.is_file_gone;
                 if delete_files && is_file {
                     files.push(entry.record.directory.join(&entry.record.filename));
                 }
                 self.send(EngineEvent::Removed(*id));
             }
+            self.follow_plans(&mut state);
         }
         let _ = self.save_all(ids).await;
         self.delete_torrents(torrents, delete_files).await?;
@@ -986,7 +1070,11 @@ impl Inner {
     fn begin_shutdown(&self) -> Vec<watch::Receiver<()>> {
         let mut state = self.lock();
         state.shutting_down = true;
-        state.requeue_running()
+        self.planner.notify_one();
+        let unpacking = state.downloads.values().filter_map(|entry| Some(entry.unpacking.as_ref()?.stop()));
+        let mut ended: Vec<_> = unpacking.collect();
+        ended.extend(state.requeue_running());
+        ended
     }
 
     /// False if that takes too long.
@@ -1105,8 +1193,11 @@ impl State {
 }
 
 impl Entry {
-    fn new(record: Record, initial: Option<Response>) -> Self {
+    fn new(record: Record, initial: Option<Response>, outlook: &Arc<planning::Outlook>) -> Self {
         Self {
+            note: outlook.note(&record),
+            outlook: outlook.clone(),
+            unpacking: None,
             record,
             turn: Arc::default(),
             history: History::default(),
@@ -1121,7 +1212,8 @@ impl Entry {
         }
     }
 
-    fn info(&self) -> DownloadInfo {
+    /// Without what [`planning::Outlook`] adds.
+    fn plain_info(&self) -> DownloadInfo {
         let record = &self.record;
         if let Some(torrent) = &record.torrent {
             return self.torrent_info(torrent);
@@ -1216,6 +1308,12 @@ impl Handle {
             entry.record.part = Some(part);
         }
         !taken
+    }
+
+    /// The folder for a file with this name. Call before creating it.
+    pub fn settle_directory(&self, name: &str) -> PathBuf {
+        let mut state = self.inner.lock();
+        state.settle_directory(self.id, name).expect("entries stay until their transfer has ended")
     }
 
     pub fn set_state(&self, state: DownloadState, error: Option<String>) {

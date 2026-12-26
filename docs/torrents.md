@@ -39,6 +39,13 @@ no calls into the own network, and nobody gets their content from us. A magnet l
 torrent is private, so the search behind it tells nobody but the trackers about us, and if it is, everybody whom
 no tracker has named is forgotten.
 
+**More trackers.** With `extra_trackers`, public torrents also ask those in `tracker_lists`, each on its own, next to
+theirs. The engine fetches these lists itself, once a day and only while a torrent runs, and keeps the last ones for
+the next start. An empty answer or an error page does not replace a list; the next attempt follows an hour later. A
+list may have 256 KB and 200 trackers, and all of them together count up to 40. Running torrents follow every change.
+Private torrents never hear of them. Neither does the search behind a magnet link, as nobody knows yet whether it is
+private.
+
 **Choosing.** Eight users get something at a time, those who give the most first; one place goes to somebody by
 chance and changes every 30 seconds. When the torrent is complete, those who take it the fastest come first.
 
@@ -125,7 +132,8 @@ A complete torrent is `seeding` and takes no place among the simultaneous downlo
 - when nobody has wanted anything for **30 minutes**,
 - or when the user pauses it.
 
-Until then the engine keeps running, also across restarts.
+Until then the engine keeps running, also across restarts. Outside of the hours for downloads nothing is sent, not
+even what the user has fetched by hand, and the state stays `seeding`.
 
 ## Bounds
 

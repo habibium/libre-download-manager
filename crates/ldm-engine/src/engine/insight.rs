@@ -149,7 +149,7 @@ impl State {
 
     /// Without a limit, lower priorities only get fewer connections.
     fn share_speed(&self) {
-        let limit = self.settings.speed_limit;
+        let limit = self.plans.speed_limit(&self.settings);
         let loading = || self.downloads.values().filter(|entry| entry.record.state.is_active());
         let live = || loading().filter_map(|entry| Some((entry, entry.live.as_ref()?)));
         if limit == 0 {

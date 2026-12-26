@@ -66,7 +66,8 @@ pub struct TextInput<'a> {
     pub uploaded: u64,
     pub upload_speed: u64,
     /// Says more than the word for the state, while it is queued, connecting or being processed: "Starts
-    /// at 02:00", "Joining picture and sound".
+    /// at 02:00", "Joining picture and sound". After the end, it goes with the size: "Not unpacked: the
+    /// archive needs a password".
     pub note: Option<&'a str>,
 }
 
@@ -112,7 +113,7 @@ pub fn display_text(input: &TextInput<'_>) -> DisplayText {
 
     let parts: &[&str] = match input.state {
         Downloading => &[&size, &speed, &eta],
-        Completed => &[&size],
+        Completed => &[&size, input.note.unwrap_or_default()],
         Seeding => &[&status, &size, &sent, &upload],
         Cancelled => &[&status],
         _ => &[&status, &size],
@@ -186,5 +187,7 @@ mod tests {
         assert_eq!(display_text(&input).summary, "Seeding · 100.0 MB · 40.0 MB sent · 250.0 kB/s");
         (input.state, input.note) = (DownloadState::Processing, Some("Joining picture and sound"));
         assert_eq!(display_text(&input).summary, "Joining picture and sound · 100.0 MB of 100.0 MB");
+        (input.state, input.note) = (DownloadState::Completed, Some("Not unpacked: the archive is damaged"));
+        assert_eq!(display_text(&input).summary, "100.0 MB · Not unpacked: the archive is damaged");
     }
 }

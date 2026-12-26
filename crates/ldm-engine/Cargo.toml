@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ldm-archive.workspace = true
 ldm-types.workspace = true
 bytes.workspace = true
 http-body-util = "0.1"
@@ -24,6 +25,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
 rustix = { workspace = true, features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]

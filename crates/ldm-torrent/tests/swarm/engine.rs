@@ -166,6 +166,46 @@ fn a_restart_and_a_crash() {
     });
 }
 
+/// Neither the torrent nor anybody else tells where its user is.
+#[test]
+fn lists_of_trackers() {
+    run(async {
+        let (server, tracker) = (TestServer::start().await, Tracker::start().await);
+        let list = format!("udp://nobody.invalid:1/announce\n\n{}\n", tracker.http());
+        let list = server.mount("/trackers.txt", Resource::html(list).content_type("text/plain"));
+        let torrent = folder();
+        let seed = User::seed(&torrent);
+        seed.trackers.send_replace(Arc::new([tracker.udp()]));
+        let _seed = seed.started();
+
+        let b = Bench::new().await;
+        b.settings(|s| s.tracker_lists = Some(vec![list.url()])).await;
+        let id = b.add(&torrent).await;
+        sleep(Duration::from_millis(500)).await;
+        assert!(list.hits().is_empty(), "nobody has asked for it");
+        // While it is running.
+        b.settings(|s| s.extra_trackers = Some(true)).await;
+        b.state(id, DownloadState::Seeding).await;
+        torrent.assert_files(&b.downloads());
+
+        // A private one stays among its own.
+        let known = tracker.announces().len();
+        let private = TestTorrent::file("private.bin", Content::new(9, MB)).private();
+        let id = b.add(&private).await;
+        b.state(id, DownloadState::Retrying).await;
+        assert_eq!(tracker.announces().len(), known);
+        assert_eq!(list.hits().len(), 1);
+        b.engine.shutdown().await;
+
+        // The next engine knows them already.
+        let engine = open(b.folder.path()).await;
+        let id = engine.add(AddRequest { torrent: Some(torrent.base64()), ..AddRequest::default() }).await;
+        engine.resume(id.unwrap().id).await.unwrap_err();
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(list.hits().len(), 1);
+    });
+}
+
 #[test]
 fn private_torrents_only_use_their_tracker() {
     run(async {
