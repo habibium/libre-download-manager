@@ -1377,6 +1377,7 @@ dependencies = [
  "bytes",
  "core-foundation",
  "encoding_rs",
+ "flate2",
  "http-body-util",
  "hyper",
  "hyper-util",
