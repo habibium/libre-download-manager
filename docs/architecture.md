@@ -199,9 +199,10 @@ its files.
 | `manual` | `http://`, `https://`, `socks5://` (names are looked up here) or `socks5h://` (names are looked up by the proxy). Without a scheme, `http` |
 | `none` | |
 
-- This computer and its network are always reached directly: names without a dot, those that end in `.local`,
-  `.lan`, `.internal`, `.home.arpa` or `.localhost`, and private addresses. `bypass` holds more: names, with
-  those below them, `*` for anything, addresses, networks such as `10.0.0.0/8`, each with a port if wanted.
+- This computer is always reached directly. `bypass` holds what else is: names, with those below them, `*` for
+  anything, addresses, networks such as `10.0.0.0/8`, each with a port if wanted. `<local>`, which is there at
+  first, stands for the network around: names without a dot, those that end in `.local`, `.lan`, `.internal` or
+  `.home.arpa`, and private addresses. Take it out for a proxy that leads into a private network, such as `ssh -D`.
 - An address that makes no sense is an error, and never a reason to go around the proxy.
 - A proxy for HTTP gets requests for `http` as a whole and is asked for a connection (`CONNECT`) for everything
   else. If it refuses that for FTP, it is asked to fetch the file itself.
