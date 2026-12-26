@@ -90,7 +90,8 @@ impl Inner {
         let result = self.move_to(id, name, directory, is_folder).await;
         if was_running {
             let mut state = self.lock();
-            let is_held = state.held || state.shutting_down;
+            let has_to_wait = state.downloads.get(&id).is_some_and(|entry| state.has_to_wait(&entry.record));
+            let is_held = state.held || state.shutting_down || has_to_wait;
             if let Ok(entry) = state.entry(id) {
                 let is_complete = entry.record.torrent.as_ref().is_some_and(|torrent| torrent.is_complete);
                 match (before, entry.record.state) {
@@ -126,6 +127,12 @@ impl Inner {
         let is_unfinished = !entry.record.state.has_file();
         if is_unfinished && entry.info().kind == Kind::Media {
             return Err(Error::WrongState("a video can only be moved when it is finished"));
+        }
+        if entry.unpacking.is_some() {
+            return Err(Error::WrongState("this archive is being unpacked. Move it when that is done"));
+        }
+        if entry.record.plan.is_file_gone {
+            return Err(Error::WrongState("the archive was deleted after unpacking it"));
         }
         let record = &mut entry.record;
         let name = match filename {
@@ -342,6 +349,10 @@ impl super::State {
 
 impl Record {
     fn settle_at(&mut self, home: Home, has_files: bool) {
+        if self.directory != home.directory {
+            // Somebody has chosen, so it is not sorted into the folder of a category any more.
+            self.plan.base = None;
+        }
         self.directory = home.directory;
         self.filename = home.filename;
         self.filename_fixed = true;

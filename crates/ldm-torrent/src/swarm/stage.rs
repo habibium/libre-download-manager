@@ -63,8 +63,12 @@ impl Stage {
             resume: None,
         };
         let settings = watch::channel(TorrentSettings::default()).1;
-        let network =
-            TorrentNetwork { transport: Arc::new(HttpTransport::new()), settings, cache: folder.to_owned() };
+        let network = TorrentNetwork {
+            transport: Arc::new(HttpTransport::new()),
+            settings,
+            trackers: watch::channel(Arc::default()).1,
+            cache: folder.to_owned(),
+        };
         let options = Options { bootstrap: Arc::new([]), local_discovery: false };
         let job = TorrentJob {
             place,

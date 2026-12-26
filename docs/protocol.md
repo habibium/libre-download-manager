@@ -39,7 +39,8 @@ user ID of every connecting process.
 ## Starting the engine
 
 A client that finds no engine starts `ldmd --detach` and retries. `ldm_ipc::Client::connect_or_start`
-does this. The engine exits by itself after two minutes without clients or unfinished work.
+does this. The engine exits by itself after two minutes without clients or unfinished work. Downloads that are
+planned for later count as unfinished.
 
 ## Methods
 
@@ -205,13 +206,83 @@ promised a file.
 
 ## Plans
 
-`start_at` holds a download back until then; `download.resume` starts it at once. Outside of
-`Settings::download_hours` nothing starts and what runs goes back into the queue, except for what the user resumes
-by hand meanwhile. In `slow_hours`, or with `slow_now`, `slow_limit` applies.
+`start_at` holds a download back until then. Setting it for a running download puts that back into the queue with
+its progress, and a paused one joins the queue. `null` starts it as soon as there is a place, and
+`download.resume` at once.
 
-`EngineStatus` tells what holds right now, as part of the snapshot and in `status` events. `engine.when_done` is
-for once: after the last download, `when_done_at` announces what happens a minute later. Setting `nothing` stops
-it. A client that shows downloads should show this too, with a button for that.
+Outside of `Settings::download_hours` nothing starts and what runs goes back into the queue, except for what the
+user resumes by hand meanwhile. That holds until the hours begin, or until the next pause. `download.resume_all`
+only takes back a pause, so what it resumes waits like others. To add something and start it right now, call
+`download.add` and then `download.resume`. Complete torrents are only sent to others in these hours. Checking and
+unpacking come to their end at any time.
+
+In `slow_hours`, or with `slow_now`, `slow_limit` takes the place of `speed_limit`, also if it is higher.
+
+- A window belongs to the day on which it begins. The same time twice means 24 hours from then on.
+- Everything follows the clock and the time zone of the computer as they are at that moment, also after they were
+  changed and after the computer has slept. A missed `start_at` is caught up on. A sleeping computer is not woken.
+- When clocks jump over the beginning of a window, it begins right after the jump. When an hour comes twice, the
+  first time counts.
+
+The status text of a queued download says what it waits for: "Starts at 02:00", "Starts on Monday at 02:00",
+"Waits until 01:00". A `start_at` outside of the hours shows when it will really start.
+
+`EngineStatus` tells what holds right now, as part of the snapshot and in `status` events.
+
+**When everything is done.** `engine.when_done` is for once: when nothing is running, queued or planned any more,
+`when_done_at` announces what happens a minute later. If that is so from the beginning, the minute begins at once.
+Setting `nothing` stops it. So does everything that starts, and then it counts again after that. A client that
+shows downloads should show this too, with a button to stop it.
+
+- Torrents that are complete do not hold it up. They are sent to others again after the next start.
+- If the last download is paused by hand, nothing happens, because its user is still there.
+- If the computer sleeps through the end of the minute, it is forgotten.
+- Only the user's own engine does it. One with another state folder (`LDM_STATE_DIR`) writes to its log what it
+  would do. The same goes for `keep_awake` and `start_at_login`.
+
+**The order of the queue.** `download.move` changes the place among queued downloads of the same priority. It fails
+with `4` for all others.
+
+## Folders and categories
+
+`category` in `DownloadInfo` is the one from the request or, without one, the first whose `extensions` hold the end
+of the file name. It follows a new name and changed categories. Torrents with several files have none.
+
+With `Settings::sort_into_folders`, files go into the `folder` of their category unless the request names a
+`directory`. Without a name in the request, the first answer of the server decides, so `directory` may change until
+then. `AddRequest::folder` adds a folder below that, whichever it is; it becomes a single harmless name.
+
+`settings.update` fails with `2` for more than 50 categories, for two with the same `id`, for folders with `..` in
+them and for file types that could not be the end of a name. It writes the types in lower case without a dot.
+
+## Unpacking
+
+With `Settings::unpack` or `AddRequest::unpack`, a finished archive is unpacked into a new folder next to it, with
+the name of the archive: ZIP, 7z, tar, also compressed with gzip, bzip2, xz or Zstandard, and single files compressed
+like that. `download.unpack` does it later, also a second time. The name has to end like that of an archive, because
+many other files, such as `.docx` and `.apk`, are ZIP archives inside.
+
+The state is `processing` meanwhile, and `downloaded` counts the bytes of the archive that are done. `unpacked` names
+the folder in the end. `pause` and `cancel` stop it and leave the finished download as it was.
+
+If it does not work, the download still is `completed`. Its `error` says why, such as "Not unpacked: the archive needs
+a password", and so does `text.summary`.
+
+`delete_unpacked` deletes the archive once everything is safely on disk, unless something had to be left out. Then
+`unpacked` is all that there is of the download, and `path` leads nowhere. The archive of a torrent stays, because
+others still get it.
+
+RAR is not supported. The licence of its only complete source code forbids to make a packer from it, which does not go
+together with the GPL, and the free programs for it do not read all of its versions.
+
+## After each download
+
+`Settings::run_after` names a program and its arguments, one per entry. The engine starts it itself, without a shell,
+so nothing in a file name can become a command. `{file}` in the arguments stands for the full path of the file, for
+the folder of a torrent, or for the unpacked folder if the archive is gone. The program has to be a full path or the
+name of one that is installed. It gets no input, its output is thrown away, and it goes on when the engine ends.
+
+It runs once for every download that gets complete, after unpacking. If it cannot be started, only the log says so.
 
 ## Checksums and mirrors
 
@@ -232,7 +303,7 @@ announces another length or none. The browser extension
 relies on this and gives up the browser's own download only after the engine has accepted.
 
 A verified download starts at once, even if `max_concurrent` is reached, because its link may work only
-this once.
+this once. Outside of the download hours and before its `start_at`, it waits all the same.
 
 If the client disconnects before it has received the answer, the engine drops the download again, unless it was
 in the list before: a torrent, or a download that has waited for this link.

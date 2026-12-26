@@ -62,6 +62,7 @@ a file with secrets: `ldm add URL --cookie '@cookies.txt'`.
 | Finished downloads | your Downloads folder, wherever you have moved it, or the `download-dir` setting |
 | Settings, list, log | `%LOCALAPPDATA%\libre-download-manager`, readable for your user only |
 | Programs, extension | `%LOCALAPPDATA%\Programs\Libre Download Manager` |
+| Start at login | the value "Libre Download Manager" in `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, if you want that |
 | Browser registration | `HKEY_CURRENT_USER\Software\<browser>\NativeMessagingHosts` |
 
 Like a browser, the engine marks finished files as coming from the internet, so Windows may ask before it opens
@@ -312,6 +313,25 @@ only talk to their own tracker. A port that is open in the router helps to find 
 or switch on `torrent-upnp` to let the engine ask the router. [docs/torrents.md](docs/torrents.md) tells how it
 works and what is missing.
 
+## Times, folders and archives
+
+All of this is in the settings of the app:
+
+- **Hours for downloads.** Outside of them, downloads wait, such as for the cheap or quiet hours of the night. What you
+  resume by hand runs at once. A single download can also start at a time of its own.
+- **Slow mode**, with a lower limit at certain hours or whenever you switch it on.
+- **When everything is done**, the computer can sleep or shut down. It announces that a minute before.
+- **Categories.** Videos, music, documents and others can go into folders of their own. Change the categories, their
+  file types and folders as you like.
+- **Unpack archives** into a folder next to them: ZIP, 7z and tar with all usual compressions. Archives with a password
+  and RAR archives need another program.
+- **Start at login**, so that planned and unfinished downloads go on by themselves, and **stay awake** while
+  something is loading.
+- **Run a program after each download**, such as a virus scanner. `{file}` in its arguments stands for the file.
+- **More trackers** for public torrents, from a list that is kept up to date.
+
+On phones, those that concern the whole device do nothing.
+
 ## Command line
 
 `ldm` alone opens a full screen, if it runs in a terminal; `ldm tui LINK` opens it with a form for that link.
@@ -426,6 +446,7 @@ fpath=(~/.local/share/zsh/site-functions $fpath)
 | Programs | `~/.local/bin/ldm`, `ldmd`, `ldm-gtk`, `ldm-native-host` |
 | Extension | `~/.local/share/libre-download-manager/extension` |
 | Completions | `bash-completion/completions/ldm`, `zsh/site-functions/_ldm` and `fish/vendor_completions.d/ldm.fish` in `~/.local/share` |
+| Start at login | `~/.config/autostart/io.github.habibium.LibreDownloadManager.Engine.desktop`, if you want that |
 | Browser registration | `NativeMessagingHosts/io.github.habibium.libre_download_manager.json` in the browser's profile directory; for Firefox, the same file in `~/.mozilla/native-messaging-hosts` |
 
 ## Uninstall on Linux

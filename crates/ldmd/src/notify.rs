@@ -21,7 +21,9 @@ pub async fn run(engine: Engine) {
     loop {
         match events.recv().await {
             Ok(EngineEvent::Added(download) | EngineEvent::Updated(download)) => {
-                if download.state.can_pause() {
+                if download.state == DownloadState::Processing {
+                    // An archive that is unpacked by hand was announced before.
+                } else if download.state.can_pause() {
                     running.insert(download.id);
                 } else if running.remove(&download.id) {
                     tokio::spawn(announce(engine.clone(), download));

@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::checksum::{Checksum, announced};
 use crate::disk;
-use crate::engine::TorrentRecord;
+use crate::engine::{Plan, TorrentRecord, TrackerLists};
 use crate::logins::SavedLogin;
 use crate::mirrors::Mirror;
 use crate::segments::{Span, Stretch};
@@ -201,6 +201,8 @@ pub(crate) struct Record {
     #[serde(default)]
     pub torrent: Option<TorrentRecord>,
     #[serde(default)]
+    pub plan: Plan,
+    #[serde(default)]
     pub link: LinkRecord,
 }
 
@@ -288,6 +290,7 @@ impl Record {
             peak_speed: 0,
             verified: false,
             torrent: None,
+            plan: Plan::default(),
             link: LinkRecord::default(),
         }
     }
@@ -295,11 +298,17 @@ impl Record {
     fn directories(&mut self) -> impl Iterator<Item = &mut PathBuf> {
         let LinkRecord { move_later, moving_to, .. } = &mut self.link;
         let next = moving_to.as_mut().map(|home| &mut home.directory);
-        std::iter::once(&mut self.directory).chain(move_later.as_mut()).chain(next)
+        std::iter::once(&mut self.directory).chain(move_later.as_mut()).chain(next).chain(self.plan.places())
     }
 
     pub fn part_path(&self) -> Option<PathBuf> {
         self.part.as_ref().map(|part| self.directory.join(part))
+    }
+
+    /// The name of the file, or `None` if a torrent makes a folder.
+    pub fn content_name(&self) -> Option<&str> {
+        let is_folder = self.torrent.as_ref().is_some_and(|torrent| torrent.is_folder);
+        (!is_folder).then_some(self.filename.as_str())
     }
 
     /// To delete with the download. The client of torrents deletes theirs, as only it knows which
@@ -463,6 +472,15 @@ impl Store {
     pub fn save_logins(&self, logins: &[SavedLogin]) -> io::Result<()> {
         self.check_open()?;
         write_json(&self.dir.join("logins.json"), &logins)
+    }
+
+    pub fn load_trackers(&self) -> TrackerLists {
+        read_json(&self.dir.join("trackers.json")).unwrap_or_default()
+    }
+
+    pub fn save_trackers(&self, lists: &TrackerLists) -> io::Result<()> {
+        self.check_open()?;
+        write_json(&self.dir.join("trackers.json"), lists)
     }
 
     pub fn load_downloads(&self) -> io::Result<Vec<Record>> {

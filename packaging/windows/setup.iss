@@ -89,6 +89,8 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#App}"; AppUserModelID: "{#AppU
 [Registry]
 ; Written by the engine when it shows its first notification.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppUserModelId}"; Flags: dontcreatekey uninsdeletekey
+; Written by the engine when the user wants it to start at login.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Libre Download Manager"; Flags: dontcreatekey uninsdeletevalue
 #if HasApp
 #define Torrents "Tasks: torrents torrentsinstead"
 Root: HKCU; Subkey: "Software\Classes\{#TorrentId}"; ValueType: string; ValueData: "Torrent file"; Flags: uninsdeletekey; {#Torrents}

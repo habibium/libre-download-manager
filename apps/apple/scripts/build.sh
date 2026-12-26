@@ -55,7 +55,10 @@ build_mac() {
     sign "$dist/$app"
     codesign --verify --deep --strict --verbose=2 "$dist/$app"
     for program in "$app" ldmd ldm ldm-native-host; do
-        lipo "$dist/$app/Contents/MacOS/${program%.app}" -verify_arch arm64 x86_64
+        # One at a time: the lipo of Xcode 27 takes a second one for a file.
+        for architecture in arm64 x86_64; do
+            lipo "$dist/$app/Contents/MacOS/${program%.app}" -verify_arch "$architecture"
+        done
     done
     test -f "$dist/$app/Contents/Resources/extension/manifest.json"
 

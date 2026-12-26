@@ -107,6 +107,23 @@ fn running_downloads() {
     });
 }
 
+/// Sorting by category must not take back what somebody has chosen.
+#[test]
+fn a_chosen_folder_counts_more_than_the_category() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.sort_into_folders = Some(true))).await;
+        let file = t.server.file("/a.mp4", MB);
+        let sorted = t.add_request(request(file.url(), |r| r.start_paused = true)).await;
+        assert_eq!(t.get(sorted).directory, t.downloads().join("Videos"));
+        let renamed = t.engine.relocate(sorted, Some("b.mp3".into()), None).await.unwrap();
+        assert_eq!(renamed.category.as_deref(), Some("music"));
+        let folder = t.root().join("mine");
+        t.engine.relocate(sorted, None, Some(folder.clone())).await.unwrap();
+        t.engine.resume(sorted).await.unwrap();
+        assert_eq!(t.delivers(sorted, file.content()).await.path(), folder.join("b.mp3"));
+    });
+}
+
 /// Without parts, an interruption would cost everything.
 #[test]
 fn running_downloads_that_cannot_be_resumed() {

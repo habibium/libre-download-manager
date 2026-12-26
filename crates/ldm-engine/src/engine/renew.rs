@@ -212,6 +212,10 @@ impl Inner {
         {
             let mut state = self.lock();
             let (is_held, position) = (state.held || state.shutting_down, state.take_queue_position());
+            if state.entry(id)?.record.state != DownloadState::Queued {
+                // As if it was resumed by hand.
+                state.waive_plans(id)?;
+            }
             let entry = state.entry(id)?;
             let was_waiting = entry.record.state == DownloadState::Queued;
             entry.awaits_until = None;
