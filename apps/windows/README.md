@@ -20,6 +20,16 @@ ends the process, and the engine keeps downloading.
 - **`Chart`** is one control for all graphs and maps. What it draws is a `Figure` of the Core: plain data that
   turns itself into shapes in the path syntax and labels, so tests check axes, positions and texts without a
   window. `App.xaml` maps the inks of a figure to colours, also for high contrast.
+- **`AddDialog`** asks the engine what the links are (`links.read`) while somebody types. A video is looked up at once
+  and shown by `VideoView`; if its programs are missing, `MediaToolsView` offers them in the same place, as it does in
+  the settings. `AddingViewModel` is what the dialog has in common with `PageDialog`, the links on a page: adding one
+  after the other, asking about what is in the list already, and keeping what was refused.
+- **`ChoicesView`** is the list with check marks for videos, languages and links. Up to 10,000 of them, so a filter
+  brings another collection instead of removing rows one by one.
+- **`PlansViewModel`** knows why downloads wait or are slow, and counts down the last minute before the computer
+  sleeps or shuts down. The banners above the list only show what it says.
+- **`FieldBox`** is a text field in the settings whose value counts once the user is done with it.
+- **The clipboard** is only read when the window gets the focus. What was offered once is remembered as a hash.
 - **`Poll`** asks for details and statistics once a second, and only while they are in view.
 - **`Removals`** hides what was removed for eight seconds before the engine hears about it. Closing the window
   makes it final.
@@ -52,6 +62,9 @@ dark, narrow and wide to `artifacts/screenshots`. After a failure the folder als
 `failure.txt`, the tree of controls. It needs a desktop, and switches the app theme of the user for the time it
 runs. `-HighContrast` adds pictures in high contrast.
 
+Most of the pictures for videos, links and plans come from there as well, because `ldm-demo` answers all methods at
+once and needs neither yt-dlp nor the internet.
+
 The pictures named `*-demo-*` show made-up downloads from `ldm-demo`, an engine that pretends, with torrents,
 mirrors, errors and names of all lengths. To look around in it yourself:
 
@@ -67,6 +80,9 @@ The tests of the Core run on Linux too:
 cargo build -p ldmd -p ldm-testserver -p ldm-demo && cargo build -p ldm-torrent --example offer
 cd apps/windows && dotnet test --project tests/LibreDownloadManager.Core.Tests
 ```
+
+`XamlTests` read the views themselves: whether every resource exists, also in WinUI, and whether everything has a
+name for screen readers. The XAML compiler checks neither.
 
 ### Build it on Linux
 

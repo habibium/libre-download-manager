@@ -87,7 +87,6 @@
                     Visibility="{x:Bind ViewModel.HasPicture, Mode=OneWay}" />
 
                 <Expander
-                    x:Name="SubtitlesBox"
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"
                     AutomationProperties.AutomationId="Subtitles"

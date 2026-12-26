@@ -248,7 +248,7 @@
                         <local:SpeedLimitEditor ViewModel="{x:Bind ViewModel.SpeedLimit}" />
                         <CheckBox
                             AutomationProperties.AutomationId="Unpack"
-                            Content="Unpack archives when they are there"
+                            Content="Unpack archives when they are finished"
                             IsChecked="{x:Bind local:AddDialog.Checked(ViewModel.Unpack), Mode=TwoWay, BindBack=SetUnpack}"
                             ToolTipService.ToolTip="Into a folder next to the archive" />
                         <StackPanel Spacing="8">

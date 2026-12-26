@@ -16,6 +16,12 @@ public class AdviceTests
     [InlineData("cannot connect to a.test: Connection refused", DownloadCommand.Resume)]
     [InlineData("nobody who has this file is online right now", DownloadCommand.Resume)]
     [InlineData("the torrent file is gone, add it once more", DownloadCommand.Remove)]
+    [InlineData("the programs for videos are missing", DownloadCommand.ShowVideoPrograms)]
+    [InlineData("this video needs FFmpeg, which is not there", DownloadCommand.ShowVideoPrograms)]
+    [InlineData("the site shows this only to users who are logged in", DownloadCommand.OpenPage)]
+    [InlineData("there is no video on this page", DownloadCommand.OpenPage)]
+    [InlineData("the site gets too many requests from here right now. Try again later", DownloadCommand.Resume)]
+    [InlineData("the proxy does not let this through", DownloadCommand.Resume)]
     [InlineData("something new", DownloadCommand.Resume)]
     public void The_first_step_fits_the_reason(string error, DownloadCommand first) =>
         Assert.Equal(first, Advice.On(error).Remedies[0]);

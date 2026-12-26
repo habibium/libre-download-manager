@@ -43,6 +43,12 @@ public sealed partial record Advice(string Hint, params IReadOnlyList<DownloadCo
     private static readonly Advice LogIn = new(
         "Open the page in the browser, log in there and use the button of the extension.",
         DownloadCommand.OpenPage, DownloadCommand.Resume);
+    private static readonly Advice Later = new(
+        "Sites hold back whoever asks too often. Try again later.", DownloadCommand.Resume, DownloadCommand.OpenPage);
+    private static readonly Advice NotPlayable = new(
+        "Open the page in the browser to see whether it plays there.", DownloadCommand.OpenPage, DownloadCommand.Resume);
+    private static readonly Advice NoProxy = new(
+        "Look at the proxy in the settings, under Network.", DownloadCommand.Resume);
     private static readonly Advice Unknown = new("", DownloadCommand.Resume);
 
     /// <summary>The engine says itself when this is the reason.</summary>
@@ -53,8 +59,11 @@ public sealed partial record Advice(string Hint, params IReadOnlyList<DownloadCo
     private static readonly (string[] Words, Advice Advice)[] Reasons =
     [
         (["checksum", "does not match", "damaged"], Damaged),
-        (["programs for videos"], NoPrograms),
-        (["log in", "logged in"], LogIn),
+        (["programs for videos", "needs ffmpeg"], NoPrograms),
+        (["log in", "logged in", "a login", "only accounts"], LogIn),
+        (["no video", "this video", "not live"], NotPlayable),
+        (["too many requests"], Later),
+        (["proxy"], NoProxy),
         (["nobody who", "nobody is there"], NobodyThere),
         (["torrent file is gone"], AddAgain),
         (["disk is full", "not enough space", "no space left", "quota"], NoSpace),

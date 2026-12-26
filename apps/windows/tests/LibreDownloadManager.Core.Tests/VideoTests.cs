@@ -153,6 +153,15 @@ public class VideoTests
         Assert.True(await add.SubmitAsync());
         Assert.Null(Assert.Single(Requests).Media);
 
+        // The engine knows best what to do, so its words are not repeated.
+        engine.Video = _ => throw FakeEngine.Refusal("open the video in the browser and log in there", ErrorCodes.NeedsLogin);
+        await add.Video.LookAsync("https://a.test/news.html");
+        Assert.Equal("Open the video in the browser and log in there", add.Video.Problem);
+        engine.Video = _ => throw FakeEngine.Refusal("the site wants a login", ErrorCodes.NeedsLogin);
+        await add.Video.LookAsync("https://a.test/news.html");
+        Assert.EndsWith("the button of the extension there.", add.Video.Problem, StringComparison.Ordinal);
+        engine.Video = null;
+
         // From the menu of a download that turned out to be a page.
         add = Create();
         await add.TakeAsync(new Offer(["https://a.test/clip"], []) { WantsVideo = true });

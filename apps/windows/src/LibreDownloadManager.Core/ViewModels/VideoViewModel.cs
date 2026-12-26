@@ -163,7 +163,8 @@ public sealed class VideoViewModel : Observable
                 NeedTools();
                 return;
             }
-            Enter(Stage.Failed, refusal.Code == ErrorCodes.NeedsLogin
+            var saysHow = refusal.Message.Contains("browser", StringComparison.OrdinalIgnoreCase);
+            Enter(Stage.Failed, refusal.Code == ErrorCodes.NeedsLogin && !saysHow
                 ? $"{refusal.Message}. Open the page in the browser and use the button of the extension there."
                 : refusal.Message);
         }
