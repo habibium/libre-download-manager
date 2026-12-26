@@ -813,6 +813,11 @@ public sealed class MainViewModel : Observable
         {
             shell.OpenFile(info.FilePath);
         }
+        else if (info.Unpacked is { } folder && await ExistsAsync(folder))
+        {
+            // The archive was deleted once everything in it was there.
+            shell.OpenFile(folder);
+        }
         else
         {
             shell.Show(new Notice($"“{info.Filename}” has been moved or deleted", IsError: true));
@@ -824,6 +829,10 @@ public sealed class MainViewModel : Observable
         if (await ExistsAsync(info.FilePath))
         {
             shell.SelectInExplorer(info.FilePath);
+        }
+        else if (info.Unpacked is { } folder && await ExistsAsync(folder))
+        {
+            shell.SelectInExplorer(folder);
         }
         else
         {

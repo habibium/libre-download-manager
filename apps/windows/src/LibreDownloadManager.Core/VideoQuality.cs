@@ -20,7 +20,8 @@ public sealed record VideoQuality(string Label, MediaFormat Format, uint? MaxHei
             _ =>
             [
                 new(WithSize("Best", preview.Qualities[0].Size), MediaFormat.Best),
-                .. preview.Qualities.Select(
+                // Without a height, it is the only one, and the best.
+                .. preview.Qualities.Where(quality => quality.Height > 0).Select(
                     quality => new VideoQuality(WithSize($"{quality.Height}p", quality.Size), MediaFormat.Best, quality.Height)),
                 .. sound,
             ],

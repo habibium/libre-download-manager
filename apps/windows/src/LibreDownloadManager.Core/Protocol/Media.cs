@@ -47,6 +47,7 @@ public sealed record MediaPreview
 
 public sealed record MediaQuality
 {
+    /// <summary>Of the shorter side. 0 if the site does not tell.</summary>
     public uint Height { get; init; }
     public uint Fps { get; init; }
     public ulong? Size { get; init; }

@@ -47,7 +47,7 @@ public class DownloadViewModelTests
     }
 
     [Theory]
-    [InlineData(Downloading, "Pause, Limit speed…|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Cancel, Remove from list")]
+    [InlineData(Downloading, "Pause, Start later…, Limit speed…|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Cancel, Remove from list")]
     [InlineData(Paused, "Resume, Start later…, Limit speed…|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Cancel, Remove from list")]
     [InlineData(Failed, "Retry, Start over, Enter new link…|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Cancel, Remove from list")]
     [InlineData(Cancelled, "Download again|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Remove from list")]

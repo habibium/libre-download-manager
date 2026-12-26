@@ -97,6 +97,17 @@ public class VideoTests
     }
 
     [Fact]
+    public async Task A_site_that_does_not_tell_the_height_has_one_quality()
+    {
+        engine.Video = _ => Task.FromResult(new MediaPreview { Title = "Clip", Qualities = [new MediaQuality { Size = 5_000_000 }] });
+        var add = Create(new MediaSettings { MaxHeight = 720 });
+        add.Text = Page;
+        await Eventually.True(() => add.Video.IsReady);
+        Assert.Equal(["Best · 5.0\u00A0MB", "Sound only", "Sound only as MP3"], add.Video.Qualities);
+        Assert.Equal(0, add.Video.QualityIndex);
+    }
+
+    [Fact]
     public async Task A_playlist_becomes_a_folder_with_the_chosen_videos()
     {
         engine.Video = _ => Task.FromResult(Lectures);

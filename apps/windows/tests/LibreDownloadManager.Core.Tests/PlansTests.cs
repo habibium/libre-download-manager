@@ -165,6 +165,12 @@ public sealed class PlansTests : IDisposable
         Assert.False(Row(1).Allows(DownloadCommand.Unpack));
         await main.RunAsync([Row(1)], DownloadCommand.OpenUnpacked);
         Assert.Equal("open /downloads/a", shell.Opened[^1]);
+        // Only the content is left if the settings delete archives.
+        main.Receive(new EngineMessage.Updated(Info(1, Completed) with { Filename = "a.tar.gz", Unpacked = folder }));
+        await main.RunAsync([Row(1)], DownloadCommand.Open);
+        await main.RunAsync([Row(1)], DownloadCommand.ShowInExplorer);
+        Assert.Equal([$"open {folder}", $"select {folder}"], shell.Opened[^2..]);
+        Assert.False(new DownloadViewModel(Info(3, Completed) with { Filename = "a.rar", Category = "archive" }).Allows(DownloadCommand.Unpack));
     }
 
     [Fact]

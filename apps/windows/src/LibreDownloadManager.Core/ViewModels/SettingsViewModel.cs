@@ -464,7 +464,7 @@ public sealed class SettingsViewModel : Observable
     {
         SpeedLimit.Load(shown.SpeedLimit);
         UploadLimit.Load(shown.UploadLimit);
-        SlowLimit.Load(shown.SlowLimit);
+        SlowLimit.Load(Math.Max(shown.SlowLimit, SpeedInput.Lowest));
         SlowHours.Load(shown.SlowHours);
         DownloadHours.Load(shown.DownloadHours);
         var usual = VideoQuality.Usual(shown.Media.MaxHeight);

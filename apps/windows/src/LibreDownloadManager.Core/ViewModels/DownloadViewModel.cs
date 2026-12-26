@@ -8,10 +8,10 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
     /// <summary>Longer endings are part of the name, as in "Dr. Strangelove".</summary>
     private const int LongestExtension = 12;
 
-    /// <summary>Not by the category, which the user can change, and without disk images, which Windows opens itself.</summary>
+    /// <summary>Those that the engine can unpack. The category also holds others, such as RAR and disk images.</summary>
     private static readonly HashSet<string> Archives = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".txz", ".zst", ".lz4", ".cab",
+        ".zip", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz", ".tbz2", ".xz", ".txz", ".zst", ".tzst",
     };
 
     public ulong Id => Info.Id;
@@ -92,7 +92,9 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.EnterNewLink => HasFailed && Info.Kind == DownloadKind.Http,
         DownloadCommand.StopWaiting => AwaitsLink,
         DownloadCommand.StartNow => Info is { State: DownloadState.Queued, StartAt: not null },
-        DownloadCommand.ChangeTime => Info.State is DownloadState.Queued or DownloadState.Paused,
+        // A running one goes back into the queue. When everything is there, nothing is left to wait for.
+        DownloadCommand.ChangeTime => Info.State is DownloadState.Queued or DownloadState.Paused or DownloadState.Connecting
+            or DownloadState.Downloading or DownloadState.Retrying,
         DownloadCommand.MoveToTop or DownloadCommand.MoveUp or DownloadCommand.MoveDown or DownloadCommand.MoveToEnd =>
             Info is { State: DownloadState.Queued, StartAt: null },
         DownloadCommand.Unpack => Info is { State: DownloadState.Completed, Unpacked: null } && IsArchive,
