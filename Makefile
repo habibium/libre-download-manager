@@ -46,7 +46,7 @@ if [ -f "$(DATADIR)/applications/mimeinfo.cache" ]; then \
 	update-desktop-database -q "$(DATADIR)/applications" || true; fi
 endef
 
-.PHONY: all build xpi dist dist-android install uninstall test test-rust test-extension test-extension-firefox test-install test-torrents test-linux-ui
+.PHONY: all build xpi dist dist-android dist-mac install uninstall test test-rust test-extension test-extension-firefox test-install test-torrents test-linux-ui
 
 all: build
 
@@ -83,6 +83,14 @@ dist-android:
 		cp "apps/android/app/build/outputs/apk/release/app-$$abi-release.apk" \
 			"$(DIST)/$(PACKAGE)-android-$$abi.apk" || exit 1; \
 	done
+
+# On a Mac that can be reached with SSH, in a folder of its own there: make dist-mac MAC=host
+MAC ?=
+MAC_DIR ?= ldm-build
+MAC_JOBS ?=
+REF ?= HEAD
+dist-mac:
+	scripts/build-on-mac.sh "$(MAC)" "$(MAC_DIR)" "$(REF)" "$(MAC_JOBS)" $(DIST)
 
 install: build
 	for program in $(PROGRAMS); do \
