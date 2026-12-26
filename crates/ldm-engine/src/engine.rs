@@ -26,7 +26,7 @@ use ldm_types::{
 use tokio::runtime;
 use tokio::sync::{Notify, OwnedMutexGuard, OwnedRwLockReadGuard, Semaphore, broadcast, watch};
 use tokio::task::{JoinError, JoinSet};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::checksum::Checksum;
 use crate::clock::{Clock, SystemClock};
@@ -94,6 +94,8 @@ pub struct EngineConfig {
     /// Without one, magnet links are refused and `.torrent` files are files like any other.
     pub torrents: Option<Arc<dyn TorrentClient>>,
     pub torrent_patience: TorrentPatience,
+    /// How long [`Engine::await_link`] waits for a click in the browser.
+    pub link_patience: Duration,
     /// For the hours of the week and planned downloads.
     pub clock: Arc<dyn Clock>,
     pub plan_timing: PlanTiming,
@@ -109,6 +111,7 @@ impl EngineConfig {
             timing: Timing::default(),
             torrents: None,
             torrent_patience: TorrentPatience::default(),
+            link_patience: Duration::from_secs(600),
             clock: Arc::new(SystemClock),
             plan_timing: PlanTiming::default(),
         }
@@ -173,6 +176,7 @@ struct Inner {
     transport: Arc<dyn Transport>,
     github: Arc<GitHub>,
     timing: Timing,
+    link_patience: Duration,
     limiter: Arc<Limiter>,
     logins: Arc<Logins>,
     events: broadcast::Sender<EngineEvent>,
@@ -181,6 +185,8 @@ struct Inner {
     torrents: torrents::Torrents,
     /// Taken for reading to change single downloads, and for writing to stop or hand over all of them.
     changes: Arc<tokio::sync::RwLock<()>>,
+    /// Taken for reading from the end of a transfer until its result is saved, which a shutdown waits for.
+    ending: Arc<tokio::sync::RwLock<()>>,
     /// Two requests for the same torrent must not both find that it is new.
     adding: tokio::sync::Mutex<()>,
     /// Wakes up whoever watches the clock.
@@ -362,11 +368,13 @@ impl Engine {
             transport,
             github: Arc::default(),
             timing: config.timing,
+            link_patience: config.link_patience,
             logins: Arc::new(Logins::new(logins)),
             events: broadcast::Sender::new(EVENT_BACKLOG),
             runtime: runtime::Handle::current(),
             torrents,
             changes: Arc::default(),
+            ending: Arc::default(),
             adding: tokio::sync::Mutex::default(),
             planner: Arc::default(),
             unpacking: Semaphore::new(1),
@@ -805,6 +813,10 @@ impl Engine {
     /// queued continue on the next `open`.
     pub async fn shutdown(&self) {
         self.inner.wait_for(self.inner.begin_shutdown()).await;
+        // What has ended by itself a moment before is not among those.
+        let (ending, patience) = (self.inner.ending.clone(), self.inner.timing.ending);
+        let saved = async move { timeout(patience, ending.write_owned()).await.is_ok() };
+        let _ = self.inner.runtime.spawn(saved).await;
         self.inner.save_statistics().await;
         let inner = self.inner.clone();
         // The state may be opened again from here on, even while clones of this engine exist.
@@ -952,6 +964,7 @@ impl Inner {
     }
 
     async fn ended(self: &Arc<Self>, id: DownloadId, outcome: Outcome) {
+        let _ending = self.ending.read().await;
         {
             let mut state = self.lock();
             let received = state.entry(id).map_or(0, |entry| entry.measure(Instant::now()));

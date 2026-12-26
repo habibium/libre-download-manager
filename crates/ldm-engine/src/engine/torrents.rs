@@ -930,6 +930,7 @@ impl Inner {
     }
 
     async fn torrent_ended(self: &Arc<Self>, id: DownloadId, outcome: Result<TorrentOutcome>) {
+        let _ending = self.ending.read().await;
         let ratio = self.lock().settings.seed_ratio;
         {
             let mut state = self.lock();
