@@ -502,6 +502,47 @@ fn with_extension(name: &str, old: &str) -> String {
 mod tests {
     use super::*;
 
+    /// As the state is found after a crash in the middle.
+    #[test]
+    fn an_interrupted_move() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, new) = (root.path().join("old"), root.path().join("new"));
+        for (part, there, files, is_moved) in [
+            // Renamed, but not noted yet.
+            (Some("a.part"), "b.part", vec!["new/b.part"], true),
+            (None, "b", vec!["new/b"], true),
+            // Copied halfway.
+            (Some("a.part"), "b.part", vec!["old/a.part", "new/b.part"], false),
+            (None, "b.part", vec!["old/a", "new/b.part"], false),
+            // Not even begun, and a file of somebody else has the name since then.
+            (None, "b", vec!["old/a", "new/b"], false),
+            // On a drive that is not there.
+            (Some("a.part"), "b.part", vec![], false),
+        ] {
+            fs::create_dir_all(&old).unwrap();
+            fs::create_dir_all(&new).unwrap();
+            for file in &files {
+                fs::write(root.path().join(file), "x").unwrap();
+            }
+            let mut record = Record::new(1, 1);
+            (record.directory, record.filename) = (old.clone(), "a".into());
+            record.part = part.map(str::to_owned);
+            record.link.moving_to =
+                Some(Home { directory: new.clone(), filename: "b".into(), part: Some("b.part".into()) });
+            record.finish_move();
+            assert!(record.link.moving_to.is_none());
+            let expected = if is_moved { (&new, "b") } else { (&old, "a") };
+            assert_eq!((&record.directory, record.filename.as_str()), expected, "{files:?}");
+            assert_eq!(record.part.is_some(), part.is_some());
+            // What was copied halfway is gone, and nothing else.
+            let is_leftover = !is_moved && there == "b.part" && files.len() == 2;
+            assert_eq!(new.join(there).exists(), !files.is_empty() && !is_leftover, "{files:?}");
+            assert!(is_moved || files.is_empty() || old.join(part.unwrap_or("a")).exists());
+            fs::remove_dir_all(&old).unwrap();
+            fs::remove_dir_all(&new).unwrap();
+        }
+    }
+
     #[test]
     fn the_extension_stays() {
         for (new, old, name) in [
