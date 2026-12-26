@@ -106,6 +106,7 @@ public sealed class PlansTests : IDisposable
         };
         await main.RunAsync([Row(2)], DownloadCommand.EnterNewLink);
         Assert.Equal(("download.renew", new RenewParams(2, "https://a.test/new")), engine.Calls[^1]);
+        Assert.Equal(["download.renew"], engine.SlowCalls);
     }
 
     [Fact]
@@ -157,6 +158,9 @@ public sealed class PlansTests : IDisposable
         engine.Calls.Clear();
         await main.RunAsync([Row(1), Row(2)], DownloadCommand.MoveToFolder);
         Assert.Equal([("download.relocate", new RelocateParams(1, Directory: "/other"))], engine.Calls);
+        // To another drive, that takes as long as copying does.
+        Assert.Equal(["download.relocate", "download.relocate"], engine.SlowCalls);
+        Assert.False(new DownloadViewModel(Info(3, Downloading) with { Kind = DownloadKind.Media }).Allows(DownloadCommand.Rename));
         Assert.True(Row(1).Allows(DownloadCommand.Unpack));
         Assert.False(Row(2).Allows(DownloadCommand.Unpack));
         await main.RunAsync([Row(1)], DownloadCommand.Unpack);

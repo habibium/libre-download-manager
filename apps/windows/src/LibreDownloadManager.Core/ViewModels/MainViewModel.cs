@@ -748,7 +748,7 @@ public sealed class MainViewModel : Observable
         var hasMoved = true;
         foreach (var info in infos.Where(info => info.Directory != folder))
         {
-            hasMoved &= await SendAsync(Methods.Relocate, new RelocateParams(info.Id, Directory: folder));
+            hasMoved &= await SendAsync(Methods.Relocate, new RelocateParams(info.Id, Directory: folder), takesLong: true);
         }
         return hasMoved;
     }
@@ -762,7 +762,7 @@ public sealed class MainViewModel : Observable
         });
         if (name is not null && name.Trim() != download.Filename)
         {
-            await SendAsync(Methods.Relocate, new RelocateParams(download.Id, Filename: name.Trim()));
+            await SendAsync(Methods.Relocate, new RelocateParams(download.Id, Filename: name.Trim()), takesLong: true);
         }
     }
 
@@ -778,7 +778,7 @@ public sealed class MainViewModel : Observable
         });
         if (link is not null)
         {
-            await SendAsync(Methods.Renew, new RenewParams(info.Id, link.Trim()));
+            await SendAsync(Methods.Renew, new RenewParams(info.Id, link.Trim()), takesLong: true);
         }
     }
 
@@ -843,11 +843,15 @@ public sealed class MainViewModel : Observable
     /// <summary>In the background, because a network drive can take its time. Torrents can be folders.</summary>
     private static Task<bool> ExistsAsync(string path) => Task.Run(() => Path.Exists(path));
 
-    private async Task<bool> SendAsync<TParams, TResult>(Method<TParams, TResult> method, TParams parameters)
+    /// <param name="takesLong">
+    /// Copies a file to another drive or waits for a server, so it must not hold up other commands.
+    /// </param>
+    private async Task<bool> SendAsync<TParams, TResult>(
+        Method<TParams, TResult> method, TParams parameters, bool takesLong = false)
     {
         try
         {
-            await engine.CallAsync(method, parameters);
+            await (takesLong ? engine.AskAsync(method, parameters, CancellationToken.None) : engine.CallAsync(method, parameters));
             return true;
         }
         catch (EngineException error)

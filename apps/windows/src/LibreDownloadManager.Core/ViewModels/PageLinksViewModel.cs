@@ -105,13 +105,13 @@ public sealed class PageLinksViewModel : AddingViewModel
         ? "Add"
         : $"Add {Format.Count(Choices.ChosenCount, "download", "downloads")}";
 
-    /// <summary>What was typed, with the usual beginning if it is missing.</summary>
+    /// <summary>What was typed, with the usual beginning if it is missing. An FTP folder counts as a page.</summary>
     private string? Page
     {
         get
         {
             var typed = Address.Trim();
-            return Links.IsWebLink(typed) ? typed
+            return Links.IsLink(typed) && !Links.IsMagnet(typed) ? typed
                 : typed.Contains('.') && Links.IsWebLink($"https://{typed}") && !typed.Contains("://", StringComparison.Ordinal) ? $"https://{typed}"
                 : null;
         }

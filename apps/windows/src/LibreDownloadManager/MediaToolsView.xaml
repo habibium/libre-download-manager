@@ -9,9 +9,9 @@
     <StackPanel Spacing="8">
         <TextBlock
             AutomationProperties.AutomationId="ToolsInvitation"
-            Text="{x:Bind ViewModel.Invitation, Mode=OneWay}"
+            Text="{x:Bind ViewModel.Message, Mode=OneWay}"
             TextWrapping="Wrap"
-            Visibility="{x:Bind local:MediaToolsView.WhenMissing(ViewModel.IsKnown, ViewModel.IsReady), Mode=OneWay}" />
+            Visibility="{x:Bind ViewModel.HasMessage, Mode=OneWay}" />
         <ItemsControl x:Name="Tools" IsTabStop="False" Visibility="Collapsed">
             <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:ToolRow">

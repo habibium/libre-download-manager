@@ -85,7 +85,7 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
         DownloadCommand.LimitSpeed => !Info.State.HasFile && !Info.State.IsFinished,
         DownloadCommand.Cancel => Info.State.CanCancel,
         DownloadCommand.StartOver => HasFailed,
-        DownloadCommand.ChooseFolder => HasFailed,
+        DownloadCommand.ChooseFolder => HasFailed && Info.Kind != DownloadKind.Media,
         DownloadCommand.OpenPage => Links.IsWebLink(Page),
         DownloadCommand.CopyLink => Info.Url.Length > 0,
         DownloadCommand.GetNewLink => HasFailed && Info.NeedsNewLink && Links.IsWebLink(Info.Page ?? ""),
@@ -97,6 +97,8 @@ public sealed class DownloadViewModel(DownloadInfo info) : Observable
             or DownloadState.Downloading or DownloadState.Retrying,
         DownloadCommand.MoveToTop or DownloadCommand.MoveUp or DownloadCommand.MoveDown or DownloadCommand.MoveToEnd =>
             Info is { State: DownloadState.Queued, StartAt: null },
+        // yt-dlp still writes into a folder of its own.
+        DownloadCommand.Rename or DownloadCommand.MoveToFolder => Info.Kind != DownloadKind.Media || Info.State.HasFile,
         DownloadCommand.Unpack => Info is { State: DownloadState.Completed, Unpacked: null } && IsArchive,
         DownloadCommand.OpenUnpacked => Info.Unpacked is not null,
         DownloadCommand.LookForVideo => Info is { State: DownloadState.Completed, IsPage: true } && Links.IsWebLink(Info.Url),

@@ -19,8 +19,8 @@ public sealed class MediaToolsViewModel(IEngine engine, TimeProvider? clock = nu
     private bool isFollowing;
     private bool isClosed;
 
-    /// <summary>Everything that is required has just arrived.</summary>
-    public event Action? BecameReady;
+    /// <summary>Something that was missing has just arrived.</summary>
+    public event Action? Arrived;
 
     public ObservableCollection<ToolRow> Rows { get; } = [];
 
@@ -37,7 +37,24 @@ public sealed class MediaToolsViewModel(IEngine engine, TimeProvider? clock = nu
 
     /// <summary>Something is missing or old.</summary>
     public bool CanInstall => tools is { IsSupported: true, DownloadSize: > 0 } && !IsInstalling;
-    public string InstallLabel => $"{(IsReady ? "Update" : "Get them")} ({Format.Size(tools?.DownloadSize ?? 0)})";
+    public string InstallLabel =>
+        $"{Missing.Count switch { 0 => "Update", 1 => "Get it", _ => "Get them" }} ({Format.Size(tools?.DownloadSize ?? 0)})";
+
+    /// <summary>Videos work, but not as well as they could.</summary>
+    public bool OffersMore => IsReady && Missing.Count > 0 && (CanInstall || IsInstalling);
+
+    /// <summary>"FFmpeg is missing. Without it, many videos come in a low quality only."</summary>
+    private string Improvement => string.Join(' ', new[]
+    {
+        $"{Enumerate(Missing.Select(tool => tool.Name))} {(Missing.Count == 1 ? "is" : "are")} missing.",
+        Missing.Count > 0 && Missing[0].Note is { Length: > 0 } note ? $"{note.TrimEnd('.')}." : "",
+    }).TrimEnd();
+
+    /// <summary>What to say next to the button, or empty.</summary>
+    public string Message => !IsKnown ? "" : !IsReady ? Invitation : OffersMore ? Improvement : "";
+    public bool HasMessage => Message.Length > 0;
+
+    private IReadOnlyList<MediaTool> Missing => [.. (tools?.Tools ?? []).Where(tool => tool.Origin == ToolOrigin.Missing)];
     /// <summary>Only what the engine has fetched itself.</summary>
     public bool CanRemove => tools?.Tools.Any(tool => tool.Origin == ToolOrigin.Own) == true && !IsInstalling;
 
@@ -50,20 +67,25 @@ public sealed class MediaToolsViewModel(IEngine engine, TimeProvider? clock = nu
             {
                 return "This computer cannot run the programs that videos need.";
             }
-            var missing = tools?.Tools.Where(tool => tool is { IsRequired: true, Origin: ToolOrigin.Missing })
-                .Select(tool => tool.Name).ToList() ?? [];
+            var missing = Missing;
             var size = tools is { DownloadSize: > 0 } ? $" ({Format.Size(tools.DownloadSize)})" : "";
             return Format.Unbroken(missing switch
             {
                 [] => $"Videos need programs that are missing. They are free and come from their projects on GitHub{size}.",
-                [var one] => $"Videos need {one}. It is free and comes from its project on GitHub{size}.",
-                [var one, var other] =>
-                    $"Videos need {one} and {other}. Both are free and come from their projects on GitHub{size}.",
-                _ => $"Videos need {string.Join(", ", missing.SkipLast(1))} and {missing[^1]}. "
-                    + $"They are free and come from their projects on GitHub{size}.",
+                [var one] => $"Videos need {one.Name}. It is free and comes from its project on GitHub{size}.",
+                _ => $"Videos need {Enumerate(missing.Select(tool => tool.Name))}. "
+                    + $"{(missing.Count == 2 ? "Both" : "All")} are free and come from their projects on GitHub{size}.",
             });
         }
     }
+
+    /// <summary>"yt-dlp, FFmpeg and QuickJS"</summary>
+    private static string Enumerate(IEnumerable<string> names) => names.ToList() switch
+    {
+        [] => "",
+        [var one] => one,
+        [.. var first, var last] => $"{string.Join(", ", first)} and {last}",
+    };
 
     public Task LoadAsync() => AskAsync(Methods.MediaTools);
 
@@ -96,7 +118,7 @@ public sealed class MediaToolsViewModel(IEngine engine, TimeProvider? clock = nu
 
     internal void Show(MediaTools answer)
     {
-        var wasReady = tools is null || tools.IsReady;
+        var before = tools is null ? int.MinValue : Missing.Count;
         tools = answer;
         problem = "";
         Rows.Clear();
@@ -106,9 +128,9 @@ public sealed class MediaToolsViewModel(IEngine engine, TimeProvider? clock = nu
                 tool.Version is { Length: > 0 } version ? $"{tool.Name} {version}" : tool.Name, Describe(tool)));
         }
         Refresh();
-        if (IsReady && !wasReady)
+        if (IsReady && Missing.Count < before)
         {
-            BecameReady?.Invoke();
+            Arrived?.Invoke();
         }
         if (answer.Progress is not null && !isFollowing)
         {
@@ -151,7 +173,8 @@ public sealed class MediaToolsViewModel(IEngine engine, TimeProvider? clock = nu
         foreach (var name in (ReadOnlySpan<string>)
         [
             nameof(IsKnown), nameof(IsReady), nameof(IsInstalling), nameof(Progress), nameof(ProgressText), nameof(Problem),
-            nameof(HasProblem), nameof(CanInstall), nameof(InstallLabel), nameof(CanRemove), nameof(Invitation),
+            nameof(HasProblem), nameof(CanInstall), nameof(InstallLabel), nameof(CanRemove), nameof(Invitation), nameof(OffersMore),
+            nameof(Message), nameof(HasMessage),
         ])
         {
             Notify(name);

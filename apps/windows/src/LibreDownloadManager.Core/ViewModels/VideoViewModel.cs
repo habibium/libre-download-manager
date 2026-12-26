@@ -37,9 +37,10 @@ public sealed class VideoViewModel : Observable
         this.settings = settings;
         Tools = tools;
         playsEverywhere = settings.Format == MediaFormat.Compatible;
-        tools.BecameReady += () =>
+        tools.Arrived += () =>
         {
-            if (stage == Stage.NeedsTools && url.Length > 0)
+            // With FFmpeg, the same page has more to choose from.
+            if (stage is Stage.NeedsTools or Stage.Ready && url.Length > 0)
             {
                 _ = LookAsync(url);
             }
@@ -237,6 +238,7 @@ public sealed class VideoViewModel : Observable
                 entry.Duration is { } seconds ? Format.Unbroken(Format.Duration(seconds)) : "")),
             _ => true);
         Enter(Stage.Ready);
+        _ = Tools.LoadAsync();
     }
 
     private void Enter(Stage next, string problem = "")

@@ -44,6 +44,10 @@ public class PageLinksViewModelTests
     public async Task Sorts_the_links_by_what_they_lead_to()
     {
         Assert.False(page.CanLook);
+        page.Address = "ftp://a.test/pub/";
+        Assert.True(page.CanLook);
+        page.Address = "magnet:?xt=urn:btih:00";
+        Assert.False(page.CanLook);
         page.Address = "a.test/course";
         Assert.True(page.CanLook);
         await page.LookAsync();
