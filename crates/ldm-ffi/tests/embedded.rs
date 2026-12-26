@@ -118,3 +118,56 @@ fn an_app_looks_into_a_torrent_before_it_adds_it() {
     wait(engine.remove(added.id, true)).unwrap();
     wait(engine.shutdown());
 }
+
+/// A script in the place of Python, which gets the newest copy of yt-dlp as its first argument.
+#[test]
+#[cfg(all(unix, feature = "videos"))]
+fn an_app_brings_programs_for_videos_along() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use ldm_engine::types::ToolOrigin;
+    use ldm_ffi::MediaPrograms;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name).to_str().unwrap().to_owned();
+    let script = "#!/bin/sh\n[ -f \"$1\" ] && [ \"$PYTHONHOME\" = /python ] || exit 1\n\
+        case \"$*\" in *--version) echo 9999.01.01;; *) echo 'ERROR: Unsupported URL: x' >&2; exit 1;; esac\n";
+    std::fs::write(path("python"), script).unwrap();
+    std::fs::set_permissions(path("python"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(path("yt-dlp"), "code").unwrap();
+    let config = Config {
+        state_dir: path("state"),
+        default_download_dir: path("Documents"),
+        home: None,
+        held: false,
+        media: Some(MediaPrograms {
+            yt_dlp: vec![path("python"), "{yt-dlp}".to_owned()],
+            yt_dlp_file: Some(path("yt-dlp")),
+            update_dir: Some(path("updates")),
+            environment: [("PYTHONHOME".to_owned(), "/python".to_owned())].into(),
+            ffmpeg: None,
+            js_runtime: None,
+        }),
+    };
+    let (events, _received) = channel();
+    let engine = Engine::open(config, Arc::new(Listener(events))).unwrap();
+    let tools = wait(engine.media_tools());
+    assert!(tools.is_supported && tools.is_ready && tools.download_size == 0);
+    assert_eq!(
+        (tools.tools[0].origin, tools.tools[0].version.as_deref()),
+        (ToolOrigin::Bundled, Some("9999.01.01"))
+    );
+    let error = wait(engine.inspect_media("https://fake.example/".to_owned(), Vec::new())).unwrap_err();
+    assert!(matches!(error, EngineError::NoMedia { .. }), "{error}");
+    wait(engine.shutdown());
+}
+
+#[test]
+fn without_programs_there_are_no_videos() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, _events) = open(root.path());
+    assert!(!wait(engine.media_tools()).is_supported);
+    let error = wait(engine.inspect_media("https://fake.example/".to_owned(), Vec::new())).unwrap_err();
+    assert!(matches!(error, EngineError::NoTools { .. }), "{error}");
+    assert!(wait(engine.install_media_tools()).is_err());
+}
