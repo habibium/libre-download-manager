@@ -164,6 +164,7 @@ public sealed class AddViewModel : AddingViewModel
         && (!IsSingleFile || (Checksum.Read(ChecksumText).Problem is null && WrongMirror is null));
 
     public bool HasSeveralLinks => Found.HasSeveral;
+    public bool ShowsVideo => videoLink is not null || Video.NeedsTools;
 
     public bool IsInspecting { get => isInspecting; private set => Set(ref isInspecting, value); }
 
@@ -476,7 +477,7 @@ public sealed class AddViewModel : AddingViewModel
         foreach (var property in (ReadOnlySpan<string>)
         [
             nameof(CanSubmit), nameof(IsSingleFile), nameof(HasName), nameof(UsesConnections), nameof(HasTorrents),
-            nameof(HasSeveralLinks), nameof(ChecksumNote), nameof(MirrorsNote), nameof(SpaceNote), nameof(HasSpaceNote),
+            nameof(HasSeveralLinks), nameof(ShowsVideo), nameof(ChecksumNote), nameof(MirrorsNote), nameof(SpaceNote), nameof(HasSpaceNote),
         ])
         {
             Notify(property);

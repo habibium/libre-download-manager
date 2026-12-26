@@ -45,6 +45,7 @@ public sealed class VideoViewModel : Observable
             }
         };
         Entries.ChoiceChanged += () => Changed?.Invoke();
+        Subtitles.ChoiceChanged += () => Notify(nameof(SubtitlesLabel));
     }
 
     /// <summary>There is something else to add now.</summary>
@@ -92,12 +93,20 @@ public sealed class VideoViewModel : Observable
             if (value >= 0 && Set(ref quality, value))
             {
                 Notify(nameof(HasPicture));
+                Notify(nameof(OffersSubtitles));
             }
         }
     }
 
     /// <summary>Otherwise there is nothing that could be MP4 or have subtitles.</summary>
     public bool HasPicture => Quality?.HasPicture == true;
+
+    public bool OffersSubtitles => HasPicture && Subtitles.HasAny;
+
+    /// <summary>"Subtitles: English, German"</summary>
+    public string SubtitlesLabel => Subtitles.ChosenCount == 0
+        ? "Subtitles: none"
+        : $"Subtitles: {string.Join(", ", Subtitles.Rows.Where(row => row.IsChosen).Select(row => row.Name))}";
 
     /// <summary>MP4 instead of what is best.</summary>
     public bool PlaysEverywhere { get => playsEverywhere; set => Set(ref playsEverywhere, value); }
@@ -244,7 +253,7 @@ public sealed class VideoViewModel : Observable
         [
             nameof(IsOffered), nameof(IsLooking), nameof(NeedsTools), nameof(HasFailed), nameof(IsReady),
             nameof(IsList), nameof(Problem), nameof(Title), nameof(Byline), nameof(IsLive), nameof(Thumbnail),
-            nameof(Qualities), nameof(QualityIndex), nameof(HasPicture),
+            nameof(Qualities), nameof(QualityIndex), nameof(HasPicture), nameof(OffersSubtitles), nameof(SubtitlesLabel),
         ])
         {
             Notify(name);

@@ -28,6 +28,10 @@ public sealed partial class AddDialog : ContentDialog
 
     private void SetStartPaused(bool? value) => ViewModel.StartPaused = value == true;
 
+    private void SetStartsLater(bool? value) => ViewModel.StartsLater = value == true;
+
+    private void SetUnpack(bool? value) => ViewModel.Unpack = value == true;
+
     private async void Dialog_Opened(ContentDialog sender, ContentDialogOpenedEventArgs args)
     {
         LinksBox.Focus(FocusState.Programmatic);
@@ -58,6 +62,14 @@ public sealed partial class AddDialog : ContentDialog
         else
         {
             LinksBox.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private async void AddAgain_Click(object sender, RoutedEventArgs e)
+    {
+        if (await ViewModel.AddKnownAsync())
+        {
+            Hide();
         }
     }
 

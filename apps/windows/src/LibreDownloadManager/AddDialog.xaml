@@ -33,7 +33,7 @@
                     MaxHeight="180"
                     AcceptsReturn="True"
                     AutomationProperties.AutomationId="Links"
-                    Description="Web or magnet links, each on its own line"
+                    Description="Web, FTP or magnet links, each on its own line. [001-120] in a link makes many of it"
                     FlowDirection="LeftToRight"
                     Header="Links"
                     InputScope="Url"
@@ -88,12 +88,43 @@
                         IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
                 </StackPanel>
 
+                <TextBlock
+                    AutomationProperties.LiveSetting="Polite"
+                    Text="{x:Bind ViewModel.BusyNote, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.HasBusyNote, Mode=OneWay}" />
+                <Expander
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    AutomationProperties.AutomationId="FoundLinks"
+                    Header="{x:Bind ViewModel.Found.Summary, Mode=OneWay}"
+                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.HasSeveralLinks, Mode=OneWay}">
+                    <local:ChoicesView Choices="{x:Bind ViewModel.Found}" />
+                </Expander>
+                <InfoBar
+                    AutomationProperties.AutomationId="KnownQuestion"
+                    IsClosable="False"
+                    IsOpen="{x:Bind ViewModel.HasKnownQuestion, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.KnownQuestion, Mode=OneWay}"
+                    Severity="Warning"
+                    Visibility="{x:Bind ViewModel.HasKnownQuestion, Mode=OneWay}">
+                    <InfoBar.ActionButton>
+                        <Button AutomationProperties.AutomationId="AddAgain" Click="AddAgain_Click" Content="Download again" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
                 <InfoBar
                     AutomationProperties.AutomationId="AddError"
                     IsClosable="False"
                     IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
                     Message="{x:Bind ViewModel.Error, Mode=OneWay}"
-                    Severity="Error" />
+                    Severity="Error"
+                    Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}" />
+
+                <local:VideoView
+                    AutomationProperties.AutomationId="Video"
+                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                    ViewModel="{x:Bind ViewModel.Video}"
+                    Visibility="{x:Bind ViewModel.ShowsVideo, Mode=OneWay}" />
 
                 <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.IsInspecting, Mode=OneWay}">
                     <Grid.ColumnDefinitions>
@@ -181,12 +212,13 @@
                     Header="More options"
                     IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
                     <StackPanel Spacing="16">
+                        <TextBox
+                            AutomationProperties.AutomationId="FileName"
+                            Header="File name (optional)"
+                            IsSpellCheckEnabled="False"
+                            Text="{x:Bind ViewModel.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            Visibility="{x:Bind ViewModel.HasName, Mode=OneWay}" />
                         <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.IsSingleFile, Mode=OneWay}">
-                            <TextBox
-                                AutomationProperties.AutomationId="FileName"
-                                Header="File name (optional)"
-                                IsSpellCheckEnabled="False"
-                                Text="{x:Bind ViewModel.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                             <TextBox
                                 AutomationProperties.AutomationId="Checksum"
                                 Description="{x:Bind ViewModel.ChecksumNote, Mode=OneWay}"
@@ -211,11 +243,28 @@
                             Maximum="{x:Bind local:Limits.Connections}"
                             Minimum="1"
                             SpinButtonPlacementMode="Inline"
-                            Value="{x:Bind ViewModel.Connections, Mode=TwoWay}" />
+                            Value="{x:Bind ViewModel.Connections, Mode=TwoWay}"
+                            Visibility="{x:Bind ViewModel.UsesConnections, Mode=OneWay}" />
                         <local:SpeedLimitEditor ViewModel="{x:Bind ViewModel.SpeedLimit}" />
+                        <CheckBox
+                            AutomationProperties.AutomationId="Unpack"
+                            Content="Unpack archives when they are there"
+                            IsChecked="{x:Bind local:AddDialog.Checked(ViewModel.Unpack), Mode=TwoWay, BindBack=SetUnpack}"
+                            ToolTipService.ToolTip="Into a folder next to the archive" />
+                        <StackPanel Spacing="8">
+                            <CheckBox
+                                AutomationProperties.AutomationId="StartLater"
+                                Content="Start later"
+                                IsChecked="{x:Bind local:AddDialog.Checked(ViewModel.StartsLater), Mode=TwoWay, BindBack=SetStartsLater}"
+                                ToolTipService.ToolTip="Waits in the list until the time that you choose" />
+                            <local:MomentEditor
+                                ViewModel="{x:Bind ViewModel.Start}"
+                                Visibility="{x:Bind ViewModel.StartsLater, Mode=OneWay}" />
+                        </StackPanel>
                         <CheckBox
                             AutomationProperties.AutomationId="StartPaused"
                             Content="Start paused"
+                            IsEnabled="{x:Bind ViewModel.CanStartPaused, Mode=OneWay}"
                             IsChecked="{x:Bind local:AddDialog.Checked(ViewModel.StartPaused), Mode=TwoWay, BindBack=SetStartPaused}"
                             ToolTipService.ToolTip="Waits in the list until you resume it" />
                     </StackPanel>
