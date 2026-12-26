@@ -170,7 +170,7 @@ impl CheckList {
 
         imp.all.set_margin_top(9);
         imp.all.set_margin_bottom(6);
-        imp.all.set_margin_start(12);
+        imp.all.set_margin_start(11);
         imp.all.set_margin_end(12);
         imp.all.set_halign(gtk::Align::Start);
         imp.all.connect_toggled(glib::clone!(
@@ -300,10 +300,8 @@ impl CheckList {
     }
 
     fn choose_visible(&self, are_chosen: bool) {
-        for item in self.visible().iter::<glib::Object>().flatten() {
-            if let Some(item) = item.downcast_ref::<CheckItem>() {
-                item.imp().is_chosen.set(are_chosen);
-            }
+        for item in items_of(self.visible().upcast_ref()) {
+            item.imp().is_chosen.set(are_chosen);
         }
         self.choice_changed();
     }
@@ -318,10 +316,7 @@ impl CheckList {
 
     fn summarize(&self) {
         let imp = self.imp();
-        let count = |model: &gio::ListModel| {
-            let items = model.iter::<CheckItem>().filter_map(Result::ok);
-            items.filter(|item| item.imp().is_chosen.get()).count()
-        };
+        let count = |model| items_of(model).filter(|item| item.imp().is_chosen.get()).count();
         let (chosen, all) = (count(self.items().upcast_ref()), self.items().n_items() as usize);
         let visible = self.visible();
         let visibly_chosen = count(visible.upcast_ref());
@@ -335,13 +330,18 @@ impl CheckList {
 
     /// Indexes of the entries, in their order.
     pub fn chosen(&self) -> Vec<usize> {
-        let items = self.items().iter::<CheckItem>().filter_map(Result::ok);
-        items.filter(|item| item.imp().is_chosen.get()).map(|item| item.imp().index.get()).collect()
+        let chosen = items_of(self.items().upcast_ref()).filter(|item| item.imp().is_chosen.get());
+        chosen.map(|item| item.imp().index.get()).collect()
     }
 
     pub fn connect_chosen(&self, f: impl Fn(&Self) + 'static) {
         self.connect_closure("chosen", false, glib::closure_local!(move |checklist: Self| f(&checklist)));
     }
+}
+
+/// A filtered list does not tell the type of its items.
+fn items_of(model: &gio::ListModel) -> impl Iterator<Item = CheckItem> {
+    (0..model.n_items()).filter_map(|position| model.item(position).and_downcast())
 }
 
 /// "3 of 24 videos chosen", "24 videos chosen"
@@ -438,8 +438,6 @@ impl CheckRow {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn the_choice_in_words() {
         let summary = |chosen, all| super::summary(chosen, all, ("video", "videos"));

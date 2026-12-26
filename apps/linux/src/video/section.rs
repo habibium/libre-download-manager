@@ -300,7 +300,7 @@ impl VideoSection {
         self.preview.replace(preview);
         self.describe_subtitles();
         self.set_stage(Stage::Found);
-        self.root.announce(&announcement, gtk::AccessibleAnnouncementPriority::Medium);
+        self.title.announce(&announcement, gtk::AccessibleAnnouncementPriority::Medium);
 
         if let Some(picture) = picture
             && let Some(texture) = picture::decode(picture).await

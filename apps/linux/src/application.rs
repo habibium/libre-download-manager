@@ -51,13 +51,15 @@ mod imp {
             let arguments = options.lookup::<Vec<String>>(glib::OPTION_REMAINING).ok().flatten();
             for argument in arguments.unwrap_or_default() {
                 if links::is_link(&argument) {
+                    // The browser extension opens a page this way to have its video looked at.
+                    offer.is_for_video = links::is_page(&argument);
                     offer.links.push(argument);
                     continue;
                 }
                 let torrents = Offer::from_files([command_line.create_file_for_arg(&argument)]).torrents;
                 if torrents.is_empty() {
                     command_line.printerr_literal(&format!(
-                        "Neither a web or magnet link nor a torrent file: {argument}\n"
+                        "Neither a link nor a torrent file: {argument}\n"
                     ));
                     exit_code = glib::ExitCode::from(2);
                 }

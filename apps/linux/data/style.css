@@ -32,11 +32,30 @@ listview.downloads > row {
   padding: 9px 14px 9px 6px;
 }
 
-/* Both are in a card, which has a background of its own. */
+/* All are in a card, which has a background of its own. */
 listview.file-tree,
+listview.check-list,
 textview.links,
 textview.links > text {
   background: none;
+}
+
+.check-row {
+  padding: 4px 12px;
+  min-height: 36px;
+}
+
+listview.check-list > row {
+  padding: 0;
+}
+
+.video-picture {
+  border-radius: 9px;
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.notice {
+  padding: 15px;
 }
 
 .total-speed {

@@ -15,6 +15,7 @@ KEYS = {
     "Escape": 1, "minus": 12, "equal": 13, "BackSpace": 14, "Tab": 15, "Return": 28, "comma": 51,
     "space": 57, "F10": 68, "Home": 102, "Up": 103, "Page_Up": 104, "Left": 105, "Right": 106, "End": 107,
     "Down": 108, "Page_Down": 109, "Delete": 111, "Menu": 127, "slash": 53, "period": 52, "semicolon": 39,
+    "bracketleft": 26, "bracketright": 27, "F2": 60,
 }
 KEYS.update({c: 2 + i for i, c in enumerate("1234567890")})
 KEYS.update({c: 16 + i for i, c in enumerate("qwertyuiop")})
@@ -24,7 +25,7 @@ MODIFIERS = {"shift": (42, 1), "ctrl": (29, 4), "alt": (56, 8)}
 SYMBOLS = {
     " ": "space", ",": "comma", ".": "period", "/": "slash", "-": "minus", "=": "equal", ";": "semicolon",
     ":": "shift+semicolon", "?": "shift+slash", "&": "shift+7", "+": "shift+equal", "#": "shift+3",
-    "%": "shift+5", "_": "shift+minus", "\n": "Return",
+    "%": "shift+5", "_": "shift+minus", "\n": "Return", "[": "bracketleft", "]": "bracketright", "@": "shift+2",
 }
 BUTTONS = {"left": 0x110, "right": 0x111}
 

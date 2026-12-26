@@ -117,7 +117,8 @@ pub struct QualityRows {
 
 impl QualityRows {
     pub fn new(title: &str) -> Rc<Self> {
-        let quality = adw::ComboRow::builder().title(title).build();
+        // In the subtitle there is room for all of it.
+        let quality = adw::ComboRow::builder().title(title).use_subtitle(true).build();
         let plays_everywhere = adw::SwitchRow::builder()
             .title("Plays Everywhere (MP4)")
             .subtitle("Also on televisions and old devices, sometimes with a lower quality")

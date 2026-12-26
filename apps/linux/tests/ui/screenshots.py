@@ -51,6 +51,22 @@ def add_magnet(view):
     time.sleep(0.6)
 
 
+def adding(text, then=lambda view: None):
+    def show(view):
+        view.key("ctrl+n")
+        view.type(text)
+        time.sleep(2.5)
+        then(view)
+        time.sleep(0.6)
+
+    return show
+
+
+VIDEO = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+PLAYLIST = "https://www.youtube.com/watch?v=1&list=demo"
+MANY = "https://files.example.org/photos/[001-120].jpg https://www.youtube.com/watch?v=1 https://files.example.org/a.zip"
+
+
 def add_options(view):
     view.key("ctrl+n")
     view.type("https://downloads.example.org/release.iso")
@@ -112,6 +128,14 @@ PICTURES = {
     "add-torrent": ("everyday", (1000, 860), {}, add_magnet),
     "add-options": ("everyday", (1000, 940), {}, add_options),
     "add-phone-dark": ("everyday", PHONE, DARK, add_magnet),
+    "add-video": ("everyday", (1000, 900), {}, adding(VIDEO)),
+    "add-video-phone-dark": ("everyday", PHONE, DARK, adding(VIDEO)),
+    "add-playlist": ("everyday", (1000, 960), DARK, adding(PLAYLIST)),
+    "add-playlist-phone": ("everyday", PHONE, {}, adding(PLAYLIST)),
+    "add-programs": ("empty", (1000, 760), {}, adding(VIDEO)),
+    "add-login": ("everyday", (1000, 760), {}, adding("https://video.example.org/login")),
+    "add-page": ("everyday", (1000, 760), {}, adding("https://a.example.org/talk")),
+    "add-many": ("everyday", (1000, 960), {}, adding(MANY, lambda view: view.click("122 links"))),
     "preferences-downloads": ("everyday", (1000, 720), {}, preferences("Downloads")),
     "preferences-mirrors": ("everyday", (1000, 720), {}, preferences("Mirrors")),
     "preferences-torrents": ("everyday", (1000, 720), DARK, preferences("Torrents")),
@@ -147,6 +171,9 @@ def take_one(name, folder):
         view.find("Downloads")
         prepare(view)
         session.screenshot(folder / f"{name}.png")
+        log = session.app_log.read_text(errors="replace")
+        if "panicked" in log or "CRITICAL" in log:
+            sys.exit(log)
     finally:
         session.stop()
 

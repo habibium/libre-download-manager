@@ -273,6 +273,9 @@ impl Window {
         action.expect("registered in set_up_actions()").set_enabled(enabled);
     }
 
+    /// This text from the clipboard need not be offered any more.
+    pub fn has_offered(&self, _text: &str) {}
+
     pub fn show_message(&self, message: &str) {
         self.imp().toasts.add_toast(adw::Toast::builder().title(message).use_markup(false).build());
     }
