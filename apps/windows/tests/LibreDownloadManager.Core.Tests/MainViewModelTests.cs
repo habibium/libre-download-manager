@@ -319,17 +319,15 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Another_folder_means_another_download()
+    public async Task Another_folder_helps_a_download_that_cannot_be_saved()
     {
-        main.Receive(Snapshot(Info(1, Failed) with { Priority = Priority.High }));
-        engine.Answer = (method, _) => Task.FromResult<object>(method == "download.add" ? Info(2) : new Empty());
+        main.Receive(Snapshot(Info(1, Failed)));
         await main.RunAsync([Row(1)], DownloadCommand.ChooseFolder);
         Assert.Empty(engine.Calls);
         shell.Folder = folder;
         await main.RunAsync([Row(1)], DownloadCommand.ChooseFolder);
-        Assert.Equal(["download.add", "download.remove"], engine.Commands);
-        var request = Assert.IsType<AddRequest>(engine.Calls[0].Params);
-        Assert.Equal((folder, "1.iso", Priority.High), (request.Directory, request.Filename, request.Priority));
+        Assert.Equal(
+            [("download.relocate", new RelocateParams(1, Directory: folder)), ("download.resume", new IdParams(1))], engine.Calls);
     }
 
     [Fact]

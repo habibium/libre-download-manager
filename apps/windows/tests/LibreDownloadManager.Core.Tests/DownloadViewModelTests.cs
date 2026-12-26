@@ -47,12 +47,12 @@ public class DownloadViewModelTests
     }
 
     [Theory]
-    [InlineData(Downloading, "Pause, Limit speed…|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
-    [InlineData(Paused, "Resume, Limit speed…|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
-    [InlineData(Failed, "Retry, Start over|Priority: High, *Normal, Low|Copy link|Cancel, Remove from list")]
-    [InlineData(Cancelled, "Download again|Priority: High, *Normal, Low|Copy link|Remove from list")]
-    [InlineData(Completed, "Open, Show in Explorer|Copy link|Remove from list, Move file to Recycle Bin")]
-    [InlineData(Seeding, "Open, Show in Explorer, Stop seeding|Copy link|Remove from list, Move file to Recycle Bin")]
+    [InlineData(Downloading, "Pause, Limit speed…|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Cancel, Remove from list")]
+    [InlineData(Paused, "Resume, Start later…, Limit speed…|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Cancel, Remove from list")]
+    [InlineData(Failed, "Retry, Start over, Enter new link…|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Cancel, Remove from list")]
+    [InlineData(Cancelled, "Download again|Priority: High, *Normal, Low|Rename…, Move to folder…, Copy link|Remove from list")]
+    [InlineData(Completed, "Open, Show in Explorer|Rename…, Move to folder…, Copy link|Remove from list, Move file to Recycle Bin")]
+    [InlineData(Seeding, "Open, Show in Explorer, Stop seeding|Rename…, Move to folder…, Copy link|Remove from list, Move file to Recycle Bin")]
     public void The_menu_offers_what_is_possible(DownloadState state, string expected) =>
         Assert.Equal(expected, Describe(DownloadMenu.For([new DownloadViewModel(Info(1, state))])));
 
@@ -62,9 +62,9 @@ public class DownloadViewModelTests
         DownloadViewModel Of(ulong id, DownloadState state, Priority priority = Priority.Normal) =>
             new(Info(id, state) with { Priority = priority });
         Assert.Equal(
-            "Pause, Resume|Priority: High, Normal, Low|Copy links|Remove from list",
+            "Pause, Resume|Priority: High, Normal, Low|Move to folder…, Copy links|Remove from list",
             Describe(DownloadMenu.For([Of(1, Downloading), Of(2, Paused, Priority.High)])));
-        Assert.Equal("Copy links|Remove from list", Describe(DownloadMenu.For([Of(1, Completed), Of(2, Completed)])));
+        Assert.Equal("Move to folder…, Copy links|Remove from list", Describe(DownloadMenu.For([Of(1, Completed), Of(2, Completed)])));
         Assert.Empty(DownloadMenu.For([]));
     }
 
