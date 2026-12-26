@@ -22,6 +22,9 @@ fn unpacking() -> SettingsPatch {
     patch(|s| s.unpack = Some(true))
 }
 
+/// Enough that there is time to interrupt it. Windows needs far longer to create a file.
+const MANY: usize = if cfg!(windows) { 1500 } else { 20_000 };
+
 /// Four bytes in each file, so that it takes a while.
 fn many_files(count: usize) -> Vec<u8> {
     let mut tar = Vec::new();
@@ -168,7 +171,7 @@ fn unpacked_archives_can_go() {
 fn stopping_it_leaves_the_archive() {
     run(async {
         let t = Fixture::new().await;
-        let id = t.add(mount(&t, "/many.tar", many_files(20_000)).url()).await;
+        let id = t.add(mount(&t, "/many.tar", many_files(MANY)).url()).await;
         t.completed(id).await;
         for index in 0..3 {
             t.engine.unpack(id).await.unwrap();
@@ -194,13 +197,13 @@ fn stopping_it_leaves_the_archive() {
 fn it_goes_on_after_a_restart() {
     run(async {
         let mut t = Fixture::with(unpacking()).await;
-        let id = t.add(mount(&t, "/many.tar", many_files(20_000)).url()).await;
+        let id = t.add(mount(&t, "/many.tar", many_files(MANY)).url()).await;
         t.wait(id, "progress", |info| info.state == DownloadState::Processing && info.downloaded > 0).await;
         t.restart().await;
         assert_eq!(t.get(id).state, DownloadState::Processing);
         t.wait(id, "the content", |info| info.unpacked.is_some()).await;
         assert_eq!(t.files(), ["many", "many.tar"]);
-        assert_eq!(files_in(&t.downloads().join("many")).len(), 20_000);
+        assert_eq!(files_in(&t.downloads().join("many")).len(), MANY);
     });
 }
 
@@ -208,7 +211,7 @@ fn it_goes_on_after_a_restart() {
 fn a_crash_leaves_nothing_behind() {
     run(async {
         let t = Fixture::new().await;
-        let url = mount(&t, "/many.tar", many_files(20_000)).url();
+        let url = mount(&t, "/many.tar", many_files(MANY)).url();
         let root = new_root();
         let first = Crashable::open(&root).await;
         first.update_settings(unpacking()).await;
@@ -247,7 +250,7 @@ fn a_crash_leaves_nothing_behind() {
 fn one_after_the_other_and_not_in_the_way() {
     run(async {
         let t = Fixture::with(patch(|s| (s.unpack, s.max_concurrent) = (Some(true), Some(1)))).await;
-        let archive = many_files(10_000);
+        let archive = many_files(MANY / 2);
         let first = t.add(mount(&t, "/first.tar", archive.clone()).url()).await;
         let second = t.add(mount(&t, "/second.tar", archive).url()).await;
         let file = t.server.file("/c.bin", MB);
