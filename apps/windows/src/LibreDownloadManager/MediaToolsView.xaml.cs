@@ -30,9 +30,6 @@ public sealed partial class MediaToolsView : UserControl
         }
     }
 
-    private static Visibility WhenMissing(bool isKnown, bool isReady) =>
-        isKnown && !isReady ? Visibility.Visible : Visibility.Collapsed;
-
     private void Follow(object? sender, PropertyChangedEventArgs change)
     {
         if (change.PropertyName == nameof(MediaToolsViewModel.CanRemove))

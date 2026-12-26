@@ -74,6 +74,10 @@
                     </StackPanel>
                 </Grid>
 
+                <local:MediaToolsView
+                    ViewModel="{x:Bind ViewModel.Tools, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.Tools.OffersMore, Mode=OneWay}" />
+
                 <ComboBox
                     x:Name="QualityBox"
                     HorizontalAlignment="Stretch"
