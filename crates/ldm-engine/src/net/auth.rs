@@ -16,7 +16,7 @@ pub(crate) enum Challenge {
 #[derive(Debug)]
 pub(crate) struct Digest {
     realm: String,
-    pub nonce: String,
+    nonce: String,
     opaque: Option<String>,
     is_sha256: bool,
     /// As the server has written it.
@@ -43,7 +43,9 @@ impl Challenge {
     /// The server has just refused an answer to the same question, so the password is wrong.
     pub fn repeats(&self, before: &Self) -> bool {
         match (self, before) {
-            (Self::Digest(new), Self::Digest(old)) => new.nonce == old.nonce,
+            (Self::Digest(new), Self::Digest(old)) => {
+                (&new.nonce, &new.realm, new.is_sha256) == (&old.nonce, &old.realm, old.is_sha256)
+            }
             (Self::Basic, Self::Basic) => true,
             _ => false,
         }
