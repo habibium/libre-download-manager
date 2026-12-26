@@ -19,6 +19,7 @@ The engine keeps the list, names, limits and state, and starts no programs itsel
 | `trouble` | What yt-dlp complains about, in sentences that help |
 | `process` | Programs that never outlive the engine |
 | `desk` | The private folder of a run, with the address and the cookies |
+| `proxy` | The user's proxy for programs that make their own connections |
 | `programs`, `install`, `catalogue` | Finds, fetches and renews the programs |
 
 In the engine, `engine/media.rs` does for a video what `transfer.rs` does for a file.
@@ -47,9 +48,18 @@ goes on where it was. The same happens when others need a part of the common lim
 slowly, because every start costs the site another look at the page. `connections` are the pieces of a stream that
 are fetched at once. A video in a single file has one connection, as far as yt-dlp does not divide it itself.
 
-**Live streams** are recorded from now on until they end. Pausing, a shutdown or a lost network end the recording, and
-what is there becomes a finished file. After a crash, that happens at the next start. FFmpeg fetches them, so they obey no
+**Live streams** are recorded from now on until they end. Pausing, a shutdown, a lost network or the end of the download hours
+end the recording, and what is there becomes a finished file. After a crash, that happens at the next start. FFmpeg fetches them, so they obey no
 speed limit.
+
+**Folders and plans.** Categories, planned starts, download hours and "already in the list" work as for files. The category is
+that of videos or music, by the format that was asked for, because the hidden folder has to be on the drive of the finished
+file from the beginning. A video can be renamed and moved when it is finished.
+
+**Proxies.** `Settings::proxy` holds for the programs as well. What the engine finds in the environment or in the settings of the
+system goes to them through variables, as does a proxy set by hand. A variable knows only names as exceptions. So the engine
+settles for the page itself whether networks such as `<local>` or `10.0.0.0/8` apply, and names its host. A proxy that
+makes no sense is an error, and never a reason to go around it.
 
 ## What is chosen
 
