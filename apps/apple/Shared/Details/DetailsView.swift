@@ -115,14 +115,16 @@ private struct HeroButtons: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        if item.state.hasFile {
-            Button("Open", systemImage: "arrow.up.forward.app") { host.open([item.id]) }
-                .buttonStyle(.borderedProminent)
+        if item.state == .completed, item.base.unpacked != nil {
+            MainButton(item: item, host: host).buttonStyle(.borderedProminent)
+        } else {
+            if item.state.hasFile {
+                Button("Open", systemImage: "arrow.up.forward.app") { host.open([item.id]) }
+                    .buttonStyle(.borderedProminent)
+            }
+            MainButton(item: item, host: host)
         }
-        MainButton(item: item, host: host)
-        if item.base.unpacked != nil {
-            Button("Open Unpacked Folder", systemImage: "folder") { host.openUnpacked(item.id) }
-        } else if item.base.canBeUnpacked {
+        if item.base.canBeUnpacked {
             Button("Unpack", systemImage: "shippingbox") { host.downloads.perform(.unpack, on: [item.id]) }
         }
         if item.state == .queued, item.base.startAt != nil {

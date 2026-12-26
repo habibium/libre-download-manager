@@ -253,6 +253,20 @@ struct AdviceTests {
     @Test func videosAndLoginsHaveStepsOfTheirOwn() {
         var failed = download(1, .failed, error: "the server answered 401 Unauthorized")
         #expect(failed.advice(.phone).steps == [.addLogin, .openPage, .retry])
+        failed.error = "the server wants a name and a password (530)"
+        failed.needsNewLink = true
+        #expect(failed.advice(.computer).steps == [.addLogin, .enterLink, .retry])
+        failed.needsNewLink = false
+        failed.error = "the proxy refuses the name or password"
+        #expect(failed.advice(.computer).steps == [.checkProxy, .retry])
+        #expect(failed.advice(.phone).steps == [.retry])
+        failed.kind = .media
+        failed.error = "this video needs FFmpeg, which is not there"
+        #expect(failed.advice(.computer).steps == [.getPrograms, .retry])
+        failed.error = "this video is protected against copying (DRM)"
+        #expect(failed.advice(.computer).steps == [.retry, .openPage])
+        failed.error = "the site refuses. It may want a login"
+        #expect(failed.advice(.computer).steps == [.openPage, .retry])
         failed.error = "the programs for videos are missing"
         #expect(failed.advice(.computer).steps == [.getPrograms, .retry])
         #expect(failed.advice(.phone).steps == [.retry])

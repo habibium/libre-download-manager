@@ -95,8 +95,9 @@ struct PlanModelTests {
         #expect(model.banners.map(\.id) == ["waiting"])
         model.startWaiting()
         #expect(await eventually { engine.calls == ["resume 1"] })
+        // Also a running one, which goes back into the queue.
         model.setStart(of: [1, 2, 3], at: Date(timeIntervalSince1970: 9))
-        #expect(await eventually { engine.calls.suffix(2) == ["start 1 9", "start 2 9"] })
+        #expect(await eventually { engine.calls.suffix(3) == ["start 1 9", "start 2 9", "start 3 9"] })
         model.setStart(of: [2], at: nil)
         #expect(await eventually { engine.calls.last == "start 2 now" })
         model.receive(.updated(planned(1)))
@@ -137,6 +138,24 @@ struct PlanModelTests {
         #expect(!model.targets(of: .lookForVideo, in: [1]).isEmpty)
         model.lookForVideo(1)
         #expect(model.takeOffer() == Offer(links: [page.url], areVideos: true))
+    }
+}
+
+struct ActionTests {
+    @Test func onlyWhatTheEngineCanDoIsOffered() {
+        var archive = download(1, .completed, name: "photos.TAR.GZ")
+        #expect(DownloadAction.unpack.isPossible(for: archive))
+        archive.unpacked = "/downloads/photos"
+        #expect(!DownloadAction.unpack.isPossible(for: archive))
+        #expect(DownloadAction.openUnpacked.isPossible(for: archive))
+        for name in ["old.rar", "disk.iso", "letter.docx"] {
+            #expect(!DownloadAction.unpack.isPossible(for: download(1, .completed, name: name)), "\(name)")
+        }
+        var video = download(2, .downloading, name: "clip.mp4")
+        #expect(DownloadAction.rename.isPossible(for: video))
+        video.kind = .media
+        #expect(!DownloadAction.rename.isPossible(for: video))
+        #expect(!DownloadAction.renewLink.isPossible(for: download(3, .completed)))
     }
 }
 

@@ -249,6 +249,8 @@ extension PhoneModel: DownloadHost {
         guard let download = downloads.targets(of: .removeWithFile, in: ids).first?.download else { return }
         if FileManager.default.fileExists(atPath: download.file.path) {
             preview = download.file
+        } else if download.unpacked != nil {
+            openUnpacked(download.id)
         } else {
             downloads.notice = "“\(download.filename)” has been moved or deleted"
         }

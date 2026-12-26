@@ -35,6 +35,9 @@ struct VideoSection: View {
             Section {
                 VideoHeader(video: video)
                 VideoChoices(video: video)
+                if let improvement = video.programs.tools?.improvement {
+                    MoreFromPrograms(video: video, improvement: improvement)
+                }
             }
             if video.isList { VideoList(video: video) }
         }
@@ -73,6 +76,29 @@ private struct ProgramsNeeded: View {
             Label(error, systemImage: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor)
         } else {
             ProgressView().controlSize(.small).accessibilityLabel("Looking for the programs for videos")
+        }
+    }
+}
+
+/// Videos work, but not as well as they could.
+private struct MoreFromPrograms: View {
+    let video: VideoDraft
+    let improvement: String
+
+    var body: some View {
+        if let progress = video.programs.tools?.progress {
+            ProgressView(value: progress) {
+                Text("Getting the programs for videos, \(Format.percent(progress))").monospacedDigit()
+            }
+        } else {
+            LabeledContent {
+                if let label = video.programs.tools?.installLabel {
+                    Button(label) { Task { await video.getPrograms() } }
+                }
+            } label: {
+                Text(improvement).font(.callout).fixedSize(horizontal: false, vertical: true)
+                if let error = video.programs.error { Text(error) }
+            }
         }
     }
 }

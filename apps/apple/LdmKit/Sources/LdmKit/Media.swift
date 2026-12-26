@@ -46,7 +46,8 @@ public struct MediaPreview: Decodable, Sendable, Equatable {
     public var isLive: Bool
     /// A picture in Base64.
     public var thumbnail: String?
-    /// The best first, one for each height. Empty if there is only sound.
+    /// The best first, one for each height. Empty if there is only sound. A height of `0` is a video whose
+    /// site does not tell it.
     public var qualities: [MediaQuality]
     public var audioSize: UInt64?
     public var subtitles: [Subtitle]
@@ -191,21 +192,33 @@ public struct MediaTools: Decodable, Sendable, Equatable {
     /// The engine deletes only what it has fetched itself.
     public var canBeRemoved: Bool { tools.contains { $0.origin == .own } }
 
+    private var missing: [MediaTool] { tools.filter { $0.origin == .missing } }
+    private var size: String { downloadSize > 0 ? " (\(Format.roundSize(downloadSize)))" : "" }
+
     /// "Videos need yt-dlp and FFmpeg. Both are free and come from their projects on GitHub (72 MB)."
     public var request: String {
-        let names = tools.filter { $0.isRequired && $0.origin == .missing }.map(\.name)
-        let size = downloadSize > 0 ? " (\(Format.roundSize(downloadSize)))" : ""
-        return switch names.count {
+        let names = Format.list(missing.map(\.name))
+        return switch missing.count {
         case 0: "Videos need more programs. They are free and come from their projects on GitHub\(size)."
-        case 1: "Videos need \(names[0]). It is free and comes from its project on GitHub\(size)."
-        case 2:
-            "Videos need \(names[0]) and \(names[1]). Both are free and come from their projects on GitHub\(size)."
-        default:
-            """
-            Videos need \(names.dropLast().joined(separator: ", ")) and \(names.last!). All are free and come from \
-            their projects on GitHub\(size).
-            """
+        case 1: "Videos need \(names). It is free and comes from its project on GitHub\(size)."
+        case 2: "Videos need \(names). Both are free and come from their projects on GitHub\(size)."
+        default: "Videos need \(names). All are free and come from their projects on GitHub\(size)."
         }
+    }
+
+    /// "FFmpeg is missing. Without it, many videos come in a low quality only", if videos work, but not as well
+    /// as they could.
+    public var improvement: String? {
+        guard isReady, downloadSize > 0, let first = missing.first else { return nil }
+        let names = "\(Format.list(missing.map(\.name))) \(missing.count == 1 ? "is" : "are") missing"
+        return [names, first.note].compactMap(\.self).joined(separator: ". ")
+    }
+
+    /// What getting the rest means now. `nil` if everything is there and recent.
+    public var installLabel: String? {
+        guard downloadSize > 0 else { return nil }
+        let verb = missing.isEmpty ? "Update" : missing.count == 1 ? "Get It" : "Get Them"
+        return verb + size
     }
 }
 
@@ -251,7 +264,7 @@ public struct MediaTool: Decodable, Sendable, Equatable, Identifiable {
     /// "2026.12.12", or why there is none.
     public var state: String {
         switch origin {
-        case .missing: isRequired ? "Missing" : "Missing, not required"
+        case .missing: "Missing"
         case .system: [version, "from this computer"].compactMap(\.self).joined(separator: ", ")
         case .own, .bundled: version ?? "Installed"
         }

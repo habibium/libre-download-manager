@@ -94,7 +94,8 @@ struct DemoTests {
         #expect(draft.progress == .needsPrograms)
         #expect(
             draft.programs.tools?.request
-                == "Videos need yt-dlp and FFmpeg. Both are free and come from their projects on GitHub (72\u{a0}MB).")
+                == "Videos need yt-dlp, FFmpeg and QuickJS. All are free and come from their projects on GitHub (72\u{a0}MB)."
+        )
         await draft.getPrograms()
         #expect(draft.progress == .ready)
         #expect(draft.programs.tools?.canBeRemoved == true)

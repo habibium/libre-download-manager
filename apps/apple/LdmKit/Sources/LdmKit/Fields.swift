@@ -11,10 +11,13 @@ public struct ProxyFields: Sendable, Equatable {
     public var password: String
     /// Separated by commas or spaces.
     public var bypass: String
+    /// Everything in the network around this device is reached without the proxy.
+    public var skipsLocalNetwork: Bool
 
     public init(_ settings: ProxySettings) {
         mode = settings.mode
-        bypass = settings.bypass.joined(separator: ", ")
+        bypass = settings.bypass.filter { $0 != ProxySettings.local }.joined(separator: ", ")
+        skipsLocalNetwork = settings.bypass.contains(ProxySettings.local)
         (address, username, password) = (settings.url, "", "")
         guard let scheme = settings.url.range(of: "://") else { return }
         let rest = settings.url[scheme.upperBound...]
@@ -29,7 +32,9 @@ public struct ProxyFields: Sendable, Equatable {
 
     /// Throws what is missing. Without "://" the address is one of a usual proxy.
     public func settings() throws(EngineError) -> ProxySettings {
-        let names = bypass.split { ",; \n\t".contains($0) }.map(String.init)
+        let names =
+            (skipsLocalNetwork ? [ProxySettings.local] : [])
+            + bypass.split { ",; \n\t".contains($0) }.map(String.init).filter { $0 != ProxySettings.local }
         var settings = ProxySettings(mode: mode, url: "", bypass: names)
         var address = address.trimmingCharacters(in: .whitespaces)
         if address.isEmpty {

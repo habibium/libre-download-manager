@@ -42,8 +42,7 @@ struct VideoTests {
         let small = await draft(MediaSettings(format: .compatible, maxHeight: 4320, subtitles: ["en", "fr"]))
         #expect(small.quality == .best && small.playsEverywhere)
         #expect(small.subtitles == ["en-GB"])
-        // Otherwise the engine might take the height from the settings.
-        #expect(media(small)?.maxHeight == 2160)
+        #expect(media(small)?.maxHeight == nil)
     }
 
     @Test func whereThereIsOnlySoundThereIsNoPicture() async {
@@ -136,6 +135,39 @@ struct VideoTests {
                 == "Videos need yt-dlp. It is free and comes from its project on GitHub (9\u{a0}MB).")
         await draft.getPrograms()
         #expect(draft.progress == .ready)
+    }
+
+    @Test func aSiteMayNotTellTheSize() async {
+        engine.media = .success(
+            MediaPreview(url: "https://video.test/1", title: "Clip", qualities: [MediaQuality(height: 0)]))
+        let draft = await draft(MediaSettings(maxHeight: 720))
+        #expect(draft.quality == .best)
+        #expect(draft.qualities == [.best, .sound, .mp3])
+    }
+
+    @Test func whatMakesVideosBetterIsOffered() async {
+        engine.tools = MediaTools(
+            isReady: true,
+            tools: [
+                MediaTool(name: "yt-dlp", origin: .own, version: "1"),
+                MediaTool(name: "FFmpeg", isRequired: false, note: "Without it, videos are blurred"),
+            ], downloadSize: 30_000_000)
+        let draft = await draft()
+        #expect(draft.progress == .ready)
+        #expect(draft.programs.tools?.improvement == "FFmpeg is missing. Without it, videos are blurred")
+        #expect(draft.programs.tools?.installLabel == "Get It (30\u{a0}MB)")
+        await draft.getPrograms()
+        #expect(draft.progress == .ready && draft.programs.tools?.improvement == nil)
+    }
+
+    @Test func labelsSayWhatIsToBeFetched() {
+        var tools = MediaTools(tools: ["a", "b", "c"].map { MediaTool(name: $0) }, downloadSize: 9_000_000)
+        #expect(tools.request.hasPrefix("Videos need a, b and c. All are free"))
+        #expect(tools.installLabel == "Get Them (9\u{a0}MB)" && tools.improvement == nil)
+        tools = MediaTools(isReady: true, tools: [MediaTool(name: "a", origin: .own)], downloadSize: 9_000_000)
+        #expect(tools.installLabel == "Update (9\u{a0}MB)" && tools.improvement == nil)
+        tools.downloadSize = 0
+        #expect(tools.installLabel == nil)
     }
 
     @Test func aFailedFetchIsExplained() async {

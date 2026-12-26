@@ -141,13 +141,16 @@ public enum ProxyMode: String, Codable, Sendable, CaseIterable {
 }
 
 public struct ProxySettings: Codable, Sendable, Equatable {
+    /// Among `bypass`: the network around this device.
+    static let local = "<local>"
+
     public var mode: ProxyMode
     /// With a name and password if it wants them.
     public var url: String
     /// Reached directly: names, with those below them, or addresses.
     public var bypass: [String]
 
-    public init(mode: ProxyMode = .system, url: String = "", bypass: [String] = []) {
+    public init(mode: ProxyMode = .system, url: String = "", bypass: [String] = [local]) {
         self.mode = mode
         self.url = url
         self.bypass = bypass

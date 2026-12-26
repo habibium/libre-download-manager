@@ -53,6 +53,11 @@ public enum Format {
         "\(number)\(space)\(number == 1 ? one : many)"
     }
 
+    /// "yt-dlp, FFmpeg and QuickJS"
+    static func list(_ names: [String]) -> String {
+        names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!
+    }
+
     /// "Joins picture and sound"
     static func sentence(_ text: String) -> String {
         text.prefix(1).uppercased() + text.dropFirst()

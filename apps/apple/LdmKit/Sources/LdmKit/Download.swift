@@ -196,12 +196,12 @@ public struct Download: Sendable, Equatable, Identifiable {
     }
 
     private static let archives: Set = [
-        "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "tzst",
+        "zip", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
     ]
 
     /// Finished archives that nobody has unpacked yet. Not images of disks, which are opened as they are.
     public var canBeUnpacked: Bool {
-        state == .completed && unpacked == nil && kind != .torrent && !isPage
+        state.hasFile && unpacked == nil && !isPage
             && Self.archives.contains((filename as NSString).pathExtension.lowercased())
     }
 

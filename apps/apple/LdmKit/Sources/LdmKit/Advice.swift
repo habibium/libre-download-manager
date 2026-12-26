@@ -17,6 +17,7 @@ public struct Advice: Sendable, Equatable {
         case addLogin
         /// Those for videos.
         case getPrograms
+        case checkProxy
 
         public var title: String {
             switch self {
@@ -29,7 +30,8 @@ public struct Advice: Sendable, Equatable {
             case .enterLink: "Enter New Link…"
             case .stopWaiting: "Stop Waiting"
             case .addLogin: "Add Login…"
-            case .getPrograms: "Get the Programs"
+            case .getPrograms: "Programs for Videos…"
+            case .checkProxy: "Proxy Settings…"
             }
         }
 
@@ -43,7 +45,8 @@ public struct Advice: Sendable, Equatable {
             case .enterLink: "link"
             case .stopWaiting: "xmark"
             case .addLogin: "key"
-            case .getPrograms: "arrow.down.circle"
+            case .getPrograms: "film"
+            case .checkProxy: "network"
             }
         }
     }
@@ -71,7 +74,12 @@ public struct Advice: Sendable, Equatable {
         .enterLink, .openPage, .retry)
     static let awaited = Advice(
         "Click the download in the browser. It goes on here instead of starting again.", .stopWaiting, .enterLink)
-    static let noPrograms = Advice("They are free, and the settings for videos get them.", .getPrograms, .retry)
+    static let insecure = Advice(
+        "A login is not sent where others could read it. Look for an address that begins with https.",
+        .enterLink, .openPage)
+    static let proxy = Advice("The proxy is in the settings, under Network.", .checkProxy, .retry)
+    static let noPrograms = Advice("The settings for videos get what is missing or old.", .getPrograms, .retry)
+    static let video = Advice("Look at the page in the browser to see whether it plays there.", .retry, .openPage)
     static let noVideo = Advice("Look at the page in the browser. The video may have another one.", .openPage, .retry)
     static let videoLogin = Advice(
         "Log in to the site in the browser and start the download there, with the extension of this app.",
@@ -116,11 +124,17 @@ public struct Advice: Sendable, Equatable {
         }
         return if has("nobody who") {
             nobodyOnline
-        } else if has("programs for videos") {
+        } else if has("the proxy") {
+            proxy
+        } else if has("only sent over a secure connection") {
+            insecure
+        } else if has("name or password", "name and a password") {
+            password
+        } else if has("programs for videos", "needs ffmpeg", "yt-dlp does not understand", "yt-dlp cannot be started") {
             noPrograms
         } else if has("no video") {
             noVideo
-        } else if has("log in", "logged in") {
+        } else if has("log in", "logged in", "want a login") {
             videoLogin
         } else if has("torrent file is gone") {
             torrentGone
@@ -170,7 +184,12 @@ extension Download {
         if awaitsLink {
             advice = .awaited
         } else if needsNewLink {
+            let asksForPassword = advice == .password
             advice = abilities.hearsFromBrowser ? .expired : .expiredElsewhere
+            // Nobody can tell from here which of the two it is.
+            if asksForPassword { advice.steps.insert(.addLogin, at: 0) }
+        } else if kind == .media, advice == .unknown {
+            advice = .video
         }
         let hasPage = Links.isWebLink(page ?? url)
         advice.steps.removeAll { step in
@@ -178,7 +197,8 @@ extension Download {
             case .openPage: !hasPage
             // Without a page nobody knows where to click.
             case .newLink: !abilities.hearsFromBrowser || !(page.map { Links.isWebLink($0) } ?? false)
-            case .getPrograms: !abilities.fetchesVideos
+            case .getPrograms, .checkProxy: !abilities.opensSettings
+            case .enterLink: kind != .http
             case .chooseFolder: !abilities.choosesFolders
             default: false
             }

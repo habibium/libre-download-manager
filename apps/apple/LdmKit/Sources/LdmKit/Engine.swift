@@ -176,8 +176,13 @@ public struct Abilities: Sendable, Equatable {
     /// The browser hands over downloads, so it can also give an old one a new link.
     public var hearsFromBrowser: Bool
 
-    public static let computer = Abilities(choosesFolders: true, fetchesVideos: true, hearsFromBrowser: true)
-    public static let phone = Abilities(choosesFolders: false, fetchesVideos: false, hearsFromBrowser: false)
+    /// The page of the settings that helps can be opened from anywhere.
+    public var opensSettings: Bool
+
+    public static let computer = Abilities(
+        choosesFolders: true, fetchesVideos: true, hearsFromBrowser: true, opensSettings: true)
+    public static let phone = Abilities(
+        choosesFolders: false, fetchesVideos: false, hearsFromBrowser: false, opensSettings: false)
 }
 
 /// For engines on phones.

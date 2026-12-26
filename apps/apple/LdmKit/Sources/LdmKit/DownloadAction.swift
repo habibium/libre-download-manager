@@ -26,10 +26,11 @@ public enum DownloadAction: Sendable, CaseIterable {
         case .pause: state.canPause
         case .resume: state.canResume
         case .startNow: state == .queued
-        case .startLater: state == .queued || state.canResume
+        case .startLater: !state.hasFile && state != .checking && state != .processing
         case .moveInQueue: state == .queued && download.startAt == nil
         case .limitSpeed: !state.isFinished && !state.hasFile
-        case .rename: state != .checking && state != .processing && state != .cancelled
+        // Until its end, a video belongs to the program that fetches it.
+        case .rename: state != .checking && state != .processing && (download.kind != .media || state.hasFile)
         case .unpack: download.canBeUnpacked
         case .openUnpacked: download.unpacked != nil
         case .renewLink: download.kind == .http && (state == .failed || state == .paused)

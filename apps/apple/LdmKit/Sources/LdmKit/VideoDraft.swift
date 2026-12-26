@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 
+extension MediaPreview {
+    /// Those that the site tells.
+    fileprivate var heights: [Int] { qualities.map(\.height).filter { $0 > 0 } }
+}
+
 /// A video or a list of videos in the add dialog, with what can be chosen about it.
 @MainActor
 @Observable
@@ -12,9 +17,6 @@ public final class VideoDraft {
         case failed(EngineError)
         case ready
     }
-
-    /// More lines than any site has. Says "the best" even if the settings name less.
-    private static let mostLines = 8640
 
     public let link: String
     public private(set) var progress = Progress.looking
@@ -46,6 +48,8 @@ public final class VideoDraft {
         progress = .looking
         do throws(EngineError) {
             show(try await engine.inspectMedia(link))
+            // Videos may work without all of them, only not as well.
+            await programs.load()
         } catch {
             guard error.kind == .needsTools else {
                 progress = .failed(error)
@@ -86,12 +90,13 @@ public final class VideoDraft {
     private func start(_ new: MediaPreview) -> VideoQuality {
         let wanted = settings.quality
         if !new.entries.isEmpty { return wanted }
-        guard let best = new.qualities.first?.height, let least = new.qualities.last?.height else {
-            return wanted.hasPicture ? .sound : wanted
+        if new.qualities.isEmpty { return wanted.hasPicture ? .sound : wanted }
+        guard let best = new.heights.first, let least = new.heights.last else {
+            return wanted.hasPicture ? .best : wanted
         }
         guard case .height(let height) = wanted else { return wanted }
         if height >= best { return .best }
-        return .height(new.qualities.first { $0.height <= height }?.height ?? least)
+        return .height(new.heights.first { $0 <= height } ?? least)
     }
 
     /// "en" also finds "en-GB".
@@ -106,8 +111,7 @@ public final class VideoDraft {
 
     public var qualities: [VideoQuality] {
         guard let preview, !isList else { return settings.qualities }
-        let heights = preview.qualities.map { VideoQuality.height($0.height) }
-        return (heights.isEmpty ? [] : [.best] + heights) + [.sound, .mp3]
+        return (preview.qualities.isEmpty ? [] : [.best] + preview.heights.map(VideoQuality.height)) + [.sound, .mp3]
     }
 
     /// "1080p · 310 MB"
@@ -180,11 +184,7 @@ public final class VideoDraft {
         let known = preview?.subtitles.map(\.language) ?? []
         // Nobody knows which ones the videos of a list have.
         let wanted = isList && known.isEmpty ? settings.subtitles : known.filter(subtitles.contains)
-        var media = quality.request(playsEverywhere: playsEverywhere, subtitles: wanted)
-        if quality == .best, settings.maxHeight != nil {
-            media.maxHeight = preview?.qualities.first?.height ?? Self.mostLines
-        }
-        return media
+        return quality.request(playsEverywhere: playsEverywhere, subtitles: wanted)
     }
 
     func items(_ options: AddRequest) -> [Adder.Item] {

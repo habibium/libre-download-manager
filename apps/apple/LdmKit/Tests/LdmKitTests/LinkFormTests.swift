@@ -232,12 +232,15 @@ struct ClipboardTests {
 struct FieldTests {
     @Test func proxiesComeApartAndTogether() throws {
         let stored = ProxySettings(
-            mode: .manual, url: "socks5://a%40b:p%3A%2F%23@proxy.test:1080", bypass: ["a.test", "10.0.0.1"])
+            mode: .manual, url: "socks5://a%40b:p%3A%2F%23@proxy.test:1080", bypass: ["<local>", "a.test", "10.0.0.1"])
         let fields = ProxyFields(stored)
         #expect(fields.address == "socks5://proxy.test:1080")
         #expect((fields.username, fields.password) == ("a@b", "p:/#"))
-        #expect(fields.bypass == "a.test, 10.0.0.1")
+        #expect(fields.bypass == "a.test, 10.0.0.1" && fields.skipsLocalNetwork)
         #expect(try fields.settings() == stored)
+        var other = fields
+        other.skipsLocalNetwork = false
+        #expect(try other.settings().bypass == ["a.test", "10.0.0.1"])
     }
 
     @Test func proxiesAreChecked() throws {

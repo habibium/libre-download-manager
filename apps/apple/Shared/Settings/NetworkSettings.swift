@@ -34,6 +34,10 @@ struct ProxySettingsRows: View {
                 )
                 .linkField()
                 .focused($focus, equals: .bypass)
+                Toggle(isOn: $editor.proxy.skipsLocalNetwork) {
+                    Text("Reach the local network directly")
+                    Text("Such as the router, or a drive in your home")
+                }
             }
         } footer: {
             if editor.proxy.mode == .manual {
@@ -43,6 +47,7 @@ struct ProxySettingsRows: View {
         .onSubmit(apply)
         .onChange(of: focus) { old, _ in if old != nil { apply() } }
         .onChange(of: editor.proxy.mode) { apply() }
+        .onChange(of: editor.proxy.skipsLocalNetwork) { apply() }
     }
 
     /// An address that is still missing is no mistake yet.

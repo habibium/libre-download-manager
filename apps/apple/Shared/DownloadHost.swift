@@ -52,6 +52,10 @@ extension DownloadHost {
             #if os(macOS)
                 openSettings(.videos)
             #endif
+        case .checkProxy:
+            #if os(macOS)
+                openSettings(.network)
+            #endif
         }
     }
 
@@ -87,6 +91,8 @@ struct MainButton: View {
         switch item.state {
         case .completed where item.base.isPage && host.abilities.fetchesVideos:
             button("Look for a Video", "film") { downloads.lookForVideo(item.id) }
+        case .completed where item.base.unpacked != nil:
+            button("Open Unpacked Folder", "folder") { host.openUnpacked(item.id) }
         case .completed, .seeding:
             #if os(macOS)
                 button("Show in Finder", "magnifyingglass") { host.showFiles(of: [item.id]) }

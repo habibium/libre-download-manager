@@ -207,7 +207,13 @@ extension AppModel: DownloadHost {
     func open(_ ids: Set<DownloadID>) {
         let files = finished(in: ids)
         Task {
-            for download in files where isThere(download) {
+            for download in files {
+                // The archive may be gone once its content is there.
+                if download.unpacked != nil, !FileManager.default.fileExists(atPath: download.file.path) {
+                    openUnpacked(download.id)
+                    continue
+                }
+                guard isThere(download) else { continue }
                 do {
                     _ = try await NSWorkspace.shared.open(download.file, configuration: .init())
                 } catch {

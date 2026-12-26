@@ -64,11 +64,8 @@ private struct ProgramSection: View {
                     }
                 } else if tools.downloadSize > 0 || tools.canBeRemoved {
                     HStack {
-                        if tools.downloadSize > 0 {
-                            let size = Format.roundSize(tools.downloadSize)
-                            Button(tools.isReady ? "Update (\(size))" : "Get Them (\(size))") {
-                                Task { await programs.install() }
-                            }
+                        if let label = tools.installLabel {
+                            Button(label) { Task { await programs.install() } }
                         }
                         if tools.canBeRemoved {
                             Button("Remove") { Task { await programs.remove() } }
