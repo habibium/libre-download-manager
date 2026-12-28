@@ -69,11 +69,9 @@ pub fn links(options: args::Links) -> Result<bool, Error> {
         return Ok(true);
     }
     let left_out = page.links.iter().filter(|link| link.kind == LinkKind::Page).count();
-    let shows_pages =
-        types.0.contains(&Type::All) || found.iter().any(|(_, link)| link.kind == LinkKind::Page);
     let lines = lines(&page.title, &found, &settings);
     show::print(lines, show::page(), &mut out)?;
-    if !shows_pages && left_out > 0 && options.items.is_none() {
+    if left_out > 0 && options.types.is_empty() && options.items.is_none() {
         let pages = if left_out == 1 { "1 link".into() } else { format!("{left_out} links") };
         writeln!(out, "{pages} to other pages left out. '--type all' shows everything")?;
     }

@@ -7,14 +7,14 @@ use std::time::Duration;
 use ldm_ipc::protocol::*;
 use ldm_ipc::types::{
     AddRequest, Cookie, MediaEntry, MediaPreview, MediaQuality, MediaRequest, MediaSettings, MediaTool,
-    MediaTools, ToolOrigin, format,
+    MediaTools, Subtitle, ToolOrigin, format,
 };
 use ldm_ipc::{Client, Error as IpcError};
 
 use crate::add::{Adding, cookies, put, set_category};
 use crate::args::{self, Tools};
 use crate::look::{Ink, Line, span};
-use crate::output::{clean, fit, width};
+use crate::output::{clean, fit, width, wrap};
 use crate::report::heading;
 use crate::torrent::Selection;
 use crate::{Error, connect, explain, print_json, secret, show};
@@ -193,7 +193,7 @@ fn install(client: &mut Client) -> Result<(), Error> {
     let mut tools = client.call::<InstallMediaTools>(Empty {})?;
     while let Some(progress) = tools.progress {
         if shows {
-            eprint!("\rGetting the programs, {:.0}%", (progress * 100.0).floor());
+            eprint!("\rGetting the programs, {}", whole_percent(progress));
             io::stderr().flush()?;
         }
         thread::sleep(POLL);
@@ -227,11 +227,17 @@ pub fn tools(action: Tools, json: bool, out: &mut impl Write) -> Result<(), Erro
     if json {
         return Ok(print_json(out, &tools)?);
     }
-    show::print(tool_lines(&tools), show::page(), out)?;
+    let page = show::page();
+    let mut lines = tool_lines(&tools);
+    if let Some(advice) = tool_advice(&tools) {
+        lines.push(Line::new());
+        lines.extend(wrap(&advice, page.width).into_iter().map(|line| vec![span(line, Ink::Plain)]));
+    }
+    show::print(lines, page, out)?;
     Ok(())
 }
 
-fn tool_lines(tools: &MediaTools) -> Vec<Line> {
+pub fn tool_lines(tools: &MediaTools) -> Vec<Line> {
     if !tools.is_supported {
         return vec![vec![span("This computer cannot run the programs that videos need.", Ink::Plain)]];
     }
@@ -256,17 +262,24 @@ fn tool_lines(tools: &MediaTools) -> Vec<Line> {
         }
         lines.push(vec![span(format!("{}  {about}", " ".repeat(name_width)), Ink::Faint)]);
     }
-    let advice = match (tools.is_ready, tools.download_size, tools.progress) {
-        (_, _, Some(progress)) => format!("Getting the programs, {:.0}%.", (progress * 100.0).floor()),
+    lines.extend(tools.error.iter().map(|error| vec![span(clean(error), Ink::Bad)]));
+    lines
+}
+
+fn tool_advice(tools: &MediaTools) -> Option<String> {
+    Some(match (tools.is_ready, tools.download_size, tools.progress) {
+        _ if !tools.is_supported => return None,
+        (_, _, Some(progress)) => format!("Getting the programs, {}.", whole_percent(progress)),
         (false, _, _) => format!("{}. 'ldm video-tools install' gets them.", need(tools)),
-        (true, 0, _) => return lines,
+        (true, 0, _) => return None,
         (true, size, _) => {
             format!("'ldm video-tools install' gets what is missing or old ({}).", format::size(size))
         }
-    };
-    lines.extend([Line::new(), vec![span(advice, Ink::Plain)]]);
-    lines.extend(tools.error.iter().map(|error| vec![span(clean(error), Ink::Bad)]));
-    lines
+    })
+}
+
+pub fn whole_percent(progress: f64) -> String {
+    format!("{:.0}%", (progress * 100.0).floor())
 }
 
 fn list(client: &mut Client, options: &args::Video, cookies: &[Cookie]) -> Result<bool, Error> {
@@ -316,6 +329,30 @@ pub fn quality_name(quality: &MediaQuality) -> String {
     format!("{}p{fps}{}", quality.height, if quality.is_hdr { " HDR" } else { "" })
 }
 
+/// One for each language, those that people have written first.
+pub fn subtitles(preview: &MediaPreview) -> Vec<&Subtitle> {
+    let mut offered: Vec<&Subtitle> = Vec::new();
+    for is_automatic in [false, true] {
+        for subtitle in preview.subtitles.iter().filter(|subtitle| subtitle.is_automatic == is_automatic) {
+            if !offered.iter().any(|known| known.language == subtitle.language) {
+                offered.push(subtitle);
+            }
+        }
+    }
+    offered
+}
+
+/// "English", or "English, written by a program".
+pub fn subtitle_name(subtitle: &Subtitle) -> String {
+    let is_named = !subtitle.name.is_empty() && subtitle.name != subtitle.language;
+    match (is_named, subtitle.is_automatic) {
+        (true, true) => format!("{}, written by a program", clean(&subtitle.name)),
+        (true, false) => clean(&subtitle.name),
+        (false, true) => "written by a program".into(),
+        (false, false) => String::new(),
+    }
+}
+
 fn preview_lines(preview: &MediaPreview) -> Vec<Line> {
     let title = clean(&preview.title);
     let title = if title.is_empty() { "Without a title".into() } else { title };
@@ -334,19 +371,16 @@ fn preview_lines(preview: &MediaPreview) -> Vec<Line> {
     let mut rows: Vec<(String, String)> =
         preview.qualities.iter().map(|quality| (quality_name(quality), size(quality.size))).collect();
     rows.push(("Sound only".into(), size(preview.audio_size)));
-    let subtitles = preview.subtitles.iter().map(|subtitle| {
-        let written = if subtitle.is_automatic { ", written by a program" } else { "" };
-        (clean(&subtitle.language), format!("{}{written}", clean(&subtitle.name)))
-    });
+    let offered = subtitles(preview);
     lines.extend([Line::new(), heading("Quality", "")]);
     lines.extend(rows.into_iter().map(|(name, size)| row(&name, &format!("{size:>9}"))));
-    let mut subtitles = subtitles.peekable();
-    if subtitles.peek().is_some() {
+    if !offered.is_empty() {
         lines.extend([Line::new(), heading("Subtitles", "")]);
         // Sites translate into a hundred languages; those that people have written count.
         const SHOWN: usize = 40;
-        let left = preview.subtitles.len().saturating_sub(SHOWN);
-        lines.extend(subtitles.take(SHOWN).map(|(language, name)| row(&language, &name)));
+        let left = offered.len().saturating_sub(SHOWN);
+        let rows = offered.iter().take(SHOWN);
+        lines.extend(rows.map(|subtitle| row(&clean(&subtitle.language), &subtitle_name(subtitle))));
         if left > 0 {
             lines.push(vec![span(format!("and {left} more, with '--json'"), Ink::Faint)]);
         }
@@ -408,6 +442,27 @@ mod tests {
             ..args::Video::default()
         });
         assert_eq!((own.format, own.max_height, own.subtitles.len()), (MediaFormat::Best, None, 0));
+    }
+
+    #[test]
+    fn every_language_is_offered_once() {
+        let subtitle = |language: &str, name: &str, is_automatic| Subtitle {
+            language: language.into(),
+            name: name.into(),
+            is_automatic,
+        };
+        let preview = MediaPreview {
+            subtitles: vec![
+                subtitle("en", "en", true),
+                subtitle("de", "", true),
+                subtitle("en", "English", false),
+                subtitle("bn", "Bangla", true),
+            ],
+            ..MediaPreview::default()
+        };
+        let offered: Vec<String> =
+            subtitles(&preview).iter().map(|s| format!("{}: {}", s.language, subtitle_name(s))).collect();
+        assert_eq!(offered, ["en: English", "de: written by a program", "bn: Bangla, written by a program"]);
     }
 
     #[test]
