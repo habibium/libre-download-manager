@@ -4,9 +4,12 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use ldm_ipc::protocol::{Add, GetSettings, ReadLinks, Resume};
-use ldm_ipc::protocol::{Empty, Id, RpcError, error_code};
-use ldm_ipc::types::{AddRequest, Cookie, DownloadInfo, DownloadState, IfKnown, LinkKind, Settings};
+use ldm_ipc::protocol::{
+    Add, Empty, Get, GetSettings, Id, ReadLinks, Resume, RpcError, SetStartAt, StartAtParams, error_code,
+};
+use ldm_ipc::types::{
+    AddRequest, Cookie, DownloadId, DownloadInfo, DownloadState, IfKnown, LinkKind, Settings,
+};
 use ldm_ipc::{Client, Error as IpcError};
 
 use crate::args::{self, Identity, Placement, Text};
@@ -19,6 +22,9 @@ const MAX_TEXT_BYTES: u64 = 256 * 1024;
 const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
 /// The engine makes no more links of a pattern.
 const MAX_LINKS: usize = 10_000;
+/// Behind a link that the engine reads. What still ends with this was read whole: in a text, a quote or a bar ends
+/// a link, and so may a full stop.
+const END: &str = "ldmend";
 
 /// Returns whether every link was added and, if followed, completed.
 pub fn add(options: args::Add) -> Result<bool, Error> {
@@ -64,7 +70,8 @@ pub fn add(options: args::Add) -> Result<bool, Error> {
         }
     }
     for video in &videos {
-        eprintln!("ldm: {0} looks like a page with a video. 'ldm video {0}' gets the video", clean(video));
+        let link = clean(&secret::mask(video));
+        eprintln!("ldm: {link} looks like a page with a video. 'ldm video <link>' gets the video");
     }
     adding.finish()
 }
@@ -82,20 +89,46 @@ fn look_at(
     if torrent::is_magnet(&link) || !has_scheme && !is_bare {
         return Ok((vec![link], None));
     }
-    let found = match client.call::<ReadLinks>(ldm_ipc::protocol::Text { text: link.clone() }) {
-        Ok(found) => found,
-        Err(IpcError::Rpc(_)) => Vec::new(),
-        Err(error) => return Err(error.into()),
+    if is_bare && is_literal {
+        return Ok((vec![format!("https://{link}")], None));
+    }
+    let mut read = |text: String| match client.call::<ReadLinks>(ldm_ipc::protocol::Text { text }) {
+        Ok(found) => Ok(found),
+        Err(IpcError::Rpc(_)) => Ok(Vec::new()),
+        Err(error) => Err(Error::from(error)),
     };
-    let kind = found.first().map(|link| link.kind);
-    if !has_pattern && !is_bare || found.is_empty() {
+    if !has_pattern && !is_bare {
+        let kind = read(link.clone())?.first().map(|link| link.kind);
         return Ok((vec![link], kind));
     }
+    let found = read(marked(&link))?;
+    let kind = found.first().map(|link| link.kind);
     if found.len() >= MAX_LINKS {
-        let message = format!("{} stands for {MAX_LINKS} links or more. Add fewer at a time", clean(&link));
+        let message = format!(
+            "{} stands for {MAX_LINKS} links or more. Add fewer at a time",
+            clean(&secret::mask(&link))
+        );
         return Err(Error::Failed(message));
     }
-    Ok((found.into_iter().map(|link| link.url).collect(), kind))
+    let whole: Option<Vec<String>> =
+        found.iter().map(|link| link.url.strip_suffix(END).map(str::to_owned)).collect();
+    match whole {
+        Some(links) if !links.is_empty() => Ok((links, kind)),
+        // Then the brackets are no pattern, and only a text would end there.
+        _ if found.len() < 2 && has_scheme => Ok((vec![link], kind)),
+        _ => Err(Error::Failed(format!(
+            "{} has a character with which a link ends. Write a quote as %22 and a bar as %7C, or use '--literal' \
+             if its brackets are no pattern",
+            clean(&secret::mask(&link))
+        ))),
+    }
+}
+
+/// With [`END`] behind it, in the path at the earliest. What follows a `#` is not for the server.
+fn marked(link: &str) -> String {
+    let link = link.split('#').next().unwrap_or_default();
+    let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
+    format!("{link}{}{END}", if rest.contains(['/', '?']) { "" } else { "/" })
 }
 
 /// Adds downloads one by one and says how it went.
@@ -113,11 +146,11 @@ impl<'a> Adding<'a> {
 
     /// `link` names it in errors.
     pub fn add(&mut self, request: AddRequest, link: &str) -> Result<(), Error> {
-        let request = AddRequest {
-            if_known: if self.placement.again { IfKnown::Add } else { IfKnown::Refuse },
-            ..request
-        };
-        let mut added = self.client.call::<Add>(request);
+        let if_known = if self.placement.again { IfKnown::Add } else { IfKnown::Refuse };
+        let mut added = self.client.call::<Add>(AddRequest { if_known, ..request.clone() });
+        if let Err(IpcError::Rpc(RpcError { code: error_code::KNOWN, data, .. })) = &added {
+            added = self.add_known(data.map(|data| data.id), request, link)?;
+        }
         // The hours for downloads hold for whatever is new, until somebody resumes it.
         if let Ok(info) = &added
             && self.placement.now
@@ -132,10 +165,45 @@ impl<'a> Adding<'a> {
                 }
                 self.added.push(info);
             }
-            Err(IpcError::Rpc(error)) => self.fail(link, &refusal(&error)),
+            Err(IpcError::Rpc(error)) => self.fail(link, &explain(&error)),
             Err(error) => return Err(error.into()),
         }
         Ok(())
+    }
+
+    /// What is complete is loaded once more, and what is not goes on instead of coming twice.
+    fn add_known(
+        &mut self,
+        id: Option<DownloadId>,
+        request: AddRequest,
+        link: &str,
+    ) -> Result<Result<DownloadInfo, IpcError>, Error> {
+        let link = clean(&secret::mask(link));
+        let known = match id.map(|id| self.client.call::<Get>(Id { id })) {
+            Some(Ok(info)) => Some(info),
+            // It has gone meanwhile.
+            None | Some(Err(IpcError::Rpc(_))) => None,
+            Some(Err(error)) => return Err(error.into()),
+        };
+        let Some(info) = known.filter(|info| !info.state.has_file()) else {
+            let id = id.map(|id| format!(", as {id}")).unwrap_or_default();
+            eprintln!("ldm: {link}: loaded before{id}, and now once more");
+            return Ok(self.client.call::<Add>(AddRequest { if_known: IfKnown::Add, ..request }));
+        };
+        let id = info.id;
+        if matches!(info.state, DownloadState::Failed | DownloadState::Cancelled) && !self.placement.paused {
+            eprintln!("ldm: {link}: in the list already, as {id}, and tried again");
+            return Ok(match self.placement.start_at {
+                Some(at) => self.client.call::<SetStartAt>(StartAtParams { id, start_at: Some(at) }),
+                None => self.client.call::<Resume>(Id { id }),
+            });
+        }
+        if info.state == DownloadState::Paused && !self.placement.paused {
+            eprintln!("ldm: {link}: in the list already, as {id}, and paused. 'ldm resume {id}' goes on with it");
+        } else {
+            eprintln!("ldm: {link}: in the list already, as {id}. '--again' downloads it a second time");
+        }
+        Ok(Ok(info))
     }
 
     pub fn fail(&mut self, link: &str, message: &str) {
@@ -166,16 +234,6 @@ pub fn is_planned(info: &DownloadInfo) -> bool {
 
 fn plan_text(info: &DownloadInfo) -> String {
     if is_planned(info) { format!(" ({})", clean(&info.text.status)) } else { String::new() }
-}
-
-fn refusal(error: &RpcError) -> String {
-    match (error.code, error.data) {
-        (error_code::KNOWN, Some(data)) => {
-            format!("in the list already, as {}. '--again' downloads it once more", data.id)
-        }
-        (error_code::KNOWN, None) => "in the list already. '--again' downloads it once more".into(),
-        _ => explain(error),
-    }
 }
 
 pub fn with_source(request: AddRequest, source: Source) -> AddRequest {
@@ -427,10 +485,10 @@ mod tests {
     }
 
     #[test]
-    fn what_is_known_already_is_no_dead_end() {
-        let error = |data| RpcError { code: error_code::KNOWN, message: "known".into(), data };
-        let known = refusal(&error(Some(ldm_ipc::protocol::ErrorData { id: 7 })));
-        assert_eq!(known, "in the list already, as 7. '--again' downloads it once more");
-        assert!(refusal(&error(None)).contains("--again"));
+    fn the_mark_is_in_the_path_or_behind_it() {
+        assert_eq!(marked("http://e.com/a[1-3].zip"), "http://e.com/a[1-3].zipldmend");
+        assert_eq!(marked("http://e.com?a=[1-3]#top"), "http://e.com?a=[1-3]ldmend");
+        assert_eq!(marked("http://m[1-3].e.com"), "http://m[1-3].e.com/ldmend");
+        assert_eq!(marked("www.e.com/{a,b}"), "www.e.com/{a,b}ldmend");
     }
 }
