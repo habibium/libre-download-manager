@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -19,7 +20,6 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import io.github.habibium.libredownloadmanager.ui.AddSheet
 import io.github.habibium.libredownloadmanager.ui.AppTheme
-import io.github.habibium.libredownloadmanager.ui.Offer
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -46,12 +46,12 @@ class AddActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 if (!offer.isEmpty) {
-                    key(offer) { AddSheet(app, offer, onAdded = { count, _ -> added(app, count) }, onDismiss = ::finish) }
+                    key(offer) { AddSheet(app, offer, onDone = { count, _ -> added(app, count) }, onDismiss = ::finish) }
                 }
             }
         }
         val saved = savedInstanceState?.getStringArrayList(LINKS)
-        if (saved.isNullOrEmpty()) receive(intent) else offer = Offer(saved)
+        if (saved.isNullOrEmpty()) receive(intent) else offer = Offer(saved, look = lookFor(intent))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -61,7 +61,7 @@ class AddActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         val file = torrentIn(intent)
-        if (file == null) return take(Offer(linksIn(intent)))
+        if (file == null) return take(Offer(linksIn(intent), look = lookFor(intent)))
         lifecycleScope.launch {
             // The right to read it ends with this activity.
             take(
@@ -77,7 +77,9 @@ class AddActivity : ComponentActivity() {
 
     private fun take(new: Offer, @StringRes otherwise: Int = R.string.no_link_shared) {
         if (!new.isEmpty) {
-            offer = if (abandoned) new else offer + new
+            // Until the engine is open, nobody could have answered the last one.
+            val hadAnswer = App.of(this).downloads.settings.value != null
+            offer = if (abandoned && hadAnswer) new else offer + new
         } else if (offer.isEmpty) {
             Toast.makeText(this, otherwise, Toast.LENGTH_LONG).show()
             finish()
@@ -100,13 +102,17 @@ class AddActivity : ComponentActivity() {
     }
 
     private fun added(app: App, count: Int) {
-        Toast.makeText(this, resources.getQuantityString(R.plurals.added, count, count), Toast.LENGTH_SHORT).show()
+        val message = if (count == 0) getString(R.string.nothing_added) else resources.getQuantityString(R.plurals.added, count, count)
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             // Once this window is gone, the system may refuse to let the downloads run.
             app.background.settle()
             finish()
         }
     }
+
+    /** Whoever shares a page wants what is on it. */
+    private fun lookFor(intent: Intent) = if (intent.action == Intent.ACTION_SEND) Look.OnPages else Look.Nowhere
 
     private fun linksIn(intent: Intent): List<String> = when (intent.action) {
         Intent.ACTION_SEND -> Links.find(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())

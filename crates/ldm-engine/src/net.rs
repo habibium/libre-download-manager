@@ -28,9 +28,9 @@ use crate::transport::{Route, TransportError};
 
 pub use address::is_public;
 pub(crate) use auth::{Challenge, base64, best_challenge};
-pub use proxy::proxy_for;
 use proxy::{Ask, Proxies};
 pub(crate) use proxy::{Family, Proxy, check_settings};
+pub use proxy::{proxy_for, set_system_proxy};
 use resolver::Resolver;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);

@@ -171,9 +171,9 @@ describes them in `Config::media` of `ldm-ffi`:
 val libraries = applicationInfo.nativeLibraryDir
 MediaPrograms(
     ytDlp = listOf("$libraries/libpython.so", "{yt-dlp}"),
-    ytDlpFile = "$filesDir/python/yt-dlp",
+    ytDlpFile = "$libraries/libytdlp.so",
     updateDir = "$filesDir/yt-dlp",
-    environment = mapOf("PYTHONHOME" to "$filesDir/python", "LD_LIBRARY_PATH" to libraries),
+    environment = mapOf("SSL_CERT_FILE" to "$filesDir/certificates.pem"),
     ffmpeg = "$libraries/libffmpeg.so",
     jsRuntime = "quickjs:$libraries/libqjs.so",
 )
@@ -187,6 +187,8 @@ MediaPrograms(
   back to the one of the app.
 - `/system/bin/sh` starts the command, see [above](#privacy-and-safety).
 - FFprobe is not needed.
+
+[android.md](android.md#programs-for-videos) tells where our app has its programs from.
 
 Without this record, and always on the iPhone, where an app cannot start programs, `is_supported` is false and everything
 about videos fails with `NoTools`.

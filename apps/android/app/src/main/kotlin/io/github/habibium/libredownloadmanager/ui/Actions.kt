@@ -23,16 +23,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import io.github.habibium.libredownloadmanager.App
+import io.github.habibium.libredownloadmanager.Clipboard
 import io.github.habibium.libredownloadmanager.LocalNetwork
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.SharedFiles
 import io.github.habibium.libredownloadmanager.Step
-import io.github.habibium.libredownloadmanager.engine.AddRequest
 import io.github.habibium.libredownloadmanager.engine.Download
-import io.github.habibium.libredownloadmanager.engine.Kind
+import io.github.habibium.libredownloadmanager.engine.DownloadState
+import io.github.habibium.libredownloadmanager.engine.Login
 import io.github.habibium.libredownloadmanager.engine.Priority
+import io.github.habibium.libredownloadmanager.engine.QueueMove
 import io.github.habibium.libredownloadmanager.infos
 import io.github.habibium.libredownloadmanager.isFinished
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -42,7 +45,11 @@ sealed interface Question {
     data class StartOver(val download: Download) : Question
     data class DeleteFile(val download: Download) : Question
     data class Limit(val download: Download) : Question
-    data class Folder(val download: Download) : Question
+    data class Folder(val download: Download, /** Goes on there after a failure. */ val retries: Boolean) : Question
+    data class Rename(val download: Download) : Question
+    data class NewLink(val download: Download) : Question
+    data class Start(val download: Download) : Question
+    data class Login(val download: Download) : Question
 }
 
 /** What can be done with downloads, from the list, the details and the selection alike. */
@@ -55,9 +62,25 @@ class Actions(
     private val requestPermission: suspend (String) -> Boolean,
 ) {
     var question by mutableStateOf<Question?>(null)
+
+    /** Of a download that turned out to be a web page. The list opens the form for it. */
+    var videoPage by mutableStateOf<String?>(null)
+
+    val fetchesVideos get() = downloads.fetchesVideos
+
+    /** Set where there are settings to show. */
+    var showSettings: (SettingsGroup) -> Unit = {}
     private val downloads get() = app.downloads
 
-    fun open(download: Download) = tell(SharedFiles.open(context, download.path))
+    fun open(download: Download) = when {
+        // The archive may be gone after unpacking.
+        download.unpacked != null && !File(download.path).exists() -> openUnpacked(download)
+        else -> tell(SharedFiles.open(context, download.path))
+    }
+
+    fun openUnpacked(download: Download) = tell(SharedFiles.showFolder(context, download.unpacked ?: download.directory))
+
+    fun unpack(download: Download) = downloads.launch { unpack(download.id) }
 
     fun share(download: Download) = tell(SharedFiles.share(context, download.path))
 
@@ -66,6 +89,15 @@ class Actions(
     fun pause(list: List<Download>) = list.filter { it.canPause }.forEach { downloads.launch { pause(it.id) } }
 
     fun resume(list: List<Download>) = list.filter { it.canResume }.forEach { downloads.launch { resume(it.id) } }
+
+    /** Whatever its time or the hours for downloads say. */
+    fun startNow(list: List<Download>) = list.filter { it.state == DownloadState.QUEUED }.forEach { downloads.launch { resume(it.id) } }
+
+    /** Whether it waits for a time, and not only for a free place. */
+    fun isPlanned(download: Download) = download.startAt != null ||
+        download.state == DownloadState.QUEUED && downloads.status.value.waitsUntil != null
+
+    fun moveInQueue(download: Download, to: QueueMove) = downloads.launch { moveInQueue(download.id, to) }
 
     fun prioritize(list: List<Download>, priority: Priority) =
         list.filter { !it.state.isFinished && it.priority != priority }.forEach {
@@ -106,25 +138,22 @@ class Actions(
         resume(download.id)
     }
 
-    /** The engine cannot move a download, so this adds it again and drops the failed one. */
-    fun moveTo(directory: String, download: Download) = downloads.launch {
-        val details = details(download.id)
-        val request = AddRequest(
-            url = download.url,
-            directory = directory,
-            filename = download.filename.takeIf { download.kind == Kind.HTTP },
-            speedLimit = download.speedLimit,
-            priority = download.priority,
-            checksum = details.checksum.takeIf { download.kind == Kind.HTTP },
-            files = details.torrent?.files?.filter { it.selected }?.map { it.index }?.ifEmpty { null },
-        )
-        add(request)
-        remove(download.id, deleteFile = false)
+    /** A name that is taken there gets a number. */
+    fun moveTo(directory: String, download: Download, retries: Boolean) = downloads.launch {
+        val moved = relocate(download.id, null, directory)
+        if (retries && moved.canResume) resume(moved.id)
+        if (moved.filename != download.filename) tell(context.getString(R.string.now_called, moved.filename))
+    }
+
+    suspend fun rename(download: Download, name: String) {
+        val renamed = downloads.engine().relocate(download.id, name, null)
+        if (renamed.filename != name) tell(context.getString(R.string.now_called, renamed.filename))
     }
 
     fun copy(@StringRes label: Int, text: String) {
         val clip = ClipData.newPlainText(context.getString(label), text)
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        Clipboard.ignore(context, app.preferences)
         // Later versions confirm this themselves.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
@@ -137,10 +166,15 @@ class Actions(
             Step.Retry -> resume(listOf(download))
             Step.StartOver ->
                 if (download.downloaded > 0uL) question = Question.StartOver(download) else startOver(download)
-            Step.ChooseFolder -> question = Question.Folder(download)
+            Step.ChooseFolder -> question = Question.Folder(download, retries = true)
             Step.FreeSpace -> freeSpace()
-            Step.OpenLink -> browse(download.url)
-            Step.OpenWebsite -> browse(download.url.toUri().run { "$scheme://$authority/" })
+            Step.OpenLink -> browse(download.page ?: download.url)
+            Step.OpenWebsite -> browse(download.page ?: download.url.toUri().run { "$scheme://$host/" })
+            Step.GetNewLink -> getNewLink(download)
+            Step.EnterLink -> question = Question.NewLink(download)
+            Step.AddLogin -> question = Question.Login(download)
+            Step.CheckProxy -> showSettings(SettingsGroup.Network)
+            Step.CheckPrograms -> showSettings(SettingsGroup.Videos)
             Step.AllowLocalNetwork -> scope.launch {
                 if (requestPermission(LocalNetwork.PERMISSION)) {
                     resume(listOf(download))
@@ -149,6 +183,13 @@ class Actions(
                 }
             }
         }
+    }
+
+    /** Android tells no app what is clicked in a browser, so the user has to share the link. */
+    private fun getNewLink(download: Download) {
+        downloads.awaited.value = download.id
+        browse(download.page ?: return)
+        Toast.makeText(context, R.string.share_new_link, Toast.LENGTH_LONG).show()
     }
 
     fun freeSpace() = start(Intent(StorageManager.ACTION_MANAGE_STORAGE))
@@ -205,10 +246,24 @@ fun Questions(app: App, actions: Actions) {
             question.download.directory,
             onConfirm = { directory ->
                 done()
-                actions.moveTo(directory, question.download)
+                if (directory != question.download.directory) actions.moveTo(directory, question.download, question.retries)
             },
             onDismiss = done,
         )
+        is Question.Rename -> RenameDialog(question.download, done) { actions.rename(question.download, it) }
+        is Question.NewLink -> NewLinkDialog(question.download, done) { downloads.renew(question.download.id, it) }
+        is Question.Start -> StartDialog(listOf(question.download), done) { time ->
+            done()
+            if (time == null) {
+                actions.startNow(listOf(question.download))
+            } else {
+                downloads.launch { setStartAt(question.download.id, time) }
+            }
+        }
+        is Question.Login -> LoginDialog(siteOf(question.download.url), "", done) { host, name, password ->
+            downloads.engine().setLogin(host, name, password)
+            actions.resume(listOf(question.download))
+        }
         is Question.DeleteFile -> ConfirmDialog(
             title = stringResource(R.string.delete_title),
             text = stringResource(R.string.delete_text, question.download.filename, folderName(question.download.directory)),

@@ -372,6 +372,11 @@ impl Rules {
         }
     }
 
+    fn told(address: &str, bypass: Vec<String>) -> Self {
+        let proxy = Some(choice(address));
+        Self { http: proxy.clone(), https: proxy.clone(), ftp: proxy, bypass }
+    }
+
     fn is_empty(&self) -> bool {
         self.http.is_none() && self.https.is_none() && self.ftp.is_none()
     }
@@ -437,9 +442,21 @@ pub fn proxy_for(settings: &ProxySettings, address: &str) -> Result<Option<Strin
     Ok(choose(settings, of_system, family, &host, port)?.map(|proxy| proxy.url()))
 }
 
+/// What the app has said about its system.
+static TOLD: Mutex<Option<Rules>> = Mutex::new(None);
+
+/// For systems that tell only apps about their proxy, as Android does. Holds for the whole process, wherever the
+/// settings say [`ProxyMode::System`], and takes effect within seconds. `None` stands for no proxy.
+pub fn set_system_proxy(address: Option<&str>, bypass: Vec<String>) {
+    *TOLD.lock().unwrap() = address.map(|address| Rules::told(address, bypass));
+}
+
 fn of_system() -> Rules {
     let environment = Rules::read(|name| std::env::var(name).ok());
-    if environment.is_empty() { system::rules() } else { environment }
+    if !environment.is_empty() {
+        return environment;
+    }
+    TOLD.lock().unwrap().clone().unwrap_or_else(system::rules)
 }
 
 fn choose(
@@ -752,6 +769,17 @@ mod tests {
         assert_eq!(address(rules.http).as_deref(), Some("http://a.example:1"));
         assert_eq!(address(rules.https).as_deref(), Some("socks5://b.example:2"));
         assert!(of_windows(false, "a.example:1", "").is_empty());
+    }
+
+    #[test]
+    fn what_an_app_tells() {
+        let rules = Rules::told("proxy.example:8080", vec!["*.corp.example".into()]);
+        let to = |family, host| choose(&ProxySettings::default(), || rules.clone(), family, host, 443);
+        for family in [Family::Http, Family::Https, Family::Ftp] {
+            let proxy = to(family, "example.org").unwrap().map(|proxy| proxy.url());
+            assert_eq!(proxy.as_deref(), Some("http://proxy.example:8080"));
+        }
+        assert!(to(Family::Https, "files.corp.example").unwrap().is_none());
     }
 
     #[test]

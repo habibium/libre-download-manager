@@ -13,6 +13,9 @@ import io.github.habibium.libredownloadmanager.engine.EngineInterface
 import io.github.habibium.libredownloadmanager.engine.EngineListener
 import io.github.habibium.libredownloadmanager.engine.Settings
 import io.github.habibium.libredownloadmanager.engine.Stats
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +42,7 @@ import kotlinx.coroutines.withContext
 class Downloads(
     private val context: Context,
     private val scope: CoroutineScope,
+    proxy: Flow<SystemProxy?>,
     /** Whether the engine may use the network now. */
     mayRun: Flow<Boolean>,
     onEnded: (Download) -> Unit,
@@ -53,6 +57,8 @@ class Downloads(
 
     val items get() = list.items
     val busy get() = list.busy
+    val status get() = list.status
+    val nextStart get() = list.nextStart
 
     /** Unknown until the engine is open. */
     val settings: StateFlow<Settings?> = mutableSettings
@@ -63,7 +69,14 @@ class Downloads(
     /** What went wrong with something the user asked for. */
     val messages = messageQueue.receiveAsFlow()
 
+    fun lookAtClock() = list.lookAtClock()
+
     init {
+        scope.launch {
+            combine(openEngine.filterNotNull(), proxy, ::Pair).collect { (engine, proxy) ->
+                engine.setSystemProxy(proxy?.address, proxy?.bypass.orEmpty())
+            }
+        }
         scope.launch {
             combine(openEngine.filterNotNull(), mayRun.distinctUntilChanged(), ::Pair).collectLatest { (engine, mayRun) ->
                 if (mayRun) {
@@ -85,13 +98,19 @@ class Downloads(
         }
     }
 
+    /** Whether this app has brought the programs for videos along. */
+    var fetchesVideos by mutableStateOf(false)
+
     /** Replaced where screens are tried out without a real engine. */
     var opener: (EngineListener) -> EngineInterface = { listener ->
         NativeLibrary.init(context)
+        val programs = Programs.find(context)
+        fetchesVideos = programs != null
         val config = Config(
             stateDir = File(context.noBackupFilesDir, "engine").path,
             defaultDownloadDir = Folders.downloads.path,
             held = true,
+            media = programs,
         )
         Engine.open(config, listener)
     }
@@ -148,7 +167,11 @@ class Downloads(
     }
 
     /** Entries that the user has removed but can still bring back. */
-    class Removal internal constructor(val ids: Set<ULong>, internal val pausing: Deferred<List<ULong>>)
+    class Removal internal constructor(
+        val ids: Set<ULong>,
+        /** As they were before. */
+        internal val pausing: Deferred<List<Download>>,
+    )
 
     private var removal: Removal? = null
 
@@ -158,9 +181,17 @@ class Downloads(
         val ids = downloads.mapTo(HashSet()) { it.id }
         list.hide(ids)
         // To pause a torrent that is complete would end its seeding.
-        val running = downloads.filter { it.canPause && it.state != DownloadState.SEEDING }.map { it.id }
-        val pausing = scope.async { running.filter { id -> succeeds { pause(id) } } }
+        val running = downloads.filter { it.canPause && it.state != DownloadState.SEEDING }
+        val pausing = scope.async { running.filter { succeeds { pause(it.id) } } }
         return Removal(ids, pausing).also { removal = it }
+    }
+
+    /** For which the user is looking for a new link in the browser. */
+    val awaited = MutableStateFlow<ULong?>(null)
+
+    suspend fun renew(id: ULong, link: String) {
+        engine().renew(id, AddRequest(url = link))
+        awaited.compareAndSet(id, null)
     }
 
     private suspend fun succeeds(action: suspend EngineInterface.() -> Unit) = try {
@@ -174,7 +205,20 @@ class Downloads(
         if (this.removal !== removal) return
         this.removal = null
         list.show(removal.ids)
-        scope.launch { removal.pausing.await().forEach { id -> succeeds { resume(id) } } }
+        scope.launch {
+            for (before in removal.pausing.await()) {
+                succeeds { if (before.state == DownloadState.QUEUED) putBack(before) else resume(before.id) }
+            }
+        }
+    }
+
+    /**
+     * With the time it had. "Resume" would start it right now, also outside of the hours for downloads, and the engine takes
+     * what is paused back into the queue only with a time that is still to come.
+     */
+    private suspend fun EngineInterface.putBack(before: Download) {
+        setStartAt(before.id, (System.currentTimeMillis() / 1000 + 60).toULong())
+        setStartAt(before.id, before.startAt)
     }
 
     /** Does nothing if [removal] is not the last one any more. */
@@ -212,5 +256,9 @@ val EngineException.reason: String
         is EngineException.Invalid -> reason
         is EngineException.Rejected -> reason
         is EngineException.WrongState -> reason
+        is EngineException.Known -> reason
+        is EngineException.NoMedia -> reason
+        is EngineException.NeedsLogin -> reason
+        is EngineException.NoTools -> reason
         is EngineException.Io -> reason
     }.replaceFirstChar(Char::titlecase)

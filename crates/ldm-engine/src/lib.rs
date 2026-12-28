@@ -41,7 +41,7 @@ pub use media::{
     MediaClient, MediaContext, MediaError, MediaErrorKind, MediaFacts, MediaFound, MediaHost, MediaJob,
     MediaOutcome, MediaPhase, MediaProgress,
 };
-pub use net::{is_public, proxy_for};
+pub use net::{is_public, proxy_for, set_system_proxy};
 pub use torrent::{
     MagnetFacts, Resolved, RunningTorrent, TorrentClient, TorrentFacts, TorrentHost, TorrentInsight,
     TorrentJob, TorrentNetwork, TorrentNumbers, TorrentOutcome, TorrentPhase, TorrentPlace, TorrentSettings,

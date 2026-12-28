@@ -140,10 +140,13 @@ adb install app/build/outputs/apk/release/app-arm64-v8a-release.apk
 Without a signing key of your own, the APK is signed with the debug key of your computer, which is enough to
 install it yourself. [docs/android.md](docs/android.md) explains signing, testing and how the app works.
 
-To add a download, paste its link into the app or share the link from another app. Magnet links and torrent
-files open the app by themselves. In Firefox for Android, switch on **Manage downloads with another app** in the
+To add a download, paste its link into the app or share the link from another app. If you share a page with a video, from
+YouTube for example, the app offers the video. Magnet links and torrent files open the app by themselves. In Firefox for Android, switch on **Manage downloads with another app** in the
 download settings, and Firefox offers the app for each download. Files that need a login do not work this way,
 because Firefox passes on the link only.
+
+Downloads that you have planned for later start on time if you allow the app "Alarms & reminders"; it asks for that where you
+choose a time. Without it, Android may let them wait until the device is charging or in use.
 
 Downloads go on when you leave the app and end up in the `Download` folder, or in a folder of your choice
 within `Download` or `Documents`.
@@ -357,7 +360,7 @@ your own mirrors. `ldm settings github-proxies none` keeps the others but no pro
 - **Links that have expired.** If a site refuses a link that has worked before, get a new one, or click the
   download in your browser once more. It goes on where it was, if the file is the same.
 - **Proxies.** The engine uses the proxy of your system: that of Windows or the Mac, or `https_proxy` and the like in
-  the environment. Or enter one in the settings, for HTTP or SOCKS5. Configuration scripts (PAC) do not work.
+  the environment, on Android that of the network. Or enter one in the settings, for HTTP or SOCKS5. Configuration scripts (PAC) do not work.
   Torrents reach other users directly, whatever proxy is set.
 
 ## Torrents
@@ -382,7 +385,7 @@ you pause it.
 
 This is the work of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg, which know more than a thousand sites. If
 they are not on your computer, the app asks before it fetches them from their projects on GitHub, about 80 to 100 MB,
-and keeps its own copies up to date. Videos are fetched without your login, unless the site insists on one and you
+and keeps its own copies up to date. The Android app has brought them along. Videos are fetched without your login, unless the site insists on one and you
 have added the video from the browser. Videos with copy protection (DRM) cannot be fetched, and the iPhone allows none of
 this. [docs/videos.md](docs/videos.md) tells how it works and what is not possible.
 
@@ -405,7 +408,7 @@ All of this is in the settings of the app, and in `ldm settings`:
 - **Run a program after each download**, such as a virus scanner. `{file}` in its arguments stands for the file.
 - **More trackers** for public torrents, from a list that is kept up to date.
 
-On phones, those that concern the whole device do nothing.
+On phones, there is nothing of what concerns the whole device.
 
 ## Command line
 

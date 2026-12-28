@@ -1,5 +1,6 @@
 package io.github.habibium.libredownloadmanager
 
+import java.util.Locale
 import kotlin.math.min
 
 /** The same words and decimal units as the ready-made texts of the engine, for figures that come without one. */
@@ -38,6 +39,12 @@ object Format {
             minutes > 0 -> "$minutes min $rest s"
             else -> "$rest s"
         }
+    }
+
+    /** "10:35" or "1:02:05", as players show it. */
+    fun playingTime(seconds: Long): String {
+        val rest = "%02d:%02d".format(Locale.ROOT, seconds / 60 % 60, seconds % 60)
+        return if (seconds >= 3600) "${seconds / 3600}:$rest" else rest.removePrefix("0")
     }
 
     /** Never 100 before the end. */

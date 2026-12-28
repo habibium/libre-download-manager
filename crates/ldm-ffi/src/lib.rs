@@ -189,6 +189,12 @@ impl Engine {
         Ok(self.inner.remove_media_tools().await?.into())
     }
 
+    /// For Android, which tells only apps about the proxy of a network. Holds where the settings say
+    /// `ProxyMode::System`, for all engines of the process. `None` if there is none.
+    pub fn set_system_proxy(&self, address: Option<String>, bypass: Vec<String>) {
+        ldm_engine::set_system_proxy(address.as_deref(), bypass);
+    }
+
     /// Names and passwords for sites that ask for them. The passwords never come back.
     pub fn logins(&self) -> Vec<Login> {
         self.inner.logins()
