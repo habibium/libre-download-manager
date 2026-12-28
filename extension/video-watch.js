@@ -107,7 +107,7 @@ if (!globalThis.ldmVideoWatch) {
   // player, which would pause or take the focus back.
   watch.EVENTS = [
     ...["pointerdown", "pointerup", "mousedown", "mouseup", "click", "auxclick", "dblclick", "contextmenu"],
-    ...["keydown", "keypress", "keyup", "focusin", "focus"],
+    ...["keydown", "keypress", "keyup", "focusin", "focus", "beforetoggle"],
   ];
   for (const type of watch.EVENTS) {
     addEventListener(type, (event) => watch.receive?.(event), { capture: true });

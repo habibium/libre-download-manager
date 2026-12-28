@@ -321,6 +321,9 @@ They tell the extension the address and title of the page or post and the addres
 you open the panel or click.
 The list of links and the videos in the popup are read when you open them. No page can press the button, read what the panel
 shows, or see your cookies: these stay in the background of the extension, and pages only learn that something was clicked.
+A click counts only where nothing of the page lies above the button or panel, and not right after they have appeared or
+moved, so a page cannot have you press them without seeing them. Only a page that shows another one in a frame can cover
+that frame, with everything in it.
 
 Cookies go to the engine on your computer and from there only to the site they belong to.
 
