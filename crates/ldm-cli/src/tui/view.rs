@@ -1,18 +1,21 @@
 //! Draws the state of the app. Adapts from a small window to a very wide one.
 
 use crossterm::event::KeyCode;
-use ldm_ipc::types::{DownloadInfo, DownloadState, Priority, format};
+use ldm_ipc::types::{DownloadInfo, DownloadState, Priority, ToolOrigin, format};
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Modifier;
 
-use super::app::{App, Click, Confirm, Connection, Dialog, Filter, Split, Tab, View, is_unfinished};
+use super::app::{App, Click, Confirm, Connection, Dialog, Filter, Split, Tab, View, is_unfinished, remedy};
 use super::canvas::Canvas;
 use super::files::scrolled;
 use super::input::Input;
+use super::menu::main_action;
 use crate::chart::{self, Graph};
 use crate::look::{Ink, Line, span};
 use crate::output::{clean, percent, width, wrap};
+use crate::plans;
 use crate::report::{self, Page};
+use crate::video::{need, tool_lines, whole_percent};
 
 pub const MIN_WIDTH: u16 = 40;
 pub const MIN_HEIGHT: u16 = 8;
@@ -22,6 +25,8 @@ const SIDE_WIDTH: u16 = 112;
 const BELOW_HEIGHT: u16 = 36;
 /// Wider lines are hard to follow.
 const MAX_PAGE: u16 = 110;
+/// Below that, the speed needs the place of a tab.
+const TABS_WIDTH: u16 = 62;
 
 struct Hint {
     key: &'static str,
@@ -46,12 +51,13 @@ pub fn draw(app: &mut App, canvas: &mut Canvas<'_>, now: u64) {
     }
     draw_top(app, canvas, Rect { height: 1, ..screen }, now);
     let mut body = Rect { y: 1, height: screen.height - 2, ..screen };
-    if let Some(height) = draw_banner(app, canvas, body) {
+    if let Some(height) = draw_banner(app, canvas, body, now) {
         body = Rect { y: body.y + height, height: body.height - height, ..body };
     }
     match app.view {
         View::Downloads => draw_downloads(app, canvas, body, now),
         View::Statistics => draw_statistics(app, canvas, body, now),
+        View::Settings => draw_settings(app, canvas, body),
     }
     let bottom = Rect { y: screen.bottom() - 1, height: 1, ..screen };
     draw_dialog(app, canvas, Rect { height: screen.height - 1, ..screen });
@@ -60,7 +66,17 @@ pub fn draw(app: &mut App, canvas: &mut Canvas<'_>, now: u64) {
 
 fn draw_top(app: &App, canvas: &mut Canvas<'_>, line: Rect, now: u64) {
     let mut x = line.x + 1;
-    for (view, label) in [(View::Downloads, " Downloads "), (View::Statistics, " Statistics ")] {
+    let tabs = [
+        (View::Downloads, " Downloads "),
+        (View::Statistics, " Statistics "),
+        (View::Settings, " Settings "),
+    ];
+    // The one that is open always has a place, and the first one leads back.
+    let left_out = if app.view == View::Settings { View::Statistics } else { View::Settings };
+    for (view, label) in tabs {
+        if line.width < TABS_WIDTH && view == left_out {
+            continue;
+        }
         let mut style = canvas.style(if app.view == view { Ink::Strong } else { Ink::Plain });
         if app.view == view {
             style = style.add_modifier(Modifier::REVERSED);
@@ -77,42 +93,96 @@ fn draw_top(app: &App, canvas: &mut Canvas<'_>, line: Rect, now: u64) {
     let upload: u64 = app.downloads.iter().map(|info| info.upload_speed).sum();
     let room = line.right().saturating_sub(x + 1);
     let mut right = line.right() - 1;
-    let columns = (room.saturating_sub(16)).min(line.width / 5).min(30);
+    let (down, up) = (format::speed(speed), format::speed(upload));
+    let down_width = canvas.width(&down) + 5;
+    let up_width = if upload > 0 { canvas.width(&up) + 5 } else { 0 };
+    // The graph gets what the figures leave.
+    let columns = room.saturating_sub(down_width + up_width).min(line.width / 5).min(30);
     if columns >= 8 {
         let history = app.stats.as_ref().map(|stats| stats.speed_history.as_slice()).unwrap_or_default();
         let graph = chart::sparkline(history, columns.into(), now, canvas.look);
         right = canvas.right(right, line.y, &graph, Ink::Accent) - 1;
     }
-    let down = format::speed(speed);
     right = canvas.right(right, line.y, &down, Ink::Strong) - 1;
     right = canvas.right(right, line.y, canvas.look.pick("↓", "↓", "v"), Ink::Accent) - 2;
-    if upload > 0 && right > x + 14 {
-        right = canvas.right(right, line.y, &format::speed(upload), Ink::Strong) - 1;
+    if upload > 0 && right >= x + up_width {
+        right = canvas.right(right, line.y, &up, Ink::Strong) - 1;
         canvas.right(right, line.y, canvas.look.pick("↑", "↑", "^"), Ink::Second);
     }
 }
 
-/// Says why nothing moves any more, above a list that may be out of date.
-fn draw_banner(app: &App, canvas: &mut Canvas<'_>, area: Rect) -> Option<u16> {
-    if app.downloads.is_empty() {
-        return None;
-    }
-    let (text, action) = match &app.connection {
-        Connection::Lost(error) => (clean(error), "Try again"),
-        Connection::Stopped => ("The download engine was stopped. Downloads wait.".into(), "Start again"),
-        Connection::Starting | Connection::Connected => return None,
+struct Banner {
+    text: String,
+    ink: Ink,
+    button: Option<(&'static str, char)>,
+}
+
+/// Says why nothing moves, or what is about to happen, the most urgent first.
+fn banners(app: &App, now: u64) -> Vec<Banner> {
+    let banner = |text: String, ink: Ink, button| Banner { text, ink, button };
+    let lost = match &app.connection {
+        _ if app.downloads.is_empty() => None,
+        Connection::Lost(error) => Some((clean(error), ("r Try again", 'r'))),
+        Connection::Stopped => {
+            Some(("The download engine was stopped. Downloads wait.".into(), ("r Start again", 'r')))
+        }
+        Connection::Starting | Connection::Connected => None,
     };
-    let button = format!("r {action}");
-    let room = area.width.saturating_sub(4 + button.len() as u16 + 2);
-    let lines = wrap(&text, room.into());
-    let height = (lines.len() as u16).min(3);
-    canvas.text(1, area.y, 1, canvas.look.pick("▲", "▲", "!"), Ink::Warn);
-    for (y, line) in (area.y..area.y + height).zip(&lines) {
-        canvas.text(3, y, room, line, Ink::Strong);
+    if let Some((text, button)) = lost {
+        return vec![banner(text, Ink::Warn, Some(button))];
     }
-    let x = canvas.right(area.right() - 1, area.y, &button, Ink::Strong);
-    canvas.zone(Rect::new(x, area.y, button.len() as u16, 1), Click::Press(KeyCode::Char('r')));
-    Some(height)
+    if app.connection == Connection::Starting && !app.downloads.is_empty() {
+        return vec![banner("Starting the download engine…".into(), Ink::Accent, None)];
+    }
+    if app.connection != Connection::Connected {
+        return Vec::new();
+    }
+    let mut banners = Vec::new();
+    let when_done = plans::when_done(&app.status, now);
+    let is_counting = app.status.when_done_at.is_some();
+    if let Some(text) = when_done.clone().filter(|_| is_counting) {
+        banners.push(banner(text, Ink::Warn, Some(("w Cancel", 'w'))));
+    }
+    if let Some(text) = plans::waiting(&app.status, &app.downloads, now) {
+        banners.push(banner(text, Ink::Accent, None));
+    }
+    if let Some(settings) = &app.settings
+        && let Some(text) = plans::slow(&app.status, settings, &app.downloads)
+    {
+        let button = settings.slow_now.then_some(("S Switch off", 'S'));
+        banners.push(banner(text, Ink::Accent, button));
+    }
+    if let Some(text) = when_done.filter(|_| !is_counting) {
+        banners.push(banner(text, Ink::Accent, Some(("w Change", 'w'))));
+    }
+    banners
+}
+
+/// Above a list that may be out of date, or that waits for something.
+fn draw_banner(app: &App, canvas: &mut Canvas<'_>, area: Rect, now: u64) -> Option<u16> {
+    // The list matters more in a small window.
+    let most = if area.height >= 16 { 3 } else { 1 };
+    let mut y = area.y;
+    for banner in banners(app, now).into_iter().take(most) {
+        let reserved = banner.button.map_or(0, |(label, _)| label.len() as u16 + 2);
+        let room = area.width.saturating_sub(4 + reserved);
+        let lines = wrap(&banner.text, room.into());
+        let height = (lines.len() as u16).min(3);
+        let symbol = match banner.ink {
+            Ink::Warn => canvas.look.pick("▲", "▲", "!"),
+            _ => canvas.look.pick("●", "•", "*"),
+        };
+        canvas.text(1, y, 1, symbol, banner.ink);
+        for (y, line) in (y..y + height).zip(&lines) {
+            canvas.text(3, y, room, line, Ink::Strong);
+        }
+        if let Some((label, key)) = banner.button {
+            let x = canvas.right(area.right() - 1, y, label, Ink::Strong);
+            canvas.zone(Rect::new(x, y, label.len() as u16, 1), Click::Press(KeyCode::Char(key)));
+        }
+        y += height;
+    }
+    (y > area.y).then_some(y - area.y)
 }
 
 fn draw_downloads(app: &mut App, canvas: &mut Canvas<'_>, area: Rect, now: u64) {
@@ -214,6 +284,9 @@ fn draw_filters(app: &App, canvas: &mut Canvas<'_>, line: Rect) {
         canvas.zone(Rect { x, width: used, ..line }, Click::Filter(filter));
         x += used + 3;
     }
+    if !is_narrow {
+        x = draw_categories(app, canvas, Rect { x, width: right.saturating_sub(x), ..line }, shows_search);
+    }
     if shows_search {
         let used = canvas.text(x, line.y, right.saturating_sub(x), "Search ", Ink::Plain);
         let field = Rect { x: x + used, width: right.saturating_sub(x + used).min(40), ..line };
@@ -221,7 +294,55 @@ fn draw_filters(app: &App, canvas: &mut Canvas<'_>, line: Rect) {
     }
 }
 
-fn draw_input(canvas: &mut Canvas<'_>, line: Rect, input: &Input, focused: bool, hint: &str) {
+/// Those that have downloads, if there is room, or else the chosen one. Returns where the rest may begin.
+fn draw_categories(app: &App, canvas: &mut Canvas<'_>, line: Rect, shows_search: bool) -> u16 {
+    let used: Vec<(usize, bool, String)> = app
+        .used_categories()
+        .into_iter()
+        .map(|(index, category, count)| {
+            let is_chosen = app.category.as_ref() == Some(&category.id);
+            (index, is_chosen, format!("{} {count}", clean(&category.name)))
+        })
+        .collect();
+    if used.is_empty() && app.category.is_none() {
+        return line.x;
+    }
+    let reserved = if shows_search { 30 } else { 0 };
+    let all: u16 = used.iter().map(|(_, _, text)| canvas.width(text) + 3).sum::<u16>() + 2;
+    let mut x = line.x + 2;
+    if all + reserved <= line.width {
+        canvas.text(x - 2, line.y, 1, canvas.look.pick("│", "│", "|"), Ink::Faint);
+        for (index, is_chosen, text) in &used {
+            let mut style = canvas.style(if *is_chosen { Ink::Strong } else { Ink::Plain });
+            if *is_chosen {
+                style = style.add_modifier(Modifier::UNDERLINED);
+            }
+            let columns = canvas.styled(x, line.y, line.right().saturating_sub(x), text, style);
+            canvas.zone(Rect { x, width: columns, ..line }, Click::Category(*index));
+            x += columns + 3;
+        }
+        return x;
+    }
+    let chosen = used.iter().find(|(_, is_chosen, _)| *is_chosen).map(|(_, _, text)| text.clone());
+    let text = match (&app.category, chosen) {
+        (None, _) => "t Type".to_owned(),
+        (_, Some(text)) => text,
+        (_, None) => "Nothing of this type".into(),
+    };
+    if canvas.width(&text) + 2 > line.width {
+        return line.x;
+    }
+    let mut style = canvas.style(if app.category.is_some() { Ink::Strong } else { Ink::Plain });
+    if app.category.is_some() {
+        style = style.add_modifier(Modifier::UNDERLINED);
+    }
+    canvas.text(x - 2, line.y, 1, canvas.look.pick("│", "│", "|"), Ink::Faint);
+    let columns = canvas.styled(x, line.y, line.right().saturating_sub(x), &text, style);
+    canvas.zone(Rect { x, width: columns, ..line }, Click::Press(KeyCode::Char('t')));
+    x + columns + 3
+}
+
+pub fn draw_input(canvas: &mut Canvas<'_>, line: Rect, input: &Input, focused: bool, hint: &str) {
     let style = canvas.style(Ink::Plain).add_modifier(Modifier::UNDERLINED);
     canvas.styled(line.x, line.y, line.width, &" ".repeat(line.width.into()), style);
     if input.text.is_empty() {
@@ -293,6 +414,7 @@ fn draw_list(app: &mut App, canvas: &mut Canvas<'_>, area: Rect) {
         let search = clean(app.search.text.trim());
         let (title, text) = match app.filter {
             _ if !search.is_empty() => (format!("Nothing found for “{search}”"), "Esc ends the search."),
+            _ if app.category.is_some() => ("Nothing of this type here".into(), "Esc shows all types."),
             Filter::Active => ("Nothing is running".into(), "f changes what is shown."),
             _ => ("Nothing has finished yet".into(), "f changes what is shown."),
         };
@@ -398,6 +520,7 @@ fn draw_row(canvas: &mut Canvas<'_>, line: Rect, info: &DownloadInfo, columns: &
         }
         return;
     }
+    let text = if info.awaits_link { "Click the download in the browser" } else { "" };
     let start = match (shows_progress, columns.bar, columns.speed) {
         (true, _, Some(speed)) => speed,
         (true, _, None) => return,
@@ -406,14 +529,13 @@ fn draw_row(canvas: &mut Canvas<'_>, line: Rect, info: &DownloadInfo, columns: &
         // The symbol has to do.
         (false, None, None) => return,
     };
+    let room = columns.end - start;
+    if !text.is_empty() {
+        canvas.text(start, y, room, text, Ink::Accent);
+        return;
+    }
     let ink = if info.state == DownloadState::Failed { Ink::Bad } else { Ink::Plain };
-    canvas.text(
-        start,
-        y,
-        columns.end - start,
-        &state_text(info, columns.size.is_some(), columns.end - start),
-        ink,
-    );
+    canvas.text(start, y, room, &state_text(info, columns.size.is_some(), room), ink);
 }
 
 /// What stands in the columns that only a running download fills.
@@ -422,6 +544,10 @@ fn state_text(info: &DownloadInfo, has_size: bool, room: u16) -> String {
     match info.state {
         DownloadState::Completed => {
             let size = if has_size { String::new() } else { format!(" · {}", clean(&info.text.size)) };
+            // The file is fine, but something after it went wrong.
+            if let Some(error) = &info.error {
+                return clean(error);
+            }
             match info.verified {
                 false => format!("{status}{size}"),
                 true if width(&status) + width(&size) + 11 <= room.into() => {
@@ -460,7 +586,11 @@ fn draw_details(app: &mut App, canvas: &mut Canvas<'_>, area: Rect, now: u64) {
     // The last column is for the scroll bar.
     let page = Page { width: usize::from(area.width - 2), now, look };
     let is_small = area.height < 12;
-    for line in report::status(&info, page) {
+    let mut status = report::status(&info, page);
+    if !is_small && let Some(text) = next_step(&info) {
+        status.extend(report::advice(text, page));
+    }
+    for line in status {
         if y + 3 < area.bottom() {
             canvas.line(area.x, y, area.width, &line);
             y += 1;
@@ -494,7 +624,8 @@ fn draw_details(app: &mut App, canvas: &mut Canvas<'_>, area: Rect, now: u64) {
                 _ => {
                     // Even, so that the axis has a middle.
                     let height = (usize::from(body.height) / 5).clamp(2, 5) * 2;
-                    report::overview(&info, &details, page, height)
+                    let categories = app.settings.as_ref().map(|settings| settings.categories.as_slice());
+                    report::overview(&info, &details, categories.unwrap_or_default(), page, height)
                 }
             };
             let height = usize::from(body.height);
@@ -502,6 +633,29 @@ fn draw_details(app: &mut App, canvas: &mut Canvas<'_>, area: Rect, now: u64) {
             app.page_height = height;
         }
     }
+}
+
+/// What helps with this download, with the key for it.
+fn next_step(info: &DownloadInfo) -> Option<&'static str> {
+    use crate::advice::Advice;
+    Some(match crate::advice::on(info)? {
+        Advice::NewLink => {
+            "The link has expired. b opens the page for a new one, L takes one that you have. The download then \
+             goes on where it was."
+        }
+        Advice::ClickInBrowser => "Click the download in the browser. It then goes on here.",
+        Advice::Login(_) => {
+            "'ldm login' saves a name and a password for this server. Then Space tries again."
+        }
+        Advice::BrowserLogin => "Log in there with the browser and use the button of its extension.",
+        Advice::Proxy => "Look at the proxy in the settings. Then Space tries again.",
+        Advice::Programs => "The settings have the programs for videos. Then Space tries again.",
+        Advice::OtherFolder => "M takes another folder. What has arrived so far is kept.",
+        Advice::LookForVideo => "This is a web page. v looks for a video there.",
+        Advice::Unpack => "u unpacks it into a folder next to it.",
+        Advice::StartNow => "! starts it now, @ changes the time.",
+        Advice::TryAgain => return None,
+    })
 }
 
 fn draw_tabs(app: &App, canvas: &mut Canvas<'_>, line: Rect, tabs: &[Tab]) {
@@ -573,6 +727,49 @@ fn draw_statistics(app: &mut App, canvas: &mut Canvas<'_>, area: Rect, now: u64)
     app.page_height = area.height.into();
 }
 
+fn draw_settings(app: &mut App, canvas: &mut Canvas<'_>, area: Rect) {
+    let Some(settings) = &app.settings else {
+        return draw_message(canvas, area, "", "The settings come from the download engine.");
+    };
+    let inside = Rect {
+        x: area.x + 1,
+        y: area.y + 1,
+        width: area.width.saturating_sub(2).min(MAX_PAGE),
+        height: area.height.saturating_sub(1),
+    };
+    app.page_height = app.options.draw(canvas, inside, settings, app.tools.as_ref());
+}
+
+fn draw_programs(app: &App, canvas: &mut Canvas<'_>, screen: Rect) {
+    let width = screen.width.min(76);
+    let look = canvas.look;
+    let page = Page { width: usize::from(width.saturating_sub(4)), now: 0, look };
+    let mut lines = match &app.tools {
+        None => vec![vec![span("Asking for them…", Ink::Plain)]],
+        Some(tools) => {
+            let mut lines = tool_lines(tools);
+            let text = match (tools.is_ready, tools.progress) {
+                (_, Some(progress)) => format!("Getting them, {}", whole_percent(progress)),
+                (false, None) if tools.is_supported => format!("{}.", need(tools)),
+                (true, None) if tools.download_size > 0 => {
+                    format!("There is something new or missing, {}.", format::size(tools.download_size))
+                }
+                _ => String::new(),
+            };
+            if !text.is_empty() {
+                lines.push(Line::new());
+                lines.extend(wrap(&text, page.width).into_iter().map(|line| vec![span(line, Ink::Plain)]));
+            }
+            lines
+        }
+    };
+    let inside = canvas.frame(centered(screen, width, lines.len() as u16 + 2), "Programs for videos");
+    report::cut_lines(&mut lines, page);
+    for (y, line) in (inside.y..inside.bottom()).zip(&lines) {
+        canvas.line(inside.x, y, inside.width, line);
+    }
+}
+
 fn speed_section(stats: &ldm_ipc::types::Stats, limit: u64, page: Page, height: usize) -> Vec<Line> {
     let average = |samples: &[u64]| samples.iter().sum::<u64>() / samples.len().max(1) as u64;
     let peak = stats.speed_history.iter().copied().max().unwrap_or(0);
@@ -635,14 +832,10 @@ fn draw_dialog(app: &mut App, canvas: &mut Canvas<'_>, screen: Rect) {
         None => {}
         Some(Dialog::Add(form)) => form.draw(canvas, screen),
         Some(Dialog::Confirm(confirm)) => draw_confirm(canvas, screen, confirm),
-        Some(Dialog::Limit { input, error, .. }) => {
-            let inside = canvas.frame(centered(screen, 50, 5), "Speed limit");
-            let field = Rect { height: 1, ..inside };
-            draw_input(canvas, Rect { y: field.y + 1, ..field }, input, true, "None. Such as 500k or 1.5M");
-            if let Some(error) = error {
-                canvas.text(field.x, field.y + 2, field.width, error, Ink::Bad);
-            }
-        }
+        Some(Dialog::Ask(ask)) => ask.draw(canvas, screen),
+        Some(Dialog::Menu(menu)) => menu.draw(canvas, screen),
+        Some(Dialog::Page(page)) => page.draw(canvas, screen),
+        Some(Dialog::Programs) => draw_programs(app, canvas, screen),
         Some(Dialog::Help { offset }) => {
             let width = screen.width.min(76);
             let page = Page { width: usize::from(width - 6), now: 0, look: canvas.look };
@@ -654,7 +847,7 @@ fn draw_dialog(app: &mut App, canvas: &mut Canvas<'_>, screen: Rect) {
     }
 }
 
-fn centered(screen: Rect, width: u16, height: u16) -> Rect {
+pub fn centered(screen: Rect, width: u16, height: u16) -> Rect {
     let (width, height) = (width.min(screen.width), height.min(screen.height));
     Rect {
         x: screen.x + (screen.width - width) / 2,
@@ -690,16 +883,31 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
     (
         "Downloads",
         &[
-            ("a", "Add links or torrents. Pasting a link works, too"),
+            ("m", "Menu with everything that is possible here"),
+            ("a", "Add links, videos or torrents. Pasting a link works, too"),
+            ("p", "Choose from all links on a web page"),
             ("Space", "Pause or resume, or try a failed one again"),
             ("d", "Remove from the list"),
             ("x", "Cancel, which deletes the partial data"),
-            ("+  -", "Higher or lower priority"),
-            ("l", "Limit the speed"),
+            ("n  M", "Rename, or move to another folder"),
             ("o  O", "Open the file, or its folder"),
+            ("u", "Unpack an archive, or open what was unpacked"),
+            ("v", "Look for a video, if a web page was downloaded"),
+            ("b  L", "When a link has expired: get a new one in the browser, or enter it"),
             ("y", "Copy the link"),
-            ("P  R", "Pause or resume all"),
             ("c", "Clear the finished ones from the list"),
+        ],
+    ),
+    (
+        "Order and speed",
+        &[
+            ("+  -", "Higher or lower priority"),
+            ("<  >", "Earlier or later among those that wait"),
+            ("@  !", "Start at a certain time, or now"),
+            ("l", "Limit the speed"),
+            ("S", "Slow mode for all"),
+            ("P  R", "Pause or resume all"),
+            ("w", "Sleep or shut down when everything is done"),
         ],
     ),
     (
@@ -709,8 +917,8 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("Enter  Tab", "Go to the details, Esc goes back"),
             ("← →", "Overview, files and peers of a torrent"),
             ("/", "Search by name"),
-            ("f", "Show all, active or finished ones"),
-            ("s", "Statistics"),
+            ("f  t", "Show all, active or finished ones; only one type"),
+            ("s  ,", "Statistics, settings"),
         ],
     ),
     (
@@ -740,7 +948,7 @@ fn help(page: Page) -> Vec<Line> {
         }
         sections.push(section);
     }
-    let program = format!("ldm {}. 'ldm settings' changes the settings.", env!("CARGO_PKG_VERSION"));
+    let program = format!("ldm {}. 'ldm --help' lists the commands.", env!("CARGO_PKG_VERSION"));
     sections.push(vec![vec![span(program, Ink::Faint)]]);
     report::join(sections)
 }
@@ -762,8 +970,26 @@ fn hints(app: &App) -> Vec<Hint> {
             let choices = confirm.choices.iter();
             return choices.map(|choice| hint(name(choice.key), choice.label, Char(choice.key))).collect();
         }
-        Some(Dialog::Limit { .. }) => {
-            return vec![hint("Enter", "Set the limit", Enter), hint("Esc", "Cancel", Esc)];
+        Some(Dialog::Ask(ask)) => {
+            return vec![hint("Enter", ask.action(), Enter), hint("Esc", "Cancel", Esc)];
+        }
+        Some(Dialog::Menu(_)) => return vec![hint("Enter", "Choose", Enter), hint("Esc", "Close", Esc)],
+        Some(Dialog::Page(page)) => {
+            return page.hints().into_iter().map(|(key, label, press)| hint(key, label, press)).collect();
+        }
+        Some(Dialog::Programs) => {
+            let mut hints = Vec::new();
+            if let Some(tools) = app.tools.as_ref().filter(|tools| tools.is_supported) {
+                if tools.progress.is_none() && tools.download_size > 0 {
+                    hints.push(hint("Enter", "Get them", Enter));
+                }
+                let has_own = tools.tools.iter().any(|tool| tool.origin == ToolOrigin::Own);
+                if has_own || tools.progress.is_some() {
+                    hints.push(hint("d", "Delete", Char('d')));
+                }
+            }
+            hints.push(hint("Esc", "Close", Esc));
+            return hints;
         }
         Some(Dialog::Help { .. }) => return vec![hint("Esc", "Close", Esc)],
         None => {}
@@ -779,6 +1005,9 @@ fn hints(app: &App) -> Vec<Hint> {
     let mut hints = Vec::new();
     if app.view == View::Statistics {
         hints.push(hint("s", "Downloads", Char('s')));
+    } else if app.view == View::Settings {
+        hints.push(hint("Enter", "Change", Enter));
+        hints.push(hint("Esc", "Downloads", Esc));
     } else if let Some(info) = app.current() {
         if app.in_details {
             hints.push(hint("Esc", "Back", Esc));
@@ -794,18 +1023,23 @@ fn hints(app: &App) -> Vec<Hint> {
         if app.in_details && app.tab == Tab::Files {
             hints.push(hint("Space", "Choose", Char(' ')));
             hints.push(hint("*", "All or none", Char('*')));
-        } else if info.state.can_pause() {
-            hints.push(hint("Space", "Pause", Char(' ')));
-        } else if info.state.can_resume() {
-            let label = match info.state {
-                DownloadState::Paused => "Resume",
-                DownloadState::Failed => "Try again",
-                _ => "Start over",
-            };
-            hints.push(hint("Space", label, Char(' ')));
         } else {
-            hints.push(hint("o", "Open", Char('o')));
+            // What helps comes first, unless it is on its way anyway.
+            let remedy = remedy(info).map(|(key, label)| match key {
+                'b' => hint("b", label, Char('b')),
+                'u' => hint("u", label, Char('u')),
+                'v' => hint("v", label, Char('v')),
+                'M' => hint("M", label, Char('M')),
+                ',' => hint(",", label, Char(',')),
+                _ => hint("!", label, Char('!')),
+            });
+            hints.extend(remedy);
+            match main_action(info) {
+                Some(label) => hints.push(hint("Space", label, Char(' '))),
+                None => hints.push(hint("o", "Open", Char('o'))),
+            }
         }
+        hints.push(hint("m", "Menu", Char('m')));
         hints.push(hint("a", "Add", Char('a')));
         hints.push(hint("d", "Remove", Char('d')));
         if is_unfinished(info) {

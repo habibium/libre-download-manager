@@ -1,4 +1,4 @@
-  Downloads   Statistics           ↓ 22.4 MB/s ████████████
+  Downloads   Statistics            ↑ 1.1 MB/s  ↓ 22.4 MB/s
  ‹ ubuntu-26.04-desktop-amd64.iso
  ↓ Downloading · 2.3 GB of 3.7 GB · 12.4 MB/s
    1 min 53 s left
@@ -12,4 +12,4 @@
           3 min 55 s ago                              now │
                                                           │
  Parts  4 connections, ► marks where they are             │
- Esc Back  Space Pause  a Add  d Remove  ? Help  q Quit
+ Esc Back  Space Pause  m Menu  a Add  ? Help  q Quit

@@ -111,6 +111,85 @@ fn a_finished_file_can_be_deleted_with_its_entry() {
 }
 
 #[test]
+fn many_links_from_a_pattern_and_from_a_page() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    for name in ["/a1.bin", "/a2.bin", "/a3.bin", "/notes.pdf"] {
+        server.file(name, 1000);
+    }
+    let html =
+        "<title>Course</title><a href='a1.bin'>First</a><a href='notes.pdf'>Notes</a><a href='b.html'>B</a>";
+    server.mount("/", Resource::html(html));
+    let mut screen = home.screen(&[]);
+    screen.wait_for("No downloads");
+    screen.send(pasted(&server.url("/a[1-3].bin")));
+    screen.wait_for("3 links, from a1.bin to a3.bin");
+    screen.send("\r");
+    screen.wait_for("Added 3 downloads");
+
+    screen.send("p");
+    screen.wait_for("Links on a page");
+    screen.send(format!("{}\r", server.url("/")));
+    screen.wait_for("2 of 3 chosen, for the folder “Course”");
+    screen.send("\r");
+    // One of them is there already.
+    screen.wait_for("Already in the list");
+    screen.send("n");
+    screen.wait_for("notes.pdf");
+    let path = home.path().join("Downloads/Course/notes.pdf");
+    eventually("the file", || path.exists());
+    assert_eq!(home.client().call::<List>(Empty {}).unwrap().len(), 4);
+
+    screen.send("n");
+    screen.wait_for("Rename");
+    screen.send("-1\r");
+    screen.wait_for("Renamed to notes-1.pdf");
+    screen.send(format!("M\x15{}\r", home.path().join("elsewhere").display()));
+    screen.wait_for("Moved to");
+    assert!(home.path().join("elsewhere/notes-1.pdf").exists());
+}
+
+#[test]
+fn plans_are_seen_and_changed() {
+    let (home, server) = (Home::new(), TestServer::start_blocking());
+    // Closed now, whatever the time is.
+    home.run(&["add", &endless(&server, "/first.bin"), "--at", "+2h"]);
+    let clock = |distance: &str| {
+        let text = home.run(&["start", "1", "--at", distance]);
+        text.trim().rsplit(' ').next().unwrap().to_owned()
+    };
+    let window = format!("{}-{}", clock("+2h"), clock("+3h"));
+    home.run(&["settings", "download-hours", &window]);
+    let mut screen = home.screen(&[]);
+    screen.wait_for("Downloads wait until ");
+    screen.wait_for("Starts ");
+    screen.send("!");
+    screen.wait_for("/s");
+
+    screen.send("S");
+    screen.wait_for("Slow mode is on: 1.0 MB/s at most");
+    screen.send("w");
+    screen.wait_for("[x] Nothing");
+    screen.send("\x1b[B\r");
+    screen.wait_for("When everything is done, the computer goes to sleep");
+    screen.send("S");
+    screen.wait_until("the end of the slow mode", |text| !text.contains("1.0 MB/s at most"));
+
+    // Only its log hears about it: this engine has a state folder of its own.
+    screen.send("dy");
+    screen.wait_for("Goes to sleep in ");
+    screen.send("w");
+    screen.wait_until("the end of the countdown", |text| !text.contains("Goes to sleep"));
+
+    screen.send(",");
+    screen.wait_for("Sort into folders");
+    screen.send("\x1b[B ");
+    screen.wait_until("the switch", |text| {
+        text.lines().any(|line| line.contains("Sort into folders") && line.contains("[x]"))
+    });
+    assert_eq!(home.run(&["settings", "sort-into-folders"]), "on\n");
+}
+
+#[test]
 fn errors_stay_in_the_form() {
     let home = Home::new();
     let mut screen = home.screen(&[]);
@@ -171,7 +250,9 @@ fn it_survives_a_crash_and_a_stop_of_the_engine() {
     thread::sleep(Duration::from_millis(1500));
     assert!(!home.paths().socket.exists(), "it must not start the engine unasked");
     screen.send("r");
-    screen.wait_until("the engine", |text| !text.contains("was stopped") && text.contains("Paused"));
+    screen.wait_until("the engine", |text| {
+        !text.contains("was stopped") && !text.contains("Starting") && text.contains("Paused")
+    });
     screen.send(" ");
     screen.wait_for("/s");
     home.run(&["stop"]);

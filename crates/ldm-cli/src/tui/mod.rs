@@ -1,6 +1,7 @@
 //! The full screen: `ldm` without a command, or `ldm tui`.
 
 mod app;
+mod ask;
 mod canvas;
 mod engine;
 mod events;
@@ -9,10 +10,15 @@ mod form;
 mod input;
 #[cfg(unix)]
 mod keys;
+mod menu;
+mod options;
+mod page;
+mod picks;
 mod screen;
 mod session;
 #[cfg(test)]
 mod tests;
+mod video;
 mod view;
 
 use std::io::{self, IsTerminal, Stdout};
@@ -211,13 +217,17 @@ impl Program {
                     let content = torrent::base64(text.as_bytes());
                     self.terminal.backend_mut().send(format!("\x1b]52;c;{content}\x07").as_bytes())?;
                 }
-                Some(Order::Open(path)) => {
-                    let opened = if path.exists() {
-                        platform::open(&path)
-                    } else {
-                        Err("The file has been moved or deleted".into())
+                Some(Order::Open(places)) => {
+                    let opened = match places.iter().find(|place| place.exists()) {
+                        Some(place) => platform::open(place),
+                        None => Err("The file has been moved or deleted".into()),
                     };
                     if let Err(message) = opened {
+                        self.app.say(message, true, Instant::now());
+                    }
+                }
+                Some(Order::Browse(page)) => {
+                    if let Err(message) = platform::open(&page) {
                         self.app.say(message, true, Instant::now());
                     }
                 }

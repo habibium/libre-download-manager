@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings                    ↓ 0 B/s
+  All 7   Active 3   Finished 4   │ Videos 2   Documents 1   Archives 2
+    Name                              Progress              Speed    Time left
+▌ ○ talk.mp4                          Queued
+  ○ nightly.img                       Queued
+  ╭─ Links on a page ────────────────────────────────────────────────────────╮
+  │ Course material                                                          │
+  │ All types, 5                                                             │
+  │                                                                          │
+  │ ▌ [x] slides.pdf · About slides.pdf                          Documents   │
+  │   [x] talk.mp4 · About talk.mp4                                 Videos   │
+  │   [x] e.com/watch · About watch                             Video page   │
+  │   [ ] e.com/home · About home                                     Page   │
+  │   [x] notes.pdf · About notes.pdf                            Documents   │
+  │                                                                          │
+  │ 4 of 5 chosen, for the folder “Course material”                          │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+ Enter Add  Space Choose  * All or none  t Type  / Search  Esc Cancel

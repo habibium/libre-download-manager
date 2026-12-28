@@ -2,13 +2,30 @@
 
 # Completion of ldm for zsh.
 
+# What the engine knows, each with a name.
+_ldm_known() {
+    local -a known
+    local value name
+    while IFS=$'\t' read -r value name; do
+        known+=("${value//:/\\:}:${name//:/\\:}")
+    done < <(ldm complete $1 2> /dev/null)
+    _describe -V $2 known
+}
+
 _ldm_ids() {
-    local -a ids
-    local id name
-    while IFS=$'\t' read -r id name; do
-        ids+=("$id:${name//:/\\:}")
-    done < <(ldm complete ids 2> /dev/null)
-    _describe -V 'download' ids
+    _ldm_known ids download
+}
+
+_ldm_categories() {
+    _ldm_known categories category
+}
+
+_ldm_logins() {
+    _ldm_known logins server
+}
+
+_ldm_types() {
+    _alternative 'categories:category:_ldm_categories' 'kinds:kind:(torrent file page all)'
 }
 
 _ldm_ids_or_all() {
@@ -23,12 +40,24 @@ _ldm_ids_or_torrent() {
     _alternative 'ids:download:_ldm_ids' 'files:torrent file:_files -g "*.torrent"'
 }
 
+_ldm_ids_or_folder() {
+    _alternative 'ids:download:_ldm_ids' 'folders:folder:_files -/'
+}
+
 _ldm_value() {
     case $words[2] in
         download-dir) _files -/ ;;
-        mirrors | torrent-upnp) _values 'switch' on off ;;
-        speed-limit | upload-limit) _message 'speed such as 500k or 1.5M' ;;
-        github-proxies) _message 'addresses with a comma between them, or none' ;;
+        sort-into-folders | start-at-login | keep-awake | unpack | delete-unpacked | slow-mode | video-updates | \
+            mirrors | torrent-upnp | extra-trackers) _values 'switch' on off ;;
+        speed-limit | upload-limit | slow-limit) _message 'speed such as 500k or 1.5M' ;;
+        slow-hours | download-hours) _message "hours such as 'mon-fri 09:00-17:00', on or off" ;;
+        run-after) _message "program such as 'clamscan {file}', or none" ;;
+        video-quality) _values 'quality' best 2160 1440 1080 720 480 360 ;;
+        video-format) _values 'format' best compatible audio mp3 ;;
+        video-subtitles) _message 'languages such as en,bn, or none' ;;
+        proxy) _message 'system, none or an address such as socks5h\://127.0.0.1\:1080' ;;
+        no-proxy) _message 'names and addresses with a comma between them, local, or none' ;;
+        github-proxies | tracker-lists) _message 'addresses with a comma between them, none or default' ;;
         torrent-port) _message 'number, or any' ;;
         *) _message 'number' ;;
     esac
@@ -47,68 +76,149 @@ _ldm() {
         local -a commands
         commands=(
             'add:start downloading'
+            'video:get a video or its sound from a web page'
+            'links:show or add what a web page leads to'
             'list:show all downloads'
             'tui:open the full screen'
             'follow:show live progress'
             'info:show speed, parts, sources and dates of a download'
+            'stats:show how much was downloaded, day by day'
             'pause:pause'
             'resume:continue, or retry a failed one'
             'cancel:stop and delete the partial data'
             'remove:drop from the list'
+            'clear:drop finished downloads from the list'
+            'rename:give the file another name'
+            'move:move the file to another folder'
+            'renew:go on with a new link'
+            'unpack:unpack a finished archive'
+            'files:list or choose the files of a torrent'
+            'start:start now or at a certain time'
+            'queue:change the place among waiting downloads'
             'priority:start and finish earlier or later than others'
             'limit:limit the speed of a download'
-            'files:list or choose the files of a torrent'
-            'clear:drop finished downloads from the list'
-            'stats:show how much was downloaded, day by day'
+            'slow:switch to the lower limit for all'
+            'when-done:let the computer sleep or shut down after everything'
             'settings:show or change the settings'
+            'category:show or change the categories'
+            'login:show or save names and passwords for servers'
+            'proxy:show or change the proxy'
+            'video-tools:show, get or delete the programs for videos'
             'stop:stop the background engine'
         )
         _describe 'command' commands
         return
     fi
 
-    local -a json
+    local -a json help placement identity unpack cookies
     json=('--json[print as JSON]')
+    help=({-h,--help}'[show the options]')
+    placement=(
+        {-d,--dir}'[where to save]:folder:_files -/'
+        '--folder[put them into a folder with this name]:name'
+        '--category[treat them as this category]:category:_ldm_categories'
+        {-p,--priority}'[priority]:priority:(high normal low)'
+        '--limit[speed limit]:speed such as 500k or 1.5M'
+        '--at[do not start before this time]:time such as 02\:00 or +2h'
+        '--now[start at once, also outside of the hours for downloads]'
+        '--paused[add without starting]'
+        '--again[also add what is in the list already]'
+        {-f,--follow}'[show progress until the downloads finish]'
+    )
+    unpack=(
+        '(--no-unpack)--unpack[unpack archives when they are complete]'
+        '(--unpack)--no-unpack[do not unpack archives]'
+    )
+    identity=(
+        '*'{-H,--header}'[extra request header]:header'
+        '--cookie[cookies]:cookies or @file'
+        '--referer[address of the page that links to the file]:link'
+        '--user-agent[browser identification to send]:text'
+    )
+    cookies=('--cookies[cookies.txt with the login of the browser]:file:_files')
     case $words[1] in
         add)
-            _arguments \
-                {-d,--dir}'[where to save]:folder:_files -/' \
+            _arguments $placement $unpack $identity $json $help \
                 {-o,--output}'[file name]:file:_files' \
                 {-i,--from-file}'[add the links in this file]:file:_files' \
-                {-p,--priority}'[priority]:priority:(high normal low)' \
                 {-c,--connections}'[connections for this download]:number' \
-                '--limit[speed limit]:speed such as 500k or 1.5M' \
+                '--literal[brackets in a link are no pattern]' \
                 '--checksum[check the finished file]:checksum such as sha256\:9f86d0...' \
                 '*--mirror[another address of the same file]:link' \
                 '--files[what to download from a torrent]:numbers such as 1,3-5' \
-                '--paused[add without starting]' \
-                {-f,--follow}'[show progress until the downloads finish]' \
-                $json \
-                '*'{-H,--header}'[extra request header]:header' \
-                '--cookie[cookies]:cookies or @file' \
-                '--referer[address of the page that links to the file]:link' \
-                '--user-agent[browser identification to send]:text' \
-                {-h,--help}'[show the options]' \
                 '*:link or torrent file:_files -g "*.torrent"'
+            ;;
+        video)
+            _arguments $placement $cookies $json $help \
+                {-q,--quality}'[at most so many lines]:quality:(best 2160 1440 1080 720 480 360)' \
+                '(--audio --mp3)--compatible[an MP4 that plays everywhere]' \
+                '(--compatible --mp3)--audio[only the sound]' \
+                '(--compatible --audio)--mp3[only the sound, as MP3]' \
+                '--subs[subtitles]:languages such as en,bn, or none' \
+                '--list[show what there is, and download nothing]' \
+                '--items[which videos of a playlist]:numbers such as 1-5,8' \
+                {-o,--output}'[file name]:file:_files' \
+                '*:page'
+            ;;
+        links)
+            _arguments $placement $unpack $cookies $json $help \
+                '--add[download them]' \
+                {-t,--type}'[only these types]:types:_ldm_types' \
+                {-m,--match}'[only those with this text]:text' \
+                '--items[only these]:numbers such as 1-5,8' \
+                '1:page'
             ;;
         tui) _files -g '*.torrent' ;;
         list) _arguments $json ;;
         info) _arguments $json '1:download:_ldm_ids' ;;
-        follow) _arguments '*:download:_ldm_ids' ;;
+        follow | unpack) _arguments '*:download:_ldm_ids' ;;
         pause | resume | cancel) _arguments '*:download:_ldm_ids_or_all' ;;
         remove) _arguments '--delete-file[also delete the finished file]' '*:download:_ldm_ids' ;;
+        rename) _arguments '1:download:_ldm_ids' '2:new name' ;;
+        move) _arguments '1:download:_ldm_ids' '*:download or folder:_ldm_ids_or_folder' ;;
+        renew)
+            _arguments $identity $help '--from-browser[take it from the next click in the browser]' \
+                '1:download:_ldm_ids' '2:new link'
+            ;;
+        start)
+            _arguments $help '(--now)--at[not before this time]:time such as 02\:00 or +2h' \
+                '(--at)--now[at once]' '*:download:_ldm_ids'
+            ;;
+        queue) _arguments '1:download:_ldm_ids' '2:place:(first up down last)' ;;
         priority) _arguments '*:download or priority:_ldm_ids_or_level' ;;
         limit) _arguments '1:download:_ldm_ids' '2:speed:(unlimited)' ;;
+        slow) _arguments $json '1:switch:(on off)' ;;
+        when-done) _arguments $json '1:what to do:(sleep shut-down nothing)' ;;
         files)
             _arguments $json '--select[choose what to download]:numbers such as 1,3-5 or all' \
                 '1:download or torrent:_ldm_ids_or_torrent'
             ;;
         stats) _arguments $json '--days[how many days]:days:(7 14 31)' ;;
         settings)
-            _arguments $json \
-                '1:setting:(download-dir connections max-concurrent speed-limit max-retries mirrors github-proxies upload-limit seed-ratio torrent-port torrent-upnp)' \
-                '2:value:_ldm_value'
+            local -a settings
+            settings=(
+                download-dir sort-into-folders start-at-login max-concurrent connections max-retries keep-awake
+                unpack delete-unpacked run-after speed-limit slow-mode slow-limit slow-hours download-hours
+                video-quality video-format video-subtitles video-updates proxy no-proxy mirrors github-proxies
+                upload-limit seed-ratio torrent-port torrent-upnp extra-trackers tracker-lists
+            )
+            _arguments $json $help "1:setting:($settings)" '2:value:_ldm_value'
             ;;
+        category)
+            _arguments $json $help '--types[what belongs to it]:types such as mp4,mkv' \
+                '--folder[where it goes]:folder:_files -/' '--name[call it something else]:name' \
+                '--remove[delete it]' '1:category:_ldm_categories'
+            ;;
+        login)
+            _arguments $json $help {-u,--user}'[the name]:name' \
+                '--password-file[read the password from this file]:file:_files' \
+                '--remove[delete the login]' '1:server:_ldm_logins'
+            ;;
+        proxy)
+            _arguments $json $help '--except[what is reached without the proxy]:names and addresses, or local' \
+                '1:proxy or address:(system none)'
+            ;;
+        video-tools) _arguments $json '1:what to do:(install remove)' ;;
     esac
 }
 

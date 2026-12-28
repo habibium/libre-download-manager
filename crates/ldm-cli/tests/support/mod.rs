@@ -290,6 +290,16 @@ impl Pty {
         (self.main, self.other) = (None, None);
     }
 
+    /// It shows again what is typed, for example.
+    #[track_caller]
+    pub fn assert_modes(&self) {
+        // The Mac takes the other end away from everybody once the program that controls it has ended.
+        let after = tcgetattr(self.main.as_ref().unwrap()).unwrap();
+        assert_eq!(after.local_modes, self.before.local_modes);
+        assert_eq!(after.input_modes, self.before.input_modes);
+        assert_eq!(after.output_modes, self.before.output_modes);
+    }
+
     /// Everything that the program has changed about the terminal is as before.
     #[track_caller]
     pub fn assert_restored(&self) {
@@ -305,11 +315,7 @@ impl Pty {
             )
         };
         eventually("the terminal to be restored", || state() == expected);
-        // The Mac takes the other end away from everybody once the program that controls it has ended.
-        let after = tcgetattr(self.main.as_ref().unwrap()).unwrap();
-        assert_eq!(after.local_modes, self.before.local_modes);
-        assert_eq!(after.input_modes, self.before.input_modes);
-        assert_eq!(after.output_modes, self.before.output_modes);
+        self.assert_modes();
         let received = self.received.lock().unwrap();
         let last = |code: &str| received.windows(code.len()).rposition(|window| window == code.as_bytes());
         assert!(last("\x1b[?7h") > last("\x1b[?7l"), "lines do not wrap any more");
@@ -383,6 +389,7 @@ fn serve(
         let result = answer(method, params).unwrap_or_else(|| match method {
             Info::NAME => Ok(json!({ "version": "9.9", "protocol": PROTOCOL_VERSION, "pid": 1 })),
             "events.subscribe" => Ok(json!({})),
+            "settings.get" => Ok(json!(ldm_ipc::types::Settings::default())),
             method => {
                 Err((ldm_ipc::protocol::error_code::METHOD_NOT_FOUND, format!("unknown method {method}")))
             }

@@ -5,6 +5,8 @@ use std::io::{self, Write};
 use ldm_ipc::types::{DownloadInfo, DownloadState, Priority};
 use unicode_width::UnicodeWidthChar;
 
+use crate::secret::mask;
+
 /// More marks on one letter than any language needs.
 const MAX_MARKS: usize = 4;
 
@@ -147,6 +149,11 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     }
     lines.push(rest.to_owned());
     lines
+}
+
+/// For JSON. A name and password in the address are for its server alone.
+pub fn without_password(info: DownloadInfo) -> DownloadInfo {
+    DownloadInfo { url: mask(&info.url), ..info }
 }
 
 pub fn percent(info: &DownloadInfo) -> String {

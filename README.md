@@ -381,7 +381,7 @@ Load only what you may: the rights of the authors and the rules of the site hold
 
 ## Times, folders and archives
 
-All of this is in the settings of the app:
+All of this is in the settings of the app, and in `ldm settings`:
 
 - **Hours for downloads.** Outside of them, downloads wait, such as for the cheap or quiet hours of the night. What you
   resume by hand runs at once. A single download can also start at a time of its own.
@@ -403,8 +403,8 @@ On phones, those that concern the whole device do nothing.
 `ldm` alone opens a full screen, if it runs in a terminal; `ldm tui LINK` opens it with a form for that link.
 
 ```
-  Downloads   Statistics                       ↑ 1.1 MB/s  ↓ 28.5 MB/s   ▆▆▇▇████▇▇▆▆▆▇▇█
-  All 8   Active 6   Finished 2
+  Downloads   Statistics   Settings            ↑ 1.1 MB/s  ↓ 28.5 MB/s   ▆▆▇▇████▇▇▆▆▆▇▇█
+  All 8   Active 6   Finished 2   │ Videos 1   Documents 1   Archives 3
     Name                                        Progress              Speed    Time left
   ○ annual-report-2026.pdf                      Queued
 ▌ ↓ ubuntu-26.04-desktop-amd64.iso ▲            ━━━━━─────  51%   16.7 MB/s   2 min 46 s
@@ -440,7 +440,7 @@ On phones, those that concern the whole device do nothing.
  ○ mirror.example.edu                          mirror  too slow                      0% │
    20 times slower than the others                                                      │
  ○ gh-proxy.example.com                        proxy   not in use                       │
- Tab Details  Space Pause  a Add  d Remove  + Higher  - Lower priority  ? Help  q Quit
+ Tab Details  Space Pause  m Menu  a Add  d Remove  + Higher  ? Help  q Quit
 ```
 
 In a small window, from about 60 columns and 15 lines, the details are a page of their own; in a wide one they
@@ -449,17 +449,28 @@ works over SSH and in tmux. Closing it does not stop the downloads.
 
 | Key | |
 |---|---|
+| `m` | menu with everything that is possible with this download and with all of them |
 | Arrows or `j` `k`, `Page Up`, `Page Down`, `Home`, `End` | move |
 | `Enter`, `Tab`; `Esc` | go to the details and back. `←` `→` show the files and peers of a torrent |
-| `a`, or paste a link | add downloads: several links, a folder, a priority and more. For a torrent, choose its files |
+| `a`, or paste a link | add downloads: several links, a folder, a priority, a time to start and more. For a torrent, choose its files |
+| `p` | choose from everything that a web page leads to |
 | `Space` | pause or resume, or try a failed one again. For a file of a torrent: fetch it or not |
-| `+` `-` | priority |
+| `+` `-`, `<` `>` | priority; earlier or later among those that wait |
+| `@`, `!` | start at a certain time; start now |
 | `d`, `x` | remove from the list; cancel. Both ask first |
-| `l`, `o`, `O`, `y` | limit the speed, open the file, open its folder, copy the link |
+| `n`, `M` | rename; move to another folder |
+| `o`, `O`, `u` | open the file; open its folder; unpack an archive, or open what was unpacked |
+| `b`, `L` | when a link has expired: get a new one in the browser, or enter it |
+| `v` | look for a video, if a web page was downloaded instead |
+| `l`, `y` | limit the speed, copy the link |
+| `S`, `w` | slow mode; sleep or shut down when everything is done |
 | `P` `R` `c` | pause all, resume all, clear the finished ones |
-| `/`, `f` | search; show all, active or finished ones |
-| `s` | statistics: speed, the last days, free space |
+| `/`, `f`, `t` | search; show all, active or finished ones; show only one type |
+| `s`, `,` | statistics: speed, the last days, free space; settings |
 | `?`, `q` | all keys; quit |
+
+The form knows what the links are. The page of a video offers its qualities and subtitles, a playlist its videos, and a
+pattern such as `https://example.com/[001-120].jpg` counts as 120 links.
 
 The bottom line shows the keys that apply right now. The mouse works, too; to select text, hold Shift.
 
@@ -469,32 +480,62 @@ The bottom line shows the keys that apply right now. The mouse works, too; to se
 ldm add https://example.com/file.iso                 # start and return
 ldm add https://example.com/file.iso -f              # start and show progress
 ldm add URL1 URL2 --dir ~/Videos --limit 2M          # several files, limited to 2 MB/s each
+ldm add 'https://example.com/[001-120].jpg' --folder Pictures   # 120 files in a new folder
 ldm add --from-file links.txt --priority low         # one link per line; '-' reads standard input
+ldm add URL --at 02:00 --unpack                      # later, and unpacked when it is complete
 ldm add URL -o name.zip --cookie @cookies.txt        # secrets from a file, not visible in 'ps'
 ldm add URL --checksum sha256:9f86d0... --mirror URL2
+
+ldm video URL                                        # a video in the quality of the settings
+ldm video URL --list                                 # which qualities and subtitles there are
+ldm video URL --quality 1080 --subs en,bn            # or --audio, --mp3, --compatible
+ldm video PLAYLIST --items 1-5,8                     # some of its videos, in a folder of their own
+ldm video-tools install                              # the programs for that, yt-dlp and FFmpeg
+
+ldm links URL                                        # what a web page leads to
+ldm links URL --type document,video --match 2026 --add
 
 ldm files debian.torrent                             # what a torrent holds
 ldm add debian.torrent --files 1,3-5                 # also for a magnet link
 ldm files 3 --select 2                               # change the choice later
 
 ldm list
-ldm info 3                                           # speed, parts, sources, dates
+ldm info 3                                           # speed, parts, sources, dates, and what helps next
 ldm follow                                           # progress of everything that is running
 ldm pause 3
 ldm resume all
-ldm priority 3 4 high
+ldm rename 3 better-name.zip
+ldm move 3 4 ~/Archive
+ldm renew 3 URL                                      # go on after a link has expired; or --from-browser
+ldm unpack 3
 ldm remove 3 --delete-file
 ldm stats                                            # the last 7 days
 
-ldm settings                                         # show all
+ldm start 3 --at 'mon 02:00'                         # or --now, also outside of the hours for downloads
+ldm queue 3 first                                    # up, down, last
+ldm priority 3 4 high
+ldm slow on
+ldm when-done shut-down                              # once; 'nothing' stops it
+
+ldm settings                                         # show all; 'ldm settings --help' explains them
 ldm settings connections 16
-ldm settings download-dir ~/Downloads
+ldm settings download-hours 'mon-fri 01:00-07:00'
+ldm category Books --types epub,mobi --folder Books
+ldm login files.example.org                          # asks for the name and the password
+ldm proxy socks5h://127.0.0.1:1080
 ```
 
-`ldm --help` and `ldm add --help` list everything. `list`, `info`, `files`, `stats`, `settings` and `add` print
-JSON with `--json`. In it, speeds are in bytes per second, times in Unix seconds, and the files of a torrent have
-an `index` that starts at 0, unlike the numbers in the commands. A command exits with 0 on success, 1 if something
-failed and 2 if it was used wrongly.
+`ldm --help` lists everything, and `ldm add --help` the options of a command. `add`, `video`, `links` and all commands
+that show something but `follow` print JSON with `--json`. In it, speeds are in bytes per second, times in Unix seconds,
+and the files of a torrent have an `index` that starts at 0, unlike the numbers in the commands. A command exits with 0
+on success, 1 if something failed and 2 if it was used wrongly.
+
+What is in the list already is not added again without `--again`. Patterns can be numbers (`[001-120]`, `[1-9:2]`),
+letters (`[a-f]`) and words (`{jpg,png}`); put them in quotes, and use `--literal` for a link that has such brackets
+in its name.
+
+Others who use this computer can see the command line, so passwords never belong there: `ldm login` and `ldm proxy`
+ask for them, and no command shows them again.
 
 `make install` also installs completions. Bash with the `bash-completion` package and fish find them by themselves.
 For zsh, add this to `~/.zshrc`, before `compinit` is called:

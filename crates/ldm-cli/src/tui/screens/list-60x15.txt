@@ -1,4 +1,4 @@
-  Downloads   Statistics           ↓ 22.4 MB/s ████████████
+  Downloads   Statistics            ↑ 1.1 MB/s  ↓ 22.4 MB/s
   All 8   Active 6   Finished 2
     Name                                Speed    Time left
   ○ notes.pdf                Queued
@@ -12,4 +12,4 @@
 
 
 
- Enter Details  Space Pause  a Add  d Remove  ? Help  q Quit
+ Enter Details  Space Pause  m Menu  a Add  ? Help  q Quit

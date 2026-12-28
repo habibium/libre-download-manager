@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings                    ↓ 0 B/s
+
+ General                                                                      ┃
+ ▌ Folder                        /home/ada/Downloads                          ┃
+   Sort into folders by category [ ]                                          ┃
+   Start at login                [ ]                                          ┃
+                                                                              ┃
+ Downloads                                                                    ┃
+   Simultaneous downloads        3                                            ┃
+   Connections per download      8                                            │
+   Attempts                      8                                            │
+   Keep the computer awake       [x]                                          │
+   Unpack archives               [ ]                                          │
+   Delete unpacked archives      [ ]                                          │
+   Run after each download       none                                         │
+                                                                              │
+ Speed and times                                                              │
+   Speed limit                   unlimited                                    │
+   Slow mode                     [ ]                                          │
+
+ Where downloads go
+
+
+ Enter Change  Esc Downloads  ? Help  q Quit

@@ -1,0 +1,44 @@
+  Downloads   Statistics   Settings                    ↓ 0 B/s
+  All 7   Active 3   Finished 4   │ Videos 2   Documents 1   Archives 2
+    Name                              Progress              Speed    Time left
+▌ ○ talk.mp4                          Queued
+  ○ nightly.img                       Queued
+  ≡ film.mkv                          ━━━━━━━━━━ 100%  Processing
+  ✓ watch                             Completed · 61.0 kB
+  ✗ invoices.pdf                      Failed: server returned 404 Not Found
+  ✓ icons.zip   ╭─ Menu ───────────────────────────────────────╮
+  ✓ photos.zip  │ talk.mp4                                     │
+────────────────│  Space  Pause                                │────────────────
+ talk.mp4       │  @      Start at…                            │
+ ○ Queued       │  O      Open its folder                      │
+                │  <      Move up                              │
+                │  >      Move down                            │
+                │         To the top                           │
+                │         To the end                           │
+                │  +      Higher priority                      │
+                │  -      Lower priority                       │
+                │  l      Limit the speed…                     │
+                │  n      Rename…                              │
+                │  M      Move to folder…                      │
+                │  y      Copy the link                        │
+                │  x      Cancel                               │
+                │  d      Remove…                              │
+                │ All downloads                                │
+                │  a      Add…                                 │
+                │  p      Links on a page…                     │
+                │  S      Switch the slow mode on              │
+                │  w      When everything is done…             │
+                │  P      Pause all                            │
+                │  R      Resume all                           │
+                │  c      Clear the finished ones              │
+                │  ,      Settings                             │
+                ╰──────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+ Enter Choose  Esc Close

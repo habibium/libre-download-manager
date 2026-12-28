@@ -2,13 +2,15 @@
 //! `ldm stats` print it, the full screen lets it scroll.
 
 use ldm_ipc::types::{
-    DownloadDetails, DownloadInfo, DownloadState, Kind, Source, SourceRole, SourceState, Stats, format,
+    Category, DownloadDetails, DownloadInfo, DownloadState, Kind, Source, SourceRole, SourceState, Stats,
+    format,
 };
 
 use crate::calendar::{self, Day};
 use crate::chart::{self, Graph};
 use crate::look::{Ink, Line, Look, push, span};
 use crate::output::{clean, cut_middle, cut_with, describe, fit, percent, priority_name, width, wrap};
+use crate::secret;
 
 const LABEL: usize = 13;
 
@@ -82,14 +84,26 @@ pub fn progress(info: &DownloadInfo, fraction: Option<f64>, width: usize, look: 
     chart::progress(fraction, width, ink, look)
 }
 
+/// What to do next, below the status.
+pub fn advice(text: &str, page: Page) -> Vec<Line> {
+    let lines = wrap(&clean(text), page.width.saturating_sub(2)).into_iter();
+    lines.map(|line| vec![span(format!("  {line}"), Ink::Faint)]).collect()
+}
+
 /// Everything about a download but the files and peers of a torrent.
-pub fn overview(info: &DownloadInfo, details: &DownloadDetails, page: Page, height: usize) -> Vec<Line> {
+pub fn overview(
+    info: &DownloadInfo,
+    details: &DownloadDetails,
+    categories: &[Category],
+    page: Page,
+    height: usize,
+) -> Vec<Line> {
     let sections = [
         speed(info, details, page, height),
         sent(info, details, page, height),
         parts(info, details, page),
         sources(info, details, page),
-        about(info, details, page),
+        about(info, details, categories, page),
     ];
     join(sections)
 }
@@ -243,12 +257,34 @@ fn source(source: &Source, received: u64, has_roles: bool, page: Page) -> Vec<Li
     lines
 }
 
-fn about(info: &DownloadInfo, details: &DownloadDetails, page: Page) -> Vec<Line> {
+fn about(info: &DownloadInfo, details: &DownloadDetails, categories: &[Category], page: Page) -> Vec<Line> {
     let mut items: Vec<(&str, String)> = Vec::new();
+    if let Some(media) = &details.media {
+        items.extend([
+            ("Title", clean(&media.title)),
+            ("From", clean(&media.author)),
+            ("Site", clean(&media.site)),
+        ]);
+        items.extend(media.duration.map(|seconds| ("Length", format::duration(seconds))));
+        items.push(("Quality", clean(&media.quality)));
+        items.retain(|(_, value)| !value.is_empty());
+    }
     if !info.url.is_empty() {
-        items.push(("Link", clean(&info.url)));
+        items.push(("Link", clean(&secret::mask(&info.url))));
+    }
+    if let Some(page) = info.page.as_ref().filter(|page| **page != info.url) {
+        items.push(("Page", clean(page)));
     }
     items.push(("Folder", clean(&info.directory.to_string_lossy())));
+    if let Some(folder) = &info.unpacked {
+        items.push(("Unpacked", clean(&folder.to_string_lossy())));
+    }
+    if let Some(category) = categories.iter().find(|category| Some(&category.id) == info.category.as_ref()) {
+        items.push(("Category", clean(&category.name)));
+    }
+    if let Some(start_at) = info.start_at {
+        items.push(("Starts", calendar::moment(start_at)));
+    }
     items.push(("Priority", priority_name(info.priority).into()));
     if info.created_at > 0 {
         items.push(("Added", calendar::moment(info.created_at)));

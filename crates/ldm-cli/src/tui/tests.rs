@@ -7,19 +7,23 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ldm_ipc::protocol::error_code;
 use ldm_ipc::types::DownloadState::{self, *};
 use ldm_ipc::types::{
-    AddRequest, Connection as Link, DownloadDetails, DownloadId, DownloadInfo, EngineEvent, Kind, MAP_CELLS,
-    Peer, Priority, Settings, Snapshot, Source as Server, SourceRole, SourceState, Stats, TorrentDetails,
-    TorrentPreview, Traffic,
+    AddRequest, Connection as Link, DownloadDetails, DownloadId, DownloadInfo, EngineEvent, EngineStatus,
+    IfKnown, Kind, Link as FoundLink, LinkKind, MAP_CELLS, MediaFormat, MediaTool, MediaTools, PageLinks,
+    Peer, Priority, QueueMove, Settings, Snapshot, Source as Server, SourceRole, SourceState, Stats,
+    ToolOrigin, TorrentDetails, TorrentPreview, Traffic, WhenDone,
 };
 use ratatui_core::backend::TestBackend;
 use ratatui_core::buffer::Buffer;
 use ratatui_core::style::{Color, Modifier};
 use ratatui_core::terminal::Terminal;
 
-use super::app::{Answer, App, Command, Dialog, Dirty, Filter, Order, Split, Tab, View};
+use super::app::{Answer, App, Command, Dialog, Dirty, Filter, Order, Split, Tab, ToolsAsk, View};
 use super::canvas::Canvas;
+use super::engine::Refusal;
+use super::video::tests::{film, playlist};
 use super::view;
 use crate::look::tests::{ASCII, UNICODE};
 use crate::look::{Glyphs, Look};
@@ -111,6 +115,16 @@ impl Screen {
     fn send(&mut self, event: Event) {
         self.draw();
         self.app.terminal(vec![event], self.now);
+        self.read_links();
+    }
+
+    /// The engine does this at once.
+    fn read_links(&mut self) {
+        while let Some(at) = self.app.orders.iter().position(|order| matches!(order, Order::ReadLinks(_))) {
+            let Order::ReadLinks(lines) = self.app.orders.remove(at) else { unreachable!() };
+            let found = lines.iter().map(|line| links_in(line)).collect();
+            self.app.answer(Answer::LinksRead(lines, found), self.now);
+        }
     }
 
     fn click(&mut self, text: &str) {
@@ -144,6 +158,30 @@ impl Screen {
         let column = crate::output::width(&lines[row][..index]) as u16;
         let cell = &self.terminal.backend().buffer()[(column, row as u16)];
         (cell.fg, cell.modifier)
+    }
+}
+
+/// The engine knows more about addresses; this is enough for a form.
+fn links_in(line: &str) -> Vec<FoundLink> {
+    if !line.contains("://") && !line.starts_with("magnet:") {
+        return Vec::new();
+    }
+    let kind = match line {
+        line if line.starts_with("magnet:") || line.ends_with(".torrent") => LinkKind::Torrent,
+        line if line.contains("v.example/") => LinkKind::Media,
+        line if line.ends_with(".html") => LinkKind::Page,
+        _ => LinkKind::File,
+    };
+    let link = |url: String| FoundLink {
+        filename: (kind == LinkKind::File).then(|| url.rsplit('/').next().unwrap().to_owned()),
+        category: url.ends_with(".jpg").then(|| "picture".to_owned()),
+        url,
+        kind,
+        ..FoundLink::default()
+    };
+    match line.split_once("[001-120]") {
+        Some((start, end)) => (1..=120).map(|number| link(format!("{start}{number:03}{end}"))).collect(),
+        None => vec![link(line.to_owned())],
     }
 }
 
@@ -735,6 +773,7 @@ fn a_stopped_or_lost_engine_is_explained() {
     assert_screen("stopped", &mut screen);
     screen.press(KeyCode::Char('r'));
     assert!(screen.orders().contains(&Order::Reconnect));
+    assert!(screen.text().contains("Starting the download engine…"));
     screen.app.lost("Reconnecting to the download engine…".into());
     assert!(screen.text().contains("Reconnecting to the download engine…"));
     let settings = Settings::default();
@@ -799,6 +838,7 @@ fn adding_a_link() {
     let expected = AddRequest {
         filename: Some("better.iso".into()),
         priority: Priority::High,
+        if_known: IfKnown::Refuse,
         ..AddRequest::new("https://example.com/new.iso")
     };
     assert_eq!(requests(&mut screen), [expected]);
@@ -831,14 +871,25 @@ fn every_option_reaches_the_engine() {
     screen.press(KeyCode::Tab);
     screen.keys("https://a.example/x https://b.example/x");
     screen.press(KeyCode::Tab);
+    screen.keys("tomorrow");
+    screen.press(KeyCode::Tab);
+    screen.keys("Systems");
+    screen.press(KeyCode::Tab);
+    screen.press(KeyCode::Char(' '));
+    screen.press(KeyCode::Tab);
     screen.press(KeyCode::Char(' '));
     assert_screen("add-options", &mut screen);
+    screen.press(KeyCode::Enter);
+    assert!(screen.text().contains("'tomorrow' is not a time."), "{}", screen.text());
+    (0..8).for_each(|_| screen.press(KeyCode::Backspace));
+    screen.keys("+2h");
     screen.press(KeyCode::Enter);
     let request = requests(&mut screen).remove(0);
     assert_eq!((request.connections, request.speed_limit), (Some(9), 1_500_000));
     assert_eq!(request.checksum, Some(format!("sha256:{}", "ab".repeat(32))));
     assert_eq!(request.mirrors, ["https://a.example/x", "https://b.example/x"]);
-    assert!(request.start_paused);
+    assert!(request.start_paused && request.start_at.is_some());
+    assert_eq!((request.unpack, request.folder.as_deref()), (Some(true), Some("Systems")));
 }
 
 #[test]
@@ -858,6 +909,7 @@ fn several_links_are_added_one_after_the_other() {
         };
         screen.app.answer(Answer::Added(answer), screen.now);
     }
+    screen.read_links();
     // What failed stays, with the reason.
     assert_screen("add-failed", &mut screen);
     assert!(screen.text().contains("1 of 3 links could not be added:"));
@@ -884,6 +936,7 @@ fn links_typed_by_a_paste_without_marks_are_recognised() {
     };
     let mut screen = full(UNICODE, 80, 24);
     screen.app.terminal(keys("https://e.com/q\nhttps://e.com/d\n"), screen.now);
+    screen.read_links();
     assert!(matches!(screen.app.dialog, Some(Dialog::Add(_))));
     assert!(requests(&mut screen).is_empty(), "nothing is added unasked");
     assert!(screen.text().contains("https://e.com/d"));
@@ -894,6 +947,7 @@ fn links_typed_by_a_paste_without_marks_are_recognised() {
     let mut screen = full(UNICODE, 80, 24);
     screen.press(KeyCode::Char('a'));
     screen.app.terminal(keys("https://e.com/q\n"), screen.now);
+    screen.read_links();
     assert_eq!(requests(&mut screen).len(), 1, "Enter in the form means Enter");
 }
 
@@ -968,4 +1022,593 @@ fn a_limit_is_checked() {
     screen.keys("2M");
     screen.press(KeyCode::Enter);
     assert_eq!(screen.commands(), [Command::SetLimit(7, 2_000_000)]);
+}
+
+// Links, videos and plans
+
+/// With categories, plans and what else came later.
+fn varied() -> Vec<DownloadInfo> {
+    let of = |category: &str| Some(category.to_owned());
+    vec![
+        download(1, "photos.zip", Completed, |info| {
+            (info.downloaded, info.total, info.category) = (80 * MB, Some(80 * MB), of("archive"));
+        }),
+        download(2, "icons.zip", Completed, |info| {
+            (info.downloaded, info.total, info.category) = (8 * MB, Some(8 * MB), of("archive"));
+            info.unpacked = Some("/home/ada/Downloads/icons".into());
+        }),
+        download(3, "invoices.pdf", Failed, |info| {
+            (info.category, info.needs_new_link) = (of("document"), true);
+            info.page = Some("https://accounts.example.org/list".into());
+        }),
+        download(4, "watch", Completed, |info| {
+            (info.downloaded, info.total, info.is_page) = (61_000, Some(61_000), true);
+        }),
+        download(5, "film.mkv", Processing, |info| {
+            (info.downloaded, info.total, info.kind) = (260 * MB, Some(260 * MB), Kind::Media);
+            info.category = of("video");
+        }),
+        download(6, "nightly.img", Queued, |info| info.start_at = Some(NOW + 6 * 3600)),
+        download(7, "talk.mp4", Queued, |info| info.category = of("video")),
+    ]
+}
+
+fn planned(screen: &mut Screen, status: EngineStatus) {
+    screen.app.event(EngineEvent::Status(status));
+}
+
+#[test]
+fn categories_filter_the_list() {
+    let mut screen = Screen::with(UNICODE, 100, 30, varied());
+    assert!(screen.lines()[1].contains("│ Videos 2   Documents 1   Archives 2"), "{}", screen.text());
+    screen.click("Archives 2");
+    assert_eq!(screen.app.visible().len(), 2);
+    screen.click("Archives 2");
+    assert_eq!(screen.app.visible().len(), 7);
+    screen.keys("t");
+    let names: Vec<&str> = screen.app.visible().iter().map(|info| info.filename.as_str()).collect();
+    assert_eq!(names, ["talk.mp4", "film.mkv"]);
+    screen.keys("ff");
+    assert!(screen.text().contains("Nothing of this type here"), "{}", screen.text());
+    screen.press(KeyCode::Esc);
+    screen.press(KeyCode::Esc);
+    assert_eq!((screen.app.visible().len(), screen.app.filter), (7, Filter::All));
+
+    let mut screen = Screen::with(UNICODE, 60, 15, varied());
+    assert!(screen.lines()[1].contains("│ t Type"), "{}", screen.text());
+    screen.click("t Type");
+    assert!(screen.lines()[1].contains("│ Videos 2"), "{}", screen.text());
+    screen.keys("ttt");
+    assert_eq!(screen.app.category, None, "after the last one come all of them");
+}
+
+#[test]
+fn plans_are_announced_above_the_list() {
+    let mut screen = Screen::with(UNICODE, 80, 24, varied());
+    planned(
+        &mut screen,
+        EngineStatus {
+            waits_until: Some(NOW + 3 * 3600),
+            is_slow: true,
+            when_done: WhenDone::Sleep,
+            when_done_at: None,
+        },
+    );
+    screen.app.settings.as_mut().unwrap().slow_now = true;
+    assert_screen("plans", &mut screen);
+    screen.click("S Switch off");
+    let commands = screen.commands();
+    assert!(
+        matches!(&commands[..], [Command::Update(patch)] if patch.slow_now == Some(false)),
+        "{commands:?}"
+    );
+
+    planned(
+        &mut screen,
+        EngineStatus {
+            when_done: WhenDone::ShutDown,
+            when_done_at: Some(NOW + 43),
+            ..EngineStatus::default()
+        },
+    );
+    assert!(screen.lines()[1].contains("Shuts down in 43 seconds"), "{}", screen.text());
+    // The seconds go on without anything else happening.
+    screen.app.tick(screen.now);
+    screen.draw();
+    let next = screen.app.tick(screen.now).unwrap();
+    assert!(next <= screen.now + Duration::from_secs(1));
+    screen.app.tick(next);
+    assert_eq!(screen.app.dirty, Dirty::Now);
+    screen.keys("w");
+    assert_eq!(screen.commands(), [Command::WhenDone(WhenDone::Nothing)]);
+}
+
+#[test]
+fn a_small_window_shows_the_most_urgent_plan() {
+    let mut screen = Screen::with(UNICODE, 60, 15, varied());
+    planned(
+        &mut screen,
+        EngineStatus {
+            waits_until: Some(NOW + 3600),
+            when_done: WhenDone::Sleep,
+            when_done_at: Some(NOW + 1),
+            ..EngineStatus::default()
+        },
+    );
+    let text = screen.text();
+    assert!(text.contains("Goes to sleep in 1 second") && !text.contains("wait until"), "{text}");
+}
+
+#[test]
+fn every_download_offers_what_helps() {
+    let mut screen = Screen::with(UNICODE, 100, 30, varied());
+    let mut commands = |id, keys: &str| {
+        screen.app.select(id);
+        screen.keys(keys);
+        screen.commands()
+    };
+    assert_eq!(commands(1, "u"), [Command::Unpack(1)]);
+    assert_eq!(commands(3, "b"), [Command::AwaitLink(3, true)]);
+    assert_eq!(commands(6, "!"), [Command::Resume(6)]);
+    assert_eq!(commands(7, "!"), [], "it only waits for a place");
+    assert_eq!(
+        commands(7, "<>"),
+        [Command::Queue(7, QueueMove::Earlier), Command::Queue(7, QueueMove::Later)]
+    );
+    assert_eq!(commands(5, "<"), []);
+
+    screen.app.select(3);
+    screen.keys("b");
+    assert!(screen.orders().contains(&Order::Browse("https://accounts.example.org/list".into())));
+    let waiting =
+        download(3, "invoices.pdf", Failed, |info| (info.needs_new_link, info.awaits_link) = (true, true));
+    screen.app.event(EngineEvent::Updated(waiting));
+    assert!(screen.text().contains("Click the download in the browser"), "{}", screen.text());
+    screen.keys("b");
+    assert_eq!(screen.commands(), [Command::AwaitLink(3, false)]);
+
+    screen.app.select(2);
+    screen.keys("uo");
+    let places = |paths: &[&str]| Order::Open(paths.iter().map(Into::into).collect());
+    let orders = screen.orders();
+    assert!(orders.contains(&places(&["/home/ada/Downloads/icons"])), "{orders:?}");
+    let archive = "/home/ada/Downloads/icons.zip";
+    assert!(orders.contains(&places(&[archive, "/home/ada/Downloads/icons"])), "{orders:?}");
+}
+
+#[test]
+fn a_page_of_a_page_only_is_opened_in_the_browser() {
+    let hostile = download(3, "a.pdf", Failed, |info| {
+        (info.needs_new_link, info.page) = (true, Some("file:///home/ada/.bashrc".into()));
+    });
+    let mut screen = Screen::with(UNICODE, 80, 24, vec![hostile]);
+    screen.keys("b");
+    assert!(!screen.orders().iter().any(|order| matches!(order, Order::Browse(_))));
+}
+
+#[test]
+fn answers_are_typed_into_one_line() {
+    let mut screen = Screen::with(UNICODE, 80, 24, varied());
+    screen.app.select(1);
+    screen.keys("n");
+    assert!(screen.text().contains("photos.zip"));
+    screen.keys("-2026");
+    screen.press(KeyCode::Enter);
+    let renamed = Command::Relocate { id: 1, filename: Some("photos-2026.zip".into()), directory: None };
+    assert_eq!(screen.commands(), [renamed]);
+    screen.app.answer(Answer::Told("Renamed to photos-2026 (1).zip".into()), screen.now);
+    assert!(screen.text().contains("Renamed to photos-2026 (1).zip"));
+
+    screen.keys("M");
+    screen.send(Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)));
+    screen.keys("elsewhere");
+    screen.press(KeyCode::Enter);
+    assert!(screen.text().contains("The folder has to start with / or ~."));
+    let start = if cfg!(windows) { "C:\\" } else { "/" };
+    screen.press(KeyCode::Home);
+    screen.keys(start);
+    screen.press(KeyCode::Enter);
+    let directory = Some(format!("{start}elsewhere").into());
+    let moved = Command::Relocate { id: 1, filename: None, directory };
+    assert_eq!(screen.commands(), [moved]);
+
+    screen.app.select(7);
+    screen.keys("@");
+    screen.keys("later");
+    screen.press(KeyCode::Enter);
+    assert!(screen.text().contains("'later' is not a time."), "{}", screen.text());
+    (0..5).for_each(|_| screen.press(KeyCode::Backspace));
+    screen.keys("+3h");
+    screen.press(KeyCode::Enter);
+    assert!(matches!(screen.commands()[..], [Command::StartAt(7, Some(_))]));
+
+    screen.app.select(3);
+    screen.keys("L");
+    screen.press(KeyCode::Enter);
+    assert!(screen.text().contains("Type or paste the new link."));
+    screen.send(Event::Paste(" https://e.com/new ".into()));
+    screen.press(KeyCode::Enter);
+    assert_eq!(screen.commands(), [Command::Renew(3, "https://e.com/new".into())]);
+}
+
+#[test]
+fn the_menu_holds_what_is_possible_and_nothing_else() {
+    let mut screen = Screen::with(UNICODE, 80, 44, varied());
+    screen.app.select(7);
+    screen.keys("m");
+    assert_screen("menu", &mut screen);
+    screen.click("To the end");
+    assert_eq!(screen.commands(), [Command::Queue(7, QueueMove::Last)]);
+    screen.keys("mn");
+    assert!(screen.text().contains("Rename"), "the keys work in the menu as well");
+    screen.press(KeyCode::Esc);
+
+    screen.app.select(1);
+    screen.keys("m");
+    let text = screen.text();
+    assert!(text.contains("Unpack") && !text.contains("Move up") && !text.contains("Limit"), "{text}");
+    screen.keys("w");
+    assert!(screen.text().contains("[x] Nothing"), "{}", screen.text());
+    screen.press(KeyCode::End);
+    screen.press(KeyCode::Enter);
+    assert_eq!(screen.commands(), [Command::WhenDone(WhenDone::ShutDown)]);
+
+    // Space means the download, not one of its files.
+    let mut screen = seeding(80, 44);
+    screen.press(KeyCode::Enter);
+    screen.press(KeyCode::Right);
+    screen.keys("m ");
+    assert_eq!(screen.commands(), [Command::Pause(5)]);
+
+    // Also where not everything fits.
+    let mut screen = Screen::with(UNICODE, 40, 8, varied());
+    screen.keys("m");
+    screen.press(KeyCode::End);
+    assert!(screen.text().contains("Settings"), "{}", screen.text());
+    screen.press(KeyCode::Enter);
+    assert_eq!(screen.app.view, View::Settings);
+}
+
+#[test]
+fn a_pattern_is_shown_before_it_is_added() {
+    let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+    screen.send(Event::Paste("https://e.com/[001-120].jpg".into()));
+    assert_screen("add-pattern", &mut screen);
+    screen.click("120 of 120");
+    screen.press(KeyCode::Down);
+    screen.press(KeyCode::Char(' '));
+    assert_screen("choose-links", &mut screen);
+    screen.press(KeyCode::Enter);
+    screen.press(KeyCode::Enter);
+    let mut added = 0;
+    while let Some(request) = requests(&mut screen).pop() {
+        assert_ne!(request.url, "https://e.com/002.jpg");
+        added += 1;
+        screen.app.answer(Answer::Added(Ok(Box::new(download(added, "x", Queued, |_| {})))), screen.now);
+    }
+    assert_eq!(added, 119);
+    assert!(screen.text().contains("Added 119 downloads"));
+}
+
+fn looks(screen: &mut Screen) -> Vec<String> {
+    let look = |order| if let Order::LookAtVideo(url) = order { Some(url) } else { None };
+    screen.orders().into_iter().filter_map(look).collect()
+}
+
+const FILM: &str = "https://v.example/watch?v=1";
+
+#[test]
+fn a_video_is_recognised_and_offers_its_qualities() {
+    let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+    screen.send(Event::Paste(FILM.into()));
+    assert_eq!(looks(&mut screen), [FILM]);
+    assert!(screen.text().contains("Looking at the page…"));
+    screen.app.answer(Answer::Video(FILM.into(), Ok(Box::new(film()))), screen.now);
+    screen.press(KeyCode::Tab);
+    screen.press(KeyCode::Right);
+    screen.press(KeyCode::Right);
+    screen.press(KeyCode::Tab);
+    screen.press(KeyCode::Char(' '));
+    screen.press(KeyCode::Tab);
+    screen.press(KeyCode::Enter);
+    screen.press(KeyCode::Down);
+    screen.press(KeyCode::Char(' '));
+    screen.press(KeyCode::Enter);
+    assert_screen("add-video", &mut screen);
+    screen.press(KeyCode::Tab);
+    screen.press(KeyCode::Enter);
+    let request = requests(&mut screen).remove(0);
+    let media = request.media.unwrap();
+    assert_eq!((media.format, media.max_height), (MediaFormat::Compatible, Some(1080)));
+    assert_eq!(media.subtitles, ["bn"]);
+    assert_eq!(request.url, "https://v.example/watch", "as the site calls it");
+    assert_eq!(request.folder, None);
+}
+
+#[test]
+fn videos_of_a_playlist_go_into_a_folder() {
+    const LIST: &str = "https://v.example/list";
+    let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+    screen.send(Event::Paste(LIST.into()));
+    // Impatient, but a list is shown first.
+    screen.press(KeyCode::Enter);
+    assert!(screen.flowing().contains("as soon as the"), "{}", screen.text());
+    screen.app.answer(Answer::Video(LIST.into(), Ok(Box::new(playlist()))), screen.now);
+    assert!(requests(&mut screen).is_empty());
+    assert_screen("add-playlist", &mut screen);
+    screen.click("24 of 24");
+    screen.keys("* ");
+    screen.press(KeyCode::Enter);
+    screen.click("[ Add ]");
+    let request = requests(&mut screen).remove(0);
+    assert_eq!(request.folder.as_deref(), Some("Compilers, autumn 2026"));
+    assert_eq!(
+        (request.url.as_str(), request.filename.as_deref()),
+        ("https://v.example/1", Some("Lecture 1"))
+    );
+    let one = download(1, "Lecture 1", Queued, |_| {});
+    screen.app.answer(Answer::Added(Ok(Box::new(one))), screen.now);
+    assert!(requests(&mut screen).is_empty() && screen.app.dialog.is_none());
+}
+
+#[test]
+fn the_folder_of_a_playlist_leaves_with_it() {
+    const LIST: &str = "https://v.example/list";
+    let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+    screen.send(Event::Paste(LIST.into()));
+    screen.app.answer(Answer::Video(LIST.into(), Ok(Box::new(playlist()))), screen.now);
+    screen.send(Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)));
+    screen.keys("https://e.com/a.iso");
+    screen.press(KeyCode::Enter);
+    let request = requests(&mut screen).remove(0);
+    assert_eq!((request.url.as_str(), request.folder), ("https://e.com/a.iso", None));
+}
+
+#[test]
+fn a_page_may_hold_a_video() {
+    let mut screen = Screen::with(UNICODE, 80, 24, varied());
+    screen.send(Event::Paste("https://e.com/news.html".into()));
+    screen.click("[ Look for a video ]");
+    assert_eq!(looks(&mut screen), ["https://e.com/news.html"]);
+    let nothing = Refusal { code: error_code::NO_MEDIA, message: "There is no video on this page".into() };
+    screen.app.answer(Answer::Video("https://e.com/news.html".into(), Err(nothing)), screen.now);
+    let text = screen.text();
+    assert!(
+        text.contains("There is no video on this page") && text.contains("Enter Add as a file"),
+        "{text}"
+    );
+    screen.press(KeyCode::Enter);
+    let request = requests(&mut screen).remove(0);
+    assert_eq!((request.url.as_str(), request.media), ("https://e.com/news.html", None));
+    screen.press(KeyCode::Esc);
+
+    // For a page that was downloaded by mistake.
+    screen.app.select(4);
+    screen.keys("v");
+    screen.read_links();
+    assert_eq!(looks(&mut screen), ["https://example.com/files/4"]);
+}
+
+#[test]
+fn another_link_forgets_the_video() {
+    let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+    screen.send(Event::Paste(FILM.into()));
+    looks(&mut screen);
+    screen.press(KeyCode::Backspace);
+    screen.keys("2");
+    let other = "https://v.example/watch?v=2";
+    assert_eq!(looks(&mut screen).last().map(String::as_str), Some(other));
+    screen.app.answer(Answer::Video(FILM.into(), Ok(Box::new(film()))), screen.now);
+    assert!(!screen.text().contains("Big Buck Bunny"), "it is about another page");
+    screen.app.answer(Answer::Video(other.into(), Ok(Box::new(film()))), screen.now);
+    assert!(screen.text().contains("Big Buck Bunny"));
+    screen.send(Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)));
+    assert!(!screen.text().contains("Big Buck Bunny"));
+}
+
+fn tools(origin: ToolOrigin, progress: Option<f64>) -> MediaTools {
+    let tool = |name: &str, purpose: &str| MediaTool {
+        name: name.into(),
+        purpose: purpose.into(),
+        is_required: true,
+        origin,
+        version: (origin != ToolOrigin::Missing).then(|| "8.1".into()),
+        ..MediaTool::default()
+    };
+    let is_ready = origin != ToolOrigin::Missing;
+    MediaTools {
+        is_supported: true,
+        is_ready,
+        tools: vec![tool("yt-dlp", "Finds and fetches videos"), tool("FFmpeg", "Joins picture and sound")],
+        download_size: if is_ready { 0 } else { 72 * MB },
+        progress,
+        error: None,
+    }
+}
+
+#[test]
+fn programs_for_videos_are_offered_and_watched() {
+    let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+    screen.send(Event::Paste(FILM.into()));
+    assert!(screen.orders().contains(&Order::Tools(ToolsAsk::Show)));
+    let missing = Refusal { code: error_code::NEEDS_TOOLS, message: "The programs are missing".into() };
+    screen.app.answer(Answer::Video(FILM.into(), Err(missing)), screen.now);
+    screen.app.answer(Answer::Tools(Ok(tools(ToolOrigin::Missing, None))), screen.now);
+    assert_screen("add-video-programs", &mut screen);
+    screen.press(KeyCode::Enter);
+    assert!(screen.text().contains("Without these programs, there is no video."));
+    assert_eq!(screen.orders(), [], "never without being asked");
+    screen.press(KeyCode::Enter);
+    assert_eq!(screen.orders(), [Order::Tools(ToolsAsk::Get)]);
+    screen.app.answer(Answer::Tools(Ok(tools(ToolOrigin::Missing, Some(0.43)))), screen.now);
+    assert!(screen.text().contains("Getting the programs, 43%"), "{}", screen.text());
+    screen.tick();
+    assert_eq!(screen.orders(), [Order::Tools(ToolsAsk::Show)]);
+    screen.app.answer(Answer::Tools(Ok(tools(ToolOrigin::Own, None))), screen.now);
+    assert_eq!(looks(&mut screen), [FILM], "it looks again by itself");
+}
+
+#[test]
+fn links_of_every_kind_can_be_pasted() {
+    for link in ["ftp://e.com/a.zip", "FTPS://e.com/a.zip", "magnet:?xt=urn:btih:c12f"] {
+        let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+        screen.send(Event::Paste(format!("Have a look: {link}")));
+        assert!(screen.text().contains(&format!("Links         {link}")), "{}", screen.text());
+    }
+}
+
+#[test]
+fn what_is_known_is_asked_about() {
+    let mut screen = Screen::with(UNICODE, 80, 24, varied());
+    screen.send(Event::Paste("https://e.com/1 https://e.com/2".into()));
+    screen.press(KeyCode::Enter);
+    let request = requests(&mut screen).remove(0);
+    assert_eq!(request.if_known, IfKnown::Refuse);
+    let known = Refusal { code: error_code::KNOWN, message: "It is in the list already".into() };
+    screen.app.answer(Answer::Added(Err(known)), screen.now);
+    requests(&mut screen);
+    screen.app.answer(Answer::Added(Ok(Box::new(download(9, "2", Queued, |_| {})))), screen.now);
+    let text = screen.text();
+    assert!(
+        text.contains("Already in the list") && text.contains("https://e.com/1 is in the list"),
+        "{text}"
+    );
+    screen.keys("y");
+    let again = requests(&mut screen).remove(0);
+    assert_eq!((again.url.as_str(), again.if_known), ("https://e.com/1", IfKnown::Add));
+}
+
+#[test]
+fn links_on_a_page_are_chosen_from_a_list() {
+    let mut screen = Screen::with(UNICODE, 80, 24, varied());
+    screen.keys("p");
+    screen.keys("https://e.com/course");
+    screen.press(KeyCode::Enter);
+    assert!(screen.orders().contains(&Order::LookAtPage("https://e.com/course".into())));
+    assert!(screen.text().contains("Looking at https://e.com/course"));
+    let link = |name: &str, kind, category: Option<&str>| FoundLink {
+        url: format!("https://e.com/{name}"),
+        kind,
+        filename: (kind == LinkKind::File).then(|| name.to_owned()),
+        category: category.map(str::to_owned),
+        label: format!("About {name}"),
+    };
+    let links = vec![
+        link("slides.pdf", LinkKind::File, Some("document")),
+        link("talk.mp4", LinkKind::File, Some("video")),
+        link("watch", LinkKind::Media, None),
+        link("home", LinkKind::Page, None),
+        link("notes.pdf", LinkKind::File, Some("document")),
+    ];
+    let page = PageLinks { title: "Course material".into(), links };
+    screen.app.answer(Answer::Page("https://e.com/course".into(), Ok(page)), screen.now);
+    assert_screen("page-links", &mut screen);
+    screen.keys("t");
+    assert!(screen.text().contains("Documents, 2") && !screen.text().contains("About talk.mp4"));
+    screen.keys("*");
+    screen.keys("tttt");
+    screen.keys("/watch");
+    assert!(screen.text().contains("All types, 1"), "{}", screen.text());
+    screen.press(KeyCode::Enter);
+    screen.press(KeyCode::Enter);
+    let first = requests(&mut screen).remove(0);
+    assert_eq!(
+        (first.url.as_str(), first.folder.as_deref()),
+        ("https://e.com/talk.mp4", Some("Course material"))
+    );
+    assert_eq!(first.referrer.as_deref(), Some("https://e.com/course"));
+    screen.app.answer(Answer::Added(Err("No".into())), screen.now);
+    let second = requests(&mut screen).remove(0);
+    assert!(second.url.ends_with("watch") && second.media.is_some());
+    screen.app.answer(Answer::Added(Ok(Box::new(download(9, "watch", Queued, |_| {})))), screen.now);
+    assert!(screen.text().contains("1 of 2 could not be added. No"), "{}", screen.text());
+}
+
+#[test]
+fn settings_are_changed_in_place() {
+    let mut screen = Screen::with(UNICODE, 80, 24, varied());
+    screen.keys(",");
+    screen.app.tick(screen.now);
+    assert!(screen.orders().contains(&Order::Tools(ToolsAsk::Show)));
+    screen.app.answer(Answer::Tools(Ok(tools(ToolOrigin::System, None))), screen.now);
+    assert_screen("settings", &mut screen);
+    screen.press(KeyCode::Down);
+    screen.press(KeyCode::Char(' '));
+    let commands = screen.commands();
+    assert!(matches!(&commands[..], [Command::Update(patch)] if patch.sort_into_folders == Some(true)));
+    screen.click("Simultaneous downloads");
+    assert!(screen.text().contains("1 to 20 downloads at the same time"));
+    screen.press(KeyCode::Backspace);
+    screen.keys("x");
+    screen.press(KeyCode::Enter);
+    assert!(screen.text().contains("'x' is not a whole number"), "{}", screen.text());
+    screen.press(KeyCode::Backspace);
+    screen.keys("5");
+    screen.press(KeyCode::Enter);
+    let commands = screen.commands();
+    assert!(matches!(&commands[..], [Command::Update(patch)] if patch.max_concurrent == Some(5)));
+
+    screen.click("Speed limit");
+    screen.press(KeyCode::Enter);
+    let commands = screen.commands();
+    assert!(
+        matches!(&commands[..], [Command::Update(patch)] if patch.speed_limit == Some(0)),
+        "{commands:?}"
+    );
+
+    screen.press(KeyCode::End);
+    assert!(screen.text().contains("Lists of trackers"));
+    screen.press(KeyCode::Esc);
+    assert_eq!(screen.app.view, View::Downloads);
+    let mut screen = Screen::with(UNICODE, 40, 8, varied());
+    screen.keys(",");
+    screen.press(KeyCode::PageDown);
+    assert!(screen.lines()[0].contains("Settings"), "{}", screen.text());
+}
+
+#[test]
+fn programs_can_be_updated_and_deleted_in_the_settings() {
+    let mut screen = Screen::with(UNICODE, 80, 24, varied());
+    screen.keys(",");
+    screen.app.answer(Answer::Tools(Ok(tools(ToolOrigin::Own, None))), screen.now);
+    while !screen.text().contains("Programs for videos") {
+        screen.press(KeyCode::PageDown);
+    }
+    screen.click("Programs for videos");
+    assert_screen("programs", &mut screen);
+    screen.keys("d");
+    screen.keys("y");
+    assert!(screen.orders().contains(&Order::Tools(ToolsAsk::Remove)));
+}
+
+#[test]
+fn whatever_the_size_nothing_breaks_with_the_new_views() {
+    for width in [40, 41, 57, 62, 80, 113, 200] {
+        for height in [8, 9, 13, 16, 24, 50] {
+            let mut screen = Screen::with(ASCII, width, height, varied());
+            planned(
+                &mut screen,
+                EngineStatus {
+                    waits_until: Some(NOW + 3600),
+                    is_slow: true,
+                    when_done: WhenDone::Sleep,
+                    when_done_at: Some(NOW + 9),
+                },
+            );
+            for keys in ["m", ",", "p", "n", "@"] {
+                screen.keys(keys);
+                assert!(screen.text().is_ascii(), "{}", screen.text());
+                screen.press(KeyCode::Down);
+                screen.press(KeyCode::Esc);
+                screen.press(KeyCode::Esc);
+            }
+            screen.send(Event::Paste(FILM.into()));
+            screen.app.answer(Answer::Tools(Ok(tools(ToolOrigin::Missing, None))), screen.now);
+            screen.app.answer(Answer::Video(FILM.into(), Ok(Box::new(playlist()))), screen.now);
+            for _ in 0..8 {
+                screen.press(KeyCode::Tab);
+                assert!(screen.text().is_ascii(), "{}", screen.text());
+            }
+        }
+    }
 }

@@ -1,5 +1,11 @@
 //! What differs between the systems.
 
+/// Pages come from strangers, and the desktop would open anything.
+pub fn is_web_page(address: &str) -> bool {
+    let lower = address.get(..8).unwrap_or(address).to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 #[cfg(unix)]
 pub use unix::*;
 #[cfg(windows)]
@@ -7,7 +13,7 @@ pub use windows::*;
 
 #[cfg(unix)]
 mod unix {
-    use std::path::Path;
+    use std::ffi::OsStr;
     use std::process::{Command, Stdio};
     use std::{env, io, mem, thread};
 
@@ -46,15 +52,16 @@ mod unix {
         }
     }
 
-    /// Hands a file or folder to the desktop.
-    pub fn open(path: &Path) -> Result<(), String> {
+    /// Hands a file, a folder or a web page to the desktop.
+    pub fn open(what: impl AsRef<OsStr>) -> Result<(), String> {
+        let what = what.as_ref();
         let is_mac = cfg!(target_os = "macos");
         if !is_mac && env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
-            return Err(format!("There is no desktop here. The file is {}", path.display()));
+            return Err(format!("There is no desktop here to open {}", what.display()));
         }
         let program = if is_mac { "open" } else { "xdg-open" };
         let mut child = Command::new(program)
-            .arg(path)
+            .arg(what)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -67,7 +74,7 @@ mod unix {
 
 #[cfg(windows)]
 mod windows {
-    use std::path::Path;
+    use std::ffi::OsStr;
     use std::process::Command;
     use std::{env, ptr};
 
@@ -115,9 +122,9 @@ mod windows {
         if converted { (result as i64 - ticks as i64).div_euclid(TICKS as i64) } else { 0 }
     }
 
-    /// Hands a file or folder to the desktop.
-    pub fn open(path: &Path) -> Result<(), String> {
-        let started = Command::new("explorer.exe").arg(path).spawn();
+    /// Hands a file, a folder or a web page to the desktop.
+    pub fn open(what: impl AsRef<OsStr>) -> Result<(), String> {
+        let started = Command::new("explorer.exe").arg(what.as_ref()).spawn();
         started.map(drop).map_err(|error| format!("Cannot start the Explorer: {error}"))
     }
 }

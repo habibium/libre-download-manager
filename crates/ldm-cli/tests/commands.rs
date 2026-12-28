@@ -82,7 +82,12 @@ fn mistakes_come_with_the_next_step() {
 fn settings_of_the_new_functions() {
     let home = Home::new();
     let all = home.run(&["settings"]);
-    assert!(all.contains("mirrors         on\n") && all.contains("seed-ratio      100%\n"), "{all}");
+    let value = |key: &str| {
+        let line = all.lines().find(|line| line.trim_start().starts_with(key));
+        line.and_then(|line| line.split_whitespace().nth(1)).map(str::to_owned)
+    };
+    assert_eq!((value("mirrors "), value("seed-ratio ")), (Some("on".into()), Some("100%".into())));
+    assert!(all.starts_with("General\n") && all.contains("\nSpeed and times\n"), "{all}");
     for (key, value, shown) in [
         ("mirrors", "off", "off"),
         ("github-proxies", "https://a.example,https://b.example", "https://a.example,https://b.example"),
@@ -92,6 +97,16 @@ fn settings_of_the_new_functions() {
         ("torrent-port", "51413", "51413"),
         ("torrent-port", "any", "any"),
         ("torrent-upnp", "on", "on"),
+        ("download-hours", "Mon-Fri 1:00-7:00", "mon-fri 01:00-07:00"),
+        ("download-hours", "off", "off"),
+        ("slow-limit", "500k", "500.0 kB/s"),
+        ("video-quality", "1080p", "1080"),
+        ("video-format", "compatible", "compatible"),
+        ("video-subtitles", "en,bn", "en,bn"),
+        ("run-after", "scan 'my file' {file}", "scan \"my file\" {file}"),
+        ("no-proxy", "local,example.org", "local,example.org"),
+        ("no-proxy", "default", "local"),
+        ("tracker-lists", "none", "none"),
     ] {
         home.run(&["settings", key, value]);
         assert_eq!(home.run(&["settings", key]), format!("{shown}\n"));
@@ -142,10 +157,14 @@ fn bash_completes_commands_ids_and_files() {
     assert_eq!(complete("ldm add --pr"), "--priority|");
     assert_eq!(complete("ldm add ''"), "my file.torrent|");
     assert_eq!(complete("ldm settings mirrors ''"), "on|off|");
+    assert_eq!(complete("ldm video-tools i"), "install|");
+    assert_eq!(complete("ldm links https://e.example --ty"), "--type|");
     assert_eq!(complete("ldm pause ''"), "all|");
     let server = TestServer::start_blocking();
     home.run(&["add", &server.file("/a.bin", 10).url(), "--paused"]);
     assert_eq!(complete("ldm pause ''"), "1|all|");
+    assert_eq!(complete("ldm queue 1 u"), "up|");
+    assert_eq!(complete("ldm category do"), "document|");
 }
 
 #[test]
