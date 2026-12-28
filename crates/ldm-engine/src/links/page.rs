@@ -8,7 +8,7 @@ use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use ldm_types::{Category, Link};
 use url::Url;
 
-use super::{MAX_LINKS, describe, read};
+use super::{MAX_LENGTH, MAX_LINKS, Room, describe, read};
 
 const MAX_LABEL: usize = 200;
 /// Where a page has to say how it is written.
@@ -32,7 +32,7 @@ pub(crate) fn read_page(
     let mut reader = Reader::new(address, encoding);
     let mut tokens = Tokens { rest: &text };
     while let Some(token) = tokens.next() {
-        if reader.links.len() >= MAX_LINKS {
+        if reader.links.len() >= MAX_LINKS || reader.room.is_used_up() {
             break;
         }
         match token {
@@ -101,13 +101,14 @@ struct Reader {
     known: HashMap<String, usize>,
     /// The link whose text is being read.
     open: Option<usize>,
+    room: Room,
 }
 
 impl Reader {
     fn new(address: &str, encoding: &'static Encoding) -> Self {
         let (base, is_ftps) = read(address).map_or((None, false), |(url, is_ftps)| (Some(url), is_ftps));
         let (title, links, known) = Default::default();
-        Self { base, is_ftps, has_base: false, encoding, title, links, known, open: None }
+        Self { base, is_ftps, has_base: false, encoding, title, links, known, open: None, room: Room::new() }
     }
 
     fn start(&mut self, tag: &Tag) {
@@ -193,6 +194,10 @@ impl Reader {
     /// Returns its place in the list, also if it was there before.
     fn add(&mut self, address: &str, label: &str) -> Option<usize> {
         let address = address.trim();
+        // Pictures may be in the page itself, for example.
+        if address.len() > MAX_LENGTH {
+            return None;
+        }
         let is_magnet = address.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("magnet:?"));
         let url = match is_magnet {
             true => address.to_owned(),
@@ -205,6 +210,7 @@ impl Reader {
                     .ok()?
             }
         };
+        self.room.has_read(&url);
         let key = url.split('#').next().unwrap_or_default();
         if let Some(&index) = self.known.get(key) {
             if self.links[index].1.trim().is_empty() {
@@ -212,7 +218,7 @@ impl Reader {
             }
             return Some(index);
         }
-        if self.links.len() >= MAX_LINKS {
+        if self.links.len() >= MAX_LINKS || url.len() > MAX_LENGTH || !self.room.keeps(&url) {
             return None;
         }
         self.known.insert(key.to_owned(), self.links.len());

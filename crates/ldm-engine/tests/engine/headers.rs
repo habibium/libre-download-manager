@@ -13,14 +13,14 @@ fn request_headers_reach_the_server() {
         let resource = Resource::new(content)
             .throttle(4 * MB)
             .require("Cookie", "session=topsecret")
-            .require("Referer", "https://example.com/page?x=1")
+            .require("Referer", "http://example.com/")
             .require("User-Agent", "Mozilla/5.0 (Test)")
             .require("X-Custom", "a b; c");
         let file = t.server.mount("/a.bin", resource);
         let id = t
             .add_request(request(file.url(), |r| {
                 r.cookies = Some(COOKIE.into());
-                r.referrer = Some("https://example.com/page?x=1".into());
+                r.referrer = Some("http://example.com/page?x=1".into());
                 r.user_agent = Some("Mozilla/5.0 (Test)".into());
                 r.headers = vec![("X-Custom".into(), "a b; c".into())];
             }))
@@ -137,6 +137,7 @@ fn credentials_stay_with_the_origin() {
             let id = t
                 .add_request(request(t.server.url(path), |r| {
                     r.cookies = Some(COOKIE.into());
+                    r.referrer = Some(t.server.url("/page?topsecret"));
                     r.headers = vec![
                         ("authorization".into(), "Bearer topsecret".into()),
                         ("COOKIE".into(), "extra=topsecret".into()),
@@ -160,7 +161,11 @@ fn credentials_stay_with_the_origin_after_a_resume() {
         let content = content_for("/a.bin", 8 * MB);
         let foreign = elsewhere.mount("/a.bin", Resource::new(content).throttle(MB));
         t.server.mount("/start", Resource::redirect(302, foreign.url()));
-        let id = t.add_request(request(t.server.url("/start"), |r| r.cookies = Some(COOKIE.into()))).await;
+        let secrets = request(t.server.url("/start"), |r| {
+            r.cookies = Some(COOKIE.into());
+            r.referrer = Some(t.server.url("/page?topsecret"));
+        });
+        let id = t.add_request(secrets).await;
         t.progress(id, MB).await;
         t.engine.pause(id).await.unwrap();
         t.restart().await;
@@ -180,5 +185,52 @@ fn a_missing_cookie_is_reported() {
         let info = t.failed(id).await;
         assert_eq!(info.state, DownloadState::Failed);
         assert!(info.error.unwrap().contains("403"));
+    });
+}
+
+/// The address of a page may hold a password, or a token that opens it.
+#[test]
+fn only_its_own_server_hears_the_address_of_a_page() {
+    run(async {
+        let t = Fixture::with(patch(|s| s.connections = Some(4))).await;
+        let elsewhere = TestServer::start().await;
+        let (own, foreign) = (t.server.file("/own.bin", 8 * MB), elsewhere.file("/foreign.bin", 8 * MB));
+        t.server.mount("/to-own", Resource::redirect(302, "/own.bin"));
+        t.server.mount("/to-foreign", Resource::redirect(302, foreign.url()));
+        elsewhere.mount("/back", Resource::redirect(302, own.url()));
+        let page = t.server.url("/album?token=topsecret");
+        let written = format!("{}#top", page.replace("://", "://me:topsecret@"));
+        let only_server = t.server.url("/");
+
+        for (url, file, expected) in [
+            (own.url(), &own, Some(&page)),
+            (t.server.url("/to-own"), &own, Some(&page)),
+            (foreign.url(), &foreign, Some(&only_server)),
+            (t.server.url("/to-foreign"), &foreign, Some(&only_server)),
+            (elsewhere.url("/back"), &own, Some(&only_server)),
+        ] {
+            for is_header in [false, true] {
+                let seen = file.hits().len();
+                let id = t.add_request(request(url.clone(), |r| match is_header {
+                    true => r.headers = vec![("REFERER".into(), written.clone())],
+                    false => r.referrer = Some(written.clone()),
+                }));
+                let id = id.await;
+                let info = t.delivers(id, file.content()).await;
+                assert_eq!(info.page.as_ref(), Some(&page), "to go back to it");
+                let hits = file.hits().split_off(seen);
+                assert!(!hits.is_empty());
+                for hit in hits {
+                    assert_eq!(hit.header("referer"), expected.map(String::as_str), "{url}");
+                }
+            }
+        }
+
+        // Whatever is encrypted stays that.
+        let seen = own.hits().len();
+        let secure = request(own.url(), |r| r.referrer = Some(page.replace("http:", "https:")));
+        let id = t.add_request(secure).await;
+        t.completed(id).await;
+        assert!(own.hits()[seen..].iter().all(|hit| hit.header("referer").is_none()));
     });
 }

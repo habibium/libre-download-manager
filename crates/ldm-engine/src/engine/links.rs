@@ -22,10 +22,11 @@ const MAX_PAGE: usize = 16 * 1024 * 1024;
 const PAGE_TYPES: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
 impl Engine {
-    /// Finds the links in a text and expands patterns. Asks nobody.
-    pub fn read_links(&self, text: &str) -> Vec<Link> {
+    /// Finds the links in a text and expands patterns. Asks nobody. Fails if a pattern would make too much of a
+    /// long link.
+    pub fn read_links(&self, text: &str) -> Result<Vec<Link>> {
         let categories = self.inner.lock().settings.categories.clone();
-        links::find(text, &categories)
+        links::find(text, &categories).map_err(Error::Invalid)
     }
 
     /// Everything that a web page leads to. `cookies` are used only if the site refuses without them.
@@ -100,7 +101,8 @@ impl Inner {
             let content = match unpacked(content, &encoding) {
                 Some(content) => content,
                 None => {
-                    return Err("the server only sends the page compressed in a way that is unknown here");
+                    let message = "the server only sends the page compressed in a way that is unknown here";
+                    return Err(message.to_owned());
                 }
             };
             let name = kind.as_deref().unwrap_or_default().to_ascii_lowercase();
@@ -111,12 +113,14 @@ impl Inner {
                 return Ok(PageLinks { title: page.title, links: page.links });
             }
             match std::str::from_utf8(&content).ok().filter(|_| is("text/plain")) {
-                Some(text) => Ok(PageLinks { title: String::new(), links: links::find(text, &categories) }),
-                None => Err("there is a file at this address, and not a web page"),
+                Some(text) => {
+                    links::find(text, &categories).map(|links| PageLinks { title: String::new(), links })
+                }
+                None => Err("there is a file at this address, and not a web page".to_owned()),
             }
         });
         let page = reading.await.map_err(|_| Error::Rejected("internal error".into()))?;
-        page.map_err(|message| Error::Rejected(message.into()))
+        page.map_err(Error::Rejected)
     }
 
     async fn ask_for_page(&self, url: &str, cookies: Option<String>) -> Result<Response, TransportError> {

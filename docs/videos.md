@@ -80,8 +80,12 @@ is missing is no error. Without FFmpeg there is only what a site has in a single
   in lines with a mark that is new for every run, so a title cannot forge one. Only the last part of the file name that
   it reports is used, and that has to be `media`.
 - **Nothing of the user's own yt-dlp** has a say: no configuration, no plug-ins, no commands after a download.
-- **Arguments can be read by everybody on the computer**, so there is nothing private in them. The address, which may hold
-  a token, and the cookies are in files, a proxy with its password is in the environment.
+- **Arguments can be read by everybody on the computer**, so nothing private is in those of yt-dlp. The address, which may
+  hold a token, and the cookies are in files, a proxy with its password is in the environment. FFmpeg is the exception:
+  while it records a live stream, its arguments hold the address of the stream, with the token that the site has put in it,
+  and cookies that the site has set during the visit. yt-dlp knows no other way. Cookies of the user stay out of there,
+  because such streams are refused, except for the case [below](#not-possible).
+- **The page** on which the browser found the address (`referrer`) is not told to yt-dlp.
 - **Cookies** are used only after the site has refused without them, because sites may block accounts that download a
   lot. They are in a file with the rights `0600`, in a folder of the engine with `0700`, for as long as yt-dlp runs. What a
   crash leaves there is deleted at the next start. With the finished file, they are deleted from the list, too.

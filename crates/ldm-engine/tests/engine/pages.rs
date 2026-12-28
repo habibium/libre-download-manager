@@ -84,6 +84,37 @@ fn what_is_no_page() {
     });
 }
 
+#[test]
+fn a_pattern_does_not_multiply_a_long_text() {
+    run(async {
+        let t = Fixture::new().await;
+        let list = |length: usize| {
+            let text = format!("http://a.example/[1-9999]/{}", "x".repeat(length));
+            t.server.mount(&format!("/{length}.txt"), Resource::html(text).content_type("text/plain"))
+        };
+        for (length, reason) in [(10_000, "Use a smaller range"), (20_000, "More than 16 kB")] {
+            let error = t.engine.page_links(&list(length).url(), Vec::new()).await.unwrap_err();
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+        let page = t.engine.page_links(&list(300).url(), Vec::new()).await.unwrap();
+        assert_eq!(page.links.len(), 9999);
+    });
+}
+
+/// A page can do the same with an address that all others begin with.
+#[test]
+fn long_addresses_in_a_page() {
+    run(async {
+        let t = Fixture::new().await;
+        let long = "x".repeat(15_000);
+        let links: String = (0..9000).map(|number| format!("<a href='{number}.zip'></a>")).collect();
+        let html = format!("<img src='data:,{long}{long}'><base href='http://a.example/{long}/'>{links}");
+        let page = t.server.mount("/", Resource::html(html));
+        let links = t.engine.page_links(&page.url(), Vec::new()).await.unwrap().links;
+        assert!((250..300).contains(&links.len()), "{}", links.len());
+    });
+}
+
 /// Nobody has asked for that, but some servers do it all the same.
 #[test]
 fn compressed_pages() {
@@ -136,7 +167,8 @@ fn enormous_pages() {
 fn links_in_a_text() {
     run(async {
         let t = Fixture::new().await;
-        let links = t.engine.read_links("See www.a.example/[1-3].mp4, and magnet:?xt=urn:btih:00&dn=b.");
+        let links =
+            t.engine.read_links("See www.a.example/[1-3].mp4, and magnet:?xt=urn:btih:00&dn=b.").unwrap();
         let shown: Vec<_> = links.iter().map(|link| (link.url.as_str(), link.category.as_deref())).collect();
         assert_eq!(
             shown,
@@ -148,5 +180,7 @@ fn links_in_a_text() {
             ]
         );
         assert_eq!(links[3].kind, LinkKind::Torrent);
+        let too_much = format!("http://a.example/{}/[1-9999]", "x".repeat(10_000));
+        assert!(matches!(t.engine.read_links(&too_much), Err(Error::Invalid(_))));
     });
 }

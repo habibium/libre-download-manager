@@ -217,6 +217,8 @@ fn kills_while_files_are_created_and_renamed() {
         daemon = home.start();
     }
     let mut client = daemon.client();
+    // Some were there at three kills in a row, and are paused for that.
+    call::<ResumeAll>(&mut client, Empty {});
     for (id, content) in &downloads {
         content.assert_file(&completed(&mut client, *id).path());
     }

@@ -7,6 +7,8 @@ use ldm_engine::{MediaFacts, MediaFound};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use crate::progress::MOST;
+
 const MAX_ENTRIES: usize = 1000;
 const MAX_INNER_LISTS: usize = 6;
 const MAX_TEXT: usize = 500;
@@ -163,7 +165,11 @@ impl Format {
 
     pub fn size(&self, duration: Option<f64>) -> Option<u64> {
         let by_rate = || Some(self.tbr? * 1000.0 / 8.0 * duration?);
-        self.filesize.or(self.filesize_approx).or_else(by_rate).map(|size| size as u64)
+        self.filesize
+            .or(self.filesize_approx)
+            .or_else(by_rate)
+            .filter(|size| *size <= MOST)
+            .map(|size| size as u64)
     }
 
     pub fn is_fragmented(&self) -> bool {

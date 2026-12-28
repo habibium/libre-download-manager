@@ -20,6 +20,7 @@ use url::Url;
 
 use super::{Engine, Entry, Inner, Live, State, now, run_blocking};
 use crate::error::Error;
+use crate::links;
 use crate::sources::Sources;
 use crate::store::{Attachment, Record};
 use crate::torrent::{
@@ -287,7 +288,8 @@ impl Engine {
             let record = Record {
                 filename_fixed: suggestion.is_some(),
                 filename,
-                url: request.url.trim().to_owned(),
+                // With the content at hand, nobody asks there again.
+                url: links::without_password(request.url.trim()),
                 directory,
                 speed_limit: request.speed_limit,
                 state: if request.start_paused { DownloadState::Paused } else { DownloadState::Queued },
@@ -707,7 +709,7 @@ impl Inner {
         self.attach(id, Attachment::Content, content).await?;
         let mut state = self.lock();
         let record = &mut state.entry(id)?.record;
-        record.headers.clear();
+        record.forget_secrets();
         let suggestion =
             Some(record.filename.clone()).filter(|name| record.filename_fixed && !is_torrent_name(name));
         record.filename_fixed = suggestion.is_some();
@@ -751,6 +753,7 @@ impl Inner {
 
         let inner = self.clone();
         self.runtime.spawn(async move {
+            let _ = inner.save(id).await;
             let outcome = inner.run_torrent(id, live, stopped, is_seeding).await;
             inner.torrent_ended(id, outcome).await;
             drop(running);
@@ -952,7 +955,7 @@ impl Inner {
                 if let Some(numbers) = numbers.filter(|numbers| numbers.total > 0) {
                     (torrent.downloaded, torrent.total) = (numbers.downloaded, Some(numbers.total));
                 }
-                record.error = None;
+                (record.error, record.starts) = (None, 0);
                 let will_go_on =
                     then == DownloadState::Queued && matches!(outcome, Ok(TorrentOutcome::Stopped));
                 record.state = match outcome {

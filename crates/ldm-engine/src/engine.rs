@@ -8,6 +8,7 @@ mod relocate;
 mod renew;
 mod torrents;
 mod trackers;
+mod trial;
 mod unpacking;
 
 use std::cmp::Reverse;
@@ -63,6 +64,8 @@ const OUTRANKED_CONNECTIONS: u32 = 2;
 const SAVE_LANES: usize = 16;
 /// Shown while a file is copied to another drive.
 const MOVING: &str = "Moving to another drive";
+/// For the rest, which is over in a moment.
+const MOVING_NEXT: &str = "Moving to its folder";
 
 /// Set by the engine itself, because a wrong value would break the transfer.
 const RESERVED_HEADERS: [&str; 12] = [
@@ -135,6 +138,8 @@ pub struct Timing {
     /// How long a command waits until a transfer that it stops has saved everything. A drive that hangs
     /// must not keep somebody from using the others.
     pub ending: Duration,
+    /// After this time, a download is not suspected any more of taking the engine down with it.
+    pub trial: Duration,
 }
 
 impl Default for Timing {
@@ -145,6 +150,7 @@ impl Default for Timing {
             backoff_base: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
             ending: Duration::from_secs(30),
+            trial: Duration::from_secs(30),
         }
     }
 }
@@ -206,7 +212,15 @@ struct Inner {
 /// deleted. The others stay usable, even if this one waits for its drive.
 struct Turn {
     _own: OwnedMutexGuard<()>,
-    _all: OwnedRwLockReadGuard<()>,
+    all: Option<OwnedRwLockReadGuard<()>>,
+}
+
+impl Turn {
+    /// For what takes long and does not concern transfers. Whoever wants to stop all of them would have to
+    /// wait for it, and everybody else for them.
+    fn let_others_pass(&mut self) {
+        self.all = None;
+    }
 }
 
 struct State {
@@ -226,6 +240,8 @@ struct State {
     sent_since: u64,
     previews: Vec<torrents::Preview>,
     plans: planning::Plans,
+    /// [`Timing::trial`]
+    trial: Duration,
 }
 
 struct Entry {
@@ -248,6 +264,8 @@ struct Entry {
     awaits_until: Option<Instant>,
     /// Its file is being copied to another drive.
     copied: Option<Arc<relocate::Copied>>,
+    /// Complete, but not yet in the folder that somebody has chosen while it was running.
+    moves_next: bool,
     outlook: Arc<planning::Outlook>,
     /// Why it waits, as clients know it.
     note: Option<String>,
@@ -265,6 +283,8 @@ struct Live {
     measured_bytes: u64,
     active_time: Duration,
     active_before: u64,
+    /// What the state knew of the file at the start, in bytes.
+    saved_before: u64,
     torrent: Option<Arc<torrents::LiveTorrent>>,
     media: Option<Arc<media::LiveMedia>>,
 }
@@ -285,6 +305,7 @@ impl Live {
             measured_bytes: 0,
             active_time: Duration::ZERO,
             active_before,
+            saved_before: 0,
             torrent: None,
             media: None,
         }
@@ -333,7 +354,11 @@ impl Engine {
                 }
                 let settings = store.load_settings();
                 let mut records = store.load_downloads()?;
-                records.iter_mut().for_each(recover);
+                for record in &mut records {
+                    if recover(record) {
+                        let _ = store.save_download(record.clone());
+                    }
+                }
                 let statistics = store.load_statistics();
                 let logins = store.load_logins();
                 Ok((store, settings, records, statistics, logins))
@@ -375,6 +400,7 @@ impl Engine {
                 sent_since: 0,
                 previews: Vec::new(),
                 plans,
+                trial: config.timing.trial,
             }),
             store: RwLock::new(store),
             save_lanes: Default::default(),
@@ -397,6 +423,7 @@ impl Engine {
         {
             let mut state = inner.lock();
             inner.continue_unpacking(&mut state);
+            inner.continue_moves(&mut state);
             inner.start_queued(&mut state);
         }
         inner.watch_the_clock();
@@ -478,7 +505,7 @@ impl Engine {
                 plan,
                 ..Record::new(id, queue_position)
             };
-            record.link.page = record.page_of_link();
+            record.link.page = referring_page(&request).and_then(addresses::page_address);
             let outlook = state.plans.outlook.clone();
             let entry = Entry::new(record, initial.map(|(response, _)| response), &outlook);
             self.inner.send(EngineEvent::Added(entry.info()));
@@ -566,6 +593,7 @@ impl Engine {
     pub async fn pause(&self, id: DownloadId) -> Result<DownloadInfo> {
         let was_moving = self.inner.lock().entry(id)?.cancel_copy();
         let _turn = self.inner.turn(id).await?;
+        self.inner.stay(id);
         let was_unpacking = self.inner.stop_unpacking(&[id]).await;
         if was_unpacking || was_moving && self.get(id)?.state.has_file() {
             return self.get(id);
@@ -573,6 +601,7 @@ impl Engine {
         if !self.inner.lock().entry(id)?.record.state.can_pause() {
             return Err(Error::WrongState("only queued and running downloads can be paused"));
         }
+        self.inner.lock().forget_wishes(&[id]);
         self.inner.stop(&[id], DownloadState::Paused).await;
         self.get(id)
     }
@@ -604,6 +633,7 @@ impl Engine {
     pub async fn cancel(&self, id: DownloadId) -> Result<DownloadInfo> {
         let was_moving = self.inner.lock().entry(id)?.cancel_copy();
         let _turn = self.inner.turn(id).await?;
+        self.inner.stay(id);
         let was_unpacking = self.inner.stop_unpacking(&[id]).await;
         if was_unpacking || was_moving && self.get(id)?.state.has_file() {
             return self.get(id);
@@ -613,26 +643,27 @@ impl Engine {
         }
         self.inner.stop_for_good(&[id]).await?;
         let torrents = self.inner.torrent_places(&[id]).await;
-        let part = {
+        let leftovers = {
             let mut state = self.inner.lock();
             let entry = state.entry(id)?;
             // It may have finished just before it could be stopped.
             if entry.record.state == DownloadState::Completed {
                 return Err(Error::WrongState("this download is already finished"));
             }
+            let copy = entry.record.take_copy();
             let part = entry.record.own_part();
             entry.record.forget_progress();
             entry.record.state = DownloadState::Cancelled;
             entry.record.error = None;
             entry.record.finished_at = Some(now());
             self.inner.send(EngineEvent::Updated(entry.info()));
-            part
+            part.into_iter().chain(copy).collect()
         };
         let _ = self.inner.save(id).await;
         // Whatever is there belongs to something unfinished.
         self.inner.delete_torrents(torrents, true).await?;
         self.inner.forget_resume(id).await;
-        self.inner.delete_files(part.into_iter().collect()).await?;
+        self.inner.delete_files(leftovers).await?;
         self.get(id)
     }
 
@@ -677,6 +708,7 @@ impl Engine {
     pub async fn pause_all(&self) -> Result<()> {
         let _all = self.inner.changes.read().await;
         let ids = self.inner.ids_where(DownloadState::can_pause);
+        self.inner.lock().forget_wishes(&ids);
         self.inner.stop(&ids, DownloadState::Paused).await;
         Ok(())
     }
@@ -701,7 +733,8 @@ impl Engine {
             let finished = state
                 .downloads
                 .values()
-                .filter(|entry| entry.record.state.is_finished() && entry.unpacking.is_none());
+                .filter(|entry| entry.record.state.is_finished())
+                .filter(|entry| entry.unpacking.is_none() && !entry.is_moving());
             finished
                 .filter_map(|entry| Some((entry.record.id, entry.turn.clone().try_lock_owned().ok()?)))
                 .unzip()
@@ -852,7 +885,7 @@ impl Inner {
     /// It may be gone when the turn comes.
     async fn turn(&self, id: DownloadId) -> Result<Turn> {
         let own = self.lock().entry(id)?.turn.clone();
-        Ok(Turn { _own: own.lock_owned().await, _all: self.changes.clone().read_owned().await })
+        Ok(Turn { _own: own.lock_owned().await, all: Some(self.changes.clone().read_owned().await) })
     }
 
     /// Call with the state locked, so that events arrive in the right order.
@@ -906,6 +939,7 @@ impl Inner {
                 .values()
                 .filter(|entry| entry.record.state == DownloadState::Queued && entry.live.is_none())
                 .filter(|entry| !entry.is_moving() && !state.has_to_wait(&entry.record))
+                .filter(|entry| !state.waits_for_trial(&entry.record))
                 .min_by_key(|entry| {
                     // Among those that have yielded, the priority would always bring back the same one.
                     let priority = (!entry.has_yielded).then_some(entry.record.priority);
@@ -939,6 +973,9 @@ impl Inner {
         };
         let ids: Vec<_> = state.downloads.values().filter(is_resting).map(|entry| entry.record.id).collect();
         for id in &ids {
+            if state.downloads.get(id).is_some_and(|entry| state.waits_for_trial(&entry.record)) {
+                continue;
+            }
             if let Some(entry) = state.downloads.get_mut(id) {
                 self.start(entry);
             }
@@ -949,6 +986,7 @@ impl Inner {
     }
 
     fn start(self: &Arc<Self>, entry: &mut Entry) {
+        entry.record.starts = entry.record.starts.saturating_add(1);
         if entry.record.torrent.is_some() {
             return self.start_torrent(entry);
         }
@@ -963,7 +1001,10 @@ impl Inner {
         let initial = entry.initial.take();
         let (stop, stopped) = watch::channel(false);
         let (running, ended) = watch::channel(());
-        entry.live = Some(Live::new(shared.clone(), stop, ended, entry.record.active_seconds));
+        entry.live = Some(Live {
+            saved_before: entry.record.downloaded(),
+            ..Live::new(shared.clone(), stop, ended, entry.record.active_seconds)
+        });
         entry.record.state = DownloadState::Connecting;
         entry.record.error = None;
         entry.record.link.needs_new = false;
@@ -972,6 +1013,8 @@ impl Inner {
 
         let inner = self.clone();
         self.runtime.spawn(async move {
+            // The start has to be known before anything can go wrong.
+            let _ = inner.save(id).await;
             let handle = Handle { inner: inner.clone(), id };
             let transfer = Transfer::new(handle, shared, inner.limiter.clone(), stopped);
             let outcome = match transfer.run(initial).await {
@@ -996,19 +1039,18 @@ impl Inner {
                 state.statistics.count(now(), 0, 0, 1);
             }
             let unpacks = state.downloads.get(&id).is_some_and(|entry| state.is_to_unpack(&entry.record));
-            // First to its folder, and then unpacked there.
-            let later = state.downloads.get_mut(&id).and_then(|entry| entry.record.link.move_later.take());
             let deletes = state.settings.delete_unpacked;
             if let Some(entry) = state.downloads.get_mut(&id) {
                 let then = entry.live.take().map_or(DownloadState::Paused, |live| live.then);
                 let record = &mut entry.record;
-                record.error = None;
+                (record.error, record.starts) = (None, 0);
                 match outcome {
                     Outcome::Completed => {
                         record.state = DownloadState::Completed;
                         record.finished_at = Some(now());
-                        if let Some(directory) = later {
-                            self.move_now(id, directory, unpacks);
+                        // First to its folder, and then unpacked there.
+                        if entry.record.link.move_later.is_some() {
+                            self.move_next(entry);
                         } else if unpacks {
                             self.start_unpacking(entry, deletes);
                         }
@@ -1026,25 +1068,6 @@ impl Inner {
             self.start_queued(&mut state);
         }
         let _ = self.save(id).await;
-    }
-
-    /// Of a finished download that could not be interrupted before.
-    fn move_now(self: &Arc<Self>, id: DownloadId, directory: PathBuf, unpacks: bool) {
-        let inner = self.clone();
-        self.runtime.spawn(async move {
-            if let Err(error) = inner.relocate(id, None, Some(directory)).await {
-                eprintln!("cannot move download {id}: {error}");
-            }
-            let mut state = inner.lock();
-            let deletes = state.settings.delete_unpacked;
-            if let Ok(entry) = state.entry(id)
-                && unpacks
-                && entry.record.state.has_file()
-            {
-                inner.start_unpacking(entry, deletes);
-                inner.start_queued(&mut state);
-            }
-        });
     }
 
     /// It goes on as something else, at the same place in the queue.
@@ -1128,7 +1151,8 @@ impl Inner {
         {
             let mut state = self.lock();
             for id in ids {
-                let Some(entry) = state.downloads.remove(id) else { continue };
+                let Some(mut entry) = state.downloads.remove(id) else { continue };
+                files.extend(entry.record.take_copy());
                 files.extend(entry.record.own_part());
                 let is_file = entry.record.torrent.is_none()
                     && entry.record.state == DownloadState::Completed
@@ -1298,6 +1322,7 @@ impl Entry {
             has_yielded: false,
             awaits_until: None,
             copied: None,
+            moves_next: false,
         }
     }
 
@@ -1472,12 +1497,26 @@ impl Handle {
     }
 }
 
-/// Brings a record from a previous run into a state to continue from.
-fn recover(record: &mut Record) {
+/// Brings a record from a previous run into a state to continue from. True if it held more than it should, as
+/// the first versions kept passwords.
+fn recover(record: &mut Record) -> bool {
+    let has_secrets = record.has_needless_secrets();
+    if has_secrets {
+        record.trim_referrer();
+        if record.state == DownloadState::Completed {
+            record.forget_secrets();
+        }
+    }
+    go_on(record);
+    has_secrets
+}
+
+fn go_on(record: &mut Record) {
     record.finish_move();
     if record.state.is_active() && !record.handed_over {
         record.state = DownloadState::Queued;
     }
+    record.give_up_after_crashes();
     if !record.finalizing {
         return;
     }
@@ -1539,18 +1578,30 @@ fn checked_mirrors(urls: &[String], url: &str) -> Result<Vec<Mirror>> {
     Ok(mirrors)
 }
 
+/// The page that a client names, in whichever way.
+fn referring_page(request: &AddRequest) -> Option<&str> {
+    let own = request.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("referer"));
+    let page = request.referrer.as_deref().filter(|page| !page.is_empty());
+    page.or(own.map(|(_, page)| page.as_str()))
+}
+
 /// The headers to send, with those that belong to the engine left out.
 fn request_headers(request: &AddRequest) -> Result<Vec<(String, String)>> {
-    let special =
-        [("User-Agent", &request.user_agent), ("Referer", &request.referrer), ("Cookie", &request.cookies)];
+    let referrer = referring_page(request).and_then(|page| addresses::referrer_for(page, &request.url));
+    let special = [
+        ("User-Agent", request.user_agent.clone()),
+        ("Referer", referrer),
+        ("Cookie", request.cookies.clone()),
+    ];
     let mut headers: Vec<(String, String)> = special
         .into_iter()
-        .filter_map(|(name, value)| Some((name.to_owned(), value.clone().filter(|value| !value.is_empty())?)))
+        .filter_map(|(name, value)| Some((name.to_owned(), value.filter(|value| !value.is_empty())?)))
         .collect();
     for (name, value) in &request.headers {
         let known =
             |list: &[(String, String)]| list.iter().any(|(other, _)| other.eq_ignore_ascii_case(name));
-        if !RESERVED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) && !known(&headers) {
+        let lower = name.to_ascii_lowercase();
+        if !RESERVED_HEADERS.contains(&lower.as_str()) && lower != "referer" && !known(&headers) {
             headers.push((name.clone(), value.trim().to_owned()));
         }
     }

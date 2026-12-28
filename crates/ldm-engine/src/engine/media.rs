@@ -321,6 +321,7 @@ impl Inner {
 
         let inner = self.clone();
         self.runtime.spawn(async move {
+            let _ = inner.save(id).await;
             let handle = Handle { inner: inner.clone(), id };
             let run = Run { handle: handle.clone(), shared, media, stop: stopped };
             let outcome = run.run().await;

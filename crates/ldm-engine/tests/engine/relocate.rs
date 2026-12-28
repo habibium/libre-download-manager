@@ -1,14 +1,17 @@
 //! Other names and folders for files, at any time.
 
 use std::fs;
+use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
 use ldm_engine::Error;
-use ldm_engine::types::DownloadState;
+use ldm_engine::types::{DownloadState, EngineEvent};
+use ldm_testserver::{Body, Framing, Resource, Times, content_for};
 #[cfg(target_os = "linux")]
-use ldm_engine::types::EngineEvent;
-use ldm_testserver::{Framing, Resource, content_for};
+use tokio::time::timeout;
 
 use crate::support::*;
 
@@ -141,6 +144,179 @@ fn running_downloads_that_cannot_be_resumed() {
         assert!(t.files().is_empty());
         assert_eq!(file.hits().len(), 1);
         assert_eq!(t.get(id).path(), folder.join("b.zip"));
+    });
+}
+
+/// The new folder waits for the end of the file, whatever happens until then.
+#[test]
+fn a_new_folder_is_not_forgotten() {
+    run(async {
+        let mut t = Fixture::new().await;
+        let file = t.server.mount("/a.zip", slow(3 * MB).unknown_length(Framing::Chunked));
+        let id = t.add(file.url()).await;
+        t.progress(id, 500 * KB).await;
+        let folder = t.root().join("new");
+        assert_eq!(t.engine.relocate(id, None, Some(folder.clone())).await.unwrap().directory, folder);
+        assert_eq!(t.engine.pause(id).await.unwrap().directory, folder);
+        t.engine.resume(id).await.unwrap();
+        t.progress(id, 500 * KB).await;
+        // Another name says nothing about the folder.
+        let info = t.engine.relocate(id, Some("b".into()), None).await.unwrap();
+        assert_eq!(info.path(), folder.join("b.zip"));
+        t.restart().await;
+        assert_eq!(t.get(id).directory, folder);
+        let chunked = || slow(3 * MB).unknown_length(Framing::Chunked);
+        file.update(|resource| *resource = chunked().fail(404, Times::always()));
+        t.failed(id).await;
+        assert_eq!(t.get(id).directory, folder);
+        file.update(|resource| *resource = chunked().throttle(0));
+        t.engine.resume(id).await.unwrap();
+        assert_eq!(t.completed(id).await.path(), folder.join("b.zip"));
+        file.content().assert_file(&folder.join("b.zip"));
+        assert!(t.files().is_empty());
+    });
+}
+
+/// Apps and programs open the file as soon as they hear of it.
+#[test]
+fn completed_is_said_when_the_file_is_in_its_folder() {
+    run(async {
+        let t = Fixture::with(patch(|s| (s.unpack, s.delete_unpacked) = (Some(true), Some(true)))).await;
+        let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ldm-archive/tests/data/info-zip.zip");
+        for (path, content) in [("/a.bin", vec![7; MB as usize]), ("/a.zip", fs::read(archive).unwrap())] {
+            let mut resource = slow(0).unknown_length(Framing::Chunked).throttle(content.len() as u64);
+            resource.body = Body::Bytes(content.into());
+            let id = t.add(t.server.mount(path, resource).url()).await;
+            t.progress(id, 100).await;
+            let folder = t.root().join("new");
+            t.engine.relocate(id, None, Some(folder.clone())).await.unwrap();
+            let (_, mut events) = t.engine.subscribe();
+            let mut before = None;
+            let info = loop {
+                if let EngineEvent::Updated(info) = events.recv().await.unwrap() {
+                    if info.state == DownloadState::Completed {
+                        break info;
+                    }
+                    before = Some(info.state);
+                }
+            };
+            assert_eq!(before, Some(DownloadState::Processing), "{path}");
+            assert_eq!(info.directory, folder);
+            match path {
+                "/a.bin" => assert!(info.path().exists()),
+                _ => assert!(info.unpacked.is_some_and(|there| there == folder.join("a") && there.exists())),
+            }
+            assert!(!t.engine.is_busy());
+        }
+        assert!(t.files().is_empty());
+    });
+}
+
+/// The file is fine where it is.
+#[test]
+fn a_folder_that_cannot_be_used_in_the_end() {
+    run(async {
+        let t = Fixture::new().await;
+        let file = t.server.mount("/a.zip", slow(MB).unknown_length(Framing::Chunked));
+        let id = t.add(file.url()).await;
+        t.progress(id, 100 * KB).await;
+        fs::write(t.root().join("taken"), "no folder").unwrap();
+        t.engine.relocate(id, None, Some(t.root().join("taken"))).await.unwrap();
+        let info = t.completed(id).await;
+        assert_eq!(info.path(), t.downloads().join("a.zip"));
+        file.content().assert_file(&info.path());
+        assert!(info.error.is_some_and(|error| error.starts_with("Not moved: ")));
+        assert!(info.text.summary.contains("Not moved: "), "{}", info.text.summary);
+        // Another attempt takes that back.
+        let info = t.engine.relocate(id, None, Some(t.root().join("free"))).await.unwrap();
+        assert_eq!((info.path(), info.error), (t.root().join("free/a.zip"), None));
+    });
+}
+
+/// Windows and the Mac do not tell the cases apart, and neither does a tmpfs that is mounted with `casefold`.
+#[test]
+fn a_name_can_change_its_case() {
+    run(async {
+        let t = Fixture::new().await;
+        let content = content_for("/REPORT.bin", 4 * MB);
+        let file = t.server.mount("/REPORT.bin", Resource::new(content).throttle(MB));
+        let id = t.add(file.url()).await;
+        t.progress(id, 500 * KB).await;
+        t.engine.pause(id).await.unwrap();
+        let info = t.engine.relocate(id, Some("Report.bin".into()), None).await.unwrap();
+        assert_eq!((info.filename.as_str(), t.files()), ("Report.bin", vec!["Report.bin.part".to_owned()]));
+        file.update(|resource| resource.throttle = 0);
+        t.engine.resume(id).await.unwrap();
+        t.delivers(id, content).await;
+        let info = t.engine.relocate(id, Some("rePORT.bin".into()), None).await.unwrap();
+        assert_eq!((info.filename.as_str(), t.files()), ("rePORT.bin", vec!["rePORT.bin".to_owned()]));
+        content.assert_file(&info.path());
+    });
+}
+
+/// Killed while it copied from a drive that is not there at the next start.
+#[test]
+fn an_interrupted_copy_does_not_damage_the_file() {
+    run(async {
+        let mut t = Fixture::new().await;
+        let content = content_for("/a.zip", 8 * MB);
+        let file = t.server.mount("/a.zip", Resource::new(content).throttle(4 * MB));
+        let id = t.add(file.url()).await;
+        t.progress(id, 3 * MB).await;
+        t.engine.pause(id).await.unwrap();
+        t.engine.shutdown().await;
+        t.drop_engine();
+        let new = t.root().join("new");
+        fs::create_dir(&new).unwrap();
+        fs::File::create(new.join("a.zip.part")).unwrap().set_len(8 * MB).unwrap();
+        let state = t.state_dir().join(format!("downloads/{id}.json"));
+        let home =
+            serde_json::json!({"directory": new, "filename": "a.zip", "part": "a.zip.part", "is_copy": true});
+        let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+        record["link"]["moving_to"] = home;
+        fs::write(&state, record.to_string()).unwrap();
+        fs::rename(t.downloads(), t.root().join("unplugged")).unwrap();
+
+        t.reopen().await;
+        file.update(|resource| resource.throttle = 0);
+        t.engine.resume(id).await.unwrap();
+        let info = t.failed(id).await;
+        assert_eq!(info.error.as_deref(), Some("the download folder is not available"));
+        assert!(!t.downloads().exists());
+        // It is plugged in again.
+        fs::rename(t.root().join("unplugged"), t.downloads()).unwrap();
+        t.restart().await;
+        assert!(files_in(&new).is_empty());
+        t.engine.resume(id).await.unwrap();
+        t.delivers(id, content).await;
+        assert_little_waste(&file, 5 * MB);
+    });
+}
+
+/// `hold` is what phones call when they lose their network.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_copy_does_not_keep_others_from_anything() {
+    run(async {
+        let t = Fixture::new().await;
+        let Some(drive) = other_drive() else { return };
+        let id = t.add(t.server.file("/a.bin", KB).url()).await;
+        let path = t.completed(id).await.path();
+        // Without data, so it takes time but no room.
+        fs::File::options().write(true).open(&path).unwrap().set_len(40_000 * MB).unwrap();
+        let running = Resource::new(content_for("/b.bin", 40 * MB)).throttle(200 * KB);
+        let other = t.add(t.server.mount("/b.bin", running).url()).await;
+        t.state(other, DownloadState::Downloading).await;
+        let (engine, target) = (t.engine.clone(), drive.path().join("sub"));
+        let moving = tokio::spawn(async move { engine.relocate(id, None, Some(target)).await });
+        t.wait(id, "the copy", |info| info.state == DownloadState::Processing && info.downloaded > 0).await;
+        let quickly = Duration::from_secs(3);
+        timeout(quickly, t.engine.hold()).await.expect("holding waits for the copy");
+        timeout(quickly, t.engine.pause(other)).await.expect("pausing waits for the copy").unwrap();
+        t.engine.release();
+        assert_eq!(t.get(id).state, DownloadState::Processing);
+        t.engine.cancel(id).await.unwrap();
+        moving.await.unwrap().unwrap_err();
     });
 }
 

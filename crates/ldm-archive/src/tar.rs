@@ -68,7 +68,7 @@ pub fn unpack(source: &mut impl BufRead, folder: &mut Folder<'_>) -> Result<(), 
         let length = read_up_to(source, &mut block).map_err(decoding)?;
         // The proper end is two empty blocks, but not every program writes them.
         if length == 0 || block == [0; BLOCK] {
-            return Ok(());
+            return finish(source, folder);
         }
         if length < BLOCK || !has_checksum(&block) {
             return Err(Error::Damaged);
@@ -123,6 +123,26 @@ pub fn unpack(source: &mut impl BufRead, folder: &mut Folder<'_>) -> Result<(), 
         folder.count(stored)?;
         skip(source, stored.checked_next_multiple_of(BLOCK as u64).ok_or(Error::Damaged)?)?;
     }
+}
+
+/// Reads on, because compressed files have their checksums at the very end. Usually, only zeros follow. Another
+/// archive in there does not count, as for `tar` itself, but it must not get lost either.
+fn finish(source: &mut impl BufRead, folder: &mut Folder<'_>) -> Result<(), Error> {
+    let mut is_empty = true;
+    loop {
+        let rest = source.fill_buf().map_err(decoding)?;
+        let length = rest.len();
+        is_empty &= rest.iter().all(|byte| *byte == 0);
+        source.consume(length);
+        if length == 0 {
+            break;
+        }
+        folder.count(length as u64)?;
+    }
+    if !is_empty {
+        folder.leave_out();
+    }
+    Ok(())
 }
 
 fn own_name(block: &Block) -> String {

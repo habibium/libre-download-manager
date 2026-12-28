@@ -161,3 +161,34 @@ fn an_end_right_before_the_shutdown() {
         }
     });
 }
+
+/// The first versions kept them.
+#[test]
+fn old_secrets_go_with_the_first_start() {
+    run(async {
+        let mut t = Fixture::new().await;
+        let file = t.server.file("/a.bin", KB);
+        let done = t.add(file.url()).await;
+        t.completed(done).await;
+        let paused = t.add_request(request(file.url(), |r| r.start_paused = true)).await;
+        t.engine.shutdown().await;
+        t.drop_engine();
+        let secret = file.url().replace("://", "://me:topsecret@");
+        for id in [done, paused] {
+            let path = t.state_dir().join(format!("downloads/{id}.json"));
+            let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if id == done {
+                record["url"] = secret.clone().into();
+            }
+            record["headers"] = serde_json::json!([["Referer", secret]]);
+            fs::write(&path, record.to_string()).unwrap();
+        }
+        assert!(mentions_secret(&t.state_dir()));
+        t.reopen().await;
+        assert!(!mentions_secret(&t.state_dir()));
+        assert_eq!(t.get(done).url, file.url().replace("://", "://me@"));
+        t.engine.resume(paused).await.unwrap();
+        t.completed(paused).await;
+        assert_eq!(file.hits().last().unwrap().header("referer"), Some(file.url().as_str()));
+    });
+}

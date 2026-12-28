@@ -238,7 +238,9 @@ its files.
 - HTTP servers get them after a 401, as Digest (SHA-256, then MD5) if they offer it, else as Basic. How a server
   has asked is remembered, so that the parts of a file do not cost a question each.
 - Once they went over an encrypted connection, they never go over another one.
-- A login in the address of a download wins.
+- A login in the address of a download wins. If that is only a name, the saved password for this name counts.
+- With the end of a download, the password in its address is deleted like its cookies and headers, and only the name stays.
+  Whoever wants the file again needs a saved login, or types the password once more.
 
 ## Addresses
 
@@ -293,6 +295,9 @@ address of the user to the server that sent it. MD5 and SHA-1 are compared as we
 A checksum from the user does not open it either: it proves the file, not that the origin wants it to come
 from elsewhere.
 
+- `Referer` follows the rule of browsers: the whole page for its own server, `https://host/` for others, nothing from
+  HTTPS to HTTP, nothing for FTP, and never a name, password or fragment. The rule holds again after every redirect.
+  Whoever takes over a download (iOS) follows redirects unseen, so it gets the host at most.
 - Mirrors get no cookies, credentials, `Referer` or other headers of the download, and see the user agent of
   the engine instead of that of the browser.
 - A download with cookies, credentials or unusual headers only uses mirrors of the user, because the file may
@@ -347,6 +352,7 @@ Whoever made an archive is a stranger, so `ldm-archive` keeps to these rules:
 | Links | They are made at the very end, so nothing is written through one. Those that lead out of the folder are left out, and those that go up after another name, because that could be a link itself |
 | Hard links | Only to files from the same archive |
 | Devices, pipes | Left out |
+| Whatever follows the end of an archive | Not unpacked, and counted as left out, so the archive is not deleted |
 | The same name twice | The second one gets a number |
 | Size | At most 200 times the archive or 10 GB, whichever is more, and never more than there is space. What an archive says about itself is checked before the first file, and counted all the same |
 | Number of files | At most a million, and 10,000 plus one for every 20 bytes of the archive |
@@ -464,6 +470,12 @@ other programs. Looking at a page may take 75 seconds and ends when the browser 
 download of the browser waits for has 10.
 
 ## Surviving a crash
+
+**When a download is to blame.** An answer that nobody has thought of could end the engine, and end it again at every
+start. So each start is counted and saved before anything happens (`trial.rs`), and forgotten when the download has
+ended in any way, has run for 30 seconds or has saved another megabyte; a page with a video gets three minutes. Whatever
+still has a count at the next start is a suspect. Suspects start one after the other, so that it turns out who it is, and after three starts
+without an end the download is paused and says why. A regular end, or a loss of power later on, never counts.
 
 Every two seconds the engine syncs the partial file and then saves which ranges are on disk, in this
 order, so the saved state never claims bytes that could be lost. After a restart it continues from

@@ -19,6 +19,7 @@ const LARGE_END: &[u8] = b"PK\x06\x06";
 const LARGE_END_LENGTH: usize = 56;
 const ENTRY: &[u8] = b"PK\x01\x02";
 const ENTRY_LENGTH: usize = 46;
+const SIGNATURE: &[u8] = b"PK\x05\x05";
 const LOCAL: &[u8] = b"PK\x03\x04";
 const LOCAL_LENGTH: usize = 30;
 const MAX_COMMENT: usize = 0xffff;
@@ -113,7 +114,7 @@ fn decoder<'a>(
         0 => Box::new(packed),
         8 => Box::new(DeflateDecoder::new(packed)),
         9 => Box::new(Deflate64Decoder::with_buffer(packed)),
-        12 => Method::Bzip2.decoder(packed, memory),
+        12 => Method::Bzip2.decoder(packed, memory, None),
         14 => {
             // The version, the length of what follows, and the properties.
             let mut head = [0; 9];
@@ -126,8 +127,8 @@ fn decoder<'a>(
             let reader = LzmaReader::new_with_props(packed, entry.size, properties, dictionary, None);
             Box::new(reader.map_err(decoding)?)
         }
-        93 => Method::Zstd.decoder(packed, memory),
-        95 => Method::Xz.decoder(packed, memory),
+        93 => Method::Zstd.decoder(packed, memory, None),
+        95 => Method::Xz.decoder(packed, memory, None),
         _ => return Err(Error::Unsupported("a method of compression")),
     })
 }
@@ -157,7 +158,7 @@ struct Table {
     start: u64,
 }
 
-fn read_table(source: &mut Meter<'_>, folder: &Folder<'_>) -> Result<Table, Error> {
+fn read_table(source: &mut Meter<'_>, folder: &mut Folder<'_>) -> Result<Table, Error> {
     let length = source.file.metadata().map_err(Error::Io)?.len();
     let tail_length = length.min((END_LENGTH + LARGE_END_POINTER_LENGTH + MAX_COMMENT) as u64);
     let tail_start = length - tail_length;
@@ -171,12 +172,15 @@ fn read_table(source: &mut Meter<'_>, folder: &Folder<'_>) -> Result<Table, Erro
     let tail = read(tail_start, tail_length)?;
     let position = find_end(&tail).ok_or(Error::Damaged)?;
     let end = &tail[position..];
+    let has_more = END_LENGTH + usize::from(u16_at(end, 20)) != end.len();
     let mut table_end = tail_start + position as u64;
     let mut disks = (u32::from(u16_at(end, 4)), u32::from(u16_at(end, 6)));
     let mut count = u64::from(u16_at(end, 10));
     let mut size = u64::from(u32_at(end, 12));
     let mut offset = u64::from(u32_at(end, 16));
     let pointer = position.checked_sub(LARGE_END_POINTER_LENGTH).map(|start| &tail[start..position]);
+    // Without the large end, the number has 16 bits, and programs write what remains of a larger one.
+    let mut countable = 1 << 16;
     if let Some(pointer) = pointer.filter(|pointer| pointer.starts_with(LARGE_END_POINTER)) {
         // Something may stand in front of the archive, so it is also looked for right before this.
         let before = table_end - LARGE_END_POINTER_LENGTH as u64;
@@ -188,7 +192,7 @@ fn read_table(source: &mut Meter<'_>, folder: &Folder<'_>) -> Result<Table, Erro
         let (place, large) = large.ok_or(Error::Damaged)?;
         table_end = place;
         disks = (u32_at(&large, 16), u32_at(&large, 20));
-        count = u64_at(&large, 32);
+        (count, countable) = (u64_at(&large, 32), u64::MAX);
         size = u64_at(&large, 40);
         offset = u64_at(&large, 48);
     }
@@ -205,14 +209,19 @@ fn read_table(source: &mut Meter<'_>, folder: &Folder<'_>) -> Result<Table, Erro
     let table = read(start, size)?;
     let mut entries = Vec::new();
     let mut rest = table.as_slice();
-    while !rest.is_empty() && (entries.len() as u64) < count {
+    while rest.starts_with(ENTRY) {
         let (mut entry, length) = read_entry(rest)?;
         entry.offset = entry.offset.checked_add(shift).ok_or(Error::Damaged)?;
         entries.push(entry);
+        folder.expect(entries.len() as u64, 0)?;
         rest = &rest[length..];
     }
-    if entries.len() as u64 != count {
+    if entries.len() as u64 % countable != count % countable {
         return Err(Error::Damaged);
+    }
+    // Another archive in front of this one or behind it, for example. Only a signature may follow the table.
+    if has_more || shift > 0 || !rest.is_empty() && !rest.starts_with(SIGNATURE) {
+        folder.leave_out();
     }
     entries.sort_by_key(|entry| entry.offset);
     source.seek(SeekFrom::Start(0)).map_err(Error::Io)?;

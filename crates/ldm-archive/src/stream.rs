@@ -1,5 +1,6 @@
 //! Files that are only compressed, most of them with a tar archive inside.
 
+use std::cell::Cell;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
 
 use bzip2::bufread::BzDecoder;
@@ -32,23 +33,29 @@ impl Method {
         })
     }
 
-    /// `memory` in bytes.
-    pub fn decoder<'a>(self, source: impl BufRead + 'a, memory: usize) -> Box<dyn Read + 'a> {
+    /// `memory` in bytes. `has_more` gets true if something else follows.
+    pub fn decoder<'a>(
+        self,
+        source: impl BufRead + 'a,
+        memory: usize,
+        has_more: Option<&'a Cell<bool>>,
+    ) -> Box<dyn Read + 'a> {
         match self {
-            Self::Gzip => Box::new(Members::new(source, GzipMember)),
-            Self::Bzip2 => Box::new(Members::new(source, Bzip2Member)),
+            Self::Gzip => Box::new(Members::new(source, GzipMember, has_more)),
+            Self::Bzip2 => Box::new(Members::new(source, Bzip2Member, has_more)),
             Self::Xz => {
                 let kilobytes = u32::try_from(memory / 1024).unwrap_or(u32::MAX - 1);
                 Box::new(XzReader::new_mem_limit(source, true, kilobytes))
             }
-            Self::Zstd => Box::new(Members::new(source, ZstdFrame { memory: memory as u64 })),
+            Self::Zstd => Box::new(Members::new(source, ZstdFrame { memory: memory as u64 }, has_more)),
         }
     }
 }
 
 pub fn unpack(source: Meter<'_>, method: Method, name: &str, folder: &mut Folder<'_>) -> Result<(), Error> {
     let source = BufReader::with_capacity(BUFFER, source);
-    let mut content = method.decoder(source, folder.memory());
+    let has_more = Cell::new(false);
+    let mut content = method.decoder(source, folder.memory(), Some(&has_more));
     let mut start = vec![0; tar::BLOCK];
     let length = read_up_to(&mut content, &mut start).map_err(decoding)?;
     start.truncate(length);
@@ -56,24 +63,15 @@ pub fn unpack(source: Meter<'_>, method: Method, name: &str, folder: &mut Folder
     let mut content = BufReader::with_capacity(BUFFER, Cursor::new(start).chain(content));
     if is_tar {
         tar::unpack(&mut content, folder)?;
-        // Checksums are at the end.
-        return drain(&mut content, folder);
-    }
-    if split(name).is_some_and(|(_, ending)| ending.starts_with('t')) {
+    } else if split(name).is_some_and(|(_, ending)| ending.starts_with('t')) {
         return Err(Error::Damaged);
+    } else {
+        folder.add_file(folder_name(name), Traits::default(), None, &mut content)?;
     }
-    folder.add_file(folder_name(name), Traits::default(), None, &mut content)
-}
-
-fn drain(content: &mut dyn BufRead, folder: &mut Folder<'_>) -> Result<(), Error> {
-    loop {
-        let read = content.fill_buf().map_err(decoding)?.len();
-        if read == 0 {
-            return Ok(());
-        }
-        folder.count(read as u64)?;
-        content.consume(read);
+    if has_more.get() {
+        folder.leave_out();
     }
+    Ok(())
 }
 
 /// One of the parts that a compressed file may consist of, each of them complete in itself.
@@ -90,19 +88,20 @@ trait Member<R> {
     fn close(&self, decoder: Self::Decoder) -> io::Result<R>;
 }
 
-struct Members<R, M: Member<R>> {
+struct Members<'a, R, M: Member<R>> {
     member: M,
     source: Option<R>,
     decoder: Option<M::Decoder>,
+    has_more: Option<&'a Cell<bool>>,
 }
 
-impl<R, M: Member<R>> Members<R, M> {
-    fn new(source: R, member: M) -> Self {
-        Self { member, source: Some(source), decoder: None }
+impl<'a, R, M: Member<R>> Members<'a, R, M> {
+    fn new(source: R, member: M, has_more: Option<&'a Cell<bool>>) -> Self {
+        Self { member, source: Some(source), decoder: None, has_more }
     }
 }
 
-impl<R: BufRead, M: Member<R>> Read for Members<R, M> {
+impl<R: BufRead, M: Member<R>> Read for Members<'_, R, M> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
@@ -119,12 +118,30 @@ impl<R: BufRead, M: Member<R>> Read for Members<R, M> {
             }
             let Some(mut source) = self.source.take() else { return Ok(0) };
             if !self.member.begins(source.fill_buf()?) {
+                if let Some(has_more) = self.has_more {
+                    has_more.set(!is_only_filled(&mut source)?);
+                }
                 return Ok(0);
             }
             match self.member.open(source)? {
                 Ok(decoder) => self.decoder = Some(decoder),
                 Err(source) => self.source = Some(source),
             }
+        }
+    }
+}
+
+/// Tapes have zeros at the end of a file.
+fn is_only_filled(source: &mut impl BufRead) -> io::Result<bool> {
+    loop {
+        let rest = source.fill_buf()?;
+        let length = rest.len();
+        if rest.iter().any(|byte| *byte != 0) {
+            return Ok(false);
+        }
+        source.consume(length);
+        if length == 0 {
+            return Ok(true);
         }
     }
 }

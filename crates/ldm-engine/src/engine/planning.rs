@@ -144,8 +144,14 @@ impl Outlook {
                 info.state = DownloadState::Processing;
                 info.downloaded = info.total.map_or(0, |total| unpacking.position().min(total));
                 note = Some("Unpacking".to_owned());
+            } else if entry.moves_next {
+                info.state = DownloadState::Processing;
+                note = Some(super::MOVING_NEXT.to_owned());
             } else if let Some(error) = &plan.unpack_error {
                 note = Some(format!("Not unpacked: {error}"));
+                info.error.clone_from(&note);
+            } else if let Some(error) = &record.link.not_moved {
+                note = Some(format!("Not moved: {error}"));
                 info.error.clone_from(&note);
             }
         }
@@ -358,6 +364,15 @@ impl State {
             || self.plans.status.waits_until.is_some() && !record.plan.ignores_hours
     }
 
+    /// Whoever pauses a download does not want it before its hours any more.
+    pub(super) fn forget_wishes(&mut self, ids: &[DownloadId]) {
+        for id in ids {
+            if let Some(entry) = self.downloads.get_mut(id) {
+                entry.record.plan.ignores_hours = false;
+            }
+        }
+    }
+
     /// The user wants it now. True if that is all that kept it from running.
     pub(super) fn waive_plans(&mut self, id: DownloadId) -> Result<bool> {
         let is_closed = self.plans.status.waits_until.is_some();
@@ -457,11 +472,15 @@ impl Inner {
 
         let queued = state.downloads.values().filter(|entry| entry.record.state == DownloadState::Queued);
         let own = [waits_until, closes(&hours), opens(&slow_hours), closes(&slow_hours)];
+        // It is forgotten if nobody has carried it out by then.
+        let done_at = state.plans.status.when_done_at;
+        let done_at = done_at.map(|at| if at > now { at } else { at.saturating_add(TOO_LATE + 1) });
         let next = own
             .into_iter()
-            .chain([state.plans.status.when_done_at, self.follow_trackers(state, now)])
+            .chain([done_at, self.follow_trackers(state, now)])
             .chain(queued.map(|entry| entry.record.plan.start_at))
             .flatten()
+            .filter(|at| *at > now)
             .min();
         if next != state.plans.next {
             state.plans.next = next;

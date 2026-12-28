@@ -1087,3 +1087,40 @@ fn archives_are_unpacked_and_still_sent() {
         assert!(b.engine.unpack(folder).await.is_err());
     });
 }
+
+#[test]
+fn folders_get_other_names_and_places() {
+    run(async {
+        let b = Bench::new().await;
+        renames_and_moves(&b).await;
+    });
+}
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64", target_endian = "little"))]
+#[test]
+fn folders_move_on_drives_that_can_only_replace() {
+    use_simple_renaming_only();
+    run(async {
+        let b = Bench::new().await;
+        renames_and_moves(&b).await;
+    });
+}
+
+async fn renames_and_moves(b: &Bench) {
+    b.engine.update_settings(patch(|p| p.seed_ratio = Some(0))).await.unwrap();
+    let id = b.add("torrent Things 100 200").await;
+    let run = b.run(1).await;
+    fs::write(b.downloads().join("Things/0.bin"), "x").unwrap();
+    run.complete();
+    b.state(id, DownloadState::Completed).await;
+    fs::create_dir(b.downloads().join("Other")).unwrap();
+    fs::write(b.downloads().join("Other/mine"), "mine").unwrap();
+    let info = b.engine.relocate(id, Some("Other".into()), None).await.unwrap();
+    assert_eq!(info.filename, "Other (1)");
+    let folder = b.root.join("elsewhere");
+    let info = b.engine.relocate(id, None, Some(folder.clone())).await.unwrap();
+    assert_eq!(info.path(), folder.join("Other (1)"));
+    assert_eq!(fs::read(info.path().join("0.bin")).unwrap(), b"x");
+    assert_eq!(files_in(&b.downloads()), ["Other"]);
+    assert_eq!(files_in(&b.downloads().join("Other")), ["mine"]);
+}
