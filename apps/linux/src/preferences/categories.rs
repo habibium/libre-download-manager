@@ -16,6 +16,14 @@ use crate::engine::Engine;
 /// A dialog of its own, because the list is long and seldom needed.
 pub fn open(parent: &PreferencesDialog) {
     let editor = Editor::new(parent.engine(), &parent.imp().saved.borrow().categories);
+    parent.on_load({
+        let editor = Rc::downgrade(&editor);
+        move |settings| {
+            if let Some(editor) = editor.upgrade() {
+                editor.follow(&settings.categories);
+            }
+        }
+    });
     editor.dialog.present(Some(parent));
 }
 
@@ -27,8 +35,12 @@ struct Editor {
     list: RefCell<adw::PreferencesGroup>,
     add: adw::ButtonRow,
     categories: RefCell<Vec<Category>>,
+    /// As the engine has them, as far as we know.
+    saved: RefCell<Vec<Category>>,
     /// Counts changes, so that an old answer does not undo a new one.
     round: Cell<u32>,
+    /// How many of them the engine has not answered yet.
+    unanswered: Cell<u32>,
 }
 
 impl Editor {
@@ -61,7 +73,9 @@ impl Editor {
             list: RefCell::new(list),
             add,
             categories: RefCell::new(categories.to_vec()),
+            saved: RefCell::new(categories.to_vec()),
             round: Cell::default(),
+            unanswered: Cell::default(),
         });
         // The dialog keeps its editor until it is closed.
         let keeper = RefCell::new(Some(editor.clone()));
@@ -89,6 +103,16 @@ impl Editor {
         ));
         editor.show(None);
         editor
+    }
+
+    /// Takes over what was changed elsewhere, because every change here is sent together with all the others.
+    fn follow(self: &Rc<Self>, categories: &[Category]) {
+        if self.unanswered.get() > 0 || *self.saved.borrow() == categories {
+            return;
+        }
+        self.saved.replace(categories.to_vec());
+        self.categories.replace(categories.to_vec());
+        self.show(None);
     }
 
     fn show(self: &Rc<Self>, open: Option<usize>) {
@@ -206,13 +230,19 @@ impl Editor {
         let categories: Vec<Category> =
             self.categories.borrow().iter().filter(|category| !category.name.is_empty()).cloned().collect();
         self.round.set(self.round.get() + 1);
+        self.unanswered.set(self.unanswered.get() + 1);
         let (editor, round) = (self.clone(), self.round.get());
         glib::spawn_future_local(async move {
             let patch = SettingsPatch { categories: Some(categories), ..SettingsPatch::default() };
-            if let Err(message) = editor.engine.call::<UpdateSettings>(patch).await
-                && editor.round.get() == round
-            {
-                editor.toasts.add_toast(adw::Toast::builder().title(&message).use_markup(false).build());
+            let answer = editor.engine.call::<UpdateSettings>(patch).await;
+            editor.unanswered.set(editor.unanswered.get() - 1);
+            match answer {
+                // As the engine has written them.
+                Ok(settings) => drop(editor.saved.replace(settings.categories)),
+                Err(message) if editor.round.get() == round => {
+                    editor.toasts.add_toast(adw::Toast::builder().title(&message).use_markup(false).build());
+                }
+                Err(_) => {}
             }
         });
     }
