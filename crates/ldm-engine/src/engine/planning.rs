@@ -144,8 +144,14 @@ impl Outlook {
                 info.state = DownloadState::Processing;
                 info.downloaded = info.total.map_or(0, |total| unpacking.position().min(total));
                 note = Some("Unpacking".to_owned());
+            } else if entry.moves_next {
+                info.state = DownloadState::Processing;
+                note = Some(super::MOVING_NEXT.to_owned());
             } else if let Some(error) = &plan.unpack_error {
                 note = Some(format!("Not unpacked: {error}"));
+                info.error.clone_from(&note);
+            } else if let Some(error) = &record.link.not_moved {
+                note = Some(format!("Not moved: {error}"));
                 info.error.clone_from(&note);
             }
         }

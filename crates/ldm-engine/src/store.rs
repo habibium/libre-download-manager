@@ -216,6 +216,8 @@ pub(crate) enum Leftover {
     File(PathBuf),
     /// With everything in it.
     Folder(PathBuf),
+    /// Of a file or a folder, on the way to another drive.
+    Copy(PathBuf),
 }
 
 impl Leftover {
@@ -223,6 +225,7 @@ impl Leftover {
         ignore_missing(match self {
             Self::File(path) => fs::remove_file(path),
             Self::Folder(path) => fs::remove_dir_all(path),
+            Self::Copy(path) => crate::moving::remove(path),
         })
     }
 }
@@ -241,6 +244,8 @@ pub(crate) struct LinkRecord {
     pub move_later: Option<PathBuf>,
     /// The file is on its way there. Known before that begins, so that a crash in between loses nothing.
     pub moving_to: Option<Home>,
+    /// Why the finished file is not in the folder of `move_later`.
+    pub not_moved: Option<String>,
 }
 
 /// Where a file is, or will be.
@@ -249,6 +254,9 @@ pub(crate) struct Home {
     pub directory: PathBuf,
     pub filename: String,
     pub part: Option<String>,
+    /// It is copied, because this is another drive. Until that is over, what is there is only a piece of it.
+    #[serde(default)]
+    pub is_copy: bool,
 }
 
 /// What belongs to a torrent, next to its record.
@@ -343,6 +351,12 @@ impl Record {
     pub fn own_part(&self) -> Option<Leftover> {
         let part = self.part_path().filter(|_| self.torrent.is_none())?;
         Some(if self.media.is_some() { Leftover::Folder(part) } else { Leftover::File(part) })
+    }
+
+    /// An unfinished copy that a crash has left, if there is one. Forgets it.
+    pub fn take_copy(&mut self) -> Option<Leftover> {
+        let home = self.link.moving_to.take().filter(|home| home.is_copy)?;
+        Some(Leftover::Copy(home.directory.join(home.part?)))
     }
 
     /// Cookies are not needed any more once the file is there.

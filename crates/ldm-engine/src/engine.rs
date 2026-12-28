@@ -64,6 +64,8 @@ const OUTRANKED_CONNECTIONS: u32 = 2;
 const SAVE_LANES: usize = 16;
 /// Shown while a file is copied to another drive.
 const MOVING: &str = "Moving to another drive";
+/// For the rest, which is over in a moment.
+const MOVING_NEXT: &str = "Moving to its folder";
 
 /// Set by the engine itself, because a wrong value would break the transfer.
 const RESERVED_HEADERS: [&str; 12] = [
@@ -210,7 +212,15 @@ struct Inner {
 /// deleted. The others stay usable, even if this one waits for its drive.
 struct Turn {
     _own: OwnedMutexGuard<()>,
-    _all: OwnedRwLockReadGuard<()>,
+    all: Option<OwnedRwLockReadGuard<()>>,
+}
+
+impl Turn {
+    /// For what takes long and does not concern transfers. Whoever wants to stop all of them would have to
+    /// wait for it, and everybody else for them.
+    fn let_others_pass(&mut self) {
+        self.all = None;
+    }
 }
 
 struct State {
@@ -254,6 +264,8 @@ struct Entry {
     awaits_until: Option<Instant>,
     /// Its file is being copied to another drive.
     copied: Option<Arc<relocate::Copied>>,
+    /// Complete, but not yet in the folder that somebody has chosen while it was running.
+    moves_next: bool,
     outlook: Arc<planning::Outlook>,
     /// Why it waits, as clients know it.
     note: Option<String>,
@@ -404,6 +416,7 @@ impl Engine {
         {
             let mut state = inner.lock();
             inner.continue_unpacking(&mut state);
+            inner.continue_moves(&mut state);
             inner.start_queued(&mut state);
         }
         inner.watch_the_clock();
@@ -573,6 +586,7 @@ impl Engine {
     pub async fn pause(&self, id: DownloadId) -> Result<DownloadInfo> {
         let was_moving = self.inner.lock().entry(id)?.cancel_copy();
         let _turn = self.inner.turn(id).await?;
+        self.inner.stay(id);
         let was_unpacking = self.inner.stop_unpacking(&[id]).await;
         if was_unpacking || was_moving && self.get(id)?.state.has_file() {
             return self.get(id);
@@ -611,6 +625,7 @@ impl Engine {
     pub async fn cancel(&self, id: DownloadId) -> Result<DownloadInfo> {
         let was_moving = self.inner.lock().entry(id)?.cancel_copy();
         let _turn = self.inner.turn(id).await?;
+        self.inner.stay(id);
         let was_unpacking = self.inner.stop_unpacking(&[id]).await;
         if was_unpacking || was_moving && self.get(id)?.state.has_file() {
             return self.get(id);
@@ -620,26 +635,27 @@ impl Engine {
         }
         self.inner.stop_for_good(&[id]).await?;
         let torrents = self.inner.torrent_places(&[id]).await;
-        let part = {
+        let leftovers = {
             let mut state = self.inner.lock();
             let entry = state.entry(id)?;
             // It may have finished just before it could be stopped.
             if entry.record.state == DownloadState::Completed {
                 return Err(Error::WrongState("this download is already finished"));
             }
+            let copy = entry.record.take_copy();
             let part = entry.record.own_part();
             entry.record.forget_progress();
             entry.record.state = DownloadState::Cancelled;
             entry.record.error = None;
             entry.record.finished_at = Some(now());
             self.inner.send(EngineEvent::Updated(entry.info()));
-            part
+            part.into_iter().chain(copy).collect()
         };
         let _ = self.inner.save(id).await;
         // Whatever is there belongs to something unfinished.
         self.inner.delete_torrents(torrents, true).await?;
         self.inner.forget_resume(id).await;
-        self.inner.delete_files(part.into_iter().collect()).await?;
+        self.inner.delete_files(leftovers).await?;
         self.get(id)
     }
 
@@ -708,7 +724,8 @@ impl Engine {
             let finished = state
                 .downloads
                 .values()
-                .filter(|entry| entry.record.state.is_finished() && entry.unpacking.is_none());
+                .filter(|entry| entry.record.state.is_finished())
+                .filter(|entry| entry.unpacking.is_none() && !entry.is_moving());
             finished
                 .filter_map(|entry| Some((entry.record.id, entry.turn.clone().try_lock_owned().ok()?)))
                 .unzip()
@@ -859,7 +876,7 @@ impl Inner {
     /// It may be gone when the turn comes.
     async fn turn(&self, id: DownloadId) -> Result<Turn> {
         let own = self.lock().entry(id)?.turn.clone();
-        Ok(Turn { _own: own.lock_owned().await, _all: self.changes.clone().read_owned().await })
+        Ok(Turn { _own: own.lock_owned().await, all: Some(self.changes.clone().read_owned().await) })
     }
 
     /// Call with the state locked, so that events arrive in the right order.
@@ -1010,8 +1027,6 @@ impl Inner {
                 state.statistics.count(now(), 0, 0, 1);
             }
             let unpacks = state.downloads.get(&id).is_some_and(|entry| state.is_to_unpack(&entry.record));
-            // First to its folder, and then unpacked there.
-            let later = state.downloads.get_mut(&id).and_then(|entry| entry.record.link.move_later.take());
             let deletes = state.settings.delete_unpacked;
             if let Some(entry) = state.downloads.get_mut(&id) {
                 let then = entry.live.take().map_or(DownloadState::Paused, |live| live.then);
@@ -1021,8 +1036,9 @@ impl Inner {
                     Outcome::Completed => {
                         record.state = DownloadState::Completed;
                         record.finished_at = Some(now());
-                        if let Some(directory) = later {
-                            self.move_now(id, directory, unpacks);
+                        // First to its folder, and then unpacked there.
+                        if entry.record.link.move_later.is_some() {
+                            self.move_next(entry);
                         } else if unpacks {
                             self.start_unpacking(entry, deletes);
                         }
@@ -1040,25 +1056,6 @@ impl Inner {
             self.start_queued(&mut state);
         }
         let _ = self.save(id).await;
-    }
-
-    /// Of a finished download that could not be interrupted before.
-    fn move_now(self: &Arc<Self>, id: DownloadId, directory: PathBuf, unpacks: bool) {
-        let inner = self.clone();
-        self.runtime.spawn(async move {
-            if let Err(error) = inner.relocate(id, None, Some(directory)).await {
-                eprintln!("cannot move download {id}: {error}");
-            }
-            let mut state = inner.lock();
-            let deletes = state.settings.delete_unpacked;
-            if let Ok(entry) = state.entry(id)
-                && unpacks
-                && entry.record.state.has_file()
-            {
-                inner.start_unpacking(entry, deletes);
-                inner.start_queued(&mut state);
-            }
-        });
     }
 
     /// It goes on as something else, at the same place in the queue.
@@ -1142,7 +1139,8 @@ impl Inner {
         {
             let mut state = self.lock();
             for id in ids {
-                let Some(entry) = state.downloads.remove(id) else { continue };
+                let Some(mut entry) = state.downloads.remove(id) else { continue };
+                files.extend(entry.record.take_copy());
                 files.extend(entry.record.own_part());
                 let is_file = entry.record.torrent.is_none()
                     && entry.record.state == DownloadState::Completed
@@ -1312,6 +1310,7 @@ impl Entry {
             has_yielded: false,
             awaits_until: None,
             copied: None,
+            moves_next: false,
         }
     }
 

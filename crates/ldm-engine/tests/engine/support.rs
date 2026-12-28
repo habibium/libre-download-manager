@@ -364,3 +364,31 @@ pub fn request(url: impl Into<String>, change: impl FnOnce(&mut AddRequest)) -> 
     change(&mut request);
     request
 }
+
+/// This thread and those that it starts from now on work as on a drive that cannot rename without replacing,
+/// such as NFS, or NTFS through ntfs-3g: `renameat2` with flags fails there.
+#[cfg(all(target_os = "linux", target_pointer_width = "64", target_endian = "little"))]
+pub fn use_simple_renaming_only() {
+    use libc::*;
+
+    let statement = |code: u32, k: u32| sock_filter { code: code as u16, jt: 0, jf: 0, k };
+    let unless = |k: u32, skipped: u8| sock_filter { jf: skipped, ..statement(BPF_JMP | BPF_JEQ | BPF_K, k) };
+    let load = |offset: usize| statement(BPF_LD | BPF_W | BPF_ABS, offset as u32);
+    let mut rules = [
+        load(std::mem::offset_of!(seccomp_data, nr)),
+        unless(SYS_renameat2 as u32, 3),
+        load(std::mem::offset_of!(seccomp_data, args) + 4 * 8),
+        sock_filter { jt: 1, ..unless(0, 0) },
+        statement(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EINVAL as u32),
+        statement(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    ];
+    let program = sock_fprog { len: rules.len() as u16, filter: rules.as_mut_ptr() };
+    // SAFETY: the rules outlive the call, and only concern this thread and its children.
+    unsafe {
+        assert_eq!(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+        assert_eq!(prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &raw const program), 0);
+        let nothing = c"/no/such/file".as_ptr();
+        assert_eq!(syscall(SYS_renameat2, AT_FDCWD, nothing, AT_FDCWD, nothing, RENAME_NOREPLACE), -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(EINVAL));
+    }
+}

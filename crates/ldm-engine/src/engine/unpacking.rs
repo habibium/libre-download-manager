@@ -96,6 +96,7 @@ impl Engine {
         let refusal = match entry.record.content_name() {
             _ if !entry.record.state.has_file() => "only finished downloads can be unpacked",
             _ if entry.unpacking.is_some() => "this archive is being unpacked already",
+            _ if entry.is_moving() => "this archive is on its way to another folder",
             _ if entry.record.plan.is_file_gone => "the archive was deleted after unpacking it",
             Some(name) if ldm_archive::is_rar(name) => "RAR archives need another program",
             Some(name) if ldm_archive::is_archive(name) => {

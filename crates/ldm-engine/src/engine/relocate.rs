@@ -8,7 +8,7 @@ use std::{fs, io};
 use ldm_types::{DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind};
 use tokio::time::{Duration, MissedTickBehavior, interval};
 
-use super::{Engine, Entry, Inner, joined, run_blocking};
+use super::{Engine, Entry, Inner, TorrentRecord, joined, run_blocking};
 use crate::error::Error;
 use crate::store::{Home, Record, ignore_missing};
 use crate::worker::disk_error;
@@ -63,7 +63,8 @@ impl Engine {
         };
         // Whoever has asked may go away, but a file must not stay halfway.
         let inner = self.inner.clone();
-        let work = self.inner.runtime.spawn(async move { inner.relocate(id, filename, directory).await });
+        let work =
+            self.inner.runtime.spawn(async move { inner.relocate(id, filename, directory, false).await });
         joined(work.await.map(Ok))??;
         self.get(id)
     }
@@ -75,8 +76,13 @@ impl Inner {
         id: DownloadId,
         filename: Option<String>,
         directory: Option<PathBuf>,
+        // Because of `moves_next`, unless somebody has ended that.
+        is_next: bool,
     ) -> Result<()> {
-        let _turn = self.turn(id).await?;
+        let mut turn = self.turn(id).await?;
+        if is_next && !self.lock().entry(id)?.moves_next {
+            return Ok(());
+        }
         let is_folder = self.is_folder(id).await?;
         let Some((name, directory)) = self.change_while_running(id, filename, directory, is_folder)? else {
             let _ = self.save(id).await;
@@ -87,6 +93,7 @@ impl Inner {
         if was_running && !self.stop(&[id], DownloadState::Paused).await {
             return Err(Error::Io(io::Error::new(io::ErrorKind::TimedOut, NOT_RESPONDING)));
         }
+        turn.let_others_pass();
         let result = self.move_to(id, name, directory, is_folder).await;
         if was_running {
             let mut state = self.lock();
@@ -140,7 +147,8 @@ impl Inner {
             Some(name) => with_extension(&name, &record.filename),
             None => record.filename.clone(),
         };
-        let directory = directory.unwrap_or_else(|| record.directory.clone());
+        let chosen = directory.or_else(|| record.link.move_later.clone());
+        let directory = chosen.unwrap_or_else(|| record.directory.clone());
         if name == record.filename && directory == record.directory && record.link.move_later.is_none() {
             return Ok(None);
         }
@@ -168,7 +176,65 @@ impl Inner {
         }
         let inner = self.clone();
         let facts = run_blocking(&self.runtime, move || Ok(inner.load_facts(id))).await?;
-        Ok(facts.is_some_and(|facts| !facts.is_file))
+        let is_folder = facts.is_some_and(|facts| !facts.is_file);
+        // The first version did not note it.
+        if let Some(torrent) = &mut self.lock().entry(id)?.record.torrent {
+            torrent.is_folder |= is_folder;
+        }
+        Ok(is_folder)
+    }
+
+    /// A finished download could not be interrupted before, so its folder has waited until now.
+    pub(super) fn move_next(self: &Arc<Self>, entry: &mut Entry) {
+        let Some(directory) = entry.record.link.move_later.clone() else { return };
+        entry.moves_next = true;
+        let (inner, id) = (self.clone(), entry.record.id);
+        self.runtime.spawn(async move {
+            let result = inner.relocate(id, None, Some(directory), true).await;
+            {
+                let mut state = inner.lock();
+                // With the next start, it goes on.
+                if state.shutting_down {
+                    return;
+                }
+                let deletes = state.settings.delete_unpacked;
+                let unpacks = state.downloads.get(&id).is_some_and(|entry| state.is_to_unpack(&entry.record));
+                let Some(entry) = state.downloads.get_mut(&id) else { return };
+                if !std::mem::take(&mut entry.moves_next) {
+                    return;
+                }
+                if let Err(error) = result {
+                    entry.record.link.not_moved = Some(error.to_string());
+                    entry.record.link.move_later = None;
+                }
+                if unpacks && entry.record.plan.unpacked.is_none() {
+                    inner.start_unpacking(entry, deletes);
+                }
+                inner.send(EngineEvent::Updated(entry.info()));
+                inner.start_queued(&mut state);
+            }
+            let _ = inner.save(id).await;
+        });
+    }
+
+    /// After the last engine has ended before that.
+    pub(super) fn continue_moves(self: &Arc<Self>, state: &mut super::State) {
+        let is_left = |entry: &&mut Entry| {
+            entry.record.state == DownloadState::Completed && entry.record.link.move_later.is_some()
+        };
+        state.downloads.values_mut().filter(is_left).for_each(|entry| self.move_next(entry));
+    }
+
+    /// Whoever stops a finished download on its way to its folder wants it where it is. Call with its turn.
+    pub(super) fn stay(self: &Arc<Self>, id: DownloadId) {
+        let mut state = self.lock();
+        if let Some(entry) = state.downloads.get_mut(&id)
+            && std::mem::take(&mut entry.moves_next)
+        {
+            entry.record.link.move_later = None;
+            self.send(EngineEvent::Updated(entry.info()));
+            self.start_queued(&mut state);
+        }
     }
 
     /// Nothing else may happen to the download meanwhile.
@@ -220,15 +286,21 @@ impl Inner {
     ) -> Result<()> {
         let old = record.directory.clone();
         let thing = thing_of(record, is_folder);
-        let (is_same_folder, folder) = (directory == old, directory.clone());
+        let is_same_folder = directory == old;
+        let (from, folder) = (old.clone(), directory.clone());
         let thing = run_blocking(&self.runtime, move || {
             fs::create_dir_all(&folder)?;
-            present(&old, thing)
+            present(&from, thing)
         })
         .await?;
         let Some(thing) = thing else {
             return Err(Error::WrongState("the file is not where it was any more"));
         };
+        // What an earlier attempt has left on the way to another drive.
+        let copy = self.lock().entry(id)?.record.take_copy();
+        if let Some(copy) = copy {
+            let _ = self.delete_files(vec![copy]).await;
+        }
         for number in 0..=MAX_NUMBER {
             let name = match (is_folder, number) {
                 (true, 0) => name.clone(),
@@ -238,21 +310,36 @@ impl Inner {
             if is_same_folder && name == record.filename {
                 return Ok(());
             }
-            let home =
-                Home { directory: directory.clone(), part: Some(disk::part_name(&name)), filename: name };
-            if !self.reserve(id, &home).await? {
+            let part = Some(disk::part_name(&name));
+            let mut home = Home { directory: directory.clone(), part, filename: name, is_copy: false };
+            let own = thing.name().filter(|_| is_same_folder).map(|name| old.join(name));
+            let place = self.reserve(id, &home, own).await?;
+            if place == Place::Taken {
                 continue;
             }
-            let (from, to) = (record.directory.clone(), home.clone());
-            let origin = (record.url.clone(), record.referrer().map(str::to_owned));
-            let (work_thing, progress) = (thing.clone(), copied.clone());
-            let work = move || move_on_disk(&from, &to, &work_thing, &origin, &progress);
-            let leftovers = match self.show_while(id, copied, work).await {
-                Ok(leftovers) => leftovers,
+            let only_case = place == Place::OwnInAnotherCase;
+            let (from, to, work_thing) = (old.clone(), home.clone(), thing.clone());
+            let renaming = move || rename_on_disk(&from, &to, &work_thing, only_case);
+            let is_there = match run_blocking(&self.runtime, renaming).await {
                 // Somebody else was quicker.
                 Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
+                result => result?,
             };
+            let mut leftovers = Leftovers::Nothing;
+            if !is_there {
+                // From here on, the new place may hold only a piece of the file.
+                home.is_copy = true;
+                self.lock().entry(id)?.record.link.moving_to = Some(home.clone());
+                self.save(id).await?;
+                let (from, to, work_thing) = (old.clone(), home.clone(), thing.clone());
+                let origin = (record.url.clone(), record.referrer().map(str::to_owned));
+                let progress = copied.clone();
+                let copying = move || copy_on_disk(&from, &to, &work_thing, &origin, &progress);
+                leftovers = match self.show_while(id, copied, copying).await {
+                    Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    result => result?,
+                };
+            }
             {
                 let mut state = self.lock();
                 let entry = state.entry(id)?;
@@ -267,25 +354,33 @@ impl Inner {
         Err(Error::Io(io::Error::other("there are too many files with this name")))
     }
 
-    /// False if somebody has one of the names.
-    async fn reserve(self: &Arc<Self>, id: DownloadId, home: &Home) -> Result<bool> {
+    /// Unless somebody has one of the names. `own` is what is to be renamed within its folder.
+    async fn reserve(self: &Arc<Self>, id: DownloadId, home: &Home, own: Option<PathBuf>) -> Result<Place> {
         let names = [Some(&home.filename), home.part.as_ref()].into_iter().flatten();
         let paths: Vec<PathBuf> = names.map(|name| home.directory.join(name)).collect();
-        let is_free = run_blocking(&self.runtime, move || {
-            Ok(paths.iter().all(|path| path.symlink_metadata().is_err()))
+        let place = run_blocking(&self.runtime, move || {
+            let mut place = Place::Free;
+            for path in paths.iter().filter(|path| path.symlink_metadata().is_ok()) {
+                match &own {
+                    Some(own) if is_same_in_another_case(own, path)? => place = Place::OwnInAnotherCase,
+                    _ => return Ok(Place::Taken),
+                }
+            }
+            Ok(place)
         });
-        if !is_free.await? {
-            return Ok(false);
+        let place = place.await?;
+        if place == Place::Taken {
+            return Ok(place);
         }
         {
             let mut state = self.lock();
             if state.is_claimed(id, &home.directory, home.part.as_deref().unwrap_or_default()) {
-                return Ok(false);
+                return Ok(Place::Taken);
             }
             state.entry(id)?.record.link.moving_to = Some(home.clone());
         }
         self.save(id).await?;
-        Ok(true)
+        Ok(place)
     }
 
     /// Reports how far the work is, if it takes long.
@@ -317,7 +412,7 @@ impl Inner {
 
 impl Entry {
     pub(super) fn is_moving(&self) -> bool {
-        self.copied.is_some()
+        self.copied.is_some() || self.moves_next
     }
 
     /// The state and progress of a copy that takes long.
@@ -326,10 +421,12 @@ impl Entry {
         Some((copied.bytes.load(Ordering::Relaxed), copied.total.load(Ordering::Relaxed)))
     }
 
-    /// The file stays where it was. False if it is not being copied.
+    /// The file stays where it was. False if it was not about to leave.
     pub(super) fn cancel_copy(&self) -> bool {
-        let copied = self.copied.as_ref();
-        copied.map(|copied| copied.is_cancelled.store(true, Ordering::Relaxed)).is_some()
+        if let Some(copied) = &self.copied {
+            copied.is_cancelled.store(true, Ordering::Relaxed);
+        }
+        self.is_moving()
     }
 }
 
@@ -358,6 +455,7 @@ impl Record {
         self.filename_fixed = true;
         self.link.move_later = None;
         self.link.moving_to = None;
+        self.link.not_moved = None;
         // Without files the names are free again, and are claimed at the start.
         let has_part = self.part.is_some() && has_files;
         self.part = home.part.filter(|_| has_part);
@@ -368,23 +466,41 @@ impl Record {
 
     /// Finds out where a file is that was being moved when the engine ended without notice.
     pub(super) fn finish_move(&mut self) {
-        let Some(home) = self.link.moving_to.take() else { return };
-        let is_part = self.part.is_some() && self.torrent.is_none();
-        let exists = |directory: &Path, filename: &str, part: Option<&String>| {
-            part.is_some_and(|part| directory.join(part).exists())
-                || !is_part && directory.join(filename).exists()
-        };
-        let is_at_old_place = exists(&self.directory, &self.filename, self.part.as_ref());
-        let part = home.part.as_ref().map(|part| home.directory.join(part));
-        if is_at_old_place {
-            // An unfinished copy.
-            let leftover = part.filter(|_| home.directory != self.directory);
-            if let Some(leftover) = leftover {
-                let _ = moving::remove(&leftover);
+        let Some(home) = self.link.moving_to.clone() else { return };
+        let is_unfinished_torrent = |torrent: &TorrentRecord| !torrent.is_folder && !torrent.is_complete;
+        let is_part = self.part.is_some() && self.torrent.as_ref().is_none_or(is_unfinished_torrent);
+        let exists = |path: &Path| path.symlink_metadata().is_ok();
+        let old = self.directory.join(self.part.as_ref().filter(|_| is_part).unwrap_or(&self.filename));
+        let (name, part) = (
+            home.directory.join(&home.filename),
+            home.directory.join(home.part.as_deref().unwrap_or_default()),
+        );
+        if exists(&old) {
+            // An unfinished copy at the new place, or nothing yet.
+            if let Some(copy) = self.take_copy() {
+                let _ = copy.delete();
             }
-        } else if exists(&home.directory, &home.filename, home.part.as_ref()) {
-            self.settle_at(home, true);
+            return;
         }
+        if !home.is_copy {
+            let (new, between) = if is_part { (&part, &name) } else { (&name, &part) };
+            // It takes two steps to change only the case of a name.
+            let is_halfway = !exists(new) && self.directory == home.directory && exists(between);
+            let is_there = exists(new) || is_halfway && disk::rename_folder_new(between, new).is_ok();
+            match is_there {
+                true => self.settle_at(home, true),
+                false => self.link.moving_to = None,
+            }
+        } else if self.directory.is_dir() {
+            // A copy gets its name when it is complete. Of a partial file, nobody can tell that.
+            if !is_part && exists(&name) {
+                self.settle_at(home, true);
+            } else if let Some(copy) = self.take_copy() {
+                let _ = copy.delete();
+            }
+        }
+        // Otherwise, the old drive is not plugged in. The next start may know more, and until then, the file is
+        // where it was.
     }
 }
 
@@ -401,11 +517,42 @@ fn thing_of(record: &Record, is_folder: bool) -> Thing {
     }
 }
 
+impl Thing {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Nothing => None,
+            Self::File(name) | Self::Part(name, _) | Self::Folder(name) => Some(name),
+        }
+    }
+}
+
+/// Of a name that somebody wants.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Free,
+    /// The drive does not tell capital letters from small ones, and it is the file itself that is there.
+    OwnInAnotherCase,
+    Taken,
+}
+
+/// `path` exists. On a drive that tells the cases apart, that is another file.
+fn is_same_in_another_case(own: &Path, path: &Path) -> io::Result<bool> {
+    let lower = |path: &Path| path.file_name().map(|name| name.to_string_lossy().to_lowercase());
+    if lower(own) != lower(path) {
+        return Ok(false);
+    }
+    let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
+    for entry in fs::read_dir(folder)? {
+        if Some(entry?.file_name().as_os_str()) == path.file_name() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// What is really there. `None` if something is missing that nobody can fetch again.
 fn present(directory: &Path, thing: Thing) -> io::Result<Option<Thing>> {
-    let (Thing::File(name) | Thing::Part(name, _) | Thing::Folder(name)) = &thing else {
-        return Ok(Some(thing));
-    };
+    let Some(name) = thing.name() else { return Ok(Some(thing)) };
     match directory.join(name).symlink_metadata() {
         Ok(_) => Ok(Some(thing)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -436,62 +583,83 @@ impl Leftovers {
     }
 }
 
-/// Nothing is there under the new names. If somebody creates one meanwhile, this fails.
-fn move_on_disk(
+/// Within a drive. False if the new place is on another one. Nothing is there under the new names; if somebody
+/// creates one meanwhile, this fails.
+fn rename_on_disk(from: &Path, home: &Home, thing: &Thing, only_case: bool) -> io::Result<bool> {
+    let Some(name) = thing.name() else { return Ok(true) };
+    let source = from.join(name);
+    let target = home.directory.join(&home.filename);
+    let part = home.directory.join(home.part.as_deref().unwrap_or_default());
+    let (goal, between) = if matches!(thing, Thing::Part(..)) { (&part, &target) } else { (&target, &part) };
+    let rename = |from: &Path, to: &Path| match thing {
+        Thing::Folder(_) => disk::rename_folder_new(from, to),
+        _ => disk::rename_new(from, to),
+    };
+    let renamed = match only_case {
+        false => rename(&source, goal),
+        // Some systems do nothing if both names are those of the same file.
+        true => rename(&source, between).and_then(|()| {
+            rename(between, goal).inspect_err(|_| {
+                let _ = rename(between, &source);
+            })
+        }),
+    };
+    match renamed {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => return Ok(false),
+        result => result?,
+    }
+    disk::sync_parent(goal)?;
+    disk::sync_parent(&source)?;
+    Ok(true)
+}
+
+/// To another drive. Leaves nothing behind there if it fails.
+fn copy_on_disk(
     from: &Path,
     home: &Home,
     thing: &Thing,
     (url, referrer): &(String, Option<String>),
     copied: &Copied,
 ) -> io::Result<Leftovers> {
+    let Some(name) = thing.name() else { return Ok(Leftovers::Nothing) };
+    let source = from.join(name);
     let target = home.directory.join(&home.filename);
     let part = home.directory.join(home.part.as_deref().unwrap_or_default());
-    let (source, goal) = match thing {
-        Thing::Nothing => return Ok(Leftovers::Nothing),
-        Thing::File(name) | Thing::Folder(name) => (from.join(name), &target),
-        Thing::Part(name, _) => (from.join(name), &part),
-    };
-    match disk::rename_new(&source, goal) {
-        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {}
-        result => {
-            result?;
-            disk::sync_parent(goal)?;
-            disk::sync_parent(&source)?;
-            return Ok(Leftovers::Nothing);
-        }
-    }
     let progress = |bytes: u64| {
         copied.bytes.fetch_add(bytes, Ordering::Relaxed);
         !copied.is_cancelled.load(Ordering::Relaxed)
     };
+    // From here on, `part` is ours, as copying fails if it is not.
+    let or_remove = |result: io::Result<()>| {
+        result.inspect_err(|_| {
+            let _ = moving::remove(&part);
+        })
+    };
     // Complete files get their name only when they are complete here as well.
-    let result = (|| match thing {
+    let leftovers = match thing {
         Thing::Part(_, stretches) => {
             copied.total.store(stretches.iter().map(|(start, end)| end - start).sum(), Ordering::Relaxed);
             moving::copy_file(&source, &part, Some(stretches), &progress)?;
-            Ok(Leftovers::File(source.clone()))
+            Leftovers::File(source)
         }
         Thing::Folder(_) => {
             let tree = moving::Tree::of(&source)?;
             copied.total.store(tree.size(), Ordering::Relaxed);
             tree.copy_to(&part, &progress)?;
-            disk::rename_new(&part, &target)?;
-            Ok(Leftovers::Tree(tree))
+            or_remove(disk::rename_folder_new(&part, &target))?;
+            Leftovers::Tree(tree)
         }
         _ => {
             copied.total.store(fs::metadata(&source)?.len(), Ordering::Relaxed);
             let file = moving::copy_file(&source, &part, None, &progress)?;
-            disk::complete(&file, &part, url, referrer.as_deref())?;
+            or_remove(disk::complete(&file, &part, url, referrer.as_deref()))?;
             drop(file);
-            disk::rename_new(&part, &target)?;
-            Ok(Leftovers::File(source.clone()))
+            or_remove(disk::rename_new(&part, &target))?;
+            Leftovers::File(source)
         }
-    })();
-    if result.is_err() {
-        let _ = moving::remove(&part);
-    }
-    disk::sync_parent(goal)?;
-    result
+    };
+    disk::sync_parent(&target)?;
+    Ok(leftovers)
 }
 
 /// Users leave the end away because they do not see it, or do not mean to change it.
@@ -516,22 +684,29 @@ fn with_extension(name: &str, old: &str) -> String {
 mod tests {
     use super::*;
 
+    fn home(directory: &Path, is_copy: bool) -> Home {
+        Home { directory: directory.to_owned(), filename: "b".into(), part: Some("b.part".into()), is_copy }
+    }
+
     /// As the state is found after a crash in the middle.
     #[test]
     fn an_interrupted_move() {
         let root = tempfile::tempdir().unwrap();
         let (old, new) = (root.path().join("old"), root.path().join("new"));
-        for (part, there, files, is_moved) in [
+        for (part, there, files, is_copy, is_moved) in [
             // Renamed, but not noted yet.
-            (Some("a.part"), "b.part", vec!["new/b.part"], true),
-            (None, "b", vec!["new/b"], true),
+            (Some("a.part"), "b.part", vec!["new/b.part"], false, true),
+            (None, "b", vec!["new/b"], false, true),
             // Copied halfway.
-            (Some("a.part"), "b.part", vec!["old/a.part", "new/b.part"], false),
-            (None, "b.part", vec!["old/a", "new/b.part"], false),
-            // Not even begun, and a file of somebody else has the name since then.
-            (None, "b", vec!["old/a", "new/b"], false),
+            (Some("a.part"), "b.part", vec!["old/a.part", "new/b.part"], true, false),
+            (None, "b.part", vec!["old/a", "new/b.part"], true, false),
+            // Not even begun, and somebody else has files with these names since then.
+            (None, "b", vec!["old/a", "new/b"], false, false),
+            (None, "b.part", vec!["old/a", "new/b.part"], false, false),
+            // Copied, and the old one deleted.
+            (None, "b", vec!["new/b"], true, true),
             // On a drive that is not there.
-            (Some("a.part"), "b.part", vec![], false),
+            (Some("a.part"), "b.part", vec![], false, false),
         ] {
             fs::create_dir_all(&old).unwrap();
             fs::create_dir_all(&new).unwrap();
@@ -541,19 +716,71 @@ mod tests {
             let mut record = Record::new(1, 1);
             (record.directory, record.filename) = (old.clone(), "a".into());
             record.part = part.map(str::to_owned);
-            record.link.moving_to =
-                Some(Home { directory: new.clone(), filename: "b".into(), part: Some("b.part".into()) });
+            record.link.moving_to = Some(home(&new, is_copy));
             record.finish_move();
             assert!(record.link.moving_to.is_none());
             let expected = if is_moved { (&new, "b") } else { (&old, "a") };
             assert_eq!((&record.directory, record.filename.as_str()), expected, "{files:?}");
             assert_eq!(record.part.is_some(), part.is_some());
             // What was copied halfway is gone, and nothing else.
-            let is_leftover = !is_moved && there == "b.part" && files.len() == 2;
+            let is_leftover = !is_moved && is_copy;
             assert_eq!(new.join(there).exists(), !files.is_empty() && !is_leftover, "{files:?}");
             assert!(is_moved || files.is_empty() || old.join(part.unwrap_or("a")).exists());
             fs::remove_dir_all(&old).unwrap();
             fs::remove_dir_all(&new).unwrap();
+        }
+    }
+
+    /// The old drive is one that the desktop mounts later. The new place holds a file as long as the whole, but
+    /// empty from some place on.
+    #[test]
+    fn an_unfinished_copy_is_not_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, new) = (root.path().join("not mounted"), root.path().join("new"));
+        fs::create_dir_all(&new).unwrap();
+        for part in [None, Some("a.part")] {
+            fs::write(new.join("b.part"), [0; 2000]).unwrap();
+            let mut record = Record::new(1, 1);
+            (record.directory, record.filename) = (old.clone(), "a".into());
+            record.part = part.map(str::to_owned);
+            record.link.moving_to = Some(home(&new, true));
+            record.finish_move();
+            assert_eq!((&record.directory, record.filename.as_str()), (&old, "a"), "{part:?}");
+            assert!(record.link.moving_to.is_some() && new.join("b.part").exists(), "it may be all there is");
+            // The next start knows more.
+            fs::create_dir(&old).unwrap();
+            fs::write(old.join(part.unwrap_or("a")), "whole").unwrap();
+            record.finish_move();
+            assert_eq!(record.directory, old);
+            assert!(record.link.moving_to.is_none() && !new.join("b.part").exists());
+            fs::remove_dir_all(&old).unwrap();
+        }
+        // Without the old one, nobody can tell whether a partial file was copied to its end.
+        fs::create_dir(&old).unwrap();
+        fs::write(new.join("b.part"), [0; 2000]).unwrap();
+        let mut record = Record::new(1, 1);
+        (record.directory, record.filename, record.part) = (old.clone(), "a".into(), Some("a.part".into()));
+        record.link.moving_to = Some(home(&new, true));
+        record.finish_move();
+        assert_eq!(record.directory, old);
+    }
+
+    /// Between the two steps in which the case of a name changes.
+    #[test]
+    fn half_a_change_of_the_case() {
+        let root = tempfile::tempdir().unwrap();
+        for (part, between, expected) in [(None, "A.part", "A"), (Some("a.part"), "A", "A.part")] {
+            fs::write(root.path().join(between), "x").unwrap();
+            let mut record = Record::new(1, 1);
+            (record.directory, record.filename) = (root.path().to_owned(), "a".into());
+            record.part = part.map(str::to_owned);
+            let part = Some("A.part".into());
+            record.link.moving_to =
+                Some(Home { directory: root.path().to_owned(), filename: "A".into(), part, is_copy: false });
+            record.finish_move();
+            assert_eq!(record.filename, "A");
+            assert!(root.path().join(expected).exists() && !root.path().join(between).exists());
+            fs::remove_file(root.path().join(expected)).unwrap();
         }
     }
 
