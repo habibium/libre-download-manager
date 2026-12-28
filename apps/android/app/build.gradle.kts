@@ -16,7 +16,10 @@ val abiTargets = mapOf(
 )
 
 /** For quick builds: `-Pldm.abis=x86_64`. */
-val abis = providers.gradleProperty("ldm.abis").map { it.split(',') }.getOrElse(abiTargets.keys.toList())
+val requestedAbis = providers.gradleProperty("ldm.abis").map { it.split(',') }.getOrElse(abiTargets.keys.toList())
+
+/** Without them, `-Pldm.videos=false`, the app is a third as large and saves pages instead of their videos. */
+val bringsPrograms = providers.gradleProperty("ldm.videos").map(String::toBoolean).getOrElse(true)
 
 fun lineOf(file: String, pattern: String) =
     providers.fileContents(workspace.file(file)).asText
@@ -78,7 +81,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include(*abis.toTypedArray())
+            include(*requestedAbis.toTypedArray())
             isUniversalApk = true
         }
     }
@@ -86,6 +89,9 @@ android {
     packaging {
         // JNA brings more than the engine is built for.
         jniLibs.excludes += listOf("lib/armeabi/**", "lib/mips*/**", "lib/x86/**")
+        // Programs have to be unpacked to be started, and these two are archives.
+        jniLibs.useLegacyPackaging = true
+        jniLibs.keepDebugSymbols += listOf("**/libstdlib.so", "**/libytdlp.so")
         resources.excludes += listOf("META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
     }
 
@@ -221,6 +227,47 @@ abstract class GenerateBindings : CargoTask() {
     }
 }
 
+/** The programs for videos, which come from other projects. */
+@CacheableTask
+abstract class BuildPrograms : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val scripts: DirectoryProperty
+
+    @get:Input
+    abstract val abis: ListProperty<String>
+
+    @get:Input
+    abstract val lowestApi: Property<Int>
+
+    @get:Input
+    abstract val ndkVersion: Property<String>
+
+    @get:Internal
+    abstract val ndk: DirectoryProperty
+
+    /** What was fetched once is not fetched again. */
+    @get:Internal
+    abstract val downloads: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @get:Inject
+    abstract val processes: ExecOperations
+
+    @TaskAction
+    fun build() {
+        output.get().asFile.deleteRecursively()
+        for (abi in abis.get()) {
+            processes.exec {
+                val places = listOf(ndk.get(), downloads.get(), output.dir(abi).get()).map { it.asFile.path }
+                commandLine(listOf("sh", scripts.file("build.sh").get().asFile.path, abi, "${lowestApi.get()}") + places)
+            }
+        }
+    }
+}
+
 fun CargoTask.useWorkspace() {
     group = "build"
     workspace = rootProject.layout.projectDirectory.dir("../..")
@@ -236,7 +283,7 @@ fun CargoTask.useWorkspace() {
 val buildEngine = tasks.register<BuildEngine>("buildEngine") {
     description = "Compiles the download engine for each ABI."
     useWorkspace()
-    targets = abiTargets.filterKeys { it in abis }
+    targets = abiTargets.filterKeys { it in requestedAbis }
     lowestApi = lowestAndroid
     ndkVersion = android.ndkVersion
     ndk = androidComponents.sdkComponents.ndkDirectory
@@ -247,7 +294,19 @@ val generateBindings = tasks.register<GenerateBindings>("generateBindings") {
     useWorkspace()
 }
 
+val buildPrograms = tasks.register<BuildPrograms>("buildPrograms") {
+    group = "build"
+    description = "Fetches and compiles the programs for videos for each ABI."
+    scripts = rootProject.layout.projectDirectory.dir("programs")
+    abis = abiTargets.keys.filter { it in requestedAbis }
+    lowestApi = lowestAndroid
+    ndkVersion = android.ndkVersion
+    ndk = androidComponents.sdkComponents.ndkDirectory
+    downloads = File(gradle.gradleUserHomeDir, "caches/ldm-programs")
+}
+
 androidComponents.onVariants { variant ->
+    if (bringsPrograms) variant.sources.jniLibs?.addGeneratedSourceDirectory(buildPrograms, BuildPrograms::output)
     variant.sources.jniLibs?.addGeneratedSourceDirectory(buildEngine, BuildEngine::output)
     variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::output)
 }

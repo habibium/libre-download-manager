@@ -1,9 +1,6 @@
 package io.github.habibium.libredownloadmanager
 
 import android.content.Context
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import io.github.habibium.libredownloadmanager.engine.AddRequest
 import io.github.habibium.libredownloadmanager.engine.Config
 import io.github.habibium.libredownloadmanager.engine.Download
@@ -16,6 +13,9 @@ import io.github.habibium.libredownloadmanager.engine.EngineInterface
 import io.github.habibium.libredownloadmanager.engine.EngineListener
 import io.github.habibium.libredownloadmanager.engine.Settings
 import io.github.habibium.libredownloadmanager.engine.Stats
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -104,10 +104,13 @@ class Downloads(
     /** Replaced where screens are tried out without a real engine. */
     var opener: (EngineListener) -> EngineInterface = { listener ->
         NativeLibrary.init(context)
+        val programs = Programs.find(context)
+        fetchesVideos = programs != null
         val config = Config(
             stateDir = File(context.noBackupFilesDir, "engine").path,
             defaultDownloadDir = Folders.downloads.path,
             held = true,
+            media = programs,
         )
         Engine.open(config, listener)
     }
