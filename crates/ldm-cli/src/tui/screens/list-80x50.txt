@@ -1,4 +1,4 @@
-  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  Downloads   Statistics   Settings     ↑ 1.1 MB/s  ↓ 22.4 MB/s ███████████████
   All 8   Active 6   Finished 2
     Name                              Progress              Speed    Time left
   ○ notes.pdf                         Queued
@@ -47,4 +47,4 @@
  Added        23 Dec 2026, 11:50                                              │
  Took         3 min 47 s                                                      │
  Can resume   Yes                                                             │
- Tab Details  Space Pause  a Add  d Remove  + Higher  ? Help  q Quit
+ Tab Details  Space Pause  m Menu  a Add  d Remove  + Higher  ? Help  q Quit

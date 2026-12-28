@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings                    ↓ 0 B/s
+ ● Downloads wait until 15:00
+ ● Slow mode is on: 1.0 MB/s at most                               S Switch off
+ ● When everything is done, the computer goes to sleep                 w Change
+  All 7   Active 3   Finished 4   │ Videos 2   Documents 1   Archives 2
+    Name                              Progress              Speed    Time left
+▌ ○ talk.mp4                          Queued
+  ○ nightly.img                       Queued
+  ≡ film.mkv                          ━━━━━━━━━━ 100%  Processing
+  ✓ watch                             Completed · 61.0 kB
+  ✗ invoices.pdf                      Failed: server returned 404 Not Found
+  ✓ icons.zip                         Completed · 8.0 MB
+  ✓ photos.zip                        Completed · 80.0 MB
+
+
+
+
+
+
+
+
+
+
+ Enter Details  Space Pause  m Menu  a Add  d Remove  + Higher  ? Help  q Quit

@@ -1,4 +1,4 @@
-  Downloads   Statistics                                               ^ 1.1 MB/s  v 22.4 MB/s    #####################
+  Downloads   Statistics   Settings                                    ^ 1.1 MB/s  v 22.4 MB/s    #####################
   All 8   Active 6   Finished 2
     Name                                     Speed    Time left  | ubuntu-26.04-desktop-amd64.iso
   o notes.pdf                     Queued                         | v Downloading - 2.3 GB of 3.7 GB - 12.4 MB/s
@@ -27,4 +27,4 @@
                                                                  |   2 connections, 7.0 MB/s, 56%                     |
                                                                  | * ftp.example.org                                  |
                                                                  |   mirror, 2 connections, 5.4 MB/s, 43%             |
- Tab Details  Space Pause  a Add  d Remove  + Higher  - Lower priority  l Limit  / Search  f Filter  ? Help  q Quit
+ Tab Details  Space Pause  m Menu  a Add  d Remove  + Higher  - Lower priority  l Limit  / Search  ? Help  q Quit

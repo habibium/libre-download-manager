@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings
+
+
+  ╭─ Add download ───────────────────────────────────────────────────────────╮
+  │ Links         https://v.example/list                                     │
+  │                                                                          │
+  │               Compilers, autumn 2026                                     │
+  │               Example University · Example · 24 videos                   │
+  │                                                                          │
+  │ Quality       ‹ Best ›                                                   │
+  │               [ ] Plays everywhere (MP4)                                 │
+  │ Videos        24 of 24 ▸                                                 │
+  │ Folder        /home/ada/Downloads                                        │
+  │ Priority      ‹ Normal ›                                                 │
+  │                                                                          │
+  │ ▸ More options                                                           │
+  │                                                                          │
+  │                                                                          │
+  │ [ Add ]  [ Cancel ]                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+ Enter Add  Tab Next field  Alt+Enter New line  Esc Cancel

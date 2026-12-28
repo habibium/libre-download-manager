@@ -159,7 +159,7 @@ fn path_text(info: &DownloadInfo) -> String {
 
 /// It waits for a time, and not only for a place.
 pub fn is_planned(info: &DownloadInfo) -> bool {
-    info.state == DownloadState::Queued && info.text.status != "Queued"
+    info.state == DownloadState::Queued && (info.start_at.is_some() || info.text.status != "Queued")
 }
 
 fn plan_text(info: &DownloadInfo) -> String {

@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings                    ↓ 0 B/s
+
+   Hours for downloads           off                                          │
+                                                                              │
+ Videos                                                                       │
+   Quality                       best                                         │
+   Format                        best                                         │
+   Subtitles                     none                                         │
+  ╭─ Programs for videos ────────────────────────────────────────────────────╮│
+ ▌│ yt-dlp  8.1, fetched by this program                                     ││
+  │         Finds and fetches videos                                         │┃
+ N│ FFmpeg  8.1, fetched by this program                                     │┃
+  │         Joins picture and sound                                          │┃
+  ╰──────────────────────────────────────────────────────────────────────────╯┃
+   Use mirrors                   [x]                                          ┃
+   Proxies for GitHub            https://gh-proxy.com,https://gh-proxy.org,h… ┃
+                                                                              ┃
+ Torrents                                                                     │
+   Limit for sending             unlimited                                    │
+
+ They find and fetch videos. Enter shows more and updates them
+
+
+ d Delete  Esc Close
