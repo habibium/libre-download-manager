@@ -106,6 +106,7 @@ public sealed class MainViewModel : Observable
     private void Take(EngineStatus changed)
     {
         status = changed;
+        List.IsClosed = changed.WaitsUntil is not null;
         Plans.Follow(changed, settings ?? new Settings());
     }
 
@@ -698,6 +699,12 @@ public sealed class MainViewModel : Observable
             case DownloadCommand.ShowVideoPrograms:
                 shell.ShowVideoPrograms();
                 break;
+            case DownloadCommand.ShowProxySettings:
+                shell.ShowProxySettings();
+                break;
+            case DownloadCommand.EnterLogin:
+                await EnterLoginAsync(info);
+                break;
             case DownloadCommand.ChangeTime:
                 await ChangeTimeAsync(info);
                 break;
@@ -748,7 +755,7 @@ public sealed class MainViewModel : Observable
         var hasMoved = true;
         foreach (var info in infos.Where(info => info.Directory != folder))
         {
-            hasMoved &= await SendAsync(Methods.Relocate, new RelocateParams(info.Id, Directory: folder), takesLong: true);
+            hasMoved &= await RelocateAsync(new RelocateParams(info.Id, Directory: folder), info.Filename);
         }
         return hasMoved;
     }
@@ -762,7 +769,36 @@ public sealed class MainViewModel : Observable
         });
         if (name is not null && name.Trim() != download.Filename)
         {
-            await SendAsync(Methods.Relocate, new RelocateParams(download.Id, Filename: name.Trim()), takesLong: true);
+            await RelocateAsync(new RelocateParams(download.Id, Filename: name.Trim()), name.Trim());
+        }
+    }
+
+    /// <summary>To another drive, this takes as long as copying does. Returns whether it is there now.</summary>
+    private async Task<bool> RelocateAsync(RelocateParams wanted, string name)
+    {
+        try
+        {
+            var now = await engine.AskAsync(Methods.Relocate, wanted, CancellationToken.None);
+            // The engine adds an ending that was left out, which needs no words.
+            if (now.Filename != name && !now.Filename.StartsWith($"{name}.", StringComparison.Ordinal))
+            {
+                shell.Show(new Notice($"The name was taken, so the file is called “{now.Filename}” now"));
+            }
+            return true;
+        }
+        catch (EngineException error)
+        {
+            shell.Show(new Notice(error.Message, IsError: true));
+            return false;
+        }
+    }
+
+    private async Task EnterLoginAsync(DownloadInfo info)
+    {
+        var draft = new LoginDraft { Host = Links.SiteOf(info.Url) };
+        if (await shell.EditLoginAsync(draft) && await SendAsync(Methods.SetLogin, draft.Value))
+        {
+            await SendAsync(Methods.Resume, new IdParams(info.Id));
         }
     }
 
@@ -770,7 +806,7 @@ public sealed class MainViewModel : Observable
     {
         var link = await shell.AskTextAsync(new TextQuestion(
             "New link", $"Link for “{info.Filename}”", "", "Go on",
-            text => Links.IsLink(text.Trim()) && !Links.IsMagnet(text.Trim()) ? null : "This is not a link")
+            text => Links.IsFileLink(text.Trim()) ? null : "This is not a link")
         {
             Placeholder = "https://",
             Hint = "The download goes on where it was if the link leads to the same file.",
@@ -843,9 +879,7 @@ public sealed class MainViewModel : Observable
     /// <summary>In the background, because a network drive can take its time. Torrents can be folders.</summary>
     private static Task<bool> ExistsAsync(string path) => Task.Run(() => Path.Exists(path));
 
-    /// <param name="takesLong">
-    /// Copies a file to another drive or waits for a server, so it must not hold up other commands.
-    /// </param>
+    /// <param name="takesLong">Waits for a server, so it must not hold up other commands.</param>
     private async Task<bool> SendAsync<TParams, TResult>(
         Method<TParams, TResult> method, TParams parameters, bool takesLong = false)
     {

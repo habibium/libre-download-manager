@@ -36,7 +36,7 @@ final class Phone {
 
     /// Slow enough to be caught in the middle. The limit does not apply to the system's downloads.
     func add(_ url: String) async throws -> DownloadID {
-        _ = try await engine.updateSettings(SettingsChange(speedLimit: 6_000_000))
+        _ = try await engine.updateSettings(SettingsChange { $0.speedLimit = 6_000_000 })
         return try await engine.add(AddRequest(url: url))
     }
 
@@ -150,7 +150,7 @@ struct HandOverTests {
         async let third: Void = phone.handOver.leave()
         _ = await (first, second, third)
         await phone.handOver.comeBack()
-        _ = try await phone.engine.updateSettings(SettingsChange(speedLimit: 0))
+        _ = try await phone.engine.updateSettings(SettingsChange { $0.speedLimit = 0 })
         try expectIntact(try await phone.completed(id), "/changing.bin")
     }
 
@@ -180,7 +180,7 @@ struct HandOverTests {
     @Test func queuedDownloadsFollowInTheBackground() async throws {
         defer { finish() }
         let phone = await Phone(home: home)
-        _ = try await phone.engine.updateSettings(SettingsChange(maxConcurrent: 1))
+        _ = try await phone.engine.updateSettings(SettingsChange { $0.maxConcurrent = 1 })
         let first = try await phone.add(address + "/plain.bin")
         let second = try await phone.add(address + "/changing.bin")
         try await phone.reached(1_000_000, first)
@@ -256,7 +256,7 @@ struct HandOverTests {
         await phone.handOver.wake()
         #expect(await phone.downloader.unfinished().isEmpty)
         await phone.handOver.comeBack()
-        _ = try await phone.engine.updateSettings(SettingsChange(speedLimit: 0))
+        _ = try await phone.engine.updateSettings(SettingsChange { $0.speedLimit = 0 })
         let file = try await phone.completed(id)
         #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int == 100_000_001)
     }

@@ -22,8 +22,8 @@ public enum Format {
         size(bytesPerSecond) + "/s"
     }
 
-    /// "2 MB", because nothing on an axis needs "2.0 MB".
-    static func axisSize(_ bytes: UInt64) -> String {
+    /// "2 MB", where nobody needs "2.0 MB": on an axis, or for what is only estimated.
+    public static func roundSize(_ bytes: UInt64) -> String {
         size(bytes).replacing(".0" + space, with: space)
     }
 
@@ -51,6 +51,35 @@ public enum Format {
     /// "3 files", "1 file"
     static func count(_ number: Int, _ one: String, _ many: String) -> String {
         "\(number)\(space)\(number == 1 ? one : many)"
+    }
+
+    /// "yt-dlp, FFmpeg and QuickJS"
+    static func list(_ names: [String]) -> String {
+        names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!
+    }
+
+    /// "Joins picture and sound"
+    static func sentence(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// Seconds of a video as players write them: "10:35", "1:02:07"
+    public static func playingTime(_ seconds: UInt64) -> String {
+        let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", Int(hours), Int(minutes), Int(rest))
+            : String(format: "%d:%02d", Int(minutes), Int(rest))
+    }
+
+    /// The time alone if it can only be the next one, otherwise with the day.
+    public static func moment(_ date: Date, now: Date = .now) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        let distance = date.timeIntervalSince(now)
+        if Calendar.current.isDate(date, inSameDayAs: now) || (0..<12 * 3600).contains(distance) { return time }
+        if (0..<6 * 86_400).contains(distance) {
+            return "\(date.formatted(.dateTime.weekday(.wide))), \(time)"
+        }
+        return date.formatted(date: .abbreviated, time: .shortened)
     }
 
     /// Keeps numbers and their units on one line: "220.0 MB", "26 %", "7 s left".

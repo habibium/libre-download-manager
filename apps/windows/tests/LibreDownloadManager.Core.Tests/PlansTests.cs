@@ -44,10 +44,14 @@ public sealed class PlansTests : IDisposable
         Assert.False(main.Plans.IsWaiting);
         main.Receive(new EngineMessage.Added(Info(3, Queued)));
         Assert.EndsWith("01:00", main.Plans.WaitNote, StringComparison.Ordinal);
+        // Somebody may want one of them at once.
+        Assert.Equal((DownloadCommand.StartNow, true), (Row(3).MainCommand, Row(3).Allows(DownloadCommand.StartNow)));
         main.Receive(new EngineMessage.Updated(Info(3, Downloading)));
         Assert.Equal(("", "Slow mode is on: 1.0\u00A0MB/s at most"), (main.Plans.WaitNote, main.Plans.SlowNote));
         Tell(new EngineStatus());
         Assert.False(main.Plans.ShowsSlow);
+        main.Receive(new EngineMessage.Added(Info(4, Queued)));
+        Assert.Equal(DownloadCommand.Pause, Row(4).MainCommand);
     }
 
     [Fact]
@@ -110,6 +114,26 @@ public sealed class PlansTests : IDisposable
     }
 
     [Fact]
+    public async Task A_server_that_wants_a_login_gets_one_and_is_asked_again()
+    {
+        Receive(new Settings(), new EngineStatus(), Info(1, Failed) with
+        {
+            Url = "ftp://files.a.test:2121/x.iso", Error = "the server wants a name and a password (530)",
+        });
+        Assert.Equal("Enter login…", Row(1).MainLabel);
+        await main.RunAsync([Row(1)], DownloadCommand.EnterLogin);
+        Assert.Empty(engine.Calls);
+        shell.Login = draft =>
+        {
+            Assert.Equal("files.a.test:2121", draft.Host);
+            (draft.Username, draft.Password) = ("me", "topsecret");
+        };
+        await main.RunAsync([Row(1)], DownloadCommand.EnterLogin);
+        Assert.Equal(
+            [("logins.set", new LoginParams("files.a.test:2121", "me", "topsecret")), ("download.resume", new IdParams(1))], engine.Calls);
+    }
+
+    [Fact]
     public async Task Planned_downloads_start_at_once_or_at_another_time()
     {
         Receive(new Settings(), new EngineStatus(), Info(1, Queued) with { StartAt = Now + 3600 });
@@ -154,12 +178,19 @@ public sealed class PlansTests : IDisposable
         };
         await main.RunAsync([Row(1)], DownloadCommand.Rename);
         Assert.Equal(("download.relocate", new RelocateParams(1, Filename: "b.tar.gz")), engine.Calls[^1]);
+        engine.Answer = (_, _) => Task.FromResult<object>(Info(1) with { Filename = "b (1).tar.gz" });
+        await main.RunAsync([Row(1)], DownloadCommand.Rename);
+        Assert.Equal("The name was taken, so the file is called “b (1).tar.gz” now", shell.Messages.Last());
+        engine.Answer = (_, _) => Task.FromResult<object>(Info(1) with { Filename = "a.tar.gz" });
         shell.Folder = "/other";
         engine.Calls.Clear();
+        engine.SlowCalls.Clear();
         await main.RunAsync([Row(1), Row(2)], DownloadCommand.MoveToFolder);
         Assert.Equal([("download.relocate", new RelocateParams(1, Directory: "/other"))], engine.Calls);
         // To another drive, that takes as long as copying does.
-        Assert.Equal(["download.relocate", "download.relocate"], engine.SlowCalls);
+        Assert.Equal(["download.relocate"], engine.SlowCalls);
+        var moving = new DownloadViewModel(Info(4, Processing));
+        Assert.Equal(("Stop", false), (moving.MainLabel, moving.Allows(DownloadCommand.Cancel)));
         Assert.False(new DownloadViewModel(Info(3, Downloading) with { Kind = DownloadKind.Media }).Allows(DownloadCommand.Rename));
         Assert.True(Row(1).Allows(DownloadCommand.Unpack));
         Assert.False(Row(2).Allows(DownloadCommand.Unpack));

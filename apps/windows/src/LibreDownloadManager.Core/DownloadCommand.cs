@@ -29,6 +29,9 @@ public enum DownloadCommand
     /// <summary>The next download from the browser is a new one again.</summary>
     StopWaiting,
     ShowVideoPrograms,
+    /// <summary>Saves a name and password for the server, and tries again.</summary>
+    EnterLogin,
+    ShowProxySettings,
 
     // Plans and the queue.
 

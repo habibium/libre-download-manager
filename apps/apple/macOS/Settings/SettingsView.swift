@@ -3,8 +3,10 @@ import SwiftUI
 
 enum SettingsTab: Hashable {
     case general
+    case downloads
     case speed
-    case mirrors
+    case videos
+    case network
     case torrents
     case browsers
     case terminal
@@ -15,9 +17,15 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $app.settingsTab) {
-            tab(.general, "General", "gearshape") { GeneralSections(editor: $0) }
-            tab(.speed, "Speed", "gauge.with.dots.needle.67percent") { SpeedSettings(editor: $0) }
-            tab(.mirrors, "Mirrors", "server.rack") { MirrorSettings(editor: $0) }
+            tab(.general, "General", "gearshape") { GeneralSettings(editor: $0, app: app) }
+            tab(.downloads, "Downloads", "arrow.down.circle") { DownloadSettings(editor: $0) }
+            tab(.speed, "Speed and Times", "gauge.with.dots.needle.67percent") { SpeedSettings(editor: $0) }
+            tab(.videos, "Videos", "film") { VideoSettings(editor: $0, engine: app.engine) }
+            tab(.network, "Network", "network") { editor in
+                ProxySettingsRows(editor: editor)
+                LoginSettings(engine: app.engine)
+                MirrorSettings(editor: editor)
+            }
             tab(.torrents, "Torrents", "point.3.connected.trianglepath.dotted") { editor in
                 TorrentSettings(editor: editor)
                 DefaultAppSection()
@@ -29,8 +37,7 @@ struct SettingsView: View {
                 .tabItem { Label("Command Line", systemImage: "terminal") }
                 .tag(SettingsTab.terminal)
         }
-        .frame(width: 540)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 700, height: 620)
         .followsAppearanceOfTests()
     }
 

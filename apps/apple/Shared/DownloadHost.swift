@@ -5,15 +5,19 @@ import SwiftUI
 @MainActor
 protocol DownloadHost: AnyObject {
     var downloads: DownloadsModel { get }
-    var canChooseFolder: Bool { get }
+    /// The question about downloads that is being answered.
+    var sheet: DownloadSheet? { get set }
     func open(_ ids: Set<DownloadID>)
     /// On the Mac in the Finder, elsewhere as a preview with everything that can be done with it.
     func showFiles(of ids: Set<DownloadID>)
+    /// The content of an archive.
+    func openUnpacked(_ id: DownloadID)
     #if os(macOS)
         func openFolder(of id: DownloadID)
+        func openSettings(_ tab: SettingsTab)
     #endif
-    func limitSpeed(of ids: Set<DownloadID>)
-    func chooseFolder(for id: DownloadID)
+    /// Failed ones start again there if `retries`.
+    func chooseFolder(for ids: Set<DownloadID>, retries: Bool)
     func freeUpSpace()
     /// Something to know about a running download on this system.
     func note(on download: Download) -> String?
@@ -24,21 +28,55 @@ protocol DownloadHost: AnyObject {
 }
 
 extension DownloadHost {
+    var abilities: Abilities { downloads.engine.abilities }
+
     func note(on download: Download) -> String? { nil }
     func folderName(_ path: String) -> String { FileManager.default.displayName(atPath: path) }
 
     func take(_ step: Advice.Step, for id: DownloadID) {
+        guard let download = downloads.list[id]?.download else { return }
         switch step {
         case .retry: downloads.perform(.resume, on: [id])
         case .startOver: downloads.startOver(id)
-        case .chooseFolder: chooseFolder(for: id)
+        case .chooseFolder: chooseFolder(for: [id], retries: true)
         case .freeSpace: freeUpSpace()
-        case .openPage: if let link = downloads.list[id]?.download.url { openPage(link) }
+        case .openPage: openPage(download.pageToOpen)
+        case .newLink:
+            downloads.awaitLink(id, true)
+            openPage(download.pageToOpen)
+        case .stopWaiting: downloads.awaitLink(id, false)
+        case .enterLink: enterLink(for: id)
+        case .addLogin:
+            sheet = .login(LoginFields(host: LoginFields(host: download.url).site ?? "", download: id))
+        case .getPrograms:
+            #if os(macOS)
+                openSettings(.videos)
+            #endif
+        case .checkProxy:
+            #if os(macOS)
+                openSettings(.network)
+            #endif
         }
     }
 
+    func limitSpeed(of ids: Set<DownloadID>) {
+        sheet = SpeedLimitForm(downloads.targets(of: .limitSpeed, in: ids)).map(DownloadSheet.limit)
+    }
+
+    func rename(_ id: DownloadID) {
+        sheet = downloads.targets(of: .rename, in: [id]).first.map { .name(NameForm($0.base)) }
+    }
+
+    func enterLink(for id: DownloadID) {
+        sheet = downloads.list[id].map { .link(LinkForm($0.base)) }
+    }
+
+    func planStart(of ids: Set<DownloadID>) {
+        sheet = StartForm(downloads.targets(of: .startLater, in: ids).map(\.base)).map(DownloadSheet.start)
+    }
+
     func copyLinks(of ids: Set<DownloadID>) {
-        copy(downloads.targets(of: .remove, in: ids).map(\.download.url).filter { !$0.isEmpty }.joined(separator: "\n"))
+        copy(downloads.targets(of: .remove, in: ids).map(\.base.url).filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 }
 
@@ -47,8 +85,14 @@ struct MainButton: View {
     let item: DownloadItem
     let host: any DownloadHost
 
+    private var downloads: DownloadsModel { host.downloads }
+
     var body: some View {
         switch item.state {
+        case .completed where item.base.isPage && host.abilities.fetchesVideos:
+            button("Look for a Video", "film") { downloads.lookForVideo(item.id) }
+        case .completed where item.base.unpacked != nil:
+            button("Open Unpacked Folder", "folder") { host.openUnpacked(item.id) }
         case .completed, .seeding:
             #if os(macOS)
                 button("Show in Finder", "magnifyingglass") { host.showFiles(of: [item.id]) }
@@ -56,14 +100,16 @@ struct MainButton: View {
                 ShareLink(item: item.download.file)
             #endif
         case .paused:
-            button("Resume", "play.fill") { host.downloads.perform(.resume, on: [item.id]) }
+            button("Resume", "play.fill") { downloads.perform(.resume, on: [item.id]) }
         case .cancelled:
-            button(item.state.resumeLabel, "arrow.clockwise") { host.downloads.perform(.resume, on: [item.id]) }
+            button(item.state.resumeLabel, "arrow.clockwise") { downloads.perform(.resume, on: [item.id]) }
         case .failed:
-            let step = item.download.advice(canChooseFolder: host.canChooseFolder).steps[0]
+            let step = item.base.advice(host.abilities).steps[0]
             button(step.title, step.symbol) { host.take(step, for: item.id) }
+        case .queued where item.base.startAt != nil:
+            button("Start Now", "play.fill") { downloads.perform(.startNow, on: [item.id]) }
         default:
-            button("Pause", "pause.fill") { host.downloads.perform(.pause, on: [item.id]) }
+            button("Pause", "pause.fill") { downloads.perform(.pause, on: [item.id]) }
         }
     }
 

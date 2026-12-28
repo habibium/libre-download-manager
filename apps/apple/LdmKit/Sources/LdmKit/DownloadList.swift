@@ -8,6 +8,8 @@ public final class DownloadItem: Identifiable {
     /// Changes several times a second while the download runs. Views that read it are redrawn as
     /// often, so everything that only needs one of the others reads those.
     public private(set) var download: Download
+    /// The same without mere progress: as it was when anything else changed last.
+    public private(set) var base: Download
     public private(set) var filename: String
     public private(set) var state: DownloadState
     public private(set) var priority: DownloadPriority
@@ -18,6 +20,7 @@ public final class DownloadItem: Identifiable {
     init(_ download: Download) {
         id = download.id
         self.download = download
+        base = download
         filename = download.filename
         state = download.state
         priority = download.priority
@@ -31,6 +34,7 @@ public final class DownloadItem: Identifiable {
         if new.priority != priority { priority = new.priority }
         if new.isVerified != isVerified { isVerified = new.isVerified }
         if new.kind != kind { kind = new.kind }
+        if !new.isSame(exceptProgress: base) { base = new }
         if new != download { download = new }
     }
 }
@@ -63,9 +67,17 @@ public final class DownloadList {
     public private(set) var canClear = false
     /// Something is running or being sent.
     public private(set) var isBusy = false
+    /// Something would start if it were allowed to.
+    public private(set) var hasWaiting = false
+    /// The ids of the categories that have downloads.
+    public private(set) var categories: Set<String> = []
 
     public var filter = DownloadFilter.all {
         didSet { if filter != oldValue { refresh() } }
+    }
+    /// Only this one, whatever `filter` says besides. `nil` for all.
+    public var category: String? {
+        didSet { if category != oldValue { refresh() } }
     }
     public var search = "" {
         didSet { if search != oldValue { refresh() } }
@@ -88,13 +100,16 @@ public final class DownloadList {
         set { self.filter = filter }
     }
 
+    public subscript(isInCategory category: String?) -> Bool {
+        get { self.category == category }
+        set { self.category = newValue ? category : nil }
+    }
+
     public var isEmpty: Bool { items.isEmpty }
 
-    /// Whether `new` differs from the known entry in nothing that moves it between filters or
-    /// changes what can be done with it.
+    /// Whether nothing but numbers of the known entry change.
     func isMereProgress(_ new: Download) -> Bool {
-        guard let known = byID[new.id] else { return false }
-        return known.state == new.state && known.filename == new.filename && known.priority == new.priority
+        byID[new.id]?.base.isSame(exceptProgress: new) ?? false
     }
 
     func upsert(_ download: Download) {
@@ -143,17 +158,25 @@ public final class DownloadList {
     }
 
     private func refresh() {
+        let categories = Set(items.compactMap(\.base.category))
+        if categories != self.categories { self.categories = categories }
+        if let category, !categories.contains(category) {
+            // Comes back here through `didSet`.
+            self.category = nil
+            return
+        }
         let wanted = search.trimmingCharacters(in: .whitespaces)
         set(
             \.visible,
             items.filter { item in
-                filter.accepts(item.state)
+                filter.accepts(item.state) && (category == nil || item.base.category == category)
                     && (wanted.isEmpty || item.filename.localizedCaseInsensitiveContains(wanted))
             })
         set(\.canPauseAny, items.contains { $0.state.canPause })
         set(\.canResumeAny, items.contains { $0.state == .paused })
         set(\.canClear, items.contains { $0.state.isFinished })
         set(\.isBusy, items.contains { $0.state.isActive || $0.state == .seeding })
+        set(\.hasWaiting, items.contains { $0.state == .queued && $0.base.startAt == nil })
     }
 
     private func set(_ property: ReferenceWritableKeyPath<DownloadList, [DownloadItem]>, _ value: [DownloadItem]) {

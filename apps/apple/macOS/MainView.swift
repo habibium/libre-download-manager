@@ -4,6 +4,8 @@ import SwiftUI
 struct MainView: View {
     @Bindable var app: AppModel
     @State private var form: AddForm?
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.controlActiveState) private var activeState
 
     private var downloads: DownloadsModel { app.downloads }
 
@@ -39,20 +41,28 @@ struct MainView: View {
             }
             .onOpenURL { downloads.open([$0]) }
             .sheet(item: $form) { form in
-                AddView(form: form) { added in
-                    added.forEach(downloads.added)
-                    if let newest = added.last { downloads.reveal(newest) }
-                    Task { await Notifications.askForPermission() }
-                }
+                AddView(form: form, done: added, reveal: downloads.reveal)
             }
-            .sheet(item: $app.limited) { form in
-                SpeedLimitView(form: form, apply: downloads.setSpeedLimit)
-                    .frame(width: 360)
+            .sheet(item: $app.page) { page in
+                PageView(form: page, done: added)
             }
+            .sheets(of: app, $app.sheet)
             .alerts(of: downloads)
             .onChange(of: canShowOffer, initial: true) { showOffer() }
+            .onChange(of: canOfferClipboard, initial: true) { if canOfferClipboard { app.windowGotFocus() } }
+            .onAppear { app.showSettings = { openSettings() } }
             .task { await downloads.watch() }
             .followsAppearanceOfTests()
+    }
+
+    private func added(_ added: [DownloadID]) {
+        added.forEach(downloads.added)
+        if let newest = added.last { downloads.reveal(newest) }
+        Task { await Notifications.askForPermission() }
+    }
+
+    private var canOfferClipboard: Bool {
+        activeState == .key && downloads.connection == .connected && form == nil && app.page == nil
     }
 
     /// Links can arrive before the engine has answered.
@@ -62,6 +72,7 @@ struct MainView: View {
 
     private func showOffer() {
         guard canShowOffer, let settings = downloads.settings, let offer = downloads.takeOffer() else { return }
+        app.clipboard.dismiss()
         if let form {
             form.add(offer)
         } else {

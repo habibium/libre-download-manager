@@ -327,6 +327,8 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
 
     public void ShowVideoPrograms() => ShowSettings()?.ShowVideoPrograms();
 
+    public void ShowProxySettings() => ShowSettings()?.ShowNetwork();
+
     /// <summary>Null until the settings are known.</summary>
     private SettingsPage? ShowSettings()
     {

@@ -150,9 +150,10 @@ public sealed class NewAbilitiesTests : IDisposable
         }
         await Eventually.True(() => main.Plans.IsWaiting);
         Assert.StartsWith("Downloads wait until ", main.Plans.WaitNote, StringComparison.Ordinal);
-        await main.RunAsync([Only], DownloadCommand.Resume);
-        await session.CallAsync(Methods.UpdateSettings, new SettingsPatch { DownloadHours = new TimeWindow() });
+        Assert.Equal("Start now", Only.MainLabel);
+        await main.RunAsync([Only], DownloadCommand.StartNow);
         await Eventually.True(() => Only.Info.State == DownloadState.Completed && !main.Plans.IsWaiting);
+        Assert.Empty(shell.Messages);
     });
 
     [Fact]

@@ -78,6 +78,7 @@ it copies anything.
 | Browsers | `ldm-native-host --register` | `ldm-native-host --unregister`, which leaves the entries of others |
 | `PATH` of the user | adds the folder, can be deselected | removes it |
 | Start menu | adds the app | removes it |
+| Start at login | keeps the choice of the user | removes it |
 | Magnet links, `.torrent` files | open with the app, can be deselected. Not selected if another program has them | removes the entries of the app only |
 | Settings, list | kept | asks, and keeps them when silent |
 | Downloaded files | kept | kept |

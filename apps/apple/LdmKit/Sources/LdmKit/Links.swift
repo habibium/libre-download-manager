@@ -1,16 +1,20 @@
 import Foundation
 
-/// Finds web and magnet links in text from the clipboard, a drop, a share or the add dialog.
+/// Finds links in text from the clipboard, a drop, a share or the add dialog.
 public enum Links {
     public static func isLink(_ text: some StringProtocol) -> Bool {
-        isMagnet(text) || isWebLink(text)
+        isMagnet(text) || has(["http", "https", "ftp", "ftps"], text)
     }
 
+    /// What a browser can open.
     public static func isWebLink(_ text: some StringProtocol) -> Bool {
+        has(["http", "https"], text)
+    }
+
+    private static func has(_ schemes: Set<String>, _ text: some StringProtocol) -> Bool {
         guard let separator = text.range(of: "://") else { return false }
-        let scheme = text[..<separator.lowerBound].lowercased()
         let host = text[separator.upperBound...].prefix { !"/?#".contains($0) }
-        return (scheme == "http" || scheme == "https") && !host.isEmpty && !hasGaps(text)
+        return schemes.contains(text[..<separator.lowerBound].lowercased()) && !host.isEmpty && !hasGaps(text)
     }
 
     public static func isMagnet(_ text: some StringProtocol) -> Bool {
@@ -71,6 +75,16 @@ public enum Links {
                 .filter { !$0.isEmpty })
     }
 
+    /// What can be said about a line before the engine has read it.
+    static func guess(_ line: String) -> FoundLink {
+        FoundLink(url: line, kind: isTorrent(line) ? .torrent : .file)
+    }
+
+    /// The site in a link, such as "example.org".
+    public static func host(of link: String) -> String? {
+        URLComponents(string: link)?.host.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     static func unique(_ items: [String]) -> [String] {
         var seen = Set<String>()
         return items.filter { seen.insert($0).inserted }
@@ -81,10 +95,13 @@ public enum Links {
 public struct Offer: Sendable, Equatable, Codable {
     public var links: [String]
     public var torrents: [TorrentData]
+    /// The links are pages on which to look for a video.
+    public var areVideos: Bool?
 
-    public init(links: [String] = [], torrents: [TorrentData] = []) {
+    public init(links: [String] = [], torrents: [TorrentData] = [], areVideos: Bool? = nil) {
         self.links = links
         self.torrents = torrents
+        self.areVideos = areVideos
     }
 
     public var isEmpty: Bool { links.isEmpty && torrents.isEmpty }
@@ -104,6 +121,7 @@ public struct Offer: Sendable, Equatable, Codable {
     public mutating func append(_ other: Offer) {
         links = Links.unique(links + other.links)
         torrents += other.torrents.filter { !torrents.contains($0) }
+        areVideos = areVideos ?? other.areVideos
     }
 }
 
