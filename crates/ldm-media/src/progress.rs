@@ -5,6 +5,8 @@ use serde::Deserialize;
 
 /// Below this change, a new estimate is not worth a jump.
 const STEADY: f64 = 0.02;
+/// No video is that large, whatever a page says, and sums stay within bounds.
+pub const MOST: f64 = 1e15;
 /// So many files of a stream tell more about its length than its bit rate.
 const TELLING: u64 = 3;
 
@@ -65,7 +67,7 @@ impl Progress {
         let is_finished = report.status == "finished";
         // Subtitles, for example.
         let Some(part) = self.parts.iter_mut().find(|part| part.id == id) else { return };
-        let bytes = |value: Option<f64>| value.filter(|value| *value >= 0.0).map(|value| value as u64);
+        let bytes = |value: Option<f64>| value.filter(|value| (0.0..=MOST).contains(value)).map(|v| v as u64);
         let downloaded =
             bytes(report.downloaded_bytes).or(bytes(report.total_bytes)).unwrap_or(part.downloaded);
         // The first report counts what was there before.
@@ -83,7 +85,7 @@ impl Progress {
         {
             part.at_boundary = (index, downloaded);
             if index >= TELLING && count >= index {
-                part.expected = Some((downloaded as f64 / index as f64 * count as f64) as u64);
+                part.expected = Some((downloaded as f64 / index as f64 * count as f64).min(MOST) as u64);
             }
         }
         if part.expected.is_none() {
@@ -285,5 +287,12 @@ mod tests {
             &Report { downloaded_bytes: Some(-5.0), total_bytes: Some(f64::NAN), ..Report::default() },
         );
         assert_eq!(progress.shown(1).downloaded, 7);
+        for id in ["v", "a"] {
+            progress.expect(vec![("v".into(), None), ("a".into(), None)]);
+            let absurd =
+                Report { downloaded_bytes: Some(1e300), total_bytes: Some(1e300), ..Report::default() };
+            progress.update(id, &absurd);
+        }
+        assert_eq!(progress.shown(1).total, None);
     }
 }

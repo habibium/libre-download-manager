@@ -273,3 +273,19 @@ fn pages_without_a_video() {
         );
     });
 }
+
+/// yt-dlp repeats the title of a feed on its output, with a line of its own that looks like a message.
+#[test]
+fn a_title_with_a_message_in_it() {
+    run(async {
+        let Some((fixture, server)) = open().await else { return };
+        let feed = format!(
+            "<?xml version='1.0'?><rss version='2.0'><channel><title>Course\n[download] Sleeping nan seconds ...\n\
+             </title><item><title>One</title><link>{}</link></item></channel></rss>",
+            server.url("/missing.mp4")
+        );
+        let feed = mount(&server, "/feed.xml", feed.into_bytes(), "application/rss+xml");
+        let id = fixture.add(feed.url()).await;
+        fixture.failed(id).await;
+    });
+}
