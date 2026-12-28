@@ -127,7 +127,7 @@ class Talk {
     );
   }
 
-  async #choose({ format, height, again, wholeFile }) {
+  async #choose({ format, height, again, wholeFile, count }) {
     this.#choice = {
       format: ["audio", "mp3"].includes(format) ? format : "best",
       height: Number.isInteger(height) ? height : undefined,
@@ -140,6 +140,14 @@ class Talk {
       if (result.file && this.#choice.format !== "best") {
         this.#choice = undefined;
         this.#say({ type: "found", ...forPanel(result), isOnlyWhole: true });
+        return;
+      }
+      // Whoever was faster than the search has only seen a single video.
+      const several = result.video?.entries.length ?? 0;
+      if (several > 0 && !(count > 0)) {
+        this.#choice = undefined;
+        if (this.#isOpen) this.#say({ type: "found", ...forPanel(result), isNews: true });
+        else notify(`This is a list with ${several === 1 ? "1 video" : `${several} videos`}. Open it again to choose.`, this.#target);
         return;
       }
       const counts = await add(result, this.#choice, this.#target);
