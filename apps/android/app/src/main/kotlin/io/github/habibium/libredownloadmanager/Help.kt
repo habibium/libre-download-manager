@@ -66,7 +66,8 @@ data class Help(@param:StringRes val text: Int, val steps: List<Step>) {
                     Help(R.string.help_password, Step.AddLogin, Step.OpenLink, Step.Retry)
                 says("yt-dlp", "programs for videos", "needs ffmpeg") -> Help(R.string.help_programs, Step.CheckPrograms, Step.Retry)
                 says("no video") -> Help(R.string.help_no_video, Step.OpenLink, Step.Retry)
-                says("logged in", "log in", "not a robot") -> Help(R.string.help_video_login, Step.OpenLink, Step.Retry)
+                says("not a robot") -> Help(R.string.wants_proof_text, Step.Retry, Step.OpenLink)
+                says("logged in", "log in") -> Help(R.string.help_video_login, Step.OpenLink, Step.Retry)
                 says("(DRM)", "password of its own", "some countries only", "not available any more", "is private") ->
                     Help(R.string.help_video_refused, Step.OpenLink, Step.Retry)
                 says("not live right now", "has not started yet") -> Help(R.string.help_video_later, Step.Retry, Step.OpenLink)

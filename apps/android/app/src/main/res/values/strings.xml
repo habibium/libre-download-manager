@@ -359,6 +359,8 @@
     <string name="looking_text">You can also add it now, with the quality from the settings</string>
     <string name="add_saves_page">“Add” saves the page itself.</string>
     <string name="video_needs_login">This app cannot log in to sites with videos.</string>
+    <string name="wants_proof">The site wants to know that you are not a robot</string>
+    <string name="wants_proof_text">It asks some networks for that, and not always. Try again later or in another network.</string>
     <string name="video_name_text">Leave it empty to use the title</string>
     <string name="live_now">Live now</string>
     <string name="quality">Quality</string>

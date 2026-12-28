@@ -104,13 +104,19 @@ private fun Failure(error: EngineException, onRetry: () -> Unit) = Column(
     Arrangement.spacedBy(8.dp),
 ) {
     val nothing = error is EngineException.NoMedia
+    // The engine advises to use the browser with its extension, which phones do not have.
+    val wantsProof = "not a robot" in error.reason
     Text(
-        error.reason,
+        if (wantsProof) stringResource(R.string.wants_proof) else error.reason,
         color = if (nothing) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodyLarge,
     )
     if (nothing) Note(stringResource(R.string.add_saves_page))
-    if (error is EngineException.NeedsLogin) Note(stringResource(R.string.video_needs_login))
+    if (wantsProof) {
+        Note(stringResource(R.string.wants_proof_text))
+    } else if (error is EngineException.NeedsLogin) {
+        Note(stringResource(R.string.video_needs_login))
+    }
     if (!nothing) TextButton(onRetry, Modifier.align(Alignment.End)) { Text(stringResource(R.string.try_again)) }
 }
 

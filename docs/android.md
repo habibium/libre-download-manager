@@ -32,7 +32,7 @@ This compiles the engine for each ABI, generates its Kotlin side and puts the AP
 | `app-arm64-v8a-release.apk` | nearly every phone and tablet |
 | `app-armeabi-v7a-release.apk` | old 32-bit devices |
 | `app-x86_64-release.apk` | emulators and Chromebooks |
-| `app-universal-release.apk` | all of them, at nearly twice the size |
+| `app-universal-release.apk` | all of them, at two and a half times the size |
 
 `-Pldm.abis=arm64-v8a` builds for one ABI only, which is quicker. `-Pldm.videos=false` leaves out the programs for videos.
 
@@ -191,7 +191,15 @@ The script fetches each file once, into `caches/ldm-programs` of Gradle, and sto
 signature of FFmpeg and the hashes that python.org has signed were compared when these versions were chosen. All of these licences
 go together with the GPL 3.
 
-@SIZES@
+What they add to the download of the app for `arm64-v8a`, which has 6.2 MB without them and 19.5 MB with them:
+
+| Python with its modules | yt-dlp | The rest of Python | OpenSSL | FFmpeg | QuickJS-ng |
+|---|---|---|---|---|---|
+| 3.6 MB | 2.9 MB | 2.4 MB | 2.1 MB | 1.7 MB | 0.5 MB |
+
+There is one edition of the app, with videos. Two of them would have the same name in the system and replace each other, so that
+whoever takes the wrong file for an update would lose the videos or wonder where they are. For comparison, Seal 1.13.1 has 43 MB and
+YTDLnis 1.9.2 has 71.
 
 - **No packages of others for all of it.** [youtubedl-android](https://github.com/yausername/youtubedl-android), which Seal uses, is from
   November 2025, and has an FFmpeg with everything, 35 MB for each ABI. Those of YTDLnis are recent, but as large, and built by hand on

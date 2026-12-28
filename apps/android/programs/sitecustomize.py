@@ -25,6 +25,9 @@ class Libraries:
 
 def keep_compiled(folder):
     """An archive holds no compiled modules, and to compile yt-dlp takes seconds at every start."""
+    # Only now, because it is found among the libraries.
+    import zlib
+
     compile_source = zipimport._compile_source
     key = int.from_bytes(sys.version.encode()[:8], "little")
 
@@ -38,14 +41,14 @@ def keep_compiled(folder):
         try:
             with open(file, "rb") as kept:
                 if kept.read(8) == head:
-                    return marshal.loads(kept.read())
-        except (OSError, ValueError, EOFError, TypeError):
+                    return marshal.loads(zlib.decompress(kept.read()))
+        except (OSError, ValueError, EOFError, TypeError, zlib.error):
             pass
         code = compile_source(pathname, source, *more)
         temporary = f"{file}.{os.getpid()}"
         try:
             with open(temporary, "xb") as new:
-                new.write(head + marshal.dumps(code))
+                new.write(head + zlib.compress(marshal.dumps(code), 1))
             os.replace(temporary, file)
         except OSError:
             pass
