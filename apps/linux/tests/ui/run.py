@@ -816,6 +816,36 @@ def an_expired_link_gets_a_new_one(case):
 
 
 @test
+def the_page_of_an_expired_link_is_opened(case):
+    """In a browser that only writes down what it was asked for."""
+    opened = case.session.folder / "opened"
+    browser = case.session.folder / "browser"
+    browser.write_text(f'#!/bin/sh\necho "$1" > {opened}\n')
+    browser.chmod(0o755)
+    programs = case.session.home / ".local/share/applications"
+    programs.mkdir(parents=True)
+    (programs / "browser.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Browser\nExec={browser} %u\n"
+        "MimeType=x-scheme-handler/http;x-scheme-handler/https;\n"
+    )
+    (case.session.home / ".config/mimeapps.list").write_text(
+        "[Default Applications]\nx-scheme-handler/http=browser.desktop\nx-scheme-handler/https=browser.desktop\n"
+    )
+    case.fake_engine("everyday")
+    view = case.view
+    case.session.resize(1240, 900)
+    view.key("ctrl+f")
+    view.type("Invoice")
+    view.click("Invoice archive.zip", "list item")
+    view.click("Get New Link", "button")
+    wait_for(opened.exists, "the browser")
+    assert opened.read_text().strip() == "https://accounts.example.org/invoices"
+    view.find("Click the download in the browser")
+    view.click("Stop Waiting", "button")
+    view.find("Get New Link", "button")
+
+
+@test
 def a_login_helps_where_a_server_asks_for_one(case):
     folder = case.session.folder / "site"
     folder.mkdir()
