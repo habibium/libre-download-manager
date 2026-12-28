@@ -87,6 +87,8 @@ class Session:
             "GSETTINGS_BACKEND": "memory",
             "ADW_DISABLE_PORTAL": "1",
             "GDK_DEBUG": "no-portals",
+            # Its mount would stay behind.
+            "GVFS_DISABLE_FUSE": "1",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.run}/bus",
             "AT_SPI_BUS_ADDRESS": f"unix:path={self.run}/a11y",
             "SWAYSOCK": str(self.run / "sway"),
