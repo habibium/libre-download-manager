@@ -164,8 +164,8 @@ impl Page {
         // As high as all of them need, so that a filter does not make it jump.
         let height = (found.picks.len() as u16).saturating_add(7).clamp(10, screen.height.max(10));
         let inside = canvas.frame(centered(screen, width, height), "Links on a page");
-        let title = if found.title.trim().is_empty() { &self.url } else { &found.title };
-        canvas.text(inside.x, inside.y, inside.width, title, Ink::Strong);
+        let title = if found.title.trim().is_empty() { mask(&self.url) } else { found.title.clone() };
+        canvas.text(inside.x, inside.y, inside.width, &title, Ink::Strong);
         let line = Rect { y: inside.y + 1, height: 1, ..inside };
         let shown = match found.chosen_type.and_then(|index| found.types.get(index)) {
             Some(name) => format!("{name}, {}", found.picks.shown()),

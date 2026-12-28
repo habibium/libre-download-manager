@@ -85,6 +85,9 @@ pub fn command(info: &DownloadInfo) -> Option<String> {
         ),
         Advice::ClickInBrowser => "Click the download in the browser, and it goes on here".into(),
         Advice::Login(host) => {
+            // Somebody may copy this into a shell, and strangers name servers.
+            let is_plain = |c: char| c.is_alphanumeric() || "-.:[]".contains(c);
+            let host = if host.chars().all(is_plain) { host.as_str() } else { "<server>" };
             format!("'ldm login {host}' saves a name and a password, then 'ldm resume {id}' tries again")
         }
         Advice::BrowserLogin => {
@@ -99,9 +102,7 @@ pub fn command(info: &DownloadInfo) -> Option<String> {
         Advice::OtherFolder => {
             format!("'ldm move {id} <folder>' takes another folder, then 'ldm resume {id}' goes on there")
         }
-        Advice::LookForVideo => {
-            format!("This is a web page. 'ldm video {}' looks for a video there", info.url)
-        }
+        Advice::LookForVideo => "This is a web page. 'ldm video <link>' looks for a video there".into(),
         Advice::Unpack => format!("'ldm unpack {id}' unpacks it into a folder"),
         Advice::StartNow => format!("'ldm start {id} --now' does not wait"),
         Advice::TryAgain => format!("'ldm resume {id}' tries again"),
@@ -138,6 +139,17 @@ mod tests {
         assert_eq!(on(&expired), Some(Advice::NewLink));
         assert!(command(&expired).unwrap().contains("ldm renew 3 --from-browser"));
         assert_eq!(on(&DownloadInfo { awaits_link: true, ..expired }), Some(Advice::ClickInBrowser));
+    }
+
+    #[test]
+    fn no_command_is_made_from_what_strangers_wrote() {
+        let mut page = info(1, "a.mp4", DownloadState::Completed, 5, Some(5));
+        (page.is_page, page.url) = (true, "http://ada:secret@e.com/$(reboot).mp4".into());
+        assert_eq!(command(&page).unwrap(), "This is a web page. 'ldm video <link>' looks for a video there");
+        let mut refused = failed("the server answered 401 Unauthorized");
+        assert!(command(&refused).unwrap().contains("'ldm login files.example.org:2121'"));
+        refused.url = "http://$(reboot).e.com/a.zip".into();
+        assert!(command(&refused).unwrap().contains("'ldm login <server>'"));
     }
 
     #[test]
