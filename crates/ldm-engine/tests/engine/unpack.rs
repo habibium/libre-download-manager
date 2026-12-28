@@ -167,6 +167,19 @@ fn unpacked_archives_can_go() {
     });
 }
 
+/// As with `tar`, only the first archive counts. The other one would be gone.
+#[test]
+fn an_archive_with_more_behind_its_end_stays() {
+    run(async {
+        let t = Fixture::with(patch(|s| (s.unpack, s.delete_unpacked) = (Some(true), Some(true)))).await;
+        let both = [many_files(1), many_files(2)].concat();
+        let id = t.add(mount(&t, "/both.tar", both).url()).await;
+        t.wait(id, "the content", |info| info.unpacked.is_some()).await;
+        assert_eq!(t.files(), ["both", "both.tar"]);
+        assert_eq!(files_in(&t.downloads().join("both")), ["0.txt"]);
+    });
+}
+
 #[test]
 fn stopping_it_leaves_the_archive() {
     run(async {

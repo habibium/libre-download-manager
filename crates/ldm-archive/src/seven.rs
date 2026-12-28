@@ -1,6 +1,6 @@
 //! 7z archives, through `sevenz-rust2`.
 
-use std::io::Read;
+use std::io::{self, Read, Seek, SeekFrom};
 
 use sevenz_rust2::{ArchiveEntry, ArchiveReader, EncoderMethod, Password};
 
@@ -11,8 +11,13 @@ use crate::{Error, Meter, decoding, read_up_to};
 const HAS_UNIX_MODE: u32 = 0x8000;
 const REPARSE_POINT: u32 = 0x400;
 const MAX_TARGET: u64 = 4096;
+/// Its first part tells where the table is.
+const START: usize = 32;
 
-pub fn unpack(source: Meter<'_>, folder: &mut Folder<'_>) -> Result<(), Error> {
+pub fn unpack(mut source: Meter<'_>, folder: &mut Folder<'_>) -> Result<(), Error> {
+    if has_more(&mut source).map_err(Error::Io)? {
+        folder.leave_out();
+    }
     let kilobytes = folder.memory() / 1024;
     let mut reader =
         ArchiveReader::new_with_memory_limit(source, Password::empty(), kilobytes).map_err(translated)?;
@@ -34,6 +39,18 @@ pub fn unpack(source: Meter<'_>, folder: &mut Folder<'_>) -> Result<(), Error> {
         (Some(error), _) => Err(error),
         (None, result) => result.map_err(translated),
     }
+}
+
+/// Whether anything follows the table at the end, such as another archive.
+fn has_more(source: &mut Meter<'_>) -> io::Result<bool> {
+    let mut start = [0; START];
+    let length = read_up_to(source, &mut start)?;
+    let number = |at: usize| u64::from_le_bytes(start[at..at + 8].try_into().unwrap_or_default());
+    let end = (START as u64).checked_add(number(12)).and_then(|table| table.checked_add(number(20)));
+    let has_more =
+        end.is_some_and(|end| length == START && source.file.metadata().is_ok_and(|f| f.len() > end));
+    source.seek(SeekFrom::Start(0))?;
+    Ok(has_more)
 }
 
 fn add(entry: &ArchiveEntry, content: &mut dyn Read, folder: &mut Folder<'_>) -> Result<(), Error> {
