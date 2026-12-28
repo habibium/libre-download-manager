@@ -257,8 +257,8 @@ fn show_settings(settings: &Settings, out: &mut impl Write) -> io::Result<()> {
 }
 
 pub fn print_json(out: &mut impl Write, value: &impl serde::Serialize) -> io::Result<()> {
-    serde_json::to_writer_pretty(&mut *out, value).map_err(io::Error::from)?;
-    writeln!(out)
+    let json = serde_json::to_string_pretty(value).map_err(io::Error::from)?;
+    writeln!(out, "{}", output::escape_hidden(&json))
 }
 
 /// An error of a call about a single download.
