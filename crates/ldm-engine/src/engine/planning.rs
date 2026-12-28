@@ -364,6 +364,15 @@ impl State {
             || self.plans.status.waits_until.is_some() && !record.plan.ignores_hours
     }
 
+    /// Whoever pauses a download does not want it before its hours any more.
+    pub(super) fn forget_wishes(&mut self, ids: &[DownloadId]) {
+        for id in ids {
+            if let Some(entry) = self.downloads.get_mut(id) {
+                entry.record.plan.ignores_hours = false;
+            }
+        }
+    }
+
     /// The user wants it now. True if that is all that kept it from running.
     pub(super) fn waive_plans(&mut self, id: DownloadId) -> Result<bool> {
         let is_closed = self.plans.status.waits_until.is_some();

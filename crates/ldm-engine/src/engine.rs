@@ -594,6 +594,7 @@ impl Engine {
         if !self.inner.lock().entry(id)?.record.state.can_pause() {
             return Err(Error::WrongState("only queued and running downloads can be paused"));
         }
+        self.inner.lock().forget_wishes(&[id]);
         self.inner.stop(&[id], DownloadState::Paused).await;
         self.get(id)
     }
@@ -700,6 +701,7 @@ impl Engine {
     pub async fn pause_all(&self) -> Result<()> {
         let _all = self.inner.changes.read().await;
         let ids = self.inner.ids_where(DownloadState::can_pause);
+        self.inner.lock().forget_wishes(&ids);
         self.inner.stop(&ids, DownloadState::Paused).await;
         Ok(())
     }
