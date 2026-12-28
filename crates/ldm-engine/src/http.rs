@@ -119,9 +119,14 @@ impl HttpTransport {
         let mut url = parse_url(&request.url)?;
         let mut headers = header_map(&request.headers)?;
         let mut route = request.route;
-        let mut login = own_login(&url).map(Arc::new).or(route.credentials.take());
+        // As for FTP, a name alone in the address stands for the saved password of this name.
+        let name = percent_decode(url.username());
+        let saved = route.credentials.take();
+        let saved =
+            saved.filter(|saved| url.password().is_none() && (name.is_empty() || name == saved.username));
         // Whoever puts it into the address has always seen it sent at once.
-        let is_eager = !url.username().is_empty();
+        let is_eager = saved.is_none() && !name.is_empty();
+        let mut login = saved.or_else(|| own_login(&url).map(Arc::new));
         let mut redirects = Vec::new();
         for _ in 0..=MAX_REDIRECTS {
             let (response, connection) =

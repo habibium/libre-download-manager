@@ -359,10 +359,25 @@ impl Record {
         Some(Leftover::Copy(home.directory.join(home.part?)))
     }
 
-    /// Cookies are not needed any more once the file is there.
+    /// Cookies and passwords are not needed any more once the file is there. Whoever loads it again needs a
+    /// saved login, or gives the password once more.
     pub fn forget_secrets(&mut self) {
         self.headers.clear();
+        self.url = crate::links::without_password(&self.url);
         self.media.iter_mut().for_each(|media| media.request.cookies.clear());
+    }
+
+    pub fn has_needless_secrets(&self) -> bool {
+        let is_referrer = |(name, _): &&(String, String)| name.eq_ignore_ascii_case("referer");
+        let referrer = self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str());
+        let is_over = self.state == DownloadState::Completed;
+        referrer.is_some_and(|page| crate::links::referrer_for(page, &self.url).as_deref() != Some(page))
+            || is_over && (!self.headers.is_empty() || crate::links::without_password(&self.url) != self.url)
+    }
+
+    /// What the server may hear about the page, for a record that is older than this rule.
+    pub fn trim_referrer(&mut self) {
+        crate::http::trim_referrer(&mut self.headers, &self.url);
     }
 
     /// All that the finished file has to match. A strong one from the user settles it.

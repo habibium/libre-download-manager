@@ -238,7 +238,9 @@ its files.
 - HTTP servers get them after a 401, as Digest (SHA-256, then MD5) if they offer it, else as Basic. How a server
   has asked is remembered, so that the parts of a file do not cost a question each.
 - Once they went over an encrypted connection, they never go over another one.
-- A login in the address of a download wins.
+- A login in the address of a download wins. If that is only a name, the saved password for this name counts.
+- With the end of a download, the password in its address is deleted like its cookies and headers, and only the name stays.
+  Whoever wants the file again needs a saved login, or types the password once more.
 
 ## Addresses
 

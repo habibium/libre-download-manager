@@ -127,6 +127,16 @@ fn plain_page(page: &str) -> Option<Url> {
     Some(page)
 }
 
+/// The same address without its password. A name stays, so that the saved password for it can be used.
+pub(crate) fn without_password(address: &str) -> String {
+    let Some((mut url, is_ftps)) = read(address).filter(|(url, _)| url.password().is_some()) else {
+        return address.to_owned();
+    };
+    // Whatever has a password can be without one.
+    let _ = url.set_password(None);
+    if is_ftps { format!("ftps{}", &url.as_str()[3..]) } else { url.into() }
+}
+
 /// They would end one command of FTP and begin another.
 fn has_control_characters(url: &Url) -> bool {
     let parts = [url.username(), url.password().unwrap_or_default(), url.path()];
@@ -239,6 +249,19 @@ mod tests {
             assert_eq!(referrer_for(strange, "http://a.example/"), None, "{strange}");
         }
         assert_eq!(page_address(page).as_deref(), Some("https://a.example/album/1?token=x"));
+    }
+
+    #[test]
+    fn addresses_without_passwords() {
+        for (address, expected) in [
+            ("https://me:secret@a.example/x?y#z", "https://me@a.example/x?y#z"),
+            ("ftps://me:secret@a.example/x", "ftps://me@a.example/x"),
+            ("https://me@a.example/x", "https://me@a.example/x"),
+            ("https://a.example/x", "https://a.example/x"),
+            ("magnet:?xt=urn:btih:1", "magnet:?xt=urn:btih:1"),
+        ] {
+            assert_eq!(without_password(address), expected);
+        }
     }
 
     #[test]

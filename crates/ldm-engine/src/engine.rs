@@ -351,7 +351,11 @@ impl Engine {
                 }
                 let settings = store.load_settings();
                 let mut records = store.load_downloads()?;
-                records.iter_mut().for_each(recover);
+                for record in &mut records {
+                    if recover(record) {
+                        let _ = store.save_download(record.clone());
+                    }
+                }
                 let statistics = store.load_statistics();
                 let logins = store.load_logins();
                 Ok((store, settings, records, statistics, logins))
@@ -1487,8 +1491,21 @@ impl Handle {
     }
 }
 
-/// Brings a record from a previous run into a state to continue from.
-fn recover(record: &mut Record) {
+/// Brings a record from a previous run into a state to continue from. True if it held more than it should, as
+/// the first versions kept passwords.
+fn recover(record: &mut Record) -> bool {
+    let has_secrets = record.has_needless_secrets();
+    if has_secrets {
+        record.trim_referrer();
+        if record.state == DownloadState::Completed {
+            record.forget_secrets();
+        }
+    }
+    go_on(record);
+    has_secrets
+}
+
+fn go_on(record: &mut Record) {
     record.finish_move();
     if record.state.is_active() && !record.handed_over {
         record.state = DownloadState::Queued;
