@@ -20,6 +20,7 @@ use crate::add::with_source;
 use crate::links::{kind_name, name};
 use crate::look::Ink;
 use crate::output::{clean, priority_name, wrap};
+use crate::secret::mask;
 use crate::torrent::{self, Source, is_torrent_link};
 use crate::video::{about, file_name};
 use crate::{calendar, links};
@@ -1180,7 +1181,7 @@ pub fn describe_failures(total: usize, failures: &[(String, String)]) -> String 
         return failures[0].1.clone();
     }
     let mut lines = vec![format!("{} of {total} links could not be added:", failures.len())];
-    lines.extend(failures.iter().take(SHOWN).map(|(link, message)| format!("{link}: {message}")));
+    lines.extend(failures.iter().take(SHOWN).map(|(link, message)| format!("{}: {message}", mask(link))));
     if failures.len() > SHOWN {
         lines.push(format!("… and {} more", failures.len() - SHOWN));
     }

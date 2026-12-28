@@ -64,7 +64,8 @@ struct PageLinkRow: View {
 
     var body: some View {
         CheckRow(
-            title: row.link.title, symbol: symbol, help: row.link.url, isOn: form.chosen.contains(row.id),
+            title: row.link.title, symbol: symbol, help: Links.withoutPassword(row.link.url),
+            isOn: form.chosen.contains(row.id),
             toggle: { form.toggle(row.id) }
         ) {
             if row.link.label != row.link.title { Text(row.link.label) }

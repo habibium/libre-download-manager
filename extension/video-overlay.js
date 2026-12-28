@@ -7,13 +7,36 @@ globalThis.ldmVideoOverlay ??= (() => {
   /** Like the controls of a player. */
   const IDLE_MS = 2_500;
   const LEAVE_MS = 250;
-  /** Nobody reads and clicks faster. It also stops a double click on the button from choosing something. */
+  /** Nobody reads and clicks faster what has just appeared or moved. It also stops a double click from choosing something. */
   const READ_MS = 350;
   const DONE_MS = 3_500;
   const MARGIN = 12;
   const SMALLEST = { width: 160, height: 90 };
   /** Below this, the button has no text. */
   const NARROW = 330;
+  const IN_TOP_LAYER = ":popover-open, :modal, :fullscreen";
+  /** Lets no part of the page get around the question whether it lies above the button or panel. */
+  const EVERYWHERE = Object.entries({
+    position: "fixed",
+    inset: 0,
+    "min-width": 0,
+    "min-height": 0,
+    "max-width": "none",
+    "max-height": "none",
+    width: "auto",
+    height: "auto",
+    margin: 0,
+    visibility: "visible",
+    "pointer-events": "auto",
+    transform: "none",
+    translate: "none",
+    scale: "none",
+    rotate: "none",
+    "clip-path": "none",
+    "mask-image": "none",
+    interactivity: "auto",
+    transition: "none",
+  }).map(([name, value]) => `${name}: ${value} !important;`).join("");
   /** A page that keeps changing the element does so on purpose. */
   const MOST_REPAIRS = 5;
   const INTACT = {
@@ -85,6 +108,8 @@ globalThis.ldmVideoOverlay ??= (() => {
   let isOff = false;
   let lastMove = 0;
   let shownAt = 0;
+  /** Whether nothing was above when the mouse was pressed. A menu that covers something closes before the click. */
+  let wasSeen = false;
   let repairs = 0;
   let placed;
   let timer;
@@ -97,11 +122,14 @@ globalThis.ldmVideoOverlay ??= (() => {
 
   /** `!important` wins over every rule of the page, and `all` over what it says about elements in general. */
   function styleHost(left, top, limits = "") {
+    if (Math.abs(left - placed?.left) > 1 || Math.abs(top - placed?.top) > 1) shownAt = performance.now();
     placed = { left, top };
+    // The page may have a zoom of its own, which is in the place of the video already.
+    const zoom = 1 / (host.parentElement?.currentCSSZoom ?? 1);
     host.setAttribute(
       "style",
       `all: initial !important; position: fixed !important; display: block !important; inset: auto !important;
-       left: ${left}px !important; top: ${top}px !important; ${limits}
+       left: ${left}px !important; top: ${top}px !important; ${limits} zoom: ${zoom} !important;
        color-scheme: light dark !important; z-index: 2147483647 !important; pointer-events: auto !important;`,
     );
     observer.takeRecords();
@@ -131,6 +159,59 @@ globalThis.ldmVideoOverlay ??= (() => {
     shownAt = performance.now();
   });
 
+  /** The second one is for what is just about to leave it. */
+  const isInTopLayer = (element) => element.matches(IN_TOP_LAYER) || getComputedStyle(element).overlay === "auto";
+
+  function* topLayerOf(scope) {
+    for (const element of scope.querySelectorAll("*")) {
+      if (element !== host && isInTopLayer(element)) yield element;
+      const shadow = shadowOf(element);
+      if (shadow) yield* topLayerOf(shadow);
+    }
+  }
+
+  /** The innermost element at a point, also in the shadow root that holds ours. */
+  function topAt(x, y) {
+    let top = document.elementsFromPoint(x, y)[0];
+    for (let shadow; top !== host && (shadow = top && shadowOf(top))?.contains(host); ) top = shadow.elementsFromPoint(x, y)[0];
+    return top;
+  }
+
+  /**
+   * Whether the user sees what is at this point. A page could cover it with something that lets clicks through, or
+   * with a shadow or backdrop, which are no elements. Only what else is in the top layer can lie above, so all of
+   * that is stretched for a moment, before anything is drawn. A frame cannot know what is around it.
+   */
+  function isSeen(x, y) {
+    if (CSS.supports("selector(:active-view-transition)") && document.querySelector(":active-view-transition")) return false;
+    const others = [...topLayerOf(document)];
+    const before = others.map((other) => [other.getAttribute("style"), other.scrollLeft, other.scrollTop]);
+    for (const other of others) other.setAttribute("style", EVERYWHERE);
+    const isOnTop = topAt(x, y) === host;
+    // What the pointer cannot reach even so might be anywhere.
+    const areKnown = others.every((other) => !other.checkVisibility() || other.getRootNode().elementsFromPoint(x, y).includes(other));
+    // With its own transitions back at once, it would move from there to its place.
+    for (const [index, other] of others.entries()) other.setAttribute("style", `${before[index][0] ?? ""}; transition: none !important`);
+    for (const other of others) getComputedStyle(other).width;
+    for (const [index, other] of others.entries()) {
+      const [style, left, top] = before[index];
+      if (style === null) other.removeAttribute("style");
+      else other.setAttribute("style", style);
+      if (left || top) other.scrollTo({ left, top, behavior: "instant" });
+    }
+    // None of them has gone meanwhile, by a script of the page that hears of the change.
+    return isOnTop && areKnown && others.every(isInTopLayer);
+  }
+
+  /** Above everything else, where it was when it appeared. */
+  function raise() {
+    const focused = root.activeElement;
+    host.hidePopover();
+    host.showPopover();
+    focused?.focus({ preventScroll: true });
+    shownAt = performance.now();
+  }
+
   /**
    * Browsers ignore clicks on everything outside of an element in full screen or a modal dialog, so there it
    * has to be inside.
@@ -152,10 +233,15 @@ globalThis.ldmVideoOverlay ??= (() => {
       host.popover = "manual";
       root = host.attachShadow({ mode: "closed" });
       // Those of the mouse are taken before the page sees them, see `receive`.
+      root.addEventListener("pointerdown", (event) => {
+        if (event.isTrusted) wasSeen = isSeen(event.clientX, event.clientY);
+      });
       root.addEventListener("click", (event) => {
         event.stopPropagation();
-        if (event.isTrusted) press(event.target);
+        if (event.isTrusted) press(event.target, event);
       });
+      // Pages can lift the element as well, which would only hide that something was above it.
+      host.addEventListener("beforetoggle", () => (shownAt = performance.now()));
     }
     const style = document.createElement("style");
     style.textContent = STYLE;
@@ -382,8 +468,13 @@ globalThis.ldmVideoOverlay ??= (() => {
     if (hadFocus && focusedBefore?.isConnected) focusedBefore.focus({ preventScroll: true });
   }
 
-  function press(node) {
-    if (performance.now() - shownAt < READ_MS && panel) return;
+  function press(node, { detail, clientX, clientY }) {
+    if (performance.now() - shownAt < READ_MS) return;
+    if (!node) return;
+    const { left, top, width, height } = node.getBoundingClientRect();
+    // The keyboard has no place.
+    if (!(detail > 0 ? wasSeen && isSeen(clientX, clientY) : isSeen(left + width / 2, top + height / 2))) return raise();
+    if (performance.now() - shownAt < READ_MS) return;
     if (panel) panel.press(node);
     else if (button && node?.closest?.(".button")) openPanel(describe(video), topSite());
   }
@@ -407,9 +498,13 @@ globalThis.ldmVideoOverlay ??= (() => {
     if (isByKeyboard) return;
     event.stopImmediatePropagation();
     if (!event.isTrusted) return;
-    // Pressing the mouse takes the focus along, before the click.
-    if (event.type === "pointerdown" && !panel) focusedBefore = document.activeElement;
-    if (event.type === "click") press(root.elementFromPoint(event.clientX, event.clientY));
+    if (event.type === "beforetoggle") shownAt = performance.now();
+    if (event.type === "pointerdown") {
+      wasSeen = isSeen(event.clientX, event.clientY);
+      // Pressing the mouse takes the focus along, before the click.
+      if (!panel) focusedBefore = document.activeElement;
+    }
+    if (event.type === "click") press(root.elementFromPoint(event.clientX, event.clientY), event);
     if (event.type === "keydown") onKey(event);
   }
 
@@ -429,7 +524,8 @@ globalThis.ldmVideoOverlay ??= (() => {
   /** Without the watcher, when the button is switched off and the context menu asks for a panel. */
   const shield = { host: undefined };
   if (!watch) {
-    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "keydown", "keypress", "keyup", "focusin"]) {
+    const types = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "keydown", "keypress", "keyup", "focusin", "beforetoggle"];
+    for (const type of types) {
       addEventListener(type, (event) => shield.host && receive(event), { capture: true });
     }
   }

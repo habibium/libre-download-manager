@@ -4,13 +4,17 @@ import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import {
-  downloadInfo, engineList, refusal, routes, secret, sendPage, site, until, useAnswers, useDemo,
+  downloadInfo, engineList, log, port, refusal, routes, secret, sendFile, sendPage, site, until, useAnswers, useDemo,
 } from "./test-extension-shared.mjs";
 
 /** Codes of the engine. */
 const [KNOWN, NO_VIDEO] = [5, 7];
-/** The panel ignores clicks on something new for a moment. */
-const READ_MS = 400;
+/** Button and panel ignore clicks on something new for a moment. */
+export const READ_MS = 400;
+/** The same server, but another site. */
+const OTHER_SITE = `http://localhost:${port}`;
+/** Two hosts of one site. */
+const [PAGES, FILES] = ["www", "files"].map((name) => `http://${name}.film.localhost:${port}`);
 
 const video = (attributes = "") =>
   `<video ${attributes} style="display:block;width:640px;height:360px;background:#246"></video>`;
@@ -63,6 +67,48 @@ Object.assign(routes, {
   "/posts": (_, response) =>
     sendPage(response, html("All posts", ["one", "two"].map((name) => `<article style="height:420px">
       <h2><a href="/posts/${name}?from=list">Post ${name}</a></h2>${video()}</article>`).join(""))),
+  "/base": (_, response) =>
+    sendPage(response, html("Cats", `<iframe style="border:0;width:640px;height:360px" srcdoc="<base href='${OTHER_SITE}/account'>
+      <title>Funny cats</title><body style='margin:0'>${video().replaceAll('"', "&quot;")}"></iframe>`)),
+  "/bad-links": (_, response) =>
+    sendPage(response, html("Two posts", ["one", "two"].map((name) => `<article style="height:420px">
+      <h2><a href="http://[${name}">Post</a></h2>${video()}</article>`).join(""))),
+  "/embeds": (_, response) => sendPage(response, html("Embeds", video(`src="${OTHER_SITE}/embedded.bin"`))),
+  "/siblings": (_, response) => sendPage(response, html("Siblings", video(`src="${FILES}/embedded.bin"`))),
+  "/lightbox": (_, response) =>
+    sendPage(response, html("Lightbox", `<style>
+        dialog { animation: come 5s; transition: all 5s; translate: 20px; margin: 20px; border: 0; padding: 0; outline: 0; }
+        @keyframes come { from { opacity: 0.5 } }
+      </style>
+      <dialog>${video()}</dialog><script>document.querySelector("dialog").showModal()</script>`)),
+  // Chromium wants to be told that this is for other sites. Firefox lists nothing secure for an address without encryption.
+  "/embedded.bin": (request, response) => {
+    const more = /Firefox/.test(request.headers["user-agent"]) ? "" : "; Secure; SameSite=None";
+    sendFile(request, response, "embedded.bin", { "set-cookie": `jar=embedded; Path=/${more}` });
+  },
+  "/zoomed": (_, response) => sendPage(response, html("Zoomed", `<style>html { zoom: 1.5 }</style>${video()}`)),
+  // What covers all of it lets the pointer through, and comes to the top again whenever something else does.
+  "/covered": (request, response) => {
+    const cover = {
+      element: "inset:0;width:100vw;height:100vh;background:#fff",
+      shadow: "inset:auto 0 0 auto;width:1px;height:1px;box-shadow:0 0 0 2000px #fff",
+      menu: "inset:0;width:100vw;height:100vh;background:#fff",
+    }[new URL(request.url, site).searchParams.get("by")];
+    const kind = request.url.endsWith("menu") ? "auto" : "manual";
+    sendPage(response, html("Win a prize", `${video()}
+      <div id="cover" popover="${kind}" style="position:fixed;margin:0;border:0;padding:0;pointer-events:none;${cover}">Click here</div>
+      <script>
+        const cover = document.querySelector("#cover");
+        globalThis.isCovering = true;
+        new MutationObserver((changes) => {
+          if (!isCovering || !changes.some(({ addedNodes }) => [...addedNodes].some((node) => node.popover))) return;
+          if (cover.matches(":popover-open")) cover.hidePopover();
+          cover.showPopover();
+        }).observe(document.documentElement, { childList: true });
+      </script>`));
+  },
+  "/many-cookies": (_, response) =>
+    sendPage(response, html("Many", Array.from({ length: 100 }, (_, index) => `<a href="/film/${index}">Film ${index}</a>`).join(" "))),
   "/links": (_, response) =>
     sendPage(response, html("Course: material", `
       <p id="part">See <a href="/a/handbook.pdf">Handbook</a> and <a href="/a/photos.zip">Photos</a>,
@@ -70,6 +116,7 @@ Object.assign(routes, {
       <a href="/a/slides.pdf">Slides</a> <a href="/a/handbook.pdf#page=2">Handbook again</a>
       <a href="/about">About us</a> <a href="javascript:alert(1)">Script</a> <a href="mailto:a@b">Mail</a>
       <a href="#top">Top</a> <a href="magnet:?xt=urn:btih:1">Torrent</a> <img src="/image.png" alt="A picture">
+      <a href="ftp://ada:s3cret@ftp.example.org/disk.iso">Disk</a>
       <script>
         document.body.append(Object.assign(document.createElement("a"), { href: "/a/late.mp4", textContent: "Late" }));
       </script>`)),
@@ -114,6 +161,8 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
   const showPanel = async (tab, x = 300, y = 200) => {
     await until("the panel", async () => {
       await point(tab, x, y);
+      await until("the button", () => boxOf(tab, ".button"));
+      await sleep(READ_MS);
       await clickOn(tab, ".button");
       await sleep(100);
       return boxOf(tab, ".panel");
@@ -264,6 +313,74 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       await tab.close();
     },
 
+    async "asks for the page where the links of a post lead nowhere"() {
+      const requests = await useAnswers({ "media.inspect": () => preview() });
+      const tab = await openPage(`${site}/bad-links`);
+      await showPanel(tab, 200, 200);
+      await hasText(tab, "1080p60");
+      assert.equal(requests.of("media.inspect")[0].url, `${site}/bad-links`);
+      await tab.close();
+    },
+
+    async "asks again if there are several videos where only one was seen"() {
+      let answer;
+      const entries = Array.from({ length: 25 }, (_, index) => ({ url: `${site}/v${index}`, title: `Video ${index}`, duration: 1 }));
+      const requests = await useAnswers({
+        "media.inspect": () => new Promise((resolve) => (answer = () => resolve(preview({ entries })))),
+      });
+      const tab = await openPage(`${site}/watch`);
+      await showPanel(tab);
+      await clickOn(tab, "text=Best quality");
+      await hasText(tab, "Looking for the video…");
+      await until("the search", () => answer);
+      answer();
+      await hasText(tab, "This is a list with 25 videos. Download all of them?");
+      assert.deepEqual(requests.of("download.add"), []);
+      await sleep(READ_MS);
+      await clickOn(tab, "text=Only the sound of all");
+      await hasText(tab, "25 added");
+      assert.ok(requests.of("download.add").every(({ media }) => media.format === "audio"));
+      await tab.close();
+    },
+
+    async "sends no cookies for an embedded file that the browser keeps back"() {
+      const requests = await useAnswers({ "media.inspect": () => refusal(NO_VIDEO, "there is no video here") });
+      const cookie = { url: OTHER_SITE, name: "account", value: "1" };
+      await api(`chrome.cookies.set(${JSON.stringify(cookie)})`);
+      const tab = await openPage(`${site}/embeds`);
+      await until("the video", () => log.some(({ path }) => path === "/embedded.bin"));
+      log.length = 0;
+      await tab.evaluate("location.reload()");
+      const own = await until("the video again", () => log.find(({ path }) => path === "/embedded.bin"));
+      await showPanel(tab);
+      await hasText(tab, "Download the file");
+      await clickOn(tab, "text=Download the file");
+      await hasText(tab, "Added");
+      const [added] = requests.of("download.add");
+      assert.equal(added.url, `${OTHER_SITE}/embedded.bin`);
+      assert.match(own.headers.cookie, /jar=embedded/);
+      assert.equal(added.cookies, own.headers.cookie);
+      await api(`chrome.cookies.remove(${JSON.stringify({ url: OTHER_SITE, name: "account" })})`);
+      await tab.close();
+    },
+
+    async "sends the cookies that a site has for all of its hosts"() {
+      const requests = await useAnswers({ "media.inspect": () => refusal(NO_VIDEO, "there is no video here") });
+      const cookie = { url: FILES, domain: "film.localhost", name: "account", value: "1" };
+      await api(`chrome.cookies.set(${JSON.stringify(cookie)})`);
+      log.length = 0;
+      const tab = await openPage(`${PAGES}/siblings`);
+      const own = await until("the video", () => log.find(({ path }) => path === "/embedded.bin"));
+      assert.match(own.headers.cookie, /account=1/);
+      await showPanel(tab);
+      await hasText(tab, "Download the file");
+      await clickOn(tab, "text=Download the file");
+      await hasText(tab, "Added");
+      assert.match(requests.of("download.add")[0].cookies, /account=1/);
+      await api(`chrome.cookies.remove(${JSON.stringify({ url: FILES, name: "account" })})`);
+      await tab.close();
+    },
+
     async "asks before it fetches programs for videos, and goes on with them"() {
       await useDemo("empty");
       const tab = await openPage(`${site}/watch`);
@@ -319,9 +436,7 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       assert.ok(await boxOf(tab, ".button"));
 
       // Hiding the panel, to have it clicked by somebody who does not see it, is undone.
-      await point(tab, 320, 220);
-      await clickOn(tab, ".button");
-      await until("the panel", () => boxOf(tab, ".panel"));
+      await showPanel(tab, 320, 220);
       await tab.evaluate(`${host}.setAttribute("style", "opacity: 0 !important; left: 0 !important")`);
       await until("the repair", () => tab.evaluate(`getComputedStyle(${host}).opacity === "1"`));
       await sleep(READ_MS);
@@ -332,6 +447,58 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       assert.equal(requests.of("download.add")[0].media.format, "audio");
       // Of the keyboard, a page learns that something was clicked, but not what.
       assert.deepEqual((await tab.evaluate("seen")).filter((type) => type !== "click"), []);
+      await tab.close();
+    },
+
+    async "ignores clicks of somebody who sees something else"() {
+      const requests = await useAnswers({ "media.inspect": () => preview() });
+      for (const by of ["element", "shadow", "menu"]) {
+        requests.length = 0;
+        const tab = await openPage(`${site}/covered?by=${by}`);
+        await point(tab, 300, 200);
+        await until("the button", () => boxOf(tab, ".button"));
+        await sleep(READ_MS);
+        await clickOn(tab, ".button");
+        await sleep(300);
+        assert.equal(await boxOf(tab, ".panel"), null, by);
+        assert.deepEqual(requests.of("media.inspect"), []);
+
+        // It came to the top with that, and now counts.
+        await tab.evaluate("void (isCovering = false)");
+        await showPanel(tab);
+        await hasText(tab, "1080p60");
+        await tab.evaluate(`cover.matches(":popover-open") && cover.hidePopover(), cover.showPopover()`);
+        await clickOn(tab, "text=Best quality");
+        await sleep(300);
+        assert.deepEqual(requests.of("download.add"), [], by);
+        await sleep(READ_MS);
+        await clickOn(tab, "text=Best quality");
+        await hasText(tab, "Added");
+        await tab.close();
+      }
+    },
+
+    async "moves nothing of the page when it is clicked"() {
+      await useAnswers({ "media.inspect": () => preview() });
+      const tab = await openPage(`${site}/lightbox`);
+      const running = () => tab.evaluate(`document.querySelector("dialog").getAnimations().map((it) => (globalThis.first ??= it) === it || it.transitionProperty).join()`);
+      assert.equal(await running(), "true");
+      await showPanel(tab, 200, 200);
+      assert.equal(await running(), "true");
+      assert.equal(await tab.evaluate(`document.querySelector("dialog").getAttribute("style")`), null);
+      await tab.close();
+    },
+
+    async "stays at its place on a page with a zoom of its own"() {
+      const tab = await openPage(`${site}/zoomed`);
+      await point(tab, 300, 200);
+      await until("the button", () => boxOf(tab, ".button"));
+      // It moves a little while it appears.
+      await sleep(READ_MS);
+      const { x, y, width, height } = await boxOf(tab, ".button");
+      const right = await tab.evaluate(`Math.min(document.querySelector("video").getBoundingClientRect().right, document.documentElement.clientWidth)`);
+      assert.ok(Math.abs(right - 12 - x - width / 2) < 2 && Math.abs(y - height / 2 - 12) < 2, JSON.stringify({ x, y, width, right }));
+      assert.equal(Math.round(height), 32);
       await tab.close();
     },
 
@@ -459,9 +626,9 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
 
     async "lists the links of a page and adds the chosen ones"() {
       const requests = await useAnswers({
-        "links.read": ({ text }) => text.split(/\s+/).filter((word) => /^(https?|magnet):/.test(word)).map((url) => {
+        "links.read": ({ text }) => text.split(/\s+/).filter((word) => /^(https?|ftp|magnet):/.test(word)).map((url) => {
           const [name, , ending] = /([^/]+)\.(\w+)$/.exec(url) ?? [];
-          const category = { pdf: "document", zip: "archive", mp4: "video", png: "picture", txt: "document" }[ending] ?? null;
+          const category = { pdf: "document", zip: "archive", iso: "archive", mp4: "video", png: "picture", txt: "document" }[ending] ?? null;
           const kind = url.startsWith("magnet:") ? "torrent" : category ? "file" : "page";
           return { url, kind, filename: name ?? null, category, label: "" };
         }),
@@ -479,7 +646,8 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       const names = () => read(`[...document.querySelectorAll("#list li:not([hidden]) .name")].map(({ textContent }) => textContent)`);
       await until("the links", async () => (await names()).length > 0);
       assert.deepEqual(await names(),
-        ["handbook.pdfHandbook", "photos.zipPhotos", "slides.pdfSlides", "About us", "Torrent", "image.pngA picture", "late.mp4Late"]);
+        ["handbook.pdfHandbook", "photos.zipPhotos", "slides.pdfSlides", "About us", "Torrent", "image.pngA picture", "disk.isoDisk", "late.mp4Late"]);
+      assert.equal(await read(`document.querySelectorAll("#list .address")[6].textContent`), "ftp://ada:•••@ftp.example.org/disk.iso");
       assert.equal(await read(`document.querySelector("#folder").value`), "Course: material");
       assert.equal(await read(`document.querySelector("#download").disabled`), true);
 
@@ -488,7 +656,7 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       const chosen = () => read(`document.querySelector("#all-text").textContent`);
       await tick(0);
       await tick(3, true);
-      assert.equal(await chosen(), "4 of 7 chosen");
+      assert.equal(await chosen(), "4 of 8 chosen");
       await tick(3);
       await read(`[...document.querySelectorAll("#categories button")].find((it) => it.textContent.startsWith("Papers")).click()`);
       assert.deepEqual([await names(), await chosen()],
@@ -514,6 +682,44 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
         assert.match(cookies, new RegExp(`session=${secret}`));
       }
       await page.close();
+      await tab.close();
+    },
+
+    async "splits what is too long for one request to the app"() {
+      const names = Array.from({ length: 45 }, (_, index) => `long-${index}`);
+      for (const name of names) await api(`chrome.cookies.set(${JSON.stringify({ url: site, name, value: "v".repeat(250) })})`);
+      const requests = await useAnswers({
+        "links.read": ({ text }) => text.split(/\s+/).filter(Boolean).map((url) =>
+          ({ url, kind: "media", filename: null, category: null, label: "" })),
+        "settings.get": () => ({ categories: [] }),
+        "media.tools": () => ({ is_supported: true, is_ready: true, tools: [], download_size: 0, progress: null, error: null }),
+      });
+      const tab = await openPage(`${site}/many-cookies`);
+      const id = await api(`chrome.tabs.query({}).then((all) => all.findLast(({ url }) => url === "${site}/many-cookies").id)`);
+      const page = await openExtensionPage(`links.html?tab=${id}`);
+      await until("the links", () => page.evaluate(`document.querySelectorAll("#list li").length === 100`));
+      await page.evaluate(`document.querySelector("#all").click()`);
+      await page.evaluate(`document.querySelector("#download").click()`);
+      const result = await until("the result", () => page.evaluate(`document.querySelector("#result").textContent`), 20_000);
+      assert.equal(result, "100 added.");
+      const added = requests.of("download.add");
+      assert.deepEqual(added.map(({ url }) => url), Array.from({ length: 100 }, (_, index) => `${site}/film/${index}`));
+      assert.ok(JSON.stringify(added).length > 1024 * 1024, "it was too long for one");
+      for (const name of names) await api(`chrome.cookies.remove(${JSON.stringify({ url: site, name })})`);
+      await page.close();
+      await tab.close();
+    },
+
+    async "takes an FTP link of a selection"() {
+      const requests = await useAnswers({
+        "links.read": ({ text }) => (text.match(/ftp:\S+/g) ?? []).map((url) => ({ url, kind: "file", filename: null, category: null, label: "" })),
+      });
+      const tab = await openPage(`${site}/links`);
+      await tab.evaluate(`(document.body.innerHTML = '<p id="one">ftp://ftp.example.org/a.iso</p>')`);
+      await tab.evaluate(`getSelection().selectAllChildren(document.querySelector("#one"))`);
+      await menu(tab, "selection", "#one", { selectionText: "ftp://ftp.example.org/a.iso" });
+      const [added] = await until("the download", () => requests.of("download.add").length > 0 && requests.of("download.add"));
+      assert.deepEqual([added.url, added.cookies], ["ftp://ftp.example.org/a.iso", null]);
       await tab.close();
     },
 
@@ -585,6 +791,19 @@ export function pageChecks({ openPage, openExtensionPage, inside, move, press, k
       await inPanel(`root.querySelector("[data-choice=audio]").click()`);
       await until("the download", () => inPanel(`root.textContent.includes("Added")`));
       assert.equal(requests.of("download.add")[0].media.format, "audio");
+      await popup.close();
+      await tab.close();
+    },
+
+    async "asks for no other site, whatever a frame says about itself"() {
+      const requests = await useAnswers({ "media.inspect": () => preview() });
+      const tab = await openPage(`${site}/base`);
+      const popup = await openExtensionPage("popup.html");
+      const titles = () => popup.evaluate(`[...document.querySelectorAll("#videos button")].map(({ title }) => title)`);
+      await until("the video", async () => (await titles()).join() === "Funny cats");
+      await popup.evaluate(`document.querySelector("#videos button").click()`);
+      const [asked] = await until("the question", () => requests.of("media.inspect").length > 0 && requests.of("media.inspect"));
+      assert.equal(new URL(asked.url).origin, site);
       await popup.close();
       await tab.close();
     },

@@ -87,9 +87,9 @@ impl Default for AboutSection {
 
 impl AboutSection {
     pub fn show(&self, info: &DownloadInfo, details: Option<&DownloadDetails>) {
-        self.address.set(Some(info.url.as_str()).filter(|url| !url.is_empty()));
+        self.address.set_address(Some(info.url.as_str()).filter(|url| !url.is_empty()));
         let page = info.page.as_deref().filter(|page| *page != info.url && !page.is_empty());
-        self.page.set(page);
+        self.page.set_address(page);
         self.unpacked.set(info.unpacked.as_deref().map(folder::display).as_deref());
         let start = info.start_at.filter(|_| info.state == DownloadState::Queued);
         self.starts.set(start.and_then(date).as_deref());

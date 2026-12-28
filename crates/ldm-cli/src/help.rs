@@ -98,7 +98,7 @@ Options:
   -i, --from-file <file>    Add the links in this file, one per line. '-' reads
                             standard input
       --literal             Brackets in a link are no pattern
-      --again               Also add what is in the list already
+      --again               Add it even while it is still being loaded
       --at <time>           Do not start before this time: 02:00, 'mon 02:00',
                             '2026-12-31 18:00' or +2h
       --now                 Start at once, also outside of the hours for downloads
@@ -149,7 +149,7 @@ Options:
   -o, --output <name>       File name, for a single video. May include a directory
       --folder <name>       Name of a folder in there. For a playlist, its title
       --category <name>     Count as this category
-      --again               Also add what is in the list already
+      --again               Add it even while it is still being loaded
       --at <time>           Do not start before this time, such as 02:00
       --now                 Start at once, also outside of the hours for downloads
   -p, --priority <level>    high, normal or low
@@ -183,7 +183,7 @@ Options with --add:
       --folder <name>       Another name for this folder
   -d, --dir <directory>     Where to save. Default: the 'download-dir' setting
       --category <name>     Count as this category
-      --again               Also add what is in the list already
+      --again               Add it even while it is still being loaded
       --at <time>           Do not start before this time, such as 02:00
       --now                 Start at once, also outside of the hours for downloads
       --unpack              Unpack archives when they are complete

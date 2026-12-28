@@ -61,13 +61,73 @@ fn a_pattern_becomes_many_downloads_in_a_folder() {
 }
 
 #[test]
-fn what_is_in_the_list_is_added_again_only_on_request() {
+fn a_known_link_is_loaded_once_more_unless_it_is_on_its_way() {
     let (home, server) = (Home::new(), TestServer::start_blocking());
+    let add = |arguments: &[&str]| {
+        let (code, added, hint) = outcome(&home.ldm(&[&["add"], arguments].concat()).output().unwrap());
+        assert_eq!(code, Some(0), "{hint}");
+        (added, hint)
+    };
     let file = server.file("/a.bin", 1000).url();
-    home.run(&["add", &file, "-f"]);
-    let error = fail(&home, &["add", &file]);
-    assert!(error.contains("in the list already, as 1. '--again'"), "{error}");
-    assert!(home.run(&["add", &file, "--again"]).starts_with("Added 2: "));
+    assert_eq!(add(&[&file, "-f"]).1, "");
+    let (added, hint) = add(&[&file, "-f"]);
+    assert!(
+        added.starts_with("Added 2: ") && hint.contains("loaded before, as 1, and now once more"),
+        "{hint}"
+    );
+
+    let slow = endless(&server, "/slow.bin");
+    let (first, _) = add(&[&slow]);
+    let (second, hint) = add(&[&slow]);
+    assert!(first.starts_with("Added 3: ") && first == second, "{second}");
+    assert!(hint.contains("in the list already, as 3. '--again'"), "{hint}");
+    let json: Value = serde_json::from_str(&add(&[&slow, "--json"]).0).unwrap();
+    assert_eq!((json.as_array().unwrap().len(), &json[0]["id"]), (1, &json!(3)));
+    assert_eq!(home.client().call::<List>(Empty {}).unwrap().len(), 3);
+    home.run(&["pause", "3"]);
+    let (_, hint) = add(&[&slow]);
+    assert!(hint.contains("as 3, and paused. 'ldm resume 3'"), "{hint}");
+    assert!(add(&[&slow, "--again"]).0.starts_with("Added 4: "));
+
+    // One that has failed gets another chance.
+    let late = server.url("/late.bin");
+    home.run(&["settings", "max-retries", "0"]);
+    add(&[&late]);
+    eventually("the failure", || get(&home, 5).state == DownloadState::Failed);
+    server.file("/late.bin", 1000);
+    let (added, hint) = add(&[&late, "-f"]);
+    assert!(added.starts_with("Added 5: ") && hint.contains("as 5, and tried again"), "{hint}");
+    assert_eq!(get(&home, 5).state, DownloadState::Completed);
+}
+
+#[test]
+fn a_link_is_taken_whole_or_not_at_all() {
+    let home = Home::new();
+    let add = |link: &str| -> Vec<String> {
+        let added: Value = serde_json::from_str(&home.run(&[
+            "add",
+            &format!("http://127.0.0.1:1/{link}"),
+            "--paused",
+            "--json",
+        ]))
+        .unwrap();
+        let path = |info: &Value| info["url"].as_str().unwrap().split_once(":1/").unwrap().1.to_owned();
+        added.as_array().unwrap().iter().map(path).collect()
+    };
+    assert_eq!(add("q.zip?filter={\"x\":1}&sig=abc"), ["q.zip?filter={%22x%22:1}&sig=abc"]);
+    assert_eq!(add("q.zip?filter={\"x\":1,\"y\":2}"), ["q.zip?filter={%22x%22:1,%22y%22:2}"]);
+    assert_eq!(add("a[1].zip?ids[]=1."), ["a[1].zip?ids[]=1."]);
+    assert_eq!(
+        add("a[1-2].zip?name=%22b%22&key=2."),
+        ["a1.zip?name=%22b%22&key=2.", "a2.zip?name=%22b%22&key=2."]
+    );
+    let error = fail(&home, &["add", "http://ada:s3cret@127.0.0.1:1/a[1-2].zip?name=\"b\"&key=2"]);
+    assert!(error.contains("%22") && error.contains("--literal") && !error.contains("s3cret"), "{error}");
+    let hosts =
+        home.run(&["add", "http://mirror[1-2].example", "http://[::1]:1/a.bin", "--paused", "--json"]);
+    for url in ["\"http://mirror1.example/\"", "\"http://mirror2.example/\"", "\"http://[::1]:1/a.bin\""] {
+        assert!(hosts.contains(url), "{hosts}");
+    }
 }
 
 #[test]
@@ -83,7 +143,10 @@ fn a_page_with_a_video_is_pointed_out() {
     let output = home.ldm(&["add", "https://v.example/1"]).output().unwrap();
     let (code, added, hint) = outcome(&output);
     assert_eq!((code, added.as_str()), (Some(0), "Added 1: /tmp/watch\n"));
-    assert!(hint.contains("'ldm video https://v.example/1' gets the video"), "{hint}");
+    assert!(
+        hint.contains("https://v.example/1 looks like a page with a video. 'ldm video <link>'"),
+        "{hint}"
+    );
     assert_eq!(engine.last("download.add").unwrap()["media"], Value::Null);
 }
 
@@ -291,7 +354,15 @@ fn passwords_are_asked_for_and_never_shown() {
     let with_login = file.url().replacen("://", "://ada:s3cret@", 1);
     let added = home.run(&["add", &with_login, "--again", "--paused", "--json"]);
     assert!(added.contains("ada:***@"), "{added}");
-    let refused = fail(&home, &["add", &with_login]);
+    let (_, known, hint) = outcome(&home.ldm(&["add", &with_login]).output().unwrap());
+    fs::write(home.path().join("password.txt"), "s3cret\n").unwrap();
+    for _ in 0..2 {
+        let login =
+            ["login", "ftp://eve:s3cret@ftp.example/", "-u", "eve", "--password-file", "password.txt"];
+        assert_eq!(home.run(&login), "Saved the login for ftp.example.\n");
+    }
+    home.run(&["login", "ftp.example", "--remove"]);
+    fs::remove_file(home.path().join("password.txt")).unwrap();
     let error = fail(&home, &["login", "ftp.example", "--remove"]);
     let texts = [
         &["login"][..],
@@ -302,7 +373,7 @@ fn passwords_are_asked_for_and_never_shown() {
         &["info", "1", "--json"],
     ];
     let texts = texts.map(|arguments| home.run(arguments)).into_iter();
-    assert_secret(&home, &texts.chain([shown, logins, error, added, refused]).collect::<Vec<_>>());
+    assert_secret(&home, &texts.chain([shown, logins, error, added, known, hint]).collect::<Vec<_>>());
 }
 
 #[test]

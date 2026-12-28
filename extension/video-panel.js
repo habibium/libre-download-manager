@@ -261,7 +261,8 @@ globalThis.ldmVideoPanel ??= (() => {
     #hear(message) {
       switch (message.type) {
         case "found":
-          return message.file ? this.#showFile(message) : this.#showVideo(message.video);
+          if (message.file) return this.#showFile(message);
+          return message.isNews ? this.#askAboutList(message.video) : this.#showVideo(message.video);
         case "added":
           return this.#showAdded(message);
         case "problem":
@@ -309,7 +310,7 @@ globalThis.ldmVideoPanel ??= (() => {
       this.changed?.();
     }
 
-    #showChoices() {
+    #showChoices(question) {
       this.#choice = undefined;
       const [best, sound] = [
         this.#choiceButton("Best quality", "", { format: "best" }, true),
@@ -317,8 +318,14 @@ globalThis.ldmVideoPanel ??= (() => {
       ];
       const more = create("div", { className: "more" }, waiting("Looking for more…"));
       Object.assign(this.#parts, { best, sound, more });
-      this.#show(undefined, best, sound, more);
+      this.#show(question, best, sound, more);
       if (this.#video) this.#showVideo(this.#video);
+    }
+
+    /** Something was chosen before anybody knew that there are several. */
+    #askAboutList(video) {
+      this.#video = video;
+      this.#showChoices(`This is a list with ${video.count === 1 ? "1 video" : `${video.count} videos`}. Download all of them?`);
     }
 
     /** What is there already stays at its place, because somebody may be about to click it. */
@@ -361,7 +368,7 @@ globalThis.ldmVideoPanel ??= (() => {
     #choose(choice) {
       this.#choice = choice;
       this.#wait(this.#video || choice.wholeFile ? "Adding…" : "Looking for the video…");
-      this.#say("choose", choice);
+      this.#say("choose", { ...choice, count: this.#video?.count });
     }
 
     #wait(text) {

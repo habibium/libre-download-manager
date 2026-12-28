@@ -183,7 +183,7 @@ impl Window {
         }
         let settings = imp.settings.borrow().clone();
         let Some(settings) = settings.filter(|_| imp.connection.get() == Connection::Connected) else {
-            imp.waiting.replace(Some(offer));
+            imp.waiting.borrow_mut().get_or_insert_default().append(offer);
             return;
         };
         imp.copied.take();
@@ -259,7 +259,7 @@ impl Window {
 
     /// For a server that has refused without one. The download goes on with it.
     fn save_login(&self, info: &DownloadInfo) {
-        let host = links::host(&info.url).unwrap_or_default();
+        let host = links::server(&info.url).unwrap_or_default();
         let (id, known) = (info.id, Login { host, username: String::new() });
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]

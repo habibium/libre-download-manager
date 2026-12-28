@@ -182,19 +182,26 @@ fn proxy_group(dialog: &PreferencesDialog) -> adw::PreferencesGroup {
         bypass.upcast_ref(),
     ];
     let root = group("", "", &rows);
-    dialog.on_load(move |settings| {
-        let proxy = &settings.proxy;
-        let position = MODES.iter().position(|(mode, _)| *mode == proxy.mode).unwrap_or(0);
-        mode.set_selected(position as u32);
-        let shown = Parts::of(&proxy.url);
-        address.set_text(&shown.address);
-        username.set_text(&shown.username);
-        password.set_text(&shown.password);
-        local.set_active(proxy.bypass.iter().any(|entry| entry == ProxySettings::LOCAL));
-        let others = proxy.bypass.iter().filter(|entry| *entry != ProxySettings::LOCAL);
-        bypass.set_text(&others.cloned().collect::<Vec<_>>().join(", "));
-        arrange();
-    });
+    dialog.on_other_value(
+        |settings| (settings.proxy.mode, settings.proxy.url.clone()),
+        move |(chosen, url)| {
+            let position = MODES.iter().position(|(mode, _)| mode == chosen).unwrap_or(0);
+            mode.set_selected(position as u32);
+            let shown = Parts::of(url);
+            address.set_text(&shown.address);
+            username.set_text(&shown.username);
+            password.set_text(&shown.password);
+            arrange();
+        },
+    );
+    dialog.on_other_value(
+        |settings| settings.proxy.bypass.clone(),
+        move |entries| {
+            local.set_active(entries.iter().any(|entry| entry == ProxySettings::LOCAL));
+            let others = entries.iter().filter(|entry| *entry != ProxySettings::LOCAL);
+            bypass.set_text(&others.cloned().collect::<Vec<_>>().join(", "));
+        },
+    );
     root
 }
 

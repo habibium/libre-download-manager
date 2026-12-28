@@ -32,6 +32,7 @@ public final class VideoDraft {
 
     @ObservationIgnored private let engine: any Engine
     @ObservationIgnored private let settings: MediaSettings
+    @ObservationIgnored private var search: Task<Void, Never>?
 
     init(link: String, engine: any Engine, settings: MediaSettings) {
         self.link = link
@@ -43,6 +44,15 @@ public final class VideoDraft {
     }
 
     // MARK: Looking
+
+    public func startLooking() {
+        search = Task { await look() }
+    }
+
+    /// Returns once it is known what is there.
+    func settled() async {
+        await search?.value
+    }
 
     public func look() async {
         progress = .looking
@@ -64,7 +74,10 @@ public final class VideoDraft {
 
     public func getPrograms() async {
         await programs.install()
-        if programs.tools?.isReady == true { await lookAgain() }
+        guard programs.tools?.isReady == true else { return }
+        let again = Task { await lookAgain() }
+        search = again
+        await again.value
     }
 
     /// Once only, or an engine that contradicts itself would be asked for ever.

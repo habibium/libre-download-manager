@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::answer::{Answer, Problem, Response};
 use super::videos::Format;
-use super::{connect, has_scheme, not_empty, web_address};
+use super::{connect, file_address, has_scheme, not_empty};
 
 /// Leaves room below what browsers accept.
 const LONGEST_LIST: usize = 900_000;
@@ -93,7 +93,8 @@ impl Links {
         if has_scheme(&link.url, "magnet:?") {
             return Ok(AddRequest { url: link.url, ..common });
         }
-        let common = AddRequest { url: web_address(link.url)?, referrer: not_empty(link.referrer), ..common };
+        let common =
+            AddRequest { url: file_address(link.url)?, referrer: not_empty(link.referrer), ..common };
         Ok(match link.video {
             Some(cookies) => {
                 AddRequest { media: Some(self.format.request(self.height, cookies, settings)), ..common }
@@ -120,6 +121,7 @@ mod tests {
                 {"url":"https://e.com/a.pdf","cookies":"a=1","referrer":"https://e.com/"},
                 {"url":"https://e.com/watch","video":[{"name":"b"}]},
                 {"url":"magnet:?xt=1","cookies":"a=1","referrer":"https://e.com/"},
+                {"url":"ftp://e.com/a.iso"},
                 {"url":"file:///etc/passwd"}]}"#,
         ) else {
             panic!("not parsed")
@@ -127,7 +129,9 @@ mod tests {
         let all = std::mem::take(&mut links.links);
         let settings = MediaSettings::default();
         let requests: Vec<_> = all.into_iter().map(|link| links.request(link, &settings)).collect();
-        let [Ok(file), Ok(video), Ok(magnet), Err(_)] = &requests[..] else { panic!("{requests:?}") };
+        let [Ok(file), Ok(video), Ok(magnet), Ok(ftp), Err(_)] = &requests[..] else {
+            panic!("{requests:?}")
+        };
         assert_eq!(
             file,
             &AddRequest {
@@ -143,5 +147,6 @@ mod tests {
         assert_eq!(video.media.as_ref().unwrap().cookies[0].name, "b");
         assert_eq!((&magnet.cookies, &magnet.referrer), (&None, &None));
         assert_eq!(magnet.folder.as_deref(), Some("Course"));
+        assert_eq!(ftp.url, "ftp://e.com/a.iso");
     }
 }

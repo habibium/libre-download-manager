@@ -223,6 +223,32 @@ def several_at_once(case):
 
 
 @test
+def undo_leaves_plans_as_they_were(case):
+    case.real_engine()
+    now = time.localtime()
+    minutes = now.tm_hour * 60 + now.tm_min
+    later = int(time.time()) + 6 * 3600
+    case.add("/slow.bin", start_at=later)
+    # These hours begin in two hours, so this one waits for them.
+    closed = {"is_on": True, "days": 0b1111111, "from": (minutes + 120) % 1440, "to": (minutes + 180) % 1440}
+    case.engine.call("settings.update", download_hours=closed)
+    case.add("/changing.bin")
+    view = case.view
+    case.row("changing.bin")
+    view.key("ctrl+a")
+    view.click("Remove", "button")
+    view.find("2 downloads removed")
+    states = lambda: {info["state"] for info in case.engine.downloads().values()}
+    wait_for(lambda: states() == {"paused"}, "the pause")
+    view.click("Undo", "button")
+    wait_for(lambda: states() == {"queued"}, "the place in the queue")
+    time.sleep(1)
+    downloads = case.engine.downloads()
+    assert states() == {"queued"} and downloads["slow.bin"]["start_at"] == later, downloads
+    assert downloads["changing.bin"]["start_at"] is None, downloads
+
+
+@test
 def removing_becomes_final(case):
     case.real_engine()
     case.add("/slow.bin", speed_limit=100_000)
@@ -377,6 +403,23 @@ def torrent_files_come_from_the_command_line(case):
     assert wrong.returncode == 2 and "Neither a link nor a torrent file" in wrong.stderr, wrong
     view.click("Add", "button")
     wait_for(lambda: len(case.engine.downloads()) >= 1, "the download")
+
+
+@test
+def what_is_opened_while_the_engine_starts_comes_together(case):
+    slow = case.session.folder / "slow-ldmd"
+    slow.write_text(f'#!/bin/sh\nsleep 3\nexec "{case.session.programs}/ldmd" "$@"\n')
+    slow.chmod(0o755)
+    case.session.environment["LDM_DAEMON"] = str(slow)
+    for name in (b"a", b"b"):
+        (case.session.home / f"{name.decode()}.torrent").write_bytes(TORRENT.replace(b"1:a", b"1:" + name))
+    case.session.start_app("a.torrent")
+    subprocess.run([case.session.programs / "ldm-gtk", "b.torrent", "https://a.test/c.iso"],
+                   env=case.session.environment, cwd=case.session.home, timeout=10, check=True)
+    view = case.view
+    view.find("Files in the Torrents", seconds=15)
+    assert view.is_there("a", "label") and view.is_there("b", "label"), view.names("label")
+    assert "https://a.test/c.iso" in text_of(view)
 
 
 def text_of(view):
@@ -903,14 +946,18 @@ def a_proxy_and_logins_are_kept(case):
     view.click("Proxy", "combo box")
     view.key("Down", "Down", "Return")
     # Nothing is told to the engine before there is an address.
-    assert case.engine.call("settings.get")["proxy"]["mode"] == "system"
-    view.type("socks5://127.0.0.1:9")
-    view.key("Return")
     proxy = lambda: case.engine.call("settings.get")["proxy"]
-    wait_for(lambda: proxy()["mode"] == "manual", "the proxy")
-    assert proxy()["url"] == "socks5://127.0.0.1:9" and proxy()["bypass"] == ["<local>"], proxy()
+    assert proxy()["mode"] == "system"
+    view.type("socks5://127.0.0.1:9")
+    # What was typed stays when something else is changed before it is confirmed.
     view.click("Reach Your Own Network Directly", "label")
     wait_for(lambda: proxy()["bypass"] == [], "the choice")
+    time.sleep(0.5)
+    assert proxy()["mode"] == "system"
+    view.click("Password (Optional)")
+    view.key("shift+Tab", "shift+Tab", "Return")
+    wait_for(lambda: proxy()["mode"] == "manual", "the proxy")
+    assert proxy()["url"] == "socks5://127.0.0.1:9" and proxy()["bypass"] == [], proxy()
     view.click("Add Login")
     view.type("files.example.org")
     view.key("Tab")
@@ -921,6 +968,38 @@ def a_proxy_and_logins_are_kept(case):
     login = {"host": "files.example.org", "username": "ada"}
     wait_for(lambda: case.engine.call("logins.list") == [login], "the login")
     view.find("files.example.org", "list item")
+
+
+@test
+def categories_changed_elsewhere_are_not_lost(case):
+    case.real_engine()
+    view = case.view
+    view.key("ctrl+comma")
+    view.click("Categories", "list item")
+    view.click("Music", "list item")
+    categories = lambda: case.engine.call("settings.get")["categories"]
+    books = {"id": "books", "name": "Books", "folder": "Books", "extensions": ["fb2"]}
+    case.engine.call("settings.update", categories=[*categories(), books])
+    view.find("Books", "list item")
+    view.click("Music", "list item")
+    view.click("Remove Category")
+    wait_for(lambda: "music" not in [it["id"] for it in categories()], "the removal")
+    assert books in categories(), categories()
+
+
+@test
+def passwords_of_addresses_are_hidden(case):
+    case.real_engine()
+    view = case.view
+    case.session.resize(1200, 800)
+    case.engine.call("download.add", url=case.server.replace("://", "://ada:s3cret@") + "/small.bin")
+    view.click("small.bin", "list item")
+    view.find(case.server.replace("://", "://ada:•••@") + "/small.bin")
+    assert not [name for name in view.names("label") if "s3cret" in name]
+    if shutil.which("wl-paste"):
+        view.click("Copy Address", "button")
+        copied = subprocess.run(["wl-paste"], env=case.session.environment, capture_output=True, text=True, timeout=10)
+        assert "ada:s3cret@" in copied.stdout, copied
 
 
 @test

@@ -27,7 +27,7 @@ struct VideoSection: View {
                         Text(hint).font(.callout).foregroundStyle(.secondary)
                     }
                     if error.kind != .noMedia {
-                        Button("Try Again") { Task { await video.look() } }
+                        Button("Try Again") { video.startLooking() }
                     }
                 }
             }

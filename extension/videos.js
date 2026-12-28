@@ -2,7 +2,7 @@
 // says about itself is checked, because a page could have taken over its own process.
 import { showAccepted } from "./badge.js";
 import { cookieRecordsFor, cookiesFor, referrerFor } from "./cookies.js";
-import { addDownload, callHost, callSlowHost, HostError } from "./host.js";
+import { addDownload, callHost, callSlowHost, HostError, inRequests } from "./host.js";
 import { isListed, loadSettings, saveSettings, siteOf } from "./settings.js";
 import { streamsOf } from "./streams.js";
 
@@ -11,7 +11,7 @@ const FOUND_MS = 5 * 60_000;
 const MOST_FOUND = 20;
 const MOST_STREAMS = 3;
 const TOOLS_MS = 1_000;
-/** Of one request, so that it stays below the limit of the browsers for messages. */
+/** The host has a minute for each request. */
 const MOST_ENTRIES = 100;
 
 /** What was looked up lately, so that opening the panel again shows it at once. */
@@ -127,7 +127,7 @@ class Talk {
     );
   }
 
-  async #choose({ format, height, again, wholeFile }) {
+  async #choose({ format, height, again, wholeFile, count }) {
     this.#choice = {
       format: ["audio", "mp3"].includes(format) ? format : "best",
       height: Number.isInteger(height) ? height : undefined,
@@ -140,6 +140,14 @@ class Talk {
       if (result.file && this.#choice.format !== "best") {
         this.#choice = undefined;
         this.#say({ type: "found", ...forPanel(result), isOnlyWhole: true });
+        return;
+      }
+      // Whoever was faster than the search has only seen a single video.
+      const several = result.video?.entries.length ?? 0;
+      if (several > 0 && !(count > 0)) {
+        this.#choice = undefined;
+        if (this.#isOpen) this.#say({ type: "found", ...forPanel(result), isNews: true });
+        else notify(`This is a list with ${several === 1 ? "1 video" : `${several} videos`}. Open it again to choose.`, this.#target);
         return;
       }
       const counts = await add(result, this.#choice, this.#target);
@@ -208,13 +216,20 @@ async function targetOf(message, sender) {
   }
   const { page, src, title } = message;
   const about = { title: String(title ?? "").slice(0, 300), src: /^https?:/.test(src) ? src : undefined };
-  if (sender.url?.startsWith(chrome.runtime.getURL("popup.html"))) {
-    return { ...about, page, ...placeOf(await chrome.tabs.get(message.tabId), message.frameId) };
-  }
+  const isPopup = sender.url?.startsWith(chrome.runtime.getURL("popup.html"));
+  const { tab, frameId } = isPopup ? { tab: await chrome.tabs.get(message.tabId), frameId: message.frameId } : sender;
+  const addresses = isPopup ? await addressesOf(tab.id, frameId) : [sender.url, sender.origin];
   // A frame may be written by its page, or have no origin at all.
-  const own = [sender.url, sender.origin, sender.tab.url].find((address) => siteOf(address));
+  const own = [...addresses, tab.url].find((address) => siteOf(address));
   const isOwn = URL.canParse(page) && new URL(page).origin === new URL(own).origin;
-  return { ...about, page: isOwn ? page : own, ...placeOf(sender.tab, sender.frameId) };
+  return { ...about, page: isOwn ? page : own, ...placeOf(tab, frameId) };
+}
+
+/** What a content script would have as its sender. */
+async function addressesOf(tabId, frameId) {
+  const func = () => [location.href, origin];
+  const frames = await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func }).catch(() => []);
+  return frames[0]?.result ?? [];
 }
 
 function placeOf(tab, frameId) {
@@ -312,9 +327,11 @@ async function addEntries({ entries, title }, choice, target) {
       referrer: referrerFor(target.page, url),
       video: siteOf(url) === siteOf(part[0].url) ? cookies : [],
     }));
-    const answer = await callSlowHost({ type: "add-links", links, folder: title, ...choice });
-    for (const count of Object.keys(counts)) counts[count] += answer[count];
-    if (answer.failed > 0 && counts.added === 0) throw new HostError(answer.error, answer.code);
+    for (const some of inRequests(links)) {
+      const answer = await callSlowHost({ type: "add-links", links: some, folder: title, ...choice });
+      for (const count of Object.keys(counts)) counts[count] += answer[count];
+      if (answer.failed > 0 && counts.added === 0) throw new HostError(answer.error, answer.code);
+    }
   }
   return counts;
 }

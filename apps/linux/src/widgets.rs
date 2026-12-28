@@ -1,11 +1,14 @@
 //! Small pieces that several views are made of.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, glib, pango};
 
 use crate::chart::{Chart, KeyFigure};
+use crate::links::without_password;
 
 /// How long a button shows that it has copied something.
 const CONFIRMATION: Duration = Duration::from_millis(1500);
@@ -75,6 +78,8 @@ pub fn card(children: &[&gtk::Widget]) -> gtk::Box {
 #[derive(Clone)]
 pub struct Fact {
     pub row: adw::ActionRow,
+    /// What the button copies, if it is not what is shown.
+    hidden: Rc<RefCell<Option<String>>>,
 }
 
 impl Fact {
@@ -88,7 +93,7 @@ impl Fact {
         if let Some(subtitle) = find_label(row.upcast_ref(), "subtitle") {
             without_hyphens(&subtitle);
         }
-        Self { row }
+        Self { row, hidden: Rc::default() }
     }
 
     pub fn with_copy(name: &str) -> Self {
@@ -102,8 +107,11 @@ impl Fact {
         button.connect_clicked(glib::clone!(
             #[weak(rename_to = row)]
             fact.row,
+            #[strong(rename_to = hidden)]
+            fact.hidden,
             move |button| {
-                button.clipboard().set_text(&row.subtitle().unwrap_or_default());
+                let text = hidden.borrow().clone().or_else(|| row.subtitle().map(Into::into));
+                button.clipboard().set_text(&text.unwrap_or_default());
                 let copied = format!("{} copied", row.title());
                 button.announce(&copied, gtk::AccessibleAnnouncementPriority::Medium);
                 button.set_icon_name("object-select-symbolic");
@@ -126,6 +134,12 @@ impl Fact {
         if let Some(value) = value.filter(|value| self.row.subtitle().as_deref() != Some(*value)) {
             self.row.set_subtitle(value);
         }
+    }
+
+    /// Shows an address without the password in it, and copies all of it.
+    pub fn set_address(&self, address: Option<&str>) {
+        self.set(address.map(without_password).as_deref());
+        self.hidden.replace(address.map(str::to_owned));
     }
 }
 

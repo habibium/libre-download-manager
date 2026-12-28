@@ -117,7 +117,8 @@ public struct Advice: Sendable, Equatable {
         func has(_ words: String...) -> Bool { words.contains { error.contains($0) } }
         switch status(error) {
         case 401: return password
-        case 403, 407: return signIn
+        case 403: return signIn
+        case 407: return proxy
         case 404, 410: return gone
         case 429, 500...599: return busy
         default: break

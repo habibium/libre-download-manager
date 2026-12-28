@@ -165,6 +165,18 @@ fn bash_completes_commands_ids_and_files() {
     assert_eq!(complete("ldm pause ''"), "1|all|");
     assert_eq!(complete("ldm queue 1 u"), "up|");
     assert_eq!(complete("ldm category do"), "document|");
+
+    // Names from strangers are neither run nor taken for patterns.
+    for name in ["a.torrent", "b.torrent", "[ab].torrent", "$(proof).torrent"] {
+        fs::write(home.path().join(name), "").unwrap();
+    }
+    assert_eq!(complete("ldm add '[a'"), "[ab].torrent|");
+    assert_eq!(complete("ldm add '$'"), "$(proof).torrent|");
+    fs::write(home.path().join("password"), "secret").unwrap();
+    home.run(&["login", "http://$(proof).example/", "--user", "ada", "--password-file", "password"]);
+    assert_eq!(complete("ldm login ''"), "\\$\\(proof\\).example|--json|");
+    assert_eq!(complete("ldm login '$'"), "\\$\\(proof\\).example|");
+    assert_eq!(complete("ldm login '\\$\\('"), "\\$\\(proof\\).example|");
 }
 
 #[test]

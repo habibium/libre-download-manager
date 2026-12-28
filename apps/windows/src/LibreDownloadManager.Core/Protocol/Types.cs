@@ -75,6 +75,8 @@ public sealed record AddRequest
     public string Url { get; init; } = "";
     public string? Directory { get; init; }
     public string? Filename { get; init; }
+    /// <summary>The page on which the link was. The engine tells servers only what they may know of it.</summary>
+    public string? Referrer { get; init; }
     public uint? Connections { get; init; }
     public ulong SpeedLimit { get; init; }
     public bool StartPaused { get; init; }

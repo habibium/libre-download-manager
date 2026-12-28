@@ -242,6 +242,23 @@ impl PreferencesDialog {
         self.imp().loaders.borrow_mut().push(Box::new(show));
     }
 
+    /// The same for what somebody types: only if it was changed elsewhere, so that a change of something else does
+    /// not take away what is not confirmed yet.
+    fn on_other_value<T: PartialEq + 'static>(
+        &self,
+        get: impl Fn(&Settings) -> T + 'static,
+        show: impl Fn(&T) + 'static,
+    ) {
+        let last = RefCell::new(None);
+        self.on_load(move |settings| {
+            let value = get(settings);
+            if last.borrow().as_ref() != Some(&value) {
+                show(&value);
+                last.replace(Some(value));
+            }
+        });
+    }
+
     fn keep(&self, part: Rc<impl Any>) {
         self.imp().kept.borrow_mut().push(part);
     }

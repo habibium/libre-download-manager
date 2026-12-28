@@ -105,16 +105,18 @@ fn program_row(dialog: &PreferencesDialog) -> adw::EntryRow {
             });
         }
     ));
-    dialog.on_load(glib::clone!(
-        #[weak]
-        row,
-        move |settings| {
-            // Not while somebody is writing something else.
-            if read_command(&row.text()).as_ref() != Some(&settings.run_after) {
-                row.set_text(&show_command(&settings.run_after));
+    dialog.on_other_value(
+        |settings| settings.run_after.clone(),
+        glib::clone!(
+            #[weak]
+            row,
+            move |command| {
+                if read_command(&row.text()).as_ref() != Some(command) {
+                    row.set_text(&show_command(command));
+                }
             }
-        }
-    ));
+        ),
+    );
     row
 }
 

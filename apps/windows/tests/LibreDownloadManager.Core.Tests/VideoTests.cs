@@ -127,16 +127,50 @@ public class VideoTests
     [Fact]
     public async Task Whoever_does_not_wait_gets_what_the_settings_say()
     {
-        engine.Video = _ => new TaskCompletionSource<MediaPreview>().Task;
-        var add = Create(new MediaSettings { MaxHeight = 720 });
+        var found = new TaskCompletionSource<MediaPreview>();
+        engine.Video = _ => found.Task;
+        var adds = new[] { Create(new MediaSettings { MaxHeight = 1080 }), Create(new MediaSettings { MaxHeight = 1080 }) };
+        adds[0].Text = Page;
+        await Eventually.True(() => adds[0].Video.IsLooking);
+        // The other one is not even read.
+        adds[1].Text = Page;
+        var submissions = adds.Select(add => add.SubmitAsync()).ToArray();
+        await Eventually.True(() => adds.All(add => add.Video.IsLooking));
+        Assert.Empty(Requests);
+        found.SetResult(Bunny);
+        Assert.All(await Task.WhenAll(submissions), Assert.True);
+        Assert.Equal(2, Requests.Count());
+        Assert.All(Requests, request => Assert.Equal((Bunny.Url, 1080U), (request.Url, request.Media!.MaxHeight)));
+    }
+
+    [Fact]
+    public async Task Whoever_does_not_wait_is_asked_if_there_are_several()
+    {
+        var found = new TaskCompletionSource<MediaPreview>();
+        engine.Video = _ => found.Task;
+        var add = Create();
         add.Text = Page;
         await Eventually.True(() => add.Video.IsLooking);
-        Assert.True(await add.SubmitAsync());
-        add = Create(new MediaSettings { MaxHeight = 720 });
-        add.Text = Page;
+        var submission = add.SubmitAsync();
+        found.SetResult(Lectures);
+        Assert.False(await submission);
+        Assert.Empty(Requests);
+        Assert.True(add.Video.IsList && add.CanSubmit);
         Assert.True(await add.SubmitAsync());
         Assert.Equal(2, Requests.Count());
-        Assert.All(Requests, request => Assert.Equal((Page, 720U), (request.Url, request.Media!.MaxHeight)));
+    }
+
+    [Fact]
+    public async Task Closing_ends_the_wait_for_a_video()
+    {
+        engine.Video = _ => new TaskCompletionSource<MediaPreview>().Task;
+        var add = Create();
+        add.Text = Page;
+        await Eventually.True(() => add.Video.IsLooking);
+        var submission = add.SubmitAsync();
+        Assert.Null(await add.CloseAsync());
+        Assert.False(await submission);
+        Assert.Empty(Requests);
     }
 
     [Fact]
@@ -246,7 +280,7 @@ public class VideoTests
     [Fact]
     public async Task A_refused_video_asks_for_the_programs_as_well()
     {
-        engine.Video = _ => new TaskCompletionSource<MediaPreview>().Task;
+        engine.Video = _ => Task.FromResult(Bunny);
         engine.Answer = (_, _) => throw FakeEngine.Refusal("the programs for videos are missing", ErrorCodes.NeedsTools);
         var add = Create();
         add.Text = Page;

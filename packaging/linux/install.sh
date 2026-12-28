@@ -17,6 +17,14 @@ ldm=$prefix/bin/ldm
 share=$prefix/share
 own=$share/libre-download-manager
 
+# A program in a desktop entry, where a path with a space or another unusual character needs quotes.
+quoted() {
+    case $1 in
+        *[!A-Za-z0-9/._+-]*) printf '"%s"' "$(printf %s "$1" | sed 's/\\/\\\\\\\\/g; s/["`$]/\\\\&/g; s/%/%%/g')" ;;
+        *) printf %s "$1" ;;
+    esac
+}
+
 refresh_caches() {
     # Only caches that exist: without one, desktops read the directories themselves.
     if [ -f "$share/icons/hicolor/icon-theme.cache" ]; then gtk-update-icon-cache -qtf "$share/icons/hicolor" || true; fi
@@ -31,7 +39,8 @@ case ${1:-install} in
             install -Dm"$mode" "$file" "$prefix/$file"
         done
         # With the full path, because a desktop's search path often lacks ~/.local/bin.
-        sed -i "s|^Exec=[^ ]*|Exec=$prefix/bin/ldm-gtk|" "$share"/applications/io.github.habibium.LibreDownloadManager.desktop
+        program=$(quoted "$prefix/bin/ldm-gtk" | sed 's/[\\&|]/\\&/g')
+        sed -i "s|^Exec=[^ ]*|Exec=$program|" "$share"/applications/io.github.habibium.LibreDownloadManager.desktop
 
         if ! missing=$(ldd "$prefix/bin/ldm-gtk" 2>&1) || echo "$missing" | grep -q 'not found'; then
             echo "The app will not start, because this system lacks something it needs (libadwaita 1.8 or newer):" >&2

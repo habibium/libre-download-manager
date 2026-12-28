@@ -11,6 +11,12 @@ public sealed record Offer(IReadOnlyList<string> Links, IReadOnlyList<string> To
 
     public bool IsEmpty => Links.Count == 0 && TorrentPaths.Count == 0;
 
+    /// <summary>For what comes one after the other before anybody could look at it.</summary>
+    public Offer And(Offer other) => new([.. Links.Union(other.Links)], [.. TorrentPaths.Union(other.TorrentPaths)])
+    {
+        WantsVideo = WantsVideo || other.WantsVideo,
+    };
+
     public static Offer FromText(string text) => Nothing with { Links = Core.Links.Find(text) };
 
     /// <summary>From files that were dropped or chosen. Others than torrent files are left out.</summary>

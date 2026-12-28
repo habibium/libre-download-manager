@@ -9,7 +9,7 @@ use crate::add::first_line;
 use crate::args::Text;
 use crate::output::{clean, fit, width};
 use crate::settings::{self, Key};
-use crate::{Error, connect, print_json, secret};
+use crate::{Error, advice, connect, print_json, secret};
 
 pub fn list_logins(json: bool, out: &mut impl Write) -> Result<(), Error> {
     let logins = connect()?.call::<ListLogins>(Empty {})?;
@@ -56,7 +56,8 @@ pub fn save_login(
     let logins = connect()?.call::<SetLogin>(LoginParams { host: host.clone(), username, password })?;
     // The engine keeps the host and port of a whole address.
     let saved = logins.iter().find(|login| !before.contains(login));
-    let name = saved.map_or(host.as_str(), |login: &Login| login.host.as_str());
+    // None of them is new if only the password is another one.
+    let name = saved.map_or(advice::host(&host), |login: &Login| login.host.as_str());
     writeln!(out, "Saved the login for {}.", clean(name))?;
     Ok(())
 }

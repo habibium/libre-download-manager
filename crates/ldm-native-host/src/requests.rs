@@ -174,13 +174,27 @@ fn describe(info: &DownloadInfo) -> serde_json::Value {
 
 /// Safe to pass on as an argument, too: it cannot be taken for an option or for two.
 fn web_address(url: String) -> Result<String, Problem> {
-    let has_scheme = ["http://", "https://"].iter().any(|scheme| has_scheme(&url, scheme));
-    // Browsers write a quote as %22. On Windows it could end the argument.
-    let is_strange = |c: char| c == '"' || c.is_whitespace() || c.is_control();
-    if !has_scheme || url.len() > LONGEST_ADDRESS || url.contains(is_strange) {
+    if !is_plain(&url) || !has_one_of(&url, &["http://", "https://"]) {
         return Err("only http and https addresses are possible here".into());
     }
     Ok(url)
+}
+
+/// From which the engine can fetch a file.
+fn file_address(url: String) -> Result<String, Problem> {
+    if !is_plain(&url) || !has_one_of(&url, &["http://", "https://", "ftp://", "ftps://"]) {
+        return Err("only web, FTP and magnet links can be downloaded".into());
+    }
+    Ok(url)
+}
+
+/// Browsers write a quote as %22. On Windows it could end the argument.
+fn is_plain(url: &str) -> bool {
+    url.len() <= LONGEST_ADDRESS && !url.contains(|c: char| c == '"' || c.is_whitespace() || c.is_control())
+}
+
+fn has_one_of(url: &str, schemes: &[&str]) -> bool {
+    schemes.iter().any(|scheme| has_scheme(url, scheme))
 }
 
 fn has_scheme(url: &str, scheme: &str) -> bool {
@@ -244,6 +258,10 @@ mod tests {
         }
         assert!(web_address(format!("https://e.com/{}", "a".repeat(LONGEST_ADDRESS))).is_err());
         assert_eq!(web_address("HTTPS://e.com/ü?a=1".into()).unwrap(), "HTTPS://e.com/ü?a=1");
+        // The app shows pages, but the engine also knows other servers.
+        assert!(web_address("ftp://e.com/a".into()).is_err());
+        assert_eq!(file_address("ftp://e.com/a".into()).unwrap(), "ftp://e.com/a");
+        assert!(file_address("file:///etc/passwd".into()).is_err());
     }
 
     #[test]

@@ -52,7 +52,7 @@ globalThis.ldmCollectLinks ??= (() => {
     try {
       const url = new URL(text, document.baseURI);
       const isSame = url.href.split("#")[0] === location.href.split("#")[0];
-      if (!/^(?:https?|magnet):$/.test(url.protocol) || isSame) return undefined;
+      if (!/^(?:https?|ftps?|magnet):$/.test(url.protocol) || isSame) return undefined;
       if (url.protocol !== "magnet:") url.hash = "";
       return url.href;
     } catch {

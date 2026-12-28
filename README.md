@@ -321,6 +321,9 @@ They tell the extension the address and title of the page or post and the addres
 you open the panel or click.
 The list of links and the videos in the popup are read when you open them. No page can press the button, read what the panel
 shows, or see your cookies: these stay in the background of the extension, and pages only learn that something was clicked.
+A click counts only where nothing of the page lies above the button or panel, and not right after they have appeared or
+moved, so a page cannot have you press them without seeing them. Only a page that shows another one in a frame can cover
+that frame, with everything in it.
 
 Cookies go to the engine on your computer and from there only to the site they belong to.
 
@@ -536,9 +539,12 @@ that show something but `follow` print JSON with `--json`. In it, speeds are in 
 and the files of a torrent have an `index` that starts at 0, unlike the numbers in the commands. A command exits with 0
 on success, 1 if something failed and 2 if it was used wrongly.
 
-What is in the list already is not added again without `--again`. Patterns can be numbers (`[001-120]`, `[1-9:2]`),
-letters (`[a-f]`) and words (`{jpg,png}`); put them in quotes, and use `--literal` for a link that has such brackets
-in its name.
+A link whose download is complete is loaded once more. One that is still in the list, for example because it is running,
+paused or has failed, does not come twice: the command prints the number of that download and exits with 0, and a failed
+one is tried again. `--again` adds it all the same. A message on standard error says which of these it was.
+
+Patterns can be numbers (`[001-120]`, `[1-9:2]`), letters (`[a-f]`) and words (`{jpg,png}`); put them in quotes, and use
+`--literal` for a link that has such brackets in its name.
 
 Others who use this computer can see the command line, so passwords never belong there: `ldm login` and `ldm proxy`
 ask for them, and no command shows them again.
