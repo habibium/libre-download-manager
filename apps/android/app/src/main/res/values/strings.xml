@@ -180,7 +180,7 @@
     <string name="new_link">New link</string>
     <string name="new_link_text">If it leads to the same file as “%1$s”, the download goes on where it was.</string>
     <string name="start_then">Start then</string>
-    <string name="not_exact">Android may start it up to an hour later, or wait until the device is charging or in use. To allow this app exact times prevents that.</string>
+    <string name="not_exact">Android may start it up to an hour later, or wait until the device is charging or in use. Allowing this app exact times prevents that.</string>
     <string name="allow_exact">Allow exact times</string>
     <string name="login">Login</string>
     <string name="login_text">Sent only to this site. The password cannot be shown again.</string>

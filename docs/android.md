@@ -212,4 +212,9 @@ YTDLnis 1.9.2 has 71.
 - **Certificates.** These programs do not ask Android, so the app writes down those that Android and the user trust.
 - **Updates.** Only yt-dlp has to follow the sites. The engine puts newer versions into a private folder, see
   [videos.md](videos.md#phones). Everything else is renewed with the app: change the version and the hash in `build.sh`.
+- **No variables needed.** `libpython.so` and `libffmpeg.so` look for their libraries next to themselves. The Python for 32 bits lacks its
+  own name, without which Android does not recognise it, so `build.sh` puts a tiny library with that name in front.
+- **Trying other processors.** The emulator runs the APK for `arm64-v8a` on Android 15 (`adb install --abi arm64-v8a`), slowly but with
+  everything. That for `armeabi-v7a` installs on images of Android 11, but their translator cannot start programs from an app of
+  32 bits. The programs themselves run there from `/data/local/tmp`.
 - yt-dlp needs Python 3.11 at least. Once it asks for more, `armeabi-v7a` keeps its last version for that.

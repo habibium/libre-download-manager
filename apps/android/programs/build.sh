@@ -70,6 +70,12 @@ if [ $arch = arm ]; then
     unzip -q "$(fetch 7516b90fcb8a5a2df70e5f9899aab7e63fa43efa0455c3ba7b846ae54d70ee2c $base-$abi.zip)" -d python
     unzip -q "$(fetch 860d5684cfb30cb4b7ff71dd3ba3f9b352e7a91a7329552e1be7ca87a4ae4cf5 $base-stdlib.zip)" -d stdlib
     include=python/include libraries=python/jniLibs/$abi modules=python/lib-dynload/$abi version=3.11
+    # This one does not carry its name, so Android would not find it for the modules, although it is there already.
+    mv $libraries/libpython$version.so $libraries/libpython_real.so
+    near -shared -nostdlib -Wl,-soname,libpython$version.so -Wl,--no-as-needed -L$libraries -lpython_real \
+        -o $libraries/libpython$version.so
+    cp $libraries/libpython_real.so "$out"
+    more_python=-lpython_real
 else
     if [ $arch = aarch64 ]; then
         hash=7d4ee7897a964d7045a4f0938d19491583a5e747165d69ad25dfa038189e8ab4
@@ -86,7 +92,7 @@ fi
 cp $libraries/libpython$version.so $libraries/libssl_python.so $libraries/libcrypto_python.so "$out"
 # With OpenSSL, because the module for it does not know where to look.
 near $flags $link -I$include/python$version "$here/python.c" -L$libraries -Wl,--no-as-needed -lpython$version \
-    -lssl_python -lcrypto_python -Wl,--as-needed -o "$out/libpython.so"
+    ${more_python:-} -lssl_python -lcrypto_python -Wl,--as-needed -o "$out/libpython.so"
 
 for module in $modules/*.so; do
     name=${module##*/}

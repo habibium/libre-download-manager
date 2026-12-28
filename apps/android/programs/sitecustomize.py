@@ -29,7 +29,6 @@ def keep_compiled(folder):
     import zlib
 
     compile_source = zipimport._compile_source
-    key = int.from_bytes(sys.version.encode()[:8], "little")
 
     def load(pathname, source, *more):
         # Without the archive, so that a newer one replaces what is there.
@@ -37,7 +36,7 @@ def keep_compiled(folder):
         if place is None:
             return compile_source(pathname, source, *more)
         file = f"{folder}/{place.replace('/', '.')}c"
-        head = _imp.source_hash(key, source)
+        head = _imp.source_hash(sys.hexversion, source)
         try:
             with open(file, "rb") as kept:
                 if kept.read(8) == head:
