@@ -9,15 +9,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Downloads in the background from Android 14 on ... -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS"/>
-    <!-- ... and before. -->
-    <uses-permission
-        android:name="android.permission.FOREGROUND_SERVICE"
-        android:maxSdkVersion="33"/>
-    <uses-permission
-        android:name="android.permission.WAKE_LOCK"
-        android:maxSdkVersion="33"/>
-    <!-- Jobs only outlive a restart with this. -->
+    <!-- ... and before, or after an alarm. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- Jobs only outlive a restart with this, and alarms are set again. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- For planned downloads. From Android 14 on, the user has to allow it; without it they start a little later. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <!-- Without it, the system refuses to open downloaded apps. It still asks the user each time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
@@ -110,23 +109,22 @@
         <service
             android:name=".TransferJob"
             android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE"
-            tools:targetApi="upside_down_cake"/>
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
 
         <service
             android:name=".TransferService"
-            android:enabled="@bool/uses_service"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
-            tools:ignore="ForegroundServicePermission"/>
+            android:foregroundServiceType="dataSync"/>
 
         <receiver
             android:name=".RestartReceiver"
-            android:enabled="@bool/uses_service"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
             </intent-filter>
         </receiver>
 

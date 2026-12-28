@@ -10,24 +10,20 @@ import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
-import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Downloads in the background from Android 14 on. */
-@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+/** Downloads in the background from Android 14 on, and before if no service may start. */
 class TransferJob : JobService() {
     private var work: Job? = null
 
     override fun onStartJob(parameters: JobParameters): Boolean {
         val app = App.of(this)
         val show = { notification: Notification ->
-            setNotification(
-                parameters,
-                Notifications.PROGRESS_ID,
-                notification,
-                JOB_END_NOTIFICATION_POLICY_REMOVE,
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                setNotification(parameters, Notifications.PROGRESS_ID, notification, JOB_END_NOTIFICATION_POLICY_REMOVE)
+            }
         }
         show(app.background.currentNotification())
         work = app.scope.launch {
@@ -39,7 +35,9 @@ class TransferJob : JobService() {
 
     override fun onStopJob(parameters: JobParameters): Boolean {
         work?.cancel()
-        if (parameters.stopReason == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            parameters.stopReason == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY
+        ) {
             App.of(this).background.showWaiting()
         }
         return true
@@ -51,7 +49,11 @@ class TransferJob : JobService() {
     companion object {
         private const val ID = 1
 
-        fun schedule(context: Context, unmetered: Boolean): Boolean {
+        /**
+         * [byUser] for a job without a time limit, which Android refuses if the user has nothing to do with it at the
+         * moment. False before Android 14, which knows no such jobs.
+         */
+        fun schedule(context: Context, unmetered: Boolean, byUser: Boolean): Boolean {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             // Without the demand for a validated network, which a server at home does not need.
             val network = NetworkRequest.Builder()
@@ -61,9 +63,8 @@ class TransferJob : JobService() {
             val job = JobInfo.Builder(ID, ComponentName(context, TransferJob::class.java))
                 .setRequiredNetwork(network.build())
                 .setPersisted(true)
-            // Refused if the user has nothing to do with it at the moment. Then a job with a time limit has to do.
-            return scheduler.schedule(job.setUserInitiated(true).build()) == JobScheduler.RESULT_SUCCESS ||
-                scheduler.schedule(job.setUserInitiated(false).build()) == JobScheduler.RESULT_SUCCESS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) job.setUserInitiated(byUser) else if (byUser) return false
+            return scheduler.schedule(job.build()) == JobScheduler.RESULT_SUCCESS
         }
     }
 }

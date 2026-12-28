@@ -9,9 +9,10 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
-/** Downloads in the background before Android 14. */
+/** Downloads in the background before Android 14, and after an alarm. */
 class TransferService : Service() {
     private var work: Job? = null
     private lateinit var wakeLock: PowerManager.WakeLock
@@ -20,6 +21,7 @@ class TransferService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:downloads")
         wakeLock.setReferenceCounted(false)
@@ -45,13 +47,28 @@ class TransferService : Service() {
         return START_STICKY
     }
 
+    /** From Android 15 on, after six hours. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val app = App.of(this)
+        val work = work
+        app.scope.launch {
+            work?.cancelAndJoin()
+            app.background.goOnAsJob()
+        }
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        isRunning = false
         work?.cancel()
         wakeLock.release()
         super.onDestroy()
     }
 
     companion object {
+        var isRunning = false
+            private set
+
         fun start(context: Context): Boolean = try {
             context.startForegroundService(Intent(context, TransferService::class.java))
             true
