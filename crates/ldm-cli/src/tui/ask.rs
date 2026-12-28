@@ -45,7 +45,8 @@ pub enum Reply {
 
 impl Ask {
     pub fn new(about: About, text: &str) -> Self {
-        Self { about, input: Input::new(text), error: None }
+        let input = if let About::Rename(_) = about { Input::file_name(text) } else { Input::new(text) };
+        Self { about, input, error: None }
     }
 
     fn title(&self) -> &'static str {

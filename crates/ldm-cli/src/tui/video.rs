@@ -146,7 +146,7 @@ impl Found {
         self.quality = (self.quality + if down { 1 } else { count - 1 }) % count;
     }
 
-    /// Of a playlist, nobody knows which ones there are.
+    /// Of a playlist, most sites do not tell which ones there are.
     pub fn has_subtitles(&self) -> bool {
         self.subtitles.len() > 0 && self.has_picture()
     }
@@ -171,10 +171,10 @@ impl Found {
         MediaRequest {
             format: if has_picture && self.is_compatible { MediaFormat::Compatible } else { quality.format },
             max_height: quality.max_height,
-            subtitles: match (has_picture, self.is_list()) {
-                (false, _) => Vec::new(),
-                (true, true) => settings.subtitles.clone(),
-                (true, false) => chosen,
+            subtitles: match has_picture {
+                false => Vec::new(),
+                true if self.has_subtitles() => chosen,
+                true => settings.subtitles.clone(),
             },
             cookies: Vec::new(),
         }

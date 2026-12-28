@@ -167,11 +167,11 @@ fn files_are_renamed_moved_and_unpacked() {
 fn an_expired_link_is_renewed() {
     let (home, server) = (Home::new(), TestServer::start_blocking());
     let content = content_for("/file.bin", 3 * MB);
-    let old = server.mount("/old/file.bin", Resource::new(content.clone()).throttle(MB));
+    let old = server.mount("/old/file.bin", Resource::new(content).throttle(MB));
     home.run(&["add", &old.url(), "--referer", "https://page.example/list"]);
     eventually("a part", || get(&home, 1).downloaded > 200_000);
     home.run(&["pause", "1"]);
-    old.update(|resource| resource.failure = Resource::new(content.clone()).fail(403, u32::MAX).failure);
+    old.update(|resource| resource.failure = Resource::new(content).fail(403, u32::MAX).failure);
     home.run(&["resume", "1"]);
     eventually("the failure", || get(&home, 1).state == DownloadState::Failed);
     let info = home.run(&["info", "1"]);
@@ -180,7 +180,7 @@ fn an_expired_link_is_renewed() {
     let waits = home.run(&["renew", "1", "--from-browser"]);
     assert!(waits.contains("in the browser") && waits.contains("https://page.example/list"), "{waits}");
     assert!(get(&home, 1).awaits_link);
-    let new = server.mount("/new/file.bin", Resource::new(content.clone()));
+    let new = server.mount("/new/file.bin", Resource::new(content));
     home.run(&["renew", "1", &new.url()]);
     content.assert_file(&completed(&home, 1).path());
 }

@@ -66,12 +66,15 @@ pub fn change(name: &str, change: CategoryChange, out: &mut impl Write) -> Resul
     Ok(())
 }
 
+/// Types, and the category that has lost them.
+type Taken = (Vec<String>, String);
+
 /// Also names the types that others have lost, because the first category that has one gets the file.
 fn changed(
     settings: &Settings,
     name: &str,
     change: CategoryChange,
-) -> Result<(Vec<Category>, Vec<(Vec<String>, String)>), String> {
+) -> Result<(Vec<Category>, Vec<Taken>), String> {
     let mut categories = settings.categories.clone();
     let known = category(settings, name).ok().map(|category| category.id.clone());
     let index = match known.and_then(|id| categories.iter().position(|category| category.id == id)) {

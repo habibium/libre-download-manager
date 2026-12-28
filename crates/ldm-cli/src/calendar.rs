@@ -97,7 +97,7 @@ fn weekday(day: i64) -> usize {
 
 fn weekday_named(text: &str) -> Option<usize> {
     let is_named = |name: &&str| text.len() >= 3 && name.to_ascii_lowercase().starts_with(text);
-    LONG_WEEKDAYS.iter().position(|name| is_named(&name))
+    LONG_WEEKDAYS.iter().position(is_named)
 }
 
 /// When the clock on the wall shows this. Close to it on a day whose clock jumps over it.

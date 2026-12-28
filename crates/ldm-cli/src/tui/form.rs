@@ -372,8 +372,7 @@ impl AddForm {
         if (needs_tools || self.found().is_some()) && can_get(self.tools.as_ref()) {
             fields.push(Field::GetTools);
         }
-        let is_page = self.single().is_some_and(|link| link.kind == LinkKind::Page);
-        if is_page && matches!(self.video, Video::None) {
+        if self.single().is_some_and(may_hold_video) && matches!(self.video, Video::None) {
             fields.push(Field::LookForVideo);
         }
         if self.chosen.len() > 1 {
@@ -1152,6 +1151,12 @@ impl AddForm {
             canvas.text(area.x, bottom, area.width, "Adding…              ", Ink::Accent);
         }
     }
+}
+
+/// Pages, and the lists of pieces that players load.
+fn may_hold_video(link: &Link) -> bool {
+    let name = link.filename.as_deref().unwrap_or_default().to_ascii_lowercase();
+    link.kind == LinkKind::Page || name.ends_with(".m3u8") || name.ends_with(".mpd")
 }
 
 fn line_in(line: usize, offset: usize, room: usize) -> Option<usize> {

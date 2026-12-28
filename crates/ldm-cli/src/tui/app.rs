@@ -693,7 +693,7 @@ impl App {
     pub fn terminal(&mut self, events: Vec<Event>, now: Instant) {
         let events = match pasted(&events) {
             Some((text, enter)) => {
-                let enter = enter.filter(|_| matches!(self.dialog, Some(Dialog::Add(_))));
+                let enter = enter.filter(|_| matches!(self.dialog, Some(Dialog::Add(_) | Dialog::Ask(_))));
                 [Some(Event::Paste(text)), enter].into_iter().flatten().collect()
             }
             None => events,

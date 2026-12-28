@@ -1191,10 +1191,9 @@ fn answers_are_typed_into_one_line() {
     screen.app.select(1);
     screen.keys("n");
     assert!(screen.text().contains("photos.zip"));
-    (0..4).for_each(|_| screen.press(KeyCode::Backspace));
     screen.keys("-2026");
     screen.press(KeyCode::Enter);
-    let renamed = Command::Relocate { id: 1, filename: Some("photos-2026".into()), directory: None };
+    let renamed = Command::Relocate { id: 1, filename: Some("photos-2026.zip".into()), directory: None };
     assert_eq!(screen.commands(), [renamed]);
     screen.app.answer(Answer::Told("Renamed to photos-2026 (1).zip".into()), screen.now);
     assert!(screen.text().contains("Renamed to photos-2026 (1).zip"));
@@ -1272,8 +1271,7 @@ fn a_pattern_is_shown_before_it_is_added() {
     screen.press(KeyCode::Enter);
     screen.press(KeyCode::Enter);
     let mut added = 0;
-    loop {
-        let Some(request) = requests(&mut screen).pop() else { break };
+    while let Some(request) = requests(&mut screen).pop() {
         assert_ne!(request.url, "https://e.com/002.jpg");
         added += 1;
         screen.app.answer(Answer::Added(Ok(Box::new(download(added, "x", Queued, |_| {})))), screen.now);
