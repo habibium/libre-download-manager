@@ -8,7 +8,7 @@ enum DaemonError: Error, Equatable {
     case system(Int32)
     case misunderstood(String)
     /// The engine refused the call; the message is fit for the user.
-    case refused(String)
+    case refused(EngineError)
     case cannotStart(String)
     case wrongVersion(String)
 
@@ -32,7 +32,7 @@ enum DaemonError: Error, Equatable {
         case .timedOut: "The download engine does not answer"
         case .system(let code): "Cannot talk to the download engine: \(String(cString: strerror(code)))"
         case .misunderstood(let details): "Unexpected answer from the download engine: \(details)"
-        case .refused(let message): message.prefix(1).uppercased() + message.dropFirst()
+        case .refused(let error): error.message.prefix(1).uppercased() + error.message.dropFirst()
         case .cannotStart(let details): "Cannot start the download engine: \(details)"
         case .wrongVersion(let version):
             """
@@ -42,5 +42,8 @@ enum DaemonError: Error, Equatable {
         }
     }
 
-    var forUser: EngineError { EngineError(message) }
+    var forUser: EngineError {
+        if case .refused(let error) = self { return EngineError(message, error.kind) }
+        return EngineError(message)
+    }
 }

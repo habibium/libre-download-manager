@@ -65,6 +65,10 @@ extension in `Contents/Resources`. What an installer does elsewhere, the app doe
 - Only apps may show notifications. When a download ends, `ldmd` starts the app with the message in
   `LDM_NOTIFICATION`; it shows the notification without opening a window and exits.
 
+- It looks at the clipboard only when its window gets the focus. Where the system would ask the user before that, it
+  only learns that there is a link, and the button "Paste" reads it.
+- With its item in the menu bar, which is off at first, it goes on without a window.
+
 Finished files get the quarantine mark, as from a browser, so that Gatekeeper checks programs. The link is
 left out of it, because macOS would keep it in a database.
 
@@ -76,6 +80,7 @@ The code for `apps/apple` is divided by what it needs:
 | `LdmKit`, product `LdmDaemon` | Client of the local API, engine start, browsers, `ldm` command |
 | `LdmPhone` | The embedded engine and the hand-over to the system |
 | `Shared`, `macOS`, `iOS`, `ShareExtension` | Views and system services |
+| `Pictures` | Programs that draw the real views with made-up downloads, for `scripts/pictures.sh` |
 
 The packages use neither SwiftUI, AppKit nor UIKit and are tested on Linux, too: also axes, maps and texts of
 charts, the tree of files, and which step helps against which error. Progress changes only the entry it belongs
@@ -84,8 +89,14 @@ twice a second at most.
 
 The Mac shows details or statistics in an inspector beside the list, the iPad in the second column of a split
 view, which the iPhone turns into pages. Both draw them with the same views in `Shared`, where a `DownloadHost`
-does what differs between the systems. The apps register for `magnet:` and `.torrent` with the lowest rank, so
-that they never replace another program without being asked.
+does what differs between the systems. `Engine.abilities` says what a system allows, and views leave out the
+rest: phones fetch no videos and hear nothing from a browser. The apps register for `magnet:` and `.torrent`
+with the lowest rank, so that they never replace another program without being asked.
+
+`scripts/pictures.sh` shows how all of this looks without taking over the screen: windows of the Mac app that are never
+opened are drawn into files, and simulators run without the Simulator app. On the Mac, switches and bars are grey, because
+the system draws them as in the background. `phone.yml`, the part of the project for iPhone and iPad, is left
+out until its engine library is built, so that a build of the Mac app does not need that.
 
 ## Phones
 
@@ -111,6 +122,9 @@ pieces of at least 4 MB and at most 128 per download, with `If-Match` instead of
 changed, a server answers `If-Range` with the whole file, once per piece, and nobody could stop that while
 the app is suspended. `BGContinuedProcessingTask` is not used: the system may end it at any time, and it
 needs iOS 26.
+
+Plans count only while the app is open: nothing of ours can wake it at a certain time, and what the system fetches
+follows neither the hours for downloads nor the slow mode. The app says so where they are set.
 
 ## Windows
 

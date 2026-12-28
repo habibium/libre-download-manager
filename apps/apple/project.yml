@@ -21,14 +21,17 @@ settings:
 packages:
   LdmKit:
     path: LdmKit
-  LdmPhone:
-    path: LdmPhone
 
 targetTemplates:
   UITests:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+
+# Its package cannot be loaded without the engine library, which the Mac app does not need.
+include:
+  - path: phone.yml
+    enable: ${LDM_PHONE}
 
 targets:
   macOS:
@@ -85,7 +88,7 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [org.bittorrent.torrent]
-        UTImportedTypeDeclarations: &torrent
+        UTImportedTypeDeclarations:
           - UTTypeIdentifier: org.bittorrent.torrent
             UTTypeDescription: Torrent
             UTTypeConformsTo: [public.data]
@@ -100,106 +103,21 @@ targets:
         NSNetworkVolumesUsageDescription: You have chosen a folder on this drive for downloads.
         NSLocalNetworkUsageDescription: This is needed to download from devices in your network.
 
-  iOS:
-    type: application
-    platform: iOS
+  # Draws the views into files, without a window: scripts/pictures.sh
+  macOSPictures:
+    type: tool
+    platform: macOS
     sources:
-      - iOS
-      - Shared
+      - path: macOS
+        excludes: [Main.swift, Info.plist, "**/*.xcassets", "**/*.icon"]
+      - path: Shared
+        excludes: ["**/*.xcassets"]
+      - Pictures/macOS
     dependencies:
       - package: LdmKit
         product: LdmKit
-      - package: LdmPhone
-        product: LdmPhone
-      - target: ShareExtension
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager
-        PRODUCT_NAME: LibreDownloadManager
-        TARGETED_DEVICE_FAMILY: "1,2"
-        CODE_SIGN_IDENTITY: "-"
-    info:
-      path: iOS/Info.plist
-      properties:
-        # Below the icon there is only room for a short name.
-        CFBundleDisplayName: Libre Downloads
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        LSRequiresIPhoneOS: true
-        CFBundleURLTypes:
-          - CFBundleURLName: Magnet link
-            CFBundleURLSchemes: [magnet]
-            CFBundleTypeRole: Viewer
-            LSHandlerRank: Alternate
-        CFBundleDocumentTypes:
-          - CFBundleTypeName: Torrent
-            CFBundleTypeRole: Viewer
-            LSHandlerRank: Alternate
-            LSItemContentTypes: [org.bittorrent.torrent]
-        UTImportedTypeDeclarations: *torrent
-        UILaunchScreen: {}
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UISupportedInterfaceOrientations~ipad:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationPortraitUpsideDown
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        # Both together make the documents folder appear in the Files app.
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
-        # The user decides where to download from, and many servers have no HTTPS.
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: This is needed to download from devices in your network.
-        ITSAppUsesNonExemptEncryption: false
-    entitlements:
-      path: iOS/iOS.entitlements
-      properties:
-        com.apple.security.application-groups: [group.io.github.habibium.LibreDownloadManager]
-
-  ShareExtension:
-    type: app-extension
-    platform: iOS
-    sources:
-      - ShareExtension
-      - Shared/OfferedItem.swift
-    dependencies:
       - package: LdmKit
-        product: LdmKit
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.habibium.LibreDownloadManager.share
-        TARGETED_DEVICE_FAMILY: "1,2"
-        CODE_SIGN_IDENTITY: "-"
-        APPLICATION_EXTENSION_API_ONLY: YES
-    info:
-      path: ShareExtension/Info.plist
-      properties:
-        CFBundleDisplayName: Libre Downloads
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UTImportedTypeDeclarations: *torrent
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.share-services
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
-          NSExtensionAttributes:
-            # The simpler form with maximum counts knows neither magnet links nor kinds of files.
-            NSExtensionActivationRule: >-
-              SUBQUERY(extensionItems, $extensionItem, SUBQUERY($extensionItem.attachments, $attachment,
-              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "org.bittorrent.torrent"
-              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
-              || (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
-              && NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"))
-              ).@count > 0).@count > 0
-    entitlements:
-      path: ShareExtension/ShareExtension.entitlements
-      properties:
-        com.apple.security.application-groups: [group.io.github.habibium.LibreDownloadManager]
+        product: LdmDaemon
 
   macOSUITests:
     type: bundle.ui-testing
@@ -211,16 +129,6 @@ targets:
     dependencies:
       - target: macOS
 
-  iOSUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    templates: [UITests]
-    sources:
-      - UITests/Support.swift
-      - UITests/iOS
-    dependencies:
-      - target: iOS
-
 schemes:
   macOS:
     build:
@@ -228,9 +136,7 @@ schemes:
         macOS: all
     test:
       targets: [macOSUITests]
-  iOS:
+  macOSPictures:
     build:
       targets:
-        iOS: all
-    test:
-      targets: [iOSUITests]
+        macOSPictures: all

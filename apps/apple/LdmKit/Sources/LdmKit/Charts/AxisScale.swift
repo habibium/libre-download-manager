@@ -33,7 +33,7 @@ public struct AxisScale: Sendable, Equatable {
     }
 
     /// "20 MB"
-    public static func label(_ value: UInt64) -> String { Format.axisSize(value) }
+    public static func label(_ value: UInt64) -> String { Format.roundSize(value) }
 }
 
 /// Exact values of one point of a chart.

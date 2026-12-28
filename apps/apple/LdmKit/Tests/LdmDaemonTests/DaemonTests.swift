@@ -87,7 +87,7 @@ struct DaemonTests {
         let id = try await engine.add(
             AddRequest(url: fixture.address + "/small.bin", checksum: "md5:" + String(repeating: "0", count: 32)))
         try await until("the failure") { model.list[id]?.state == .failed }
-        let advice = try #require(model.list[id]?.download.advice(canChooseFolder: true))
+        let advice = try #require(model.list[id]?.download.advice(.computer))
         #expect(advice.steps.first == .startOver, "\(model.list[id]?.download.error ?? "")")
     }
 
@@ -112,7 +112,7 @@ struct DaemonTests {
         let id = try await engine.add(AddRequest(url: fixture.address + "/error-404.bin"))
         try await until("the failure") { model.list[id]?.state == .failed }
         #expect(model.list[id]?.download.text.summary.contains("404") == true)
-        await #expect(throws: EngineError.self) { try await engine.add(AddRequest(url: "ftp://a.test/x")) }
+        await #expect(throws: EngineError.self) { try await engine.add(AddRequest(url: "gopher://a.test/x")) }
         do {
             try await engine.pause(999)
         } catch {
@@ -127,7 +127,7 @@ struct DaemonTests {
         editor.maxConcurrent = 7
         editor.seedRatio = 150
         editor.usesMirrors = false
-        #expect(editor.addProxy("proxy.test"))
+        #expect(editor.add("proxy.test", to: .proxies))
         await editor.flush()
         try await until("the settings") { model.settings?.connections == 5 }
         #expect(model.settings?.maxConcurrent == 7)

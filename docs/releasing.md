@@ -46,7 +46,8 @@ not the default.
 | Android | `make dist-android` | `target/dist` |
 | Windows, on Linux | `make dist-windows`, see [docs/windows-installer.md](windows-installer.md#on-linux) | `target/dist` |
 | Windows, on Windows | [docs/windows-installer.md](windows-installer.md#build-it) | `target/installer` |
-| Mac | `apps/apple/scripts/build.sh macos` | `apps/apple/build/dist` |
+| Mac, on one | `apps/apple/scripts/build.sh macos` | `apps/apple/build/dist` |
+| Mac, from elsewhere | `make dist-mac MAC=host`, see [below](#the-mac-app-over-ssh) | `target/dist` |
 
 ```sh
 scripts/publish-release.sh v1.2.3-beta.4 FILE...
@@ -54,6 +55,27 @@ scripts/publish-release.sh v1.2.3-beta.4 FILE...
 
 This creates the release if there is none, replaces files of the same name, updates `SHA256SUMS` and takes the text
 from `CHANGELOG.md` again. The workflow runs the same script.
+
+### The Mac app over SSH
+
+```sh
+make dist-mac MAC=host REF=v1.2.3-beta.4
+```
+
+`host` is any name that `ssh` knows and that lets you in without a question. The script sends the sources of `REF`
+there, by default the last commit, builds the universal app and fetches the `.dmg`. It opens no window, and what cargo
+has compiled stays there for the next time.
+
+| Variable | |
+|---|---|
+| `MAC_DIR` | Folder for all of it on the Mac, `ldm-build` in the home folder by default |
+| `MAC_JOBS` | How many programs compile at the same time. Half of the cores leave room for whoever works there |
+
+The Mac needs Xcode 26 or newer whose licence was accepted, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Rust
+with both targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. To keep Rust and XcodeGen apart from what
+is installed there, put them below `MAC_DIR` and set `PATH`, `RUSTUP_HOME` and `CARGO_HOME` in the file `env.sh` in it.
+
+A certificate is of no use this way until the keychain is unlocked in the same session, so sign on the Mac itself.
 
 ## Signing
 

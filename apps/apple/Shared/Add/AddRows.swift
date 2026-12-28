@@ -74,11 +74,26 @@ struct MoreOptions: View {
     @Bindable var form: AddForm
 
     var body: some View {
-        if form.isSingleFile {
+        if form.takesName {
             OptionField(title: "File name", text: $form.filename)
         }
-        NumberRow(value: $form.connections, range: EngineSettings.connectionRange) {
-            Text("Connections")
+        Toggle("Start later", isOn: $form.startsLater)
+        if form.startsLater {
+            StartTimePicker(time: $form.startTime)
+            StartTimeFooter().font(.callout).foregroundStyle(.secondary)
+        } else {
+            Toggle("Start paused", isOn: $form.startsPaused)
+        }
+        if form.canUnpack {
+            Toggle(isOn: $form.unpacks) {
+                Text("Unpack")
+                Text("Archives go into a folder next to them when they are complete")
+            }
+        }
+        if form.takesConnections {
+            NumberRow(value: $form.connections, range: EngineSettings.connectionRange) {
+                Text("Connections")
+            }
         }
         SpeedLimitRows(limit: $form.limit)
         if form.isSingleFile {
@@ -96,7 +111,6 @@ struct MoreOptions: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
-        Toggle("Start paused", isOn: $form.startsPaused)
     }
 }
 

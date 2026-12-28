@@ -13,6 +13,15 @@ struct AddFormTests {
         AddForm(engine: engine, settings: engine.settings, offer: Offer(links: links))
     }
 
+    /// Without what is the same for all.
+    private func sent() -> [AddRequest] {
+        engine.requests.map { request in
+            var request = request
+            request.refusesKnown = false
+            return request
+        }
+    }
+
     private func torrent(_ content: String) throws -> TorrentData {
         try JSONDecoder().decode(TorrentData.self, from: Data(#"{"name":"\#(content)","base64":"\#(content)"}"#.utf8))
     }
@@ -35,12 +44,12 @@ struct AddFormTests {
             url: "https://a.test/1", directory: "/elsewhere", filename: "name.iso", connections: 4,
             speedLimit: 2_000_000, startPaused: true, priority: .high,
             checksum: "md5:" + String(repeating: "a", count: 32), mirrors: ["https://b.test/1", "http://c.test/1"])
-        #expect(engine.requests == [expected])
+        #expect(sent() == [expected])
     }
 
     @Test func defaultsAreLeftToTheEngine() async {
         _ = await form("https://a.test/1").submit()
-        #expect(engine.requests == [AddRequest(url: "https://a.test/1")])
+        #expect(sent() == [AddRequest(url: "https://a.test/1")])
     }
 
     @Test func oneNameDoesNotFitSeveralFiles() async {
@@ -85,7 +94,7 @@ struct AddFormTests {
         #expect(torrent.hasNothingChosen && !form.canSubmit)
         torrent.files.toggle(try #require(torrent.files.rows.last).id)
         #expect(await form.submit().isDone)
-        #expect(engine.requests == [AddRequest(url: magnet, files: [0])])
+        #expect(sent() == [AddRequest(url: magnet, files: [0])])
     }
 
     @Test func magnetLinksGoWithTheirLine() async {
@@ -108,7 +117,7 @@ struct AddFormTests {
         #expect(await eventually { form.torrents[0].progress == .ready })
         form.torrents[0].files.choose(form.torrents[0].files.rows[0].id, true)
         #expect(await form.submit().isDone)
-        #expect(engine.requests == [AddRequest(url: "", torrent: "ZGU=")])
+        #expect(sent() == [AddRequest(url: "", torrent: "ZGU=")])
     }
 
     @Test func anEngineWithoutTorrentsIsNotTheEnd() async throws {
@@ -139,7 +148,7 @@ struct AddFormTests {
 
     @Test func manyFailuresAreNotListedEndlessly() {
         let failures = (1...5).map { (name: "ftp://a.test/\($0)", reason: "Unsupported address") }
-        let text = AddForm.describe(failures, of: 9)
+        let text = Adder.describe(failures, of: 9)
         #expect(text.split(separator: "\n").count == 5)
         #expect(text.hasSuffix("… and 2 more"))
     }
@@ -183,7 +192,13 @@ struct SettingsEditorTests {
         editor.maxRetries = 5
         #expect(editor.values.connections == 12)
         #expect(await eventually { !engine.changes.isEmpty })
-        #expect(engine.changes == [SettingsChange(connections: 12, maxRetries: 5)])
+        #expect(
+            engine.changes == [
+                SettingsChange {
+                    $0.connections = 12
+                    $0.maxRetries = 5
+                }
+            ])
     }
 
     @Test func olderValuesDoNotJumpBack() async {
@@ -211,7 +226,7 @@ struct SettingsEditorTests {
         editor.applyLimits()
         #expect(editor.limit.text == "2.0\u{a0}MB/s")
         await editor.flush()
-        #expect(engine.changes == [SettingsChange(speedLimit: 2_000_000)])
+        #expect(engine.changes == [SettingsChange { $0.speedLimit = 2_000_000 }])
         editor.limit.isOn = false
         editor.applyLimits()
         await editor.flush()
@@ -221,21 +236,21 @@ struct SettingsEditorTests {
     }
 
     @Test func proxiesCanBeArranged() async {
-        #expect(editor.hasUsualProxies)
-        #expect(!editor.addProxy("ftp://x"))
+        #expect(editor.isUsual(.proxies))
+        #expect(!editor.add("ftp://x", to: .proxies))
         #expect(editor.error != nil)
-        #expect(editor.addProxy(" my-proxy.test/ "))
-        #expect(editor.proxies.last == "https://my-proxy.test")
-        #expect(editor.addProxy("https://my-proxy.test"))
-        #expect(editor.proxies.count == 4)
-        editor.moveProxies(from: [3], to: 0)
-        #expect(editor.proxies.first == "https://my-proxy.test")
-        editor.moveProxies(from: [0], to: 2)
-        #expect(editor.proxies[1] == "https://my-proxy.test")
-        editor.removeProxies(at: [0, 1])
+        #expect(editor.add(" my-proxy.test/ ", to: .proxies))
+        #expect(editor[.proxies].last == "https://my-proxy.test")
+        #expect(editor.add("https://my-proxy.test", to: .proxies))
+        #expect(editor[.proxies].count == 4)
+        editor.move(from: [3], to: 0, in: .proxies)
+        #expect(editor[.proxies].first == "https://my-proxy.test")
+        editor.move(from: [0], to: 2, in: .proxies)
+        #expect(editor[.proxies][1] == "https://my-proxy.test")
+        editor.remove(at: [0, 1], from: .proxies)
         await editor.flush()
         #expect(engine.settings.githubProxies == Array(EngineSettings.usualProxies.suffix(2)))
-        editor.restoreProxies()
-        #expect(editor.hasUsualProxies)
+        editor.restore(.proxies)
+        #expect(editor.isUsual(.proxies))
     }
 }

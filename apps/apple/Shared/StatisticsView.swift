@@ -30,7 +30,7 @@ private struct SpeedOfAll: View {
         // Before the first download there is a line at zero instead of no graph at all.
         let graph = SpeedGraph(
             received: statistics.speedHistory, sent: statistics.uploadHistory,
-            limit: downloads.settings?.speedLimit ?? 0, seconds: 300)
+            limit: downloads.currentLimit, seconds: 300)
         let busy = statistics.speedHistory.filter { $0 > 0 }
         Section("Speed") {
             VStack(alignment: .leading, spacing: 14) {

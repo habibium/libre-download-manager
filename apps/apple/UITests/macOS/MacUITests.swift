@@ -95,6 +95,36 @@ final class MacUITests: XCTestCase {
         }
     }
 
+    /// Everything that needs an engine which pretends: videos, a page of links, and the end of the countdown.
+    func testVideosPagesAndPlans() throws {
+        try launch(state: "LDM_TEST_DEMO")
+        openAddDialog(with: "https://youtu.be/one")
+        app.element(with: "Blender · YouTube").appears()
+        app.element(with: "Plays everywhere").appears()
+        keepScreenshot("mac-light-video", of: window)
+        app.sheets.buttons["Cancel"].click()
+
+        openAddDialog(with: "https://files.example.org/[001-120].jpg")
+        app.element(with: "120").appears()
+        app.sheets.buttons["Cancel"].click()
+
+        app.typeKey("l", modifierFlags: .command)
+        let page = app.descendants(matching: .any)["page"].firstMatch.appears()
+        page.typeText("example.org/course\r")
+        app.element(with: "handbook.pdf").appears()
+        app.buttons["Select all"].firstMatch.click()
+        keepScreenshot("mac-light-page", of: window)
+        app.sheets.buttons["Cancel"].click()
+
+        app.menuBars.menuBarItems["Downloads"].click()
+        app.menuItems["When Everything Is Done"].appears().hover()
+        app.menuItems["Shut Down"].appears().click()
+        app.element(with: "Shuts down in").appears()
+        keepScreenshot("mac-light-countdown", of: window)
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(app.element(with: "Shuts down in").waitForNonExistence(timeout: 10))
+    }
+
     func testTorrentsAndSettings() throws {
         try launch(dark: true)
         app.element(with: "mirrored.bin").appears()
@@ -107,9 +137,12 @@ final class MacUITests: XCTestCase {
         keepScreenshot("mac-dark-torrent-details", of: window)
 
         app.typeKey(",", modifierFlags: .command)
+        app.buttons["Downloads"].firstMatch.appears().click()
         app.element(with: "Simultaneous downloads").appears()
-        for (tab, text) in [("Mirrors", "Use mirrors"), ("Torrents", "Send back"), ("Browsers", "Take over downloads")]
-        {
+        for (tab, text) in [
+            ("General", "Sort into folders"), ("Speed and Times", "Slow mode"), ("Videos", "Programs for videos"),
+            ("Network", "Use mirrors"), ("Torrents", "Send back"), ("Browsers", "Take over downloads"),
+        ] {
             app.buttons[tab].firstMatch.click()
             app.element(with: text).appears()
             keepScreenshot("mac-dark-settings-\(tab.lowercased())", of: app.windows.element(boundBy: 0))

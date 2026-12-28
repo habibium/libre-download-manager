@@ -8,6 +8,7 @@ struct PhoneCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Add Download") { phone.downloads.open() }.keyboardShortcut("n")
+            Button("Links on a Page…", action: phone.openPageLinks).keyboardShortcut("l")
         }
         CommandMenu("Downloads") {
             PageItems(phone: phone)
@@ -16,6 +17,7 @@ struct PhoneCommands: Commands {
                 .keyboardShortcut(".", modifiers: [.command, .option])
             Button("Resume All", action: phone.downloads.resumeAll)
                 .keyboardShortcut("/", modifiers: [.command, .option])
+            PlanItems(downloads: phone.downloads)
         }
     }
 }

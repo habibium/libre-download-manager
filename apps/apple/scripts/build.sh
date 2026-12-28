@@ -13,6 +13,7 @@
 #   LDM_TEAM_ID           signs the iOS app and exports it for LDM_EXPORT_METHOD
 #   LDM_EXPORT_METHOD     debugging (default), release-testing or app-store-connect
 #   LDM_BUILD_NUMBER      CFBundleVersion, 1 by default
+#   LDM_JOBS              how many programs compile at the same time, by default as many as there are cores
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,8 +24,14 @@ app="Libre Download Manager.app"
 identifier=io.github.habibium.LibreDownloadManager
 dist=build/dist
 
+jobs=()
+if [ -n "${LDM_JOBS:-}" ]; then
+    jobs=(-jobs "$LDM_JOBS")
+    export CARGO_BUILD_JOBS=$LDM_JOBS
+fi
+
 xcode() {
-    xcodebuild -project LibreDownloadManager.xcodeproj -derivedDataPath build/derived "$@" \
+    xcodebuild -project LibreDownloadManager.xcodeproj -derivedDataPath build/derived ${jobs[@]+"${jobs[@]}"} "$@" \
         CURRENT_PROJECT_VERSION="${LDM_BUILD_NUMBER:-1}"
 }
 
@@ -118,7 +125,7 @@ PLIST
         -exportPath "$dist" -allowProvisioningUpdates
 }
 
-scripts/build-rust.sh macos ios
+scripts/build-rust.sh "$@"
 scripts/generate.sh
 mkdir -p "$dist"
 for part in "$@"; do

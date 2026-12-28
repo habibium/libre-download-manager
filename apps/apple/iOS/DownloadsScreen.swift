@@ -24,18 +24,15 @@ struct DownloadsScreen: View {
             if column == .sidebar, sizeClass == .compact { phone.page = nil }
         }
         .sheet(item: $phone.form) { form in
-            AddScreen(form: form, folders: phone.folders, done: phone.added)
+            AddScreen(form: form, folders: phone.folders, done: phone.added, reveal: downloads.reveal)
+        }
+        .sheet(item: $phone.linkPage) { page in
+            PageScreen(form: page, done: phone.added)
         }
         .sheet(isPresented: $showsSettings) {
             SettingsScreen(phone: phone)
         }
-        .sheet(item: $phone.limited) { form in
-            NavigationStack {
-                SpeedLimitView(form: form, apply: downloads.setSpeedLimit)
-                    .navigationBarTitleDisplayMode(.inline)
-            }
-            .presentationDetents([.medium, .large])
-        }
+        .sheets(of: phone, $phone.sheet)
         .quickLookPreview($phone.preview)
         .alerts(of: downloads)
         .onChange(of: downloads.offer != nil && downloads.settings != nil, initial: true) { phone.showOffer() }
@@ -101,7 +98,13 @@ private struct DownloadsList: View {
         }
         .offersUndo(of: downloads)
         .topBar {
-            ListHeader(host: phone, connect: phone.connect) { phone.show(.statistics) }
+            VStack(spacing: 0) {
+                if phone.clipboard.finding != nil {
+                    ClipboardNotice(offers: phone.clipboard, downloads: downloads)
+                    Divider()
+                }
+                ListHeader(host: phone, connect: phone.connect) { phone.show(.statistics) }
+            }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -142,6 +145,9 @@ private struct ListMenu: View {
         Menu("More", systemImage: "ellipsis") {
             Button("Statistics", systemImage: "chart.bar.xaxis") { phone.show(.statistics) }
             Button("Select", systemImage: "checkmark.circle") { phone.chosen = [] }
+            Button("Links on a Page…", systemImage: "list.bullet.rectangle", action: phone.openPageLinks)
+            Divider()
+            PlanItems(downloads: phone.downloads)
             Divider()
             Button("Pause All", systemImage: "pause", action: phone.downloads.pauseAll)
             Button("Resume All", systemImage: "play", action: phone.downloads.resumeAll)

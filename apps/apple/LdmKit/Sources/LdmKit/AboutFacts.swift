@@ -17,8 +17,16 @@ extension Fact {
             if let value, !value.isEmpty { facts.append(Fact(title: title, value: value, isCopyable: isCopyable)) }
         }
         let hasEnded = download.state.hasFile || download.state.isFinished
+        if let media = details.media {
+            add("Title", media.title == download.filename ? nil : media.title)
+            add("From", [media.author, media.site].filter { !$0.isEmpty }.joined(separator: " · "))
+            add("Length", media.duration.map(Format.playingTime))
+            add("Quality", media.quality)
+        }
         add("Address", download.url, isCopyable: true)
+        add("Page", download.page == download.url ? nil : download.page, isCopyable: true)
         add("Added", date(download.createdAt))
+        add("Starts", download.state == .queued ? download.startAt.flatMap(date) : nil)
         add("Finished", hasEnded ? download.finishedAt.flatMap(date) : nil)
         add("Time Taken", timeTaken(details))
         if let checksum = details.checksum {
@@ -26,6 +34,7 @@ extension Fact {
             let title = kind == "Checksum" ? kind : "\(kind) Checksum"
             add(outcome(of: download).map { "\(title) · \($0)" } ?? title, digits, isCopyable: true)
         }
+        add("Unpacked To", download.unpacked.map { ($0 as NSString).lastPathComponent })
         add("Speed Limit", download.speedLimit > 0 ? Format.speed(download.speedLimit) : nil)
         add("Can Be Resumed", resumable(download))
         add("Info Hash", details.infoHash, isCopyable: true)

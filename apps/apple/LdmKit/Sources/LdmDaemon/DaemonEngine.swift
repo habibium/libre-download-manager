@@ -11,6 +11,8 @@ public final class DaemonEngine: Engine {
     static let questionTimeout: TimeInterval = 10
     /// The list of files behind a magnet link comes from other people.
     static let inspectionTimeout: TimeInterval = 180
+    /// Moving a file to another drive copies it.
+    static let fileTimeout: TimeInterval = 3600
     static let exitGrace: TimeInterval = 1
 
     private let commands: CallQueue
@@ -18,6 +20,8 @@ public final class DaemonEngine: Engine {
     private let adds: CallQueue
     private let path: String
     let follower: Follower
+
+    public var abilities: Abilities { .computer }
 
     /// `version` is the one of the engine that came with this app. Another one that is still
     /// running, usually from before an update, is replaced.
@@ -110,8 +114,94 @@ public final class DaemonEngine: Engine {
             case .link(let link): Question(url: link)
             case .file(let content): Question(torrent: content)
             }
-        let queue = CallQueue(label: "engine-inspection", path: path, timeout: Self.inspectionTimeout)
-        return try await call(queue, "torrent.inspect", question)
+        return try await callAlone("torrent.inspect", question, timeout: Self.inspectionTimeout)
+    }
+
+    public func move(_ id: DownloadID, to place: QueueMove) async throws(EngineError) {
+        struct Move: Encodable, Sendable {
+            var id: DownloadID
+            var to: QueueMove
+        }
+        try await command("download.move", Move(id: id, to: place))
+    }
+
+    public func setStart(_ id: DownloadID, at time: Date?) async throws(EngineError) {
+        struct Start: Encodable, Sendable {
+            var id: DownloadID
+            var start_at: UInt64?
+        }
+        try await command("download.start_at", Start(id: id, start_at: time?.unixSeconds))
+    }
+
+    public func relocate(_ id: DownloadID, filename: String?, directory: String?) async throws(EngineError) {
+        struct Place: Encodable, Sendable {
+            var id: DownloadID
+            var filename: String?
+            var directory: String?
+        }
+        let place = Place(id: id, filename: filename, directory: directory)
+        let _: Nothing = try await callAlone("download.relocate", place, timeout: Self.fileTimeout)
+    }
+
+    public func renew(_ id: DownloadID, with link: String) async throws(EngineError) {
+        struct Renewal: Encodable, Sendable {
+            var id: DownloadID
+            var url: String
+        }
+        let _: Nothing = try await callAlone(
+            "download.renew", Renewal(id: id, url: link), timeout: Self.inspectionTimeout)
+    }
+
+    public func awaitLink(_ id: DownloadID, _ awaits: Bool) async throws(EngineError) {
+        struct Waiting: Encodable, Sendable {
+            var id: DownloadID
+            var awaits: Bool
+        }
+        try await command("download.await_link", Waiting(id: id, awaits: awaits))
+    }
+
+    public func unpack(_ id: DownloadID) async throws(EngineError) {
+        let _: Nothing = try await callAlone("download.unpack", Target(id: id), timeout: Self.fileTimeout)
+    }
+
+    public func readLinks(in text: String) async throws(EngineError) -> [FoundLink] {
+        try await call(questions, "links.read", ["text": text])
+    }
+
+    public func links(onPage link: String) async throws(EngineError) -> PageLinks {
+        try await callAlone("page.links", ["url": link], timeout: Self.inspectionTimeout)
+    }
+
+    public func inspectMedia(_ link: String) async throws(EngineError) -> MediaPreview {
+        try await callAlone("media.inspect", ["url": link], timeout: Self.inspectionTimeout)
+    }
+
+    public func mediaTools() async throws(EngineError) -> MediaTools {
+        try await call(questions, "media.tools", Nothing())
+    }
+
+    public func installMediaTools() async throws(EngineError) -> MediaTools {
+        try await call(commands, "media.install_tools", Nothing())
+    }
+
+    public func removeMediaTools() async throws(EngineError) -> MediaTools {
+        try await call(commands, "media.remove_tools", Nothing())
+    }
+
+    public func logins() async throws(EngineError) -> [Login] {
+        try await call(questions, "logins.list", Nothing())
+    }
+
+    public func setLogin(host: String, username: String, password: String) async throws(EngineError) -> [Login] {
+        try await call(commands, "logins.set", ["host": host, "username": username, "password": password])
+    }
+
+    public func removeLogin(host: String) async throws(EngineError) -> [Login] {
+        try await call(commands, "logins.remove", ["host": host])
+    }
+
+    public func setWhenDone(_ action: WhenDone) async throws(EngineError) {
+        try await command("engine.when_done", ["action": action])
     }
 
     public func setSpeedLimit(_ id: DownloadID, to limit: UInt64) async throws(EngineError) {
@@ -133,6 +223,14 @@ public final class DaemonEngine: Engine {
     /// What it answers also arrives as an event.
     private func command(_ method: String, _ params: some Encodable & Sendable) async throws(EngineError) {
         let _: Nothing = try await call(commands, method, params)
+    }
+
+    /// On a connection of its own, because it may take long and others should not wait for it.
+    private func callAlone<Output: Decodable & Sendable>(
+        _ method: String, _ params: some Encodable & Sendable, timeout: TimeInterval
+    ) async throws(EngineError) -> Output {
+        let queue = CallQueue(label: "engine-single", path: path, timeout: timeout)
+        return try await call(queue, method, params)
     }
 
     private func call<Output: Decodable & Sendable>(
