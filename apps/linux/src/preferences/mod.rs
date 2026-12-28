@@ -212,11 +212,8 @@ impl PreferencesDialog {
 
     fn mark_group(&self) {
         let imp = self.imp();
-        let is_mode = if imp.split.is_collapsed() {
-            gtk::SelectionMode::None
-        } else {
-            gtk::SelectionMode::Single
-        };
+        let is_mode =
+            if imp.split.is_collapsed() { gtk::SelectionMode::None } else { gtk::SelectionMode::Single };
         imp.groups.set_selection_mode(is_mode);
         let shown = imp.split.content();
         let index = imp.pages.borrow().iter().position(|page| Some(page) == shown.as_ref());

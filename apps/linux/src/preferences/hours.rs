@@ -29,10 +29,8 @@ impl HoursRows {
         let line = adw::WrapBox::builder().child_spacing(6).line_spacing(6).build();
         let days: Vec<gtk::ToggleButton> = (0..7)
             .map(|day| {
-                let button = gtk::ToggleButton::builder()
-                    .label(weekday(day, "%a"))
-                    .css_classes(["chip"])
-                    .build();
+                let button =
+                    gtk::ToggleButton::builder().label(weekday(day, "%a")).css_classes(["chip"]).build();
                 button.update_property(&[gtk::accessible::Property::Label(&weekday(day, "%A"))]);
                 line.append(&button);
                 button
@@ -48,8 +46,12 @@ impl HoursRows {
             .build();
         content.append(&gtk::Label::builder().label("Days").xalign(0.0).build());
         content.append(&line);
-        let days_row =
-            adw::PreferencesRow::builder().title("Days").activatable(false).focusable(false).child(&content).build();
+        let days_row = adw::PreferencesRow::builder()
+            .title("Days")
+            .activatable(false)
+            .focusable(false)
+            .child(&content)
+            .build();
         let rows =
             Self { toggle, days_row, days: Rc::new(days), from: time_row("From"), to: time_row("Until") };
 

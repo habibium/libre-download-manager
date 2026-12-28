@@ -180,7 +180,10 @@ mod tests {
     #[test]
     fn a_host_is_shown_without_what_is_private() {
         assert_eq!(host("https://www.example.com/a?b").as_deref(), Some("example.com"));
-        assert_eq!(host("ftp://ada:secret@files.example.com:2121/a").as_deref(), Some("files.example.com:2121"));
+        assert_eq!(
+            host("ftp://ada:secret@files.example.com:2121/a").as_deref(),
+            Some("files.example.com:2121")
+        );
         assert_eq!(host("magnet:?xt=urn:btih:abc"), None);
     }
 

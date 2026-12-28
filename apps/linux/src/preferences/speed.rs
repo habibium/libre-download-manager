@@ -27,6 +27,7 @@ pub fn page(dialog: &PreferencesDialog) -> adw::PreferencesPage {
     // Slow mode without a limit would be none.
     slow_limit.toggle.set_visible(false);
     slow_limit.value.set_title("Speed in Slow Mode");
+    slow_limit.value.set_subtitle("Takes the place of the usual limit");
     let slow_hours = hours(
         dialog,
         "Slow Mode at Certain Times",

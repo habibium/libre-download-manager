@@ -364,10 +364,10 @@ def torrent_files_come_from_the_command_line(case):
     )
     wait_for(lambda: "https://a.test/opened.iso" in text_of(view), "the opened link")
     wrong = subprocess.run(
-        [case.session.programs / "ldm-gtk", "ftp://a.test"],
+        [case.session.programs / "ldm-gtk", "gopher://a.test"],
         env=case.session.environment, timeout=10, capture_output=True, text=True,
     )
-    assert wrong.returncode == 2 and "Neither a web or magnet link" in wrong.stderr, wrong
+    assert wrong.returncode == 2 and "Neither a link nor a torrent file" in wrong.stderr, wrong
     view.click("Add", "button")
     wait_for(lambda: len(case.engine.downloads()) >= 1, "the download")
 
@@ -452,11 +452,10 @@ def settings_arrive_at_the_engine(case):
     case.real_engine()
     view = case.view
     view.key("ctrl+comma")
-    view.find("Simultaneous Downloads")
-    view.open_page("Torrents")
+    view.click("Torrents", "list item")
     view.click("Ask the Router to Let Others In", "label")
     wait_for(lambda: case.engine.call("settings.get")["torrent_upnp"], "the setting")
-    view.open_page("Mirrors")
+    view.click("Network", "list item")
     view.click("Use Mirrors", "label")
     wait_for(lambda: not case.engine.call("settings.get")["use_mirrors"], "the setting")
     assert "https://gh-proxy.com" in text_of(view), text_of(view)
@@ -492,9 +491,22 @@ def everything_has_a_name(case):
     view.click("More Options")
     check("adding")
     view.key("Escape", "ctrl+comma")
-    for page in ("Downloads", "Mirrors", "Torrents"):
-        view.open_page(page)
-        check(f"settings, {page}")
+    for group in ("General", "Downloads", "Speed and Times", "Videos", "Network", "Torrents"):
+        view.click(group, "list item")
+        check(f"settings, {group}")
+    view.click("General", "list item")
+    view.click("Categories", "list item")
+    check("categories")
+    view.key("Escape", "Escape", "F10")
+    view.click("Links on a Page…")
+    view.type("https://a.test/files")
+    view.key("Return")
+    view.find("None of 60 links chosen")
+    check("links on a page")
+    view.key("Escape", "ctrl+n")
+    view.type("https://www.youtube.com/watch?v=1&list=demo")
+    view.find("24 videos chosen")
+    check("adding a playlist")
     assert not problems, "\n".join(f"{place}: {name}" for place, names in problems.items() for name in names)
 
 
@@ -510,7 +522,8 @@ def tab_reaches_everything(case):
         time.sleep(0.08)
         if focused := view.focused():
             reached.add(focused.get_name())
-    for name in ["Add Download", "Search", "Statistics", "Main Menu", "All downloads: ", "All", "Pause", "More Actions"]:
+    for name in ["Add Download", "Search", "Statistics", "Main Menu", "All downloads: ", "All", "Kind of file: ", "Pause",
+                 "More Actions"]:
         assert any((other or "").startswith(name) for other in reached), f"{name} is not among {reached}"
 
 

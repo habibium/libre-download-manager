@@ -79,7 +79,9 @@ mod tests {
 
     #[test]
     fn nonsense_has_no_size() {
-        for content in [&b""[..], b"GIF89a", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff\xe0", b"\xff\xd8\0\0\0\0\0\0\0"] {
+        for content in
+            [&b""[..], b"GIF89a", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff\xe0", b"\xff\xd8\0\0\0\0\0\0\0"]
+        {
             assert_eq!(size(content), None);
         }
     }

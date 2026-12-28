@@ -34,7 +34,9 @@ fn question(links: &[&Link]) -> Option<String> {
 }
 
 fn fingerprint(text: &str) -> String {
-    glib::compute_checksum_for_string(glib::ChecksumType::Sha256, text.trim()).map(Into::into).unwrap_or_default()
+    glib::compute_checksum_for_string(glib::ChecksumType::Sha256, text.trim())
+        .map(Into::into)
+        .unwrap_or_default()
 }
 
 impl Window {

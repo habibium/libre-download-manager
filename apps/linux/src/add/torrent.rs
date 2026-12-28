@@ -70,7 +70,15 @@ impl Torrent {
         // A magnet link goes away with its line.
         remove.set_visible(matches!(source, Source::File(_)));
 
-        let torrent = Rc::new(Self { root, source, files, remove, spinner, preview: RefCell::default(), search: RefCell::default() });
+        let torrent = Rc::new(Self {
+            root,
+            source,
+            files,
+            remove,
+            spinner,
+            preview: RefCell::default(),
+            search: RefCell::default(),
+        });
         torrent.files.connect_chosen(glib::clone!(
             #[weak]
             torrent,

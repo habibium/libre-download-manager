@@ -389,8 +389,7 @@ impl PageLinksDialog {
             async move {
                 let imp = dialog.imp();
                 let progress = |done: usize| imp.add.set_label(&format!("{} of {total}", done + 1));
-                let outcome =
-                    add_all(&window, &engine, &dialog, items, progress, || imp.closed.get()).await;
+                let outcome = add_all(&window, &engine, &dialog, items, progress, || imp.closed.get()).await;
                 imp.busy.set(false);
                 imp.stack.set_sensitive(true);
                 imp.address.set_sensitive(true);

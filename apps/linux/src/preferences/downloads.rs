@@ -94,8 +94,7 @@ fn program_row(dialog: &PreferencesDialog) -> adw::EntryRow {
         row,
         move |button| {
             let window = button.root().and_downcast::<gtk::Window>();
-            let chooser =
-                gtk::FileDialog::builder().title("Choose a Program").accept_label("Select").build();
+            let chooser = gtk::FileDialog::builder().title("Choose a Program").accept_label("Select").build();
             let accept = accept.clone();
             chooser.open(window.as_ref(), gio::Cancellable::NONE, move |result| {
                 if let Some(program) = result.ok().and_then(|file| file.path()) {

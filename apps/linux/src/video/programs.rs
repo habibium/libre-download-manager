@@ -168,11 +168,14 @@ fn standing(tools: &MediaTools, missing_before: &Cell<Option<usize>>) -> Standin
 impl Views {
     fn show(&self, tools: &MediaTools) {
         let is_getting = tools.progress.is_some();
-        set_text(&self.text, &match (is_getting, tools.is_ready) {
-            (true, _) => "Getting the programs for videos…".into(),
-            (_, true) => improvement(tools),
-            _ => needs(tools),
-        });
+        set_text(
+            &self.text,
+            &match (is_getting, tools.is_ready) {
+                (true, _) => "Getting the programs for videos…".into(),
+                (_, true) => improvement(tools),
+                _ => needs(tools),
+            },
+        );
         set_text(&self.error, &capitalized(tools.error.as_deref().unwrap_or_default()));
         self.error.set_visible(tools.error.is_some() && !is_getting);
         self.progress.set_visible(is_getting);
@@ -256,7 +259,10 @@ mod tests {
         MediaTools {
             is_supported: true,
             is_ready: present.contains(&"yt-dlp"),
-            tools: vec![tool("yt-dlp", ""), tool("FFmpeg", "Without it, many videos come in a low quality only")],
+            tools: vec![
+                tool("yt-dlp", ""),
+                tool("FFmpeg", "Without it, many videos come in a low quality only"),
+            ],
             download_size: 72_000_000,
             ..MediaTools::default()
         }

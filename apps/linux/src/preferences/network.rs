@@ -62,9 +62,10 @@ fn proxy_group(dialog: &PreferencesDialog) -> adw::PreferencesGroup {
         .build();
     address.set_tooltip_text(Some("http://, https://, socks5:// or socks5h://"));
     let username = adw::EntryRow::builder().title("Name (Optional)").show_apply_button(true).build();
-    let password = adw::PasswordEntryRow::builder().title("Password (Optional)").show_apply_button(true).build();
+    let password =
+        adw::PasswordEntryRow::builder().title("Password (Optional)").show_apply_button(true).build();
     let local = adw::SwitchRow::builder()
-        .title("Reach the Own Network Directly")
+        .title("Reach Your Own Network Directly")
         .subtitle("Names without a dot or with .local, and private addresses, such as a router or a NAS")
         .build();
     let bypass = adw::EntryRow::builder().title("Also Reached Directly").show_apply_button(true).build();
@@ -180,7 +181,7 @@ fn proxy_group(dialog: &PreferencesDialog) -> adw::PreferencesGroup {
         local.upcast_ref(),
         bypass.upcast_ref(),
     ];
-    let root = group("Proxy", "", &rows);
+    let root = group("", "", &rows);
     dialog.on_load(move |settings| {
         let proxy = &settings.proxy;
         let position = MODES.iter().position(|(mode, _)| *mode == proxy.mode).unwrap_or(0);
@@ -209,7 +210,9 @@ impl Logins {
     fn new(dialog: &PreferencesDialog) -> Rc<Self> {
         let root = adw::PreferencesGroup::builder()
             .title("Logins")
-            .description("For servers that ask for a name and a password. Websites use the login of your browser")
+            .description(
+                "For servers that ask for a name and a password. Websites use the login of your browser",
+            )
             .build();
         let add = adw::ButtonRow::builder().title("Add Login").start_icon_name("list-add-symbolic").build();
         root.add(&add);

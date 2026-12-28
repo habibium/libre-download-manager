@@ -33,11 +33,10 @@ struct Editor {
 
 impl Editor {
     fn new(engine: &Rc<Engine>, categories: &[Category]) -> Rc<Self> {
-        let page = adw::PreferencesPage::builder()
-            .description("The first category that has the ending of a file gets it. Folders are inside of the download folder.")
-            .build();
-        let add = adw::ButtonRow::builder().title("Add Category").start_icon_name("list-add-symbolic").build();
-        let restore = adw::ButtonRow::builder().title("Restore the First Ones").build();
+        let page = adw::PreferencesPage::new();
+        let add =
+            adw::ButtonRow::builder().title("Add Category").start_icon_name("list-add-symbolic").build();
+        let restore = adw::ButtonRow::builder().title("Restore Defaults").build();
         let list = adw::PreferencesGroup::new();
         page.add(&list);
         let below = adw::PreferencesGroup::new();
@@ -82,9 +81,10 @@ impl Editor {
             #[weak]
             editor,
             move |_| {
-                editor.categories.replace(Category::defaults());
+                let before = editor.categories.replace(Category::defaults());
                 editor.show(None);
                 editor.save();
+                editor.offer_undo("Categories restored", before);
             }
         ));
         editor.show(None);
@@ -92,7 +92,12 @@ impl Editor {
     }
 
     fn show(self: &Rc<Self>, open: Option<usize>) {
-        let list = adw::PreferencesGroup::new();
+        let list = adw::PreferencesGroup::builder()
+            .description(
+                "The first category that has the ending of a file gets it. Folders are inside of the download \
+                 folder",
+            )
+            .build();
         let categories = self.categories.borrow().clone();
         for (index, category) in categories.iter().enumerate() {
             let row = self.row(index, category);
@@ -167,15 +172,33 @@ impl Editor {
             #[weak(rename_to = editor)]
             self,
             move |_| {
-                editor.categories.borrow_mut().remove(index);
+                let before = editor.categories.borrow().clone();
+                let removed = editor.categories.borrow_mut().remove(index);
                 // The button that has the focus goes away.
                 editor.dialog.set_focus(gtk::Widget::NONE);
                 editor.show(None);
                 editor.save();
+                if !removed.name.is_empty() {
+                    editor.offer_undo(&format!("“{}” removed", removed.name), before);
+                }
             }
         ));
         row.add_row(&remove);
         row
+    }
+
+    fn offer_undo(self: &Rc<Self>, title: &str, before: Vec<Category>) {
+        let toast = adw::Toast::builder().title(title).use_markup(false).button_label("_Undo").build();
+        toast.connect_button_clicked(glib::clone!(
+            #[weak(rename_to = editor)]
+            self,
+            move |_| {
+                editor.categories.replace(before.clone());
+                editor.show(None);
+                editor.save();
+            }
+        ));
+        self.toasts.add_toast(toast);
     }
 
     fn save(self: &Rc<Self>) {

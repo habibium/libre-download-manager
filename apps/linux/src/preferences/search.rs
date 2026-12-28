@@ -43,6 +43,7 @@ impl PreferencesDialog {
     pub(super) fn build_sidebar(&self) -> adw::NavigationPage {
         let imp = self.imp();
         imp.entry.set_placeholder_text(Some("Search settings"));
+        imp.entry.update_property(&[gtk::accessible::Property::Label("Search settings")]);
         imp.entry.set_margin_start(12);
         imp.entry.set_margin_end(12);
         imp.entry.set_margin_bottom(6);
@@ -88,7 +89,9 @@ impl PreferencesDialog {
         ));
         imp.results.add_css_class("navigation-sidebar");
         imp.results.set_selection_mode(gtk::SelectionMode::None);
-        imp.results.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Results")]);
+        imp.results
+            .upcast_ref::<gtk::Widget>()
+            .update_property(&[gtk::accessible::Property::Label("Results")]);
         let nothing = gtk::Label::builder().label("No results found").css_classes(["dimmed"]).build();
         nothing.set_margin_top(24);
         imp.results.set_placeholder(Some(&nothing));
@@ -156,7 +159,9 @@ impl PreferencesDialog {
             #[weak]
             row,
             move || {
-                if let Some(expander) = row.ancestor(adw::ExpanderRow::static_type()).and_downcast::<adw::ExpanderRow>() {
+                if let Some(expander) =
+                    row.ancestor(adw::ExpanderRow::static_type()).and_downcast::<adw::ExpanderRow>()
+                {
                     expander.set_expanded(true);
                 }
                 row.child_focus(gtk::DirectionType::TabForward);
@@ -205,18 +210,16 @@ fn sidebar_row(icon: Option<&str>, title: &str, subtitle: &str) -> gtk::ListBoxR
     }
     let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
     let label = |text: &str, classes: &[&str]| {
-        gtk::Label::builder()
-            .label(text)
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(classes.to_vec())
-            .build()
+        gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(classes.to_vec()).build()
     };
     text.append(&label(title, &[]));
     text.append(&label(subtitle, &["caption", "dimmed"]));
     line.append(&text);
     let row = gtk::ListBoxRow::builder().child(&line).build();
-    row.update_property(&[gtk::accessible::Property::Label(title), gtk::accessible::Property::Description(subtitle)]);
+    row.update_property(&[
+        gtk::accessible::Property::Label(title),
+        gtk::accessible::Property::Description(subtitle),
+    ]);
     row
 }
 

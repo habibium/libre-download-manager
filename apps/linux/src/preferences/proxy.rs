@@ -48,7 +48,11 @@ impl Parts {
 
 /// Names and addresses, with commas or spaces in between.
 pub fn read_list(text: &str) -> Vec<String> {
-    text.split([',', ';', ' ', '\n']).map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned).collect()
+    text.split([',', ';', ' ', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
@@ -73,7 +77,8 @@ mod tests {
 
     #[test]
     fn a_pasted_address_may_hold_the_login() {
-        let parts = Parts { address: " http://ada:x@proxy.test ".into(), username: "eve".into(), ..Parts::default() };
+        let parts =
+            Parts { address: " http://ada:x@proxy.test ".into(), username: "eve".into(), ..Parts::default() };
         assert_eq!(parts.url(), "http://ada:x@proxy.test");
     }
 

@@ -36,8 +36,7 @@ pub fn page(dialog: &PreferencesDialog) -> adw::PreferencesPage {
         |settings| settings.media.update_tools,
         |dialog, updates| change(dialog, |media| media.update_tools = updates),
     );
-    let programs = ProgramsGroup::new(dialog);
-    programs.root.add(&update);
+    let programs = programs_group(dialog, &update);
     make_page(&[
         &group(
             "What to Fetch",
@@ -48,7 +47,7 @@ pub fn page(dialog: &PreferencesDialog) -> adw::PreferencesPage {
                 subtitles_row(dialog).upcast_ref(),
             ],
         ),
-        &programs.root,
+        &programs,
     ])
 }
 
@@ -79,7 +78,8 @@ fn subtitles_row(dialog: &PreferencesDialog) -> adw::ExpanderRow {
         describe,
         move |list| {
             let languages = languages.borrow();
-            let chosen: Vec<String> = list.chosen().into_iter().map(|index| languages[index].clone()).collect();
+            let chosen: Vec<String> =
+                list.chosen().into_iter().map(|index| languages[index].clone()).collect();
             describe(&chosen);
             change(&dialog, |media| media.subtitles = chosen);
         }
@@ -90,7 +90,8 @@ fn subtitles_row(dialog: &PreferencesDialog) -> adw::ExpanderRow {
         // The list stays as it is while somebody chooses from it.
         let known = languages.borrow().clone();
         let shown: Vec<&String> = list.chosen().into_iter().filter_map(|index| known.get(index)).collect();
-        if !known.is_empty() && shown.len() == wanted.len() && shown.iter().all(|code| wanted.contains(code)) {
+        if !known.is_empty() && shown.len() == wanted.len() && shown.iter().all(|code| wanted.contains(code))
+        {
             return;
         }
         // Another client may have asked for one that is not in our list.
@@ -104,81 +105,74 @@ fn subtitles_row(dialog: &PreferencesDialog) -> adw::ExpanderRow {
     row
 }
 
-/// What fetches videos, where it comes from, and how old it is.
-struct ProgramsGroup {
-    root: adw::PreferencesGroup,
-}
-
 struct Views {
     rows: RefCell<Vec<adw::ActionRow>>,
     root: adw::PreferencesGroup,
     progress: gtk::ProgressBar,
     progress_row: adw::PreferencesRow,
     get: adw::ButtonRow,
+    update: adw::SwitchRow,
     remove: adw::ButtonRow,
     shown: RefCell<Vec<MediaTool>>,
 }
 
-impl ProgramsGroup {
-    fn new(dialog: &PreferencesDialog) -> Self {
-        let root = adw::PreferencesGroup::builder()
-            .title("Programs for Videos")
-            .description("They are free and come from their projects on GitHub")
-            .build();
-        let progress = gtk::ProgressBar::builder()
-            .margin_top(18)
-            .margin_bottom(18)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        progress.update_property(&[gtk::accessible::Property::Label("Getting the programs for videos")]);
-        let progress_row = adw::PreferencesRow::builder()
-            .activatable(false)
-            .focusable(false)
-            .child(&progress)
-            .visible(false)
-            .build();
-        let get = adw::ButtonRow::builder().start_icon_name("folder-download-symbolic").visible(false).build();
-        let remove = adw::ButtonRow::builder()
-            .title("Remove Fetched Programs")
-            .start_icon_name("user-trash-symbolic")
-            .visible(false)
-            .build();
-        root.add(&progress_row);
-        root.add(&get);
-        root.add(&remove);
-        let views = Views {
-            rows: RefCell::default(),
-            root: root.clone(),
-            progress,
-            progress_row,
-            get: get.clone(),
-            remove: remove.clone(),
-            shown: RefCell::default(),
-        };
-        let weak = dialog.downgrade();
-        let last_error = RefCell::new(None);
-        let programs = Programs::new(dialog.engine(), move |tools| {
-            views.show(tools);
-            let is_new = tools.error.is_some() && *last_error.borrow() != tools.error;
-            last_error.replace(tools.error.clone());
-            if let (Some(dialog), Some(error), true) = (weak.upgrade(), &tools.error, is_new) {
-                dialog.show_error(&capitalized(error));
-            }
-        });
-        get.connect_activated(glib::clone!(
-            #[strong]
-            programs,
-            move |_| programs.install()
-        ));
-        remove.connect_activated(glib::clone!(
-            #[strong]
-            programs,
-            move |_| programs.remove()
-        ));
-        root.connect_map(move |_| programs.look());
-        Self { root }
-    }
+/// What fetches videos, where it comes from, and how old it is.
+fn programs_group(dialog: &PreferencesDialog, update: &adw::SwitchRow) -> adw::PreferencesGroup {
+    let root = adw::PreferencesGroup::builder()
+        .title("Programs for Videos")
+        .description("They are free and come from their projects on GitHub")
+        .build();
+    let progress =
+        gtk::ProgressBar::builder().margin_top(18).margin_bottom(18).margin_start(12).margin_end(12).build();
+    progress.update_property(&[gtk::accessible::Property::Label("Getting the programs for videos")]);
+    let progress_row = adw::PreferencesRow::builder()
+        .activatable(false)
+        .focusable(false)
+        .child(&progress)
+        .visible(false)
+        .build();
+    let get = adw::ButtonRow::builder().start_icon_name("folder-download-symbolic").visible(false).build();
+    let remove = adw::ButtonRow::builder()
+        .title("Remove Fetched Programs")
+        .start_icon_name("user-trash-symbolic")
+        .visible(false)
+        .build();
+    root.add(&progress_row);
+    root.add(&get);
+    root.add(update);
+    root.add(&remove);
+    let views = Views {
+        rows: RefCell::default(),
+        root: root.clone(),
+        progress,
+        progress_row,
+        get: get.clone(),
+        update: update.clone(),
+        remove: remove.clone(),
+        shown: RefCell::default(),
+    };
+    let weak = dialog.downgrade();
+    let last_error = RefCell::new(None);
+    let programs = Programs::new(dialog.engine(), move |tools| {
+        views.show(tools);
+        let is_new = tools.error.is_some() && *last_error.borrow() != tools.error;
+        last_error.replace(tools.error.clone());
+        if let (Some(dialog), Some(error), true) = (weak.upgrade(), &tools.error, is_new) {
+            dialog.show_error(&capitalized(error));
+        }
+    });
+    get.connect_activated(glib::clone!(
+        #[strong]
+        programs,
+        move |_| programs.install()
+    ));
+    remove.connect_activated(glib::clone!(
+        #[strong]
+        programs,
+        move |_| programs.remove()
+    ));
+    root.connect_map(move |_| programs.look());
+    root
 }
 
 impl Views {
@@ -188,7 +182,12 @@ impl Views {
                 self.root.remove(&row);
             }
             // The rows of the group stay below them.
-            let below = [self.progress_row.upcast_ref::<gtk::Widget>(), self.get.upcast_ref(), self.remove.upcast_ref()];
+            let below = [
+                self.progress_row.upcast_ref::<gtk::Widget>(),
+                self.get.upcast_ref(),
+                self.update.upcast_ref(),
+                self.remove.upcast_ref(),
+            ];
             for tool in &tools.tools {
                 let row = tool_row(tool);
                 self.root.add(&row);
@@ -223,7 +222,8 @@ fn tool_row(tool: &MediaTool) -> adw::ActionRow {
         (None, ToolOrigin::Missing) => "Missing",
         _ => "",
     };
-    let classes: &[&str] = if tool.origin == ToolOrigin::Missing { &["warning"] } else { &["dimmed", "numeric"] };
+    let classes: &[&str] =
+        if tool.origin == ToolOrigin::Missing { &["warning"] } else { &["dimmed", "numeric"] };
     row.add_suffix(&gtk::Label::builder().label(state).css_classes(classes.to_vec()).build());
     row
 }

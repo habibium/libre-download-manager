@@ -58,9 +58,8 @@ mod imp {
                 }
                 let torrents = Offer::from_files([command_line.create_file_for_arg(&argument)]).torrents;
                 if torrents.is_empty() {
-                    command_line.printerr_literal(&format!(
-                        "Neither a link nor a torrent file: {argument}\n"
-                    ));
+                    command_line
+                        .printerr_literal(&format!("Neither a link nor a torrent file: {argument}\n"));
                     exit_code = glib::ExitCode::from(2);
                 }
                 offer.torrents.extend(torrents);

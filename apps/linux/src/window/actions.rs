@@ -69,7 +69,9 @@ impl Window {
             }),
             simple("move-current", |window| {
                 let infos = window.current();
-                window.move_to_folder(&infos.into_iter().filter(|info| menus::can_move(info)).collect::<Vec<_>>());
+                window.move_to_folder(
+                    &infos.into_iter().filter(|info| menus::can_move(info)).collect::<Vec<_>>(),
+                );
             }),
             simple("move-current-up", |window| window.move_current_in_queue(QueueMove::Earlier)),
             simple("move-current-down", |window| window.move_current_in_queue(QueueMove::Later)),

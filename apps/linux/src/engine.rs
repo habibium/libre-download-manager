@@ -12,9 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use ldm_ipc::protocol::{
-    Add, Empty, EngineInfo, Info, Method, PROTOCOL_VERSION, Shutdown, error_code,
-};
+use ldm_ipc::protocol::{Add, Empty, EngineInfo, Info, Method, PROTOCOL_VERSION, Shutdown, error_code};
 use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo};
 use ldm_ipc::{Client, Error, Notification, Paths};
 

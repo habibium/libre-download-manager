@@ -79,9 +79,9 @@ impl Window {
         let everything = self.visible_infos().len();
         let all = [(None, "All Kinds".to_owned(), "view-list-symbolic", everything)];
         let others = self.present_categories();
-        let others = others
-            .into_iter()
-            .map(|present| (Some(present.id.clone()), present.name, category::icon(&present.id), present.count));
+        let others = others.into_iter().map(|present| {
+            (Some(present.id.clone()), present.name, category::icon(&present.id), present.count)
+        });
         for (id, name, icon, count) in all.into_iter().chain(others) {
             let is_chosen = id == chosen;
             let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -130,9 +130,10 @@ impl Window {
         if imp.category_icon.icon_name().as_deref() != Some(icon) {
             imp.category_icon.set_icon_name(Some(icon));
         }
-        imp.category_label.set_visible(imp.room.get() != Room::Narrow && !self.is_split());
+        let has_label = imp.room.get() != Room::Narrow && !self.is_split();
+        imp.category_label.set_visible(has_label);
         let label = format!("Kind of file: {name}");
-        imp.category_button.set_tooltip_text(Some(&label));
+        imp.category_button.set_tooltip_text(Some(label.as_str()).filter(|_| !has_label));
         imp.category_button.update_property(&[gtk::accessible::Property::Label(&label)]);
         // A filter that is easy to forget has to be seen.
         if current.is_some() {

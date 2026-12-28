@@ -16,6 +16,11 @@ def open_details(name):
     return lambda view: (view.click(name, "list item"), time.sleep(1.5))
 
 
+def search_and_open(name):
+    """For what is further down in the list."""
+    return lambda view: (view.key("ctrl+f"), view.type(name), open_details(name)(view))
+
+
 def scrolled(name, distance):
     def show(view):
         open_details(name)(view)
@@ -75,13 +80,82 @@ def add_options(view):
     view.type("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
 
 
-def preferences(page):
+def preferences(group, then=lambda view: None):
     def show(view):
         view.key("ctrl+comma")
-        time.sleep(0.5)
-        view.open_page(page)
+        time.sleep(0.6)
+        view.click(group, "list item")
+        time.sleep(0.6)
+        then(view)
+        time.sleep(0.4)
 
     return show
+
+
+def search_settings(view):
+    view.key("ctrl+comma")
+    time.sleep(0.6)
+    view.click("Search settings", "entry")
+    view.type("limit")
+    time.sleep(0.6)
+
+
+def categories(view):
+    preferences("General")(view)
+    view.click("Categories", "list item")
+    time.sleep(0.6)
+    # The one in the list of groups is below the dialog.
+    view.input.click(*view.middle(view.find_all("Videos", "list item")[-1]))
+
+
+def main_menu(view):
+    view.key("F10")
+    time.sleep(0.6)
+
+
+def page_links(view):
+    main_menu(view)
+    view.click("Links on a Page…")
+    view.type("https://courses.example.org/material")
+    view.key("Return")
+    view.find("None of 60 links chosen")
+    view.click("Documents 20")
+    for name in ("handbook.pdf", "slides.pdf"):
+        view.click(name, "list item")
+    time.sleep(0.5)
+
+
+def plan(**settings):
+    """What holds because of the settings."""
+    def show(view):
+        view.session.engine.call("settings.update", **settings)
+        time.sleep(0.8)
+
+    return show
+
+
+def countdown(view):
+    view.session.engine.call("engine.when_done", action="shut_down")
+    time.sleep(1.2)
+
+
+def choose_category(view):
+    view.click("Kind of file: All Kinds")
+    time.sleep(0.6)
+
+
+def context_menu(name):
+    def show(view):
+        view.click(name, "list item", "right")
+        time.sleep(0.6)
+
+    return show
+
+
+def start_later(view):
+    context_menu("nightly image")(view)
+    view.click("Change Time…")
+    time.sleep(0.6)
 
 
 def select(view):
@@ -136,9 +210,32 @@ PICTURES = {
     "add-login": ("everyday", (1000, 760), {}, adding("https://video.example.org/login")),
     "add-page": ("everyday", (1000, 760), {}, adding("https://a.example.org/talk")),
     "add-many": ("everyday", (1000, 960), {}, adding(MANY, lambda view: view.click("122 links"))),
-    "preferences-downloads": ("everyday", (1000, 720), {}, preferences("Downloads")),
-    "preferences-mirrors": ("everyday", (1000, 720), {}, preferences("Mirrors")),
-    "preferences-torrents": ("everyday", (1000, 720), DARK, preferences("Torrents")),
+    "preferences-general": ("everyday", (1000, 760), {}, preferences("General")),
+    "preferences-downloads": ("everyday", (1000, 760), DARK, preferences("Downloads")),
+    "preferences-speed": ("everyday", (1000, 860), {}, preferences("Speed and Times", plan(
+        slow_hours={"is_on": True, "days": 31, "from": 540, "to": 1020}, slow_limit=1_500_000))),
+    "preferences-videos": ("everyday", (1000, 860), {}, preferences("Videos")),
+    "preferences-network": ("everyday", (1000, 860), DARK, preferences("Network", plan(proxy={
+        "mode": "manual", "url": "socks5://ada:secret@proxy.example.org:1080", "bypass": ["<local>"]}))),
+    "preferences-torrents": ("everyday", (1000, 860), {}, preferences("Torrents")),
+    "preferences-search": ("everyday", (1000, 760), {}, search_settings),
+    "preferences-categories": ("everyday", (1000, 760), {}, categories),
+    "preferences-phone": ("everyday", PHONE, {}, lambda view: (view.key("ctrl+comma"), time.sleep(0.8))),
+    "preferences-phone-dark": ("everyday", PHONE, DARK, preferences("Speed and Times")),
+    "menu": ("everyday", (1000, 760), {}, main_menu),
+    "menu-download": ("everyday", (1000, 760), DARK, context_menu("nightly image")),
+    "page-links": ("everyday", (1000, 860), {}, page_links),
+    "page-links-phone-dark": ("everyday", PHONE, DARK, page_links),
+    "plan-waits": ("everyday", (1000, 760), {}, plan(download_hours={"is_on": True, "days": 127, "from": 60, "to": 420})),
+    "plan-slow": ("everyday", (1000, 760), DARK, plan(slow_now=True)),
+    "plan-countdown": ("everyday", (1000, 760), {}, countdown),
+    "plan-countdown-phone": ("everyday", PHONE, {}, countdown),
+    "categories": ("everyday", (1000, 760), {}, choose_category),
+    "categories-phone-dark": ("everyday", PHONE, DARK, choose_category),
+    "start-later": ("everyday", (1000, 760), {}, start_later),
+    "details-video": ("everyday", WIDE, {}, open_details("Big Buck Bunny 60fps")),
+    "details-link": ("everyday", WIDE, DARK, search_and_open("Invoice archive.zip")),
+    "details-unpacked": ("everyday", WIDE, {}, search_and_open("icon set.zip")),
     "selection": ("everyday", (1000, 720), {}, select),
     "undo": ("everyday", (1000, 720), {}, remove),
     "browser-help": ("everyday", (1000, 760), {}, lambda view: view.click("Show How", "button")),

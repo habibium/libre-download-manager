@@ -106,11 +106,8 @@ impl Addresses {
     fn report(&self) {
         let rows = self.rows.borrow();
         self.add.set_visible(rows.len() < self.most);
-        let addresses: Vec<String> = rows
-            .iter()
-            .map(|row| row.text().trim().to_owned())
-            .filter(|address| is_page(address))
-            .collect();
+        let addresses: Vec<String> =
+            rows.iter().map(|row| row.text().trim().to_owned()).filter(|address| is_page(address)).collect();
         self.shown.replace(addresses.clone());
         (self.changed)(addresses);
     }

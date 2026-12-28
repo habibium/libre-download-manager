@@ -61,11 +61,7 @@ pub fn page(dialog: &PreferencesDialog) -> adw::PreferencesPage {
     clipboard.connect_active_notify(move |row| memory.set_offers_clipboard(row.is_active()));
 
     make_page(&[
-        &group(
-            "Folders",
-            "",
-            &[download_folder.upcast_ref(), sort.upcast_ref(), categories.upcast_ref()],
-        ),
+        &group("Folders", "", &[download_folder.upcast_ref(), sort.upcast_ref(), categories.upcast_ref()]),
         &group("Convenience", "", &[start.upcast_ref(), clipboard.upcast_ref()]),
     ])
 }

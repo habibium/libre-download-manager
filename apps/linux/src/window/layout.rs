@@ -183,6 +183,7 @@ impl Window {
     fn build_search(&self) {
         let imp = self.imp();
         imp.search_entry.set_placeholder_text(Some("Search downloads"));
+        imp.search_entry.update_property(&[gtk::accessible::Property::Label("Search downloads")]);
         imp.search_entry.set_hexpand(true);
         imp.search_entry.connect_search_changed(glib::clone!(
             #[weak(rename_to = window)]
@@ -298,10 +299,8 @@ impl Window {
         text.set_wrap(true);
         text.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         without_hyphens(text);
-        let icon = gtk::Image::builder()
-            .icon_name(icon)
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .build();
+        let icon =
+            gtk::Image::builder().icon_name(icon).accessible_role(gtk::AccessibleRole::Presentation).build();
         action.set_valign(gtk::Align::Center);
         close.set_valign(gtk::Align::Center);
         close.set_css_classes(&["flat", "circular"]);

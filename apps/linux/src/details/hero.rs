@@ -262,7 +262,8 @@ impl ErrorCard {
         if has_file {
             self.notice.show("dialog-warning-symbolic", &reason, "The file itself is complete.");
         } else if info.awaits_link {
-            let hint = "The download goes on as soon as the browser has the new link. This works for ten minutes.";
+            let hint =
+                "The download goes on as soon as the browser has the new link. This works for ten minutes.";
             self.notice.show("web-browser-symbolic", CLICK_AGAIN, hint);
         } else {
             self.notice.show("dialog-error-symbolic", &reason, advice::for_download(info).0);

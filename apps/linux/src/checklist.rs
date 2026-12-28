@@ -154,6 +154,7 @@ impl CheckList {
         let visible = gtk::FilterListModel::new(Some(items.clone()), Some(filter.clone()));
 
         imp.entry.set_placeholder_text(Some("Search"));
+        imp.entry.update_property(&[gtk::accessible::Property::Label("Search")]);
         imp.entry.set_hexpand(true);
         imp.entry.set_margin_top(9);
         imp.entry.set_margin_start(12);

@@ -132,7 +132,9 @@ impl AddDialog {
         match self.video().stage() {
             Stage::Found => !(was_looking && self.video().is_playlist()),
             Stage::NeedsPrograms | Stage::Failed | Stage::NoVideo => !was_looking,
-            Stage::Idle | Stage::Looking => !self.imp().reading.borrow().links.is_empty() || self.has_torrents(),
+            Stage::Idle | Stage::Looking => {
+                !self.imp().reading.borrow().links.is_empty() || self.has_torrents()
+            }
         }
     }
 

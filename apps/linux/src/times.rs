@@ -72,13 +72,8 @@ impl Moment {
             .build();
         let day = adw::ActionRow::builder().title("Day").activatable_widget(&button).build();
         day.add_suffix(&button);
-        let moment = Rc::new(Self {
-            day,
-            time: time_row("Time"),
-            calendar,
-            shown_day,
-            changed: RefCell::default(),
-        });
+        let moment =
+            Rc::new(Self { day, time: time_row("Time"), calendar, shown_day, changed: RefCell::default() });
         moment.calendar.connect_day_selected(glib::clone!(
             #[weak]
             moment,
