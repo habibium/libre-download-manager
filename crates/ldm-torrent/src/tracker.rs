@@ -342,7 +342,9 @@ mod tests {
     #[test]
     fn the_id_names_the_program() {
         let id = peer_id();
-        assert!(id.starts_with(b"-LD0100-") && id.is_ascii());
+        let version = concat!(env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"));
+        assert!(id.starts_with(b"-LD") && id[7] == b'-' && id.is_ascii());
+        assert!(str::from_utf8(&id[3..7]).unwrap().starts_with(version));
         assert_ne!(id, peer_id());
     }
 }
