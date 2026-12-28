@@ -120,3 +120,13 @@ left=$(cd "$HOME" && find . -type f | grep -v '^./.local/state/libre-download-ma
 [ -z "$left" ] || fail "the package leaves files: $left"
 rm -f "$HOME"/Downloads/plain.bin*
 echo "ok    installs, upgrades and uninstalls the package"
+
+# Desktops would take what follows a space for an argument.
+other="$temp/a folder & more"
+PREFIX=$other "$temp/unpacked/install.sh" >"$temp/package.log" 2>&1 || { cat "$temp/package.log"; fail "install.sh into a folder"; }
+entry=$(echo "$other"/share/applications/*.desktop)
+grep -qxF "Exec=\"$other/bin/ldm-gtk\" %U" "$entry" || fail "wrong Exec line for a folder with spaces: $(grep ^Exec "$entry")"
+if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$entry" || fail "the entry is not valid"; fi
+PREFIX=$other "$temp/unpacked/install.sh" uninstall >"$temp/package.log" 2>&1 || { cat "$temp/package.log"; fail "uninstalling from a folder"; }
+[ -z "$(find "$other" -type f)" ] || fail "files are left in the folder"
+echo "ok    installs into a folder with spaces"
