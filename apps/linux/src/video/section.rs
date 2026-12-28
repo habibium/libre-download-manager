@@ -10,7 +10,7 @@ use ldm_ipc::types::{AddRequest, MediaPreview, MediaSettings, Subtitle};
 
 use super::language::is_wanted;
 use super::programs::listed;
-use super::{ProgramsCard, QualityRows, facts, length, picture};
+use super::{ProgramsCard, QualityRows, Standing, facts, length, picture};
 use crate::checklist::{CheckList, Entry};
 use crate::engine::{Engine, Problem};
 use crate::links;
@@ -51,6 +51,8 @@ pub struct VideoSection {
     notice_row: adw::PreferencesRow,
     programs: ProgramsCard,
     programs_row: adw::PreferencesRow,
+    /// The video could be had in a better quality.
+    lacks_programs: Cell<bool>,
     quality: Rc<QualityRows>,
     subtitles_row: adw::ExpanderRow,
     subtitles: CheckList,
@@ -62,11 +64,11 @@ impl VideoSection {
     /// `changed` hears of everything that decides what can be added.
     pub fn new(engine: &Rc<Engine>, changed: impl Fn() + 'static) -> Rc<Self> {
         Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
-            let ready = {
+            let programs_changed = {
                 let weak = weak.clone();
-                move || {
-                    if let Some(section) = weak.upgrade().filter(|it| it.stage() == Stage::NeedsPrograms) {
-                        section.look_again();
+                move |standing| {
+                    if let Some(section) = weak.upgrade() {
+                        section.programs_changed(standing);
                     }
                 }
             };
@@ -87,8 +89,9 @@ impl VideoSection {
                 facts: gtk::Label::new(None),
                 notice: Notice::default(),
                 notice_row: plain_row(),
-                programs: ProgramsCard::new(engine, ready),
+                programs: ProgramsCard::new(engine, programs_changed),
                 programs_row: plain_row(),
+                lacks_programs: Cell::default(),
                 quality: QualityRows::new("Quality"),
                 subtitles_row: adw::ExpanderRow::builder().title("Subtitles").build(),
                 subtitles: CheckList::new("Subtitles", ("language", "languages"), Some(TALLEST_LIST)),
@@ -222,6 +225,22 @@ impl VideoSection {
         self.search.replace(Some(search));
     }
 
+    fn programs_changed(self: &Rc<Self>, standing: Standing) {
+        let is_shown = matches!(self.stage(), Stage::Found | Stage::NeedsPrograms);
+        // They may also have come from elsewhere in the meantime.
+        let is_there_now = self.stage() == Stage::NeedsPrograms && standing != Standing::Missing;
+        if is_shown && (standing == Standing::Arrived || is_there_now) {
+            return self.look_again();
+        }
+        self.lacks_programs.set(standing == Standing::Incomplete);
+        self.show_programs();
+    }
+
+    fn show_programs(&self) {
+        let is_better_with = self.stage() == Stage::Found && self.lacks_programs.get();
+        self.programs_row.set_visible(self.stage() == Stage::NeedsPrograms || is_better_with);
+    }
+
     pub fn forget(&self) {
         self.end_search();
         if self.stage() != Stage::Idle {
@@ -258,7 +277,7 @@ impl VideoSection {
         self.root.set_description(Some(&glib::markup_escape_text(&folder)));
         self.head.set_visible(matches!(stage, Stage::Looking | Stage::Found));
         self.notice_row.set_visible(matches!(stage, Stage::NoVideo | Stage::Failed));
-        self.programs_row.set_visible(stage == Stage::NeedsPrograms);
+        self.show_programs();
         self.quality.quality.set_visible(is_found);
         self.quality.plays_everywhere.set_visible(is_found && has_picture(&preview));
         self.subtitles_row.set_visible(is_found && !preview.subtitles.is_empty());
@@ -300,6 +319,7 @@ impl VideoSection {
         self.preview.replace(preview);
         self.describe_subtitles();
         self.set_stage(Stage::Found);
+        self.programs.look();
         self.title.announce(&announcement, gtk::AccessibleAnnouncementPriority::Medium);
 
         if let Some(picture) = picture

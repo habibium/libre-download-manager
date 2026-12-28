@@ -9,8 +9,8 @@ mod section;
 use ldm_ipc::types::MediaPreview;
 
 pub use language::{LANGUAGES, language_name};
-pub use programs::{Programs, ProgramsCard};
-pub use quality::{QualityRows, list_name};
+pub use programs::{Programs, ProgramsCard, Standing, listed};
+pub use quality::QualityRows;
 pub use section::{Stage, VideoSection};
 
 /// "10:35", "1:02:03"

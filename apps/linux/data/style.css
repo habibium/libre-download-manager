@@ -118,3 +118,8 @@ button.chip:checked {
   background-color: var(--accent-bg-color);
   color: var(--accent-fg-color);
 }
+
+/* A setting that was looked for. */
+row.found {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 25%, transparent);
+}

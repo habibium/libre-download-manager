@@ -100,12 +100,6 @@ fn preferred_of(preview: &MediaPreview, qualities: &[Quality], settings: &MediaS
     preferred(qualities, settings)
 }
 
-/// Such as "1080p" or "Sound only", for a short summary.
-pub fn list_name(settings: &MediaSettings) -> String {
-    let qualities = usual();
-    qualities[preferred(&qualities, settings)].label.clone()
-}
-
 /// A choice between the qualities, and whether it has to play everywhere.
 pub struct QualityRows {
     pub quality: adw::ComboRow,
@@ -279,10 +273,14 @@ mod tests {
 
     #[test]
     fn a_list_of_many_has_the_usual_ones() {
-        let settings = |format, max_height| MediaSettings { format, max_height, ..MediaSettings::default() };
-        assert_eq!(list_name(&settings(MediaFormat::Best, Some(1080))), "Up to 1080p");
-        assert_eq!(list_name(&settings(MediaFormat::Compatible, None)), "Best");
-        assert_eq!(list_name(&settings(MediaFormat::Audio, None)), "Sound only");
-        assert_eq!(list_name(&settings(MediaFormat::Best, Some(1200))), "Up to 1080p");
+        let name = |format, max_height| {
+            let qualities = usual();
+            let settings = MediaSettings { format, max_height, ..MediaSettings::default() };
+            qualities[preferred(&qualities, &settings)].label.clone()
+        };
+        assert_eq!(name(MediaFormat::Best, Some(1080)), "Up to 1080p");
+        assert_eq!(name(MediaFormat::Compatible, None), "Best");
+        assert_eq!(name(MediaFormat::Audio, None), "Sound only");
+        assert_eq!(name(MediaFormat::Best, Some(1200)), "Up to 1080p");
     }
 }
