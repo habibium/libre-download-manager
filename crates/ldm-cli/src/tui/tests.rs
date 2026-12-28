@@ -1203,10 +1203,12 @@ fn answers_are_typed_into_one_line() {
     screen.keys("elsewhere");
     screen.press(KeyCode::Enter);
     assert!(screen.text().contains("The folder has to start with / or ~."));
+    let start = if cfg!(windows) { "C:\\" } else { "/" };
     screen.press(KeyCode::Home);
-    screen.keys("/");
+    screen.keys(start);
     screen.press(KeyCode::Enter);
-    let moved = Command::Relocate { id: 1, filename: None, directory: Some("/elsewhere".into()) };
+    let directory = Some(format!("{start}elsewhere").into());
+    let moved = Command::Relocate { id: 1, filename: None, directory };
     assert_eq!(screen.commands(), [moved]);
 
     screen.app.select(7);

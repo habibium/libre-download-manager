@@ -37,8 +37,12 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | Module | Role |
 |---|---|
 | `look`, `chart`, `report` | Text with a meaning instead of a colour, charts and descriptions. Commands and full screen use the same |
+| `settings` | Every setting as words that can be entered again. `ldm settings` and the page of the full screen share it |
+| `add`, `video`, `links`, `plans`, `advice` | What the commands do, and the parts of it that the full screen needs as well |
+| `secret` | Asks for passwords, and hides them in addresses |
 | `tui/app` | State and what keys do to it. Knows neither the terminal nor the engine, so tests drive it directly |
-| `tui/view`, `form`, `files` | Drawing into the buffer of `ratatui-core`. `tui/screens` holds what tests expect to see |
+| `tui/form`, `tui/video` | The form. It asks the engine what the links are after every change, and shows the last answer until then |
+| `tui/view`, `menu`, `options`, `page`, `picks`, `ask`, `files` | Drawing into the buffer of `ratatui-core`. `tui/screens` holds what tests expect to see |
 | `tui/engine` | Connections to the engine, on threads of their own |
 | `tui/session`, `events`, `keys`, `screen` | The terminal: modes, signals, input and output |
 
