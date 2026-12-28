@@ -67,7 +67,7 @@ internal sealed class FakeEngine : IEngine
                 return Inspect is null ? throw Refusal("unknown method torrent.inspect") : (TResult)(object)await Inspect(torrent);
             case PageParams page when method.Name == Methods.InspectMedia.Name:
                 Pages.Add(page.Url);
-                return Video is null ? throw Refusal("there is no video on this page", ErrorCodes.NoMedia) : (TResult)(object)await Video(page.Url);
+                return Video is null ? throw Refusal("there is no video on this page", ErrorCodes.NoMedia) : (TResult)(object)await Video(page.Url).WaitAsync(cancellation);
             case PageParams page:
                 Pages.Add(page.Url);
                 return (TResult)(object)await Page!(page.Url);

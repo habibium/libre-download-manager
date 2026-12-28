@@ -41,6 +41,17 @@ public class PageLinksViewModelTests
     private string[] Names => [.. page.Choices.Rows.Select(row => row.Name)];
 
     [Fact]
+    public async Task The_downloads_know_the_page_they_are_from()
+    {
+        page.Address = "a.test/course";
+        await page.LookAsync();
+        page.Address = "b.test/other";
+        page.Choices.Choose(page.Choices.Rows[0], true);
+        Assert.True(await page.SubmitAsync());
+        Assert.Equal("https://a.test/course", ((AddRequest)engine.Calls[^1].Params!).Referrer);
+    }
+
+    [Fact]
     public async Task Sorts_the_links_by_what_they_lead_to()
     {
         Assert.False(page.CanLook);

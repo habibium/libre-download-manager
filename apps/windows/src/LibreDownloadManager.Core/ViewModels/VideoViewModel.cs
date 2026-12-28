@@ -30,6 +30,7 @@ public sealed class VideoViewModel : Observable
     private IReadOnlyList<VideoQuality> choices = [];
     private int quality;
     private bool playsEverywhere;
+    private Task look = Task.CompletedTask;
 
     public VideoViewModel(IEngine engine, MediaSettings settings, MediaToolsViewModel tools)
     {
@@ -136,7 +137,19 @@ public sealed class VideoViewModel : Observable
 
     public Task LookAsync() => LookAsync(url);
 
-    public async Task LookAsync(string page)
+    public Task LookAsync(string page) => look = FindAsync(page);
+
+    /// <summary>Ends when it is known what is there, or when nobody wants to know any more.</summary>
+    public async Task SettledAsync()
+    {
+        for (var current = Task.CompletedTask; current != look;)
+        {
+            current = look;
+            await current;
+        }
+    }
+
+    private async Task FindAsync(string page)
     {
         await looking.CancelAsync();
         looking = new CancellationTokenSource();
