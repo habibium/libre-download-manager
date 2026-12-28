@@ -69,6 +69,10 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: NO
         COMBINE_HIDPI_IMAGES: YES
+    entitlements:
+      path: macOS/App.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
     info:
       path: macOS/Info.plist
       properties:
@@ -77,6 +81,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSAppleEventsUsageDescription: Shuts down this Mac when all downloads are done, if you choose that.
         # As one of several: the user decides which app opens torrents.
         CFBundleURLTypes:
           - CFBundleURLName: Magnet link
