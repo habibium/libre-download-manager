@@ -84,6 +84,10 @@ fn look_at(
     }
     let found = match client.call::<ReadLinks>(ldm_ipc::protocol::Text { text: link.clone() }) {
         Ok(found) => found,
+        // The pattern itself is no address.
+        Err(IpcError::Rpc(error)) if has_pattern && error.code == error_code::INVALID => {
+            return Err(Error::Failed(error.message));
+        }
         Err(IpcError::Rpc(_)) => Vec::new(),
         Err(error) => return Err(error.into()),
     };

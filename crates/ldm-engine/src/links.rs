@@ -19,6 +19,40 @@ pub(crate) use text::find;
 /// Of one text or page.
 pub(crate) const MAX_LINKS: usize = 10_000;
 
+/// Of one address. Servers take half of that at most, and magnet links with many trackers fit.
+const MAX_LENGTH: usize = 16 * 1024;
+/// Of all addresses together, so that the answer stays far below what fits into one message.
+const MAX_KEPT: usize = 4 * 1024 * 1024;
+/// The same with those that occur more than once, because reading them takes time as well.
+const MAX_READ: usize = 32 * 1024 * 1024;
+
+/// What is left for more addresses of one text or page, in bytes.
+struct Room {
+    kept: usize,
+    read: usize,
+}
+
+impl Room {
+    fn new() -> Self {
+        Self { kept: MAX_KEPT, read: MAX_READ }
+    }
+
+    fn is_used_up(&self) -> bool {
+        self.kept == 0 || self.read == 0
+    }
+
+    fn has_read(&mut self, address: &str) {
+        self.read = self.read.saturating_sub(address.len());
+    }
+
+    /// False if it does not fit any more.
+    fn keeps(&mut self, address: &str) -> bool {
+        let left = self.kept.checked_sub(address.len());
+        self.kept = left.unwrap_or(0);
+        left.is_some()
+    }
+}
+
 /// Added by advertisers; the file is the same without them.
 const TRACKING: [&str; 4] = ["fbclid", "gclid", "msclkid", "igshid"];
 /// Parameters that make an address work for a while only.

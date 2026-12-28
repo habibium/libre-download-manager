@@ -291,7 +291,7 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
             answer::<AwaitLink>(engine.await_link(id, awaits).await)
         }
         Unpack::NAME => answer::<Unpack>(engine.unpack(parse::<Unpack>(params)?.id).await),
-        ReadLinks::NAME => answer::<ReadLinks>(Ok(engine.read_links(&parse::<ReadLinks>(params)?.text))),
+        ReadLinks::NAME => answer::<ReadLinks>(engine.read_links(&parse::<ReadLinks>(params)?.text)),
         InspectPage::NAME => {
             let PageParams { url, cookies } = parse::<InspectPage>(params)?;
             answer::<InspectPage>(engine.page_links(&url, cookies).await)

@@ -1,11 +1,16 @@
 //! Many addresses in one: `[001-120]`, `[1-9:2]`, `[a-f]` and `{jpg,png}`.
 
-/// Whatever is in brackets and is no pattern stays as it is, such as an address of IPv6.
-pub(super) fn expand(text: &str, limit: usize) -> Vec<String> {
+/// Whatever is in brackets and is no pattern stays as it is, such as an address of IPv6. `None` if all of them
+/// together may be longer than `room`.
+pub(super) fn expand(text: &str, limit: usize, room: usize) -> Option<Vec<String>> {
     let pieces = pieces(text);
     let counts: Vec<usize> = pieces.iter().map(Piece::len).collect();
     let total = counts.iter().fold(1_usize, |total, &count| total.saturating_mul(count));
-    (0..total.min(limit))
+    let longest: usize = pieces.iter().map(Piece::longest).sum();
+    if total > 1 && longest.saturating_mul(total.min(limit)) > room {
+        return None;
+    }
+    let addresses = (0..total.min(limit))
         .map(|number| {
             // The last pattern changes with every address, the first one least.
             let mut number = number;
@@ -22,8 +27,11 @@ pub(super) fn expand(text: &str, limit: usize) -> Vec<String> {
             parts.reverse();
             parts.concat()
         })
-        .collect()
+        .collect();
+    Some(addresses)
 }
+
+const MAX_DIGITS: usize = 18;
 
 enum Piece<'a> {
     Text(&'a str),
@@ -38,6 +46,16 @@ impl Piece<'_> {
             Self::Text(_) => 1,
             Self::Numbers { count, .. } | Self::Letters { count, .. } => *count,
             Self::Words(words) => words.len(),
+        }
+    }
+
+    /// In bytes, at most.
+    fn longest(&self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            Self::Numbers { .. } => MAX_DIGITS,
+            Self::Letters { .. } => 1,
+            Self::Words(words) => words.iter().map(|word| word.len()).max().unwrap_or(0),
         }
     }
 
@@ -96,8 +114,9 @@ fn range(inside: &str) -> Option<Piece<'_>> {
     {
         return Some(Piece::Letters { from, step, count: count(from.into(), to.into())?, falls: from > to });
     }
-    let is_number =
-        |text: &str| (1..=18).contains(&text.len()) && text.bytes().all(|digit| digit.is_ascii_digit());
+    let is_number = |text: &str| {
+        (1..=MAX_DIGITS).contains(&text.len()) && text.bytes().all(|digit| digit.is_ascii_digit())
+    };
     if !is_number(from) || !is_number(to) {
         return None;
     }
@@ -118,7 +137,7 @@ mod tests {
     use super::*;
 
     fn all(text: &str) -> Vec<String> {
-        expand(text, 10_000)
+        expand(text, 10_000, usize::MAX).unwrap()
     }
 
     #[test]
@@ -172,6 +191,10 @@ mod tests {
     fn there_is_an_end() {
         assert_eq!(all("[0-999999999999999999]").len(), 10_000);
         assert_eq!(all(&"[0-999999999999999999]".repeat(50)).len(), 10_000);
-        assert_eq!(expand("[1-9]", 0).len(), 0);
+        assert_eq!(expand("[1-9]", 0, 100).unwrap().len(), 0);
+        assert!(expand("[1-9]/a", 10, 200).is_some());
+        assert!(expand("[1-9]/a", 10, 20).is_none());
+        // Without a pattern, nothing is multiplied.
+        assert_eq!(expand("http://a/b", 10, 2).unwrap(), ["http://a/b"]);
     }
 }

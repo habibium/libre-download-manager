@@ -4,13 +4,17 @@ use std::collections::HashSet;
 
 use ldm_types::{Category, Link};
 
-use super::{MAX_LINKS, describe, parse, pattern};
+use super::{MAX_LENGTH, MAX_LINKS, Room, describe, parse, pattern};
 
 const SCHEMES: [&str; 5] = ["https://", "http://", "ftps://", "ftp://", "magnet:?"];
 const WITHOUT_SCHEME: &str = "www.";
 
-/// Each once, in the order of the text.
-pub(crate) fn find(text: &str, categories: &[Category]) -> Vec<Link> {
+const TOO_LONG: &str = "this link is too long. More than 16 kB are not possible";
+const TOO_LONG_TOGETHER: &str =
+    "the links of this pattern are too long for so many of them. Use a smaller range, or several patterns";
+
+/// Each once, in the order of the text. The error is fit for the user.
+pub(crate) fn find(text: &str, categories: &[Category]) -> Result<Vec<Link>, String> {
     // As in JSON.
     let unescaped;
     let text = match text.contains(r":\/\/") {
@@ -22,30 +26,41 @@ pub(crate) fn find(text: &str, categories: &[Category]) -> Vec<Link> {
     };
     let mut links = Vec::new();
     let mut known = HashSet::new();
-    let mut position = 0;
+    let (mut position, mut room, mut is_too_long) = (0, Room::new(), false);
     while let Some((start, end)) = next(text, position) {
         position = end;
+        if end - start > MAX_LENGTH {
+            is_too_long = true;
+            continue;
+        }
         let found = text[start..end].replace("&amp;", "&").replace("&#38;", "&");
-        for address in expand(&found, MAX_LINKS - links.len()) {
+        for address in expand(&found, MAX_LINKS - links.len(), room.kept).ok_or(TOO_LONG_TOGETHER)? {
+            room.has_read(&address);
+            if address.len() > MAX_LENGTH {
+                is_too_long = true;
+                continue;
+            }
             let key = address.split('#').next().unwrap_or_default().to_owned();
-            if known.insert(key) {
+            if known.insert(key) && room.keeps(&address) {
                 links.push(describe(&address, String::new(), categories));
             }
         }
-        if links.len() >= MAX_LINKS {
+        if links.len() >= MAX_LINKS || room.is_used_up() {
             break;
         }
     }
-    links
+    if links.is_empty() && is_too_long { Err(TOO_LONG.to_owned()) } else { Ok(links) }
 }
 
-fn expand(found: &str, limit: usize) -> Vec<String> {
+/// `None` if the links of a pattern need more than `room`.
+fn expand(found: &str, limit: usize, room: usize) -> Option<Vec<String>> {
     if starts_with(found, "magnet:?") {
-        return vec![found.to_owned()];
+        return Some(vec![found.to_owned()]);
     }
     let with_scheme =
         if starts_with(found, WITHOUT_SCHEME) { format!("https://{found}") } else { found.to_owned() };
-    pattern::expand(&with_scheme, limit).iter().filter_map(|address| parse(address).ok()).collect()
+    let addresses = pattern::expand(&with_scheme, limit, room)?;
+    Some(addresses.iter().filter_map(|address| parse(address).ok()).collect())
 }
 
 /// Where the next link starts and ends.
@@ -130,7 +145,8 @@ mod tests {
     use super::*;
 
     fn urls(text: &str) -> Vec<String> {
-        find(text, &Category::defaults()).into_iter().map(|link| link.url).collect()
+        let links = find(text, &Category::defaults()).unwrap_or_default();
+        links.into_iter().map(|link| link.url).collect()
     }
 
     #[test]
@@ -184,7 +200,7 @@ mod tests {
     #[test]
     fn magnet_links_stay_as_they_are() {
         let magnet = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=A+[1-3]";
-        let links = find(&format!("Load {magnet}, please"), &[]);
+        let links = find(&format!("Load {magnet}, please"), &[]).unwrap();
         assert_eq!((links[0].url.as_str(), links[0].kind), (magnet, LinkKind::Torrent));
     }
 
@@ -204,10 +220,30 @@ mod tests {
     }
 
     #[test]
+    fn patterns_do_not_multiply_long_texts() {
+        let link = |length: usize| format!("http://a.example/[1-9999]/{}", "x".repeat(length));
+        assert_eq!(find(&link(10_000), &[]).unwrap_err(), TOO_LONG_TOGETHER);
+        assert_eq!(find(&link(20_000), &[]).unwrap_err(), TOO_LONG);
+        assert_eq!(find(&link(300), &[]).unwrap().len(), 9999);
+        // One that is too long does not cost the others.
+        assert_eq!(urls(&format!("{} http://b.example/x", link(20_000))), ["http://b.example/x"]);
+        let many = format!("http://a.example/{{{}}}", vec!["y".repeat(1000); 15].join(","));
+        assert_eq!(urls(&many).len(), 1);
+        // Without a pattern, what comes after the limit is left out.
+        let text: String =
+            (0..3000).map(|i| format!("http://a.example/{i}/{} ", "x".repeat(10_000))).collect();
+        let found = urls(&text);
+        assert!((400..420).contains(&found.len()), "{}", found.len());
+        // Letters may get longer in an address.
+        assert_eq!(find(&format!("http://a.example/{}", "ü".repeat(6000)), &[]).unwrap_err(), TOO_LONG);
+    }
+
+    #[test]
     fn long_texts_take_no_time() {
         let started = std::time::Instant::now();
         assert!(urls(&"www.".repeat(500_000)).len() <= 1);
         assert_eq!(urls(&"http://a.example/x))))))))) ".repeat(100_000)).len(), 1);
+        assert_eq!(urls(&"http://a.example/[1-9999] ".repeat(40_000)).len(), 9999);
         assert!(started.elapsed().as_secs() < 20);
     }
 }

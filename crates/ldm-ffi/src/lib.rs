@@ -157,8 +157,9 @@ impl Engine {
     }
 
     /// Finds the links in a text, and makes many of one with a pattern such as `[001-120]`.
+    /// Nothing if that would be too much, see `links.read` in `docs/protocol.md`.
     pub fn read_links(&self, text: String) -> Vec<Link> {
-        self.inner.read_links(&text)
+        self.inner.read_links(&text).unwrap_or_default()
     }
 
     /// Everything that a web page leads to.
