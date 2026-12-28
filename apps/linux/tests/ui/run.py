@@ -992,9 +992,14 @@ def passwords_of_addresses_are_hidden(case):
     case.real_engine()
     view = case.view
     case.session.resize(1200, 800)
-    case.engine.call("download.add", url=case.server.replace("://", "://ada:s3cret@") + "/small.bin")
+    server = case.server.replace("://", "://ada:s3cret@")
+    case.engine.call("download.add", url=server + "/small.bin")
+    case.engine.call("download.add", url=server + "/slow.bin", speed_limit=100_000)
     view.click("small.bin", "list item")
-    view.find(case.server.replace("://", "://ada:•••@") + "/small.bin")
+    # The engine forgets it once the file is there.
+    view.find(case.server.replace("://", "://ada@") + "/small.bin")
+    view.click("slow.bin", "list item")
+    view.find(case.server.replace("://", "://ada:•••@") + "/slow.bin")
     assert not [name for name in view.names("label") if "s3cret" in name]
     if shutil.which("wl-paste"):
         view.click("Copy Address", "button")
