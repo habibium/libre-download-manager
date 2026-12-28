@@ -26,8 +26,7 @@ pub fn page(dialog: &PreferencesDialog) -> adw::PreferencesPage {
     );
     // Slow mode without a limit would be none.
     slow_limit.toggle.set_visible(false);
-    slow_limit.value.set_title("Speed in Slow Mode");
-    slow_limit.value.set_subtitle("Takes the place of the usual limit");
+    slow_limit.value.set_title("Slow Speed");
     let slow_hours = hours(
         dialog,
         "Slow Mode at Certain Times",
@@ -49,7 +48,11 @@ pub fn page(dialog: &PreferencesDialog) -> adw::PreferencesPage {
     let download_rows = rows(&[], &download_hours);
     make_page(&[
         &group("Limit", "", &[limit.toggle.upcast_ref(), limit.value.upcast_ref()]),
-        &group("Slow Mode", "", &slow_rows.iter().collect::<Vec<_>>()),
+        &group(
+            "Slow Mode",
+            "Its speed takes the place of the usual limit",
+            &slow_rows.iter().collect::<Vec<_>>(),
+        ),
         &group("Hours for Downloads", "", &download_rows.iter().collect::<Vec<_>>()),
     ])
 }

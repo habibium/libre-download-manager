@@ -205,7 +205,9 @@ fn on(error: &str) -> Advice {
     let error = error.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| error.contains(word));
     match status(&error) {
-        Some(401 | 403 | 407) => return SIGN_IN,
+        Some(401) => return LOGIN,
+        Some(403) => return SIGN_IN,
+        Some(407) => return PROXY,
         Some(404 | 410) => return GONE,
         Some(429 | 500..=599) => return BUSY,
         _ => {}
@@ -280,6 +282,7 @@ mod tests {
     #[test]
     fn the_first_step_fits_the_reason() {
         for (error, step) in [
+            ("the server answered 401 Unauthorized", Step::SaveLogin),
             ("the server answered 403 Forbidden", Step::OpenPage),
             ("the server answered 404 Not Found", Step::OpenPage),
             ("the server answered 503 Service Unavailable", Step::Retry),

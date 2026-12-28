@@ -895,6 +895,35 @@ def everything_has_a_name(case):
 
 
 @test
+def large_text_in_a_narrow_window(case):
+    """The app itself complains if something does not fit."""
+    settings = case.session.home / ".config/gtk-4.0/settings.ini"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(f"[Settings]\ngtk-xft-dpi={96 * 1024 * 3 // 2}\n")
+    case.fake_engine("everyday")
+    view = case.view
+    case.session.resize(360, 760)
+    view.key("ctrl+n")
+    view.type("https://www.youtube.com/watch?v=1&list=demo")
+    view.find("24 videos chosen")
+    view.key("ctrl+a")
+    view.type("https://files.example.org/[001-120].jpg https://www.youtube.com/watch?v=1")
+    view.click("121 links", "list item")
+    view.click("More Options")
+    view.click("Start Later")
+    view.key("Escape", "ctrl+comma")
+    for group in ("General", "Downloads", "Speed and Times", "Videos", "Network", "Torrents"):
+        view.click(group, "list item")
+        view.click("Back", "button")
+    view.key("Escape", "F10")
+    view.click("Links on a Page…")
+    view.type("https://a.test/files")
+    view.key("Return")
+    view.click("None of 60 links chosen", "check box")
+    view.find("Download 60", "button")
+
+
+@test
 def tab_reaches_everything(case):
     case.fake_engine("everyday")
     view = case.view

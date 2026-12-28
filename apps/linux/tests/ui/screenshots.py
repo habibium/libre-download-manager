@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 DARK = {"ADW_DEBUG_COLOR_SCHEME": "prefer-dark"}
+RIGHT_TO_LEFT = {"GTK_DEBUG": "invert-text-dir"}
 CONTRAST = {"ADW_DEBUG_HIGH_CONTRAST": "1", "ADW_DEBUG_ACCENT_COLOR": "green"}
 WIDE, PHONE = (1240, 900), (360, 720)
 MAGNET = "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny"
@@ -236,6 +237,15 @@ PICTURES = {
     "details-video": ("everyday", WIDE, {}, open_details("Big Buck Bunny 60fps")),
     "details-link": ("everyday", WIDE, DARK, search_and_open("Invoice archive.zip")),
     "details-unpacked": ("everyday", WIDE, {}, search_and_open("icon set.zip")),
+    "add-video-large-text": ("everyday", (360, 800), {}, adding(VIDEO), 1.5),
+    "add-video-right-to-left": ("everyday", (1000, 900), RIGHT_TO_LEFT, adding(VIDEO)),
+    "add-playlist-contrast": ("everyday", (1000, 960), CONTRAST, adding(PLAYLIST)),
+    "preferences-large-text": ("everyday", (360, 800), {}, preferences("Speed and Times", plan(
+        slow_hours={"is_on": True, "days": 31, "from": 540, "to": 1020})), 1.5),
+    "preferences-right-to-left": ("everyday", (1000, 860), RIGHT_TO_LEFT, preferences("Network")),
+    "preferences-contrast-dark": ("everyday", (1000, 860), CONTRAST | DARK, preferences("Videos")),
+    "page-links-large-text": ("everyday", (360, 800), {}, page_links, 1.5),
+    "list-right-to-left": ("everyday", (1000, 760), RIGHT_TO_LEFT, choose_category),
     "selection": ("everyday", (1000, 720), {}, select),
     "undo": ("everyday", (1000, 720), {}, remove),
     "browser-help": ("everyday", (1000, 760), {}, lambda view: view.click("Show How", "button")),

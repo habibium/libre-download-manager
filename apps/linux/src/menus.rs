@@ -82,6 +82,7 @@ pub fn main_action(info: &DownloadInfo) -> MainAction {
             ("media-playback-start-symbolic", "Start Now", "win.resume")
         }
         DownloadState::Processing => ("media-playback-stop-symbolic", "Stop", "win.pause"),
+        _ if is_live(info) => ("media-playback-stop-symbolic", "Finish Recording", "win.pause"),
         _ => ("media-playback-pause-symbolic", "Pause", "win.pause"),
     };
     MainAction { icon, label, action }
@@ -122,6 +123,7 @@ pub fn download_menu(info: &DownloadInfo) -> gio::Menu {
     let pause = match state {
         DownloadState::Seeding => "Stop Seeding",
         DownloadState::Processing => "Stop",
+        _ if is_live(info) => "Finish Recording",
         _ => "Pause",
     };
     let can_unpack = has_file && info.unpacked.is_none() && is_archive(&info.filename);
@@ -176,6 +178,11 @@ pub fn download_menu(info: &DownloadInfo) -> gio::Menu {
         ]),
     );
     menu
+}
+
+/// Only the length of a live stream stays unknown. Pausing it ends the recording with a finished file.
+fn is_live(info: &DownloadInfo) -> bool {
+    info.kind == Kind::Media && info.total.is_none() && info.state == DownloadState::Downloading
 }
 
 /// The engine only moves a video when it is there.
@@ -342,6 +349,9 @@ mod tests {
         let video = |state| DownloadInfo { kind: Kind::Media, ..info(1, state) };
         assert!(!has(video(Downloading), "Rename…") && has(video(Completed), "Rename…"));
         assert!(!has(video(Failed), "Enter New Link…"));
+        assert_eq!(main_action(&video(Downloading)).label, "Pause");
+        let live = DownloadInfo { total: None, ..video(Downloading) };
+        assert!(main_action(&live).label == "Finish Recording" && !has(live, "Pause"));
     }
 
     #[test]

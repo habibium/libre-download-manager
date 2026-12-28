@@ -54,6 +54,7 @@ mod imp {
 
         pub entry: gtk::SearchEntry,
         pub all: gtk::CheckButton,
+        pub summary: gtk::Label,
         pub list: gtk::ListView,
         pub scroller: gtk::ScrolledWindow,
         pub nothing: gtk::Label,
@@ -174,6 +175,11 @@ impl CheckList {
         imp.all.set_margin_start(11);
         imp.all.set_margin_end(12);
         imp.all.set_halign(gtk::Align::Start);
+        imp.summary.set_xalign(0.0);
+        imp.summary.set_wrap(true);
+        imp.summary.set_margin_start(8);
+        // The label of a check box itself never wraps.
+        imp.all.set_child(Some(&imp.summary));
         imp.all.connect_toggled(glib::clone!(
             #[weak(rename_to = checklist)]
             self,
@@ -326,7 +332,9 @@ impl CheckList {
         imp.all.set_inconsistent(visibly_chosen > 0 && visibly_chosen < visible.n_items() as usize);
         imp.loading.set(false);
         imp.all.set_sensitive(visible.n_items() > 0);
-        imp.all.set_label(Some(&summary(chosen, all, imp.nouns.get())));
+        let summary = summary(chosen, all, imp.nouns.get());
+        set_text(&imp.summary, &summary);
+        imp.all.update_property(&[gtk::accessible::Property::Label(&summary)]);
     }
 
     /// Indexes of the entries, in their order.

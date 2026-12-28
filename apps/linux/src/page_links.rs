@@ -98,6 +98,7 @@ impl PageLinksDialog {
         ));
         imp.add.set_label("_Download");
         imp.add.set_use_underline(true);
+        imp.add.set_can_shrink(true);
         imp.add.add_css_class("suggested-action");
         imp.add.set_sensitive(false);
         imp.add.connect_clicked(glib::clone!(
