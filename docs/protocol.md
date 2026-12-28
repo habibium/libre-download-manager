@@ -185,8 +185,9 @@ Links of more than 16 kB are left out, and what comes after 4 MB of links togeth
 than that is refused with a text that says so: `2` for `links.read`, `3` for `page.links`.
 It takes as long as the site does, 45 seconds at most; closing the connection ends it.
 
-`url` takes `http`, `https`, `ftp` and `ftps` everywhere. A name and password in it are for that download alone;
-`logins.set` keeps them for a server, for HTTP and FTP. `host` may be a whole address, of which the host and port
+`url` takes `http`, `https`, `ftp` and `ftps` everywhere. A name and password in it are for that download alone, and
+the password is gone from `url` once the download is `completed`. `logins.set` keeps them for a server, for HTTP and
+FTP, and for a `url` with nothing but this name. `host` may be a whole address, of which the host and port
 count. A wrong login fails with a text that says so, not with `8`.
 
 `settings.proxy` holds an address with a password in it, if the proxy wants one, and is returned like that. A wrong
