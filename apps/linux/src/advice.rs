@@ -1,6 +1,10 @@
 //! What helps against an error. The engine describes the reason in words fit for the user, so this
 //! looks for the words that decide what to do next.
 
+use ldm_ipc::types::{DownloadInfo, Kind};
+
+use crate::links::is_page;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Retry,
@@ -10,6 +14,12 @@ pub enum Step {
     FreeSpace,
     /// The browser signs in or finds the new address, and hands the download over again.
     OpenPage,
+    /// The next click on the download in the browser renews this one.
+    GetNewLink,
+    EnterNewLink,
+    SaveLogin,
+    ProxySettings,
+    VideoSettings,
 }
 
 impl Step {
@@ -20,6 +30,11 @@ impl Step {
             Self::ChooseFolder => "Choose Another Folder…",
             Self::FreeSpace => "Free Up Space",
             Self::OpenPage => "Open in Browser",
+            Self::GetNewLink => "Get New Link",
+            Self::EnterNewLink => "Enter New Link…",
+            Self::SaveLogin => "Enter Login…",
+            Self::ProxySettings => "Proxy Settings…",
+            Self::VideoSettings => "Programs for Videos…",
         }
     }
 
@@ -28,7 +43,11 @@ impl Step {
             Self::Retry | Self::StartOver => "view-refresh-symbolic",
             Self::ChooseFolder => "folder-open-symbolic",
             Self::FreeSpace => "drive-harddisk-symbolic",
-            Self::OpenPage => "web-browser-symbolic",
+            Self::OpenPage | Self::GetNewLink => "web-browser-symbolic",
+            Self::EnterNewLink => "insert-link-symbolic",
+            Self::SaveLogin => "dialog-password-symbolic",
+            Self::ProxySettings => "network-server-symbolic",
+            Self::VideoSettings => "video-x-generic-symbolic",
         }
     }
 
@@ -39,8 +58,29 @@ impl Step {
             Self::ChooseFolder => "win.choose-folder",
             Self::FreeSpace => "win.free-space",
             Self::OpenPage => "win.open-page",
+            Self::GetNewLink => "win.get-new-link",
+            Self::EnterNewLink => "win.enter-new-link",
+            Self::SaveLogin => "win.save-login",
+            Self::ProxySettings => "win.proxy-settings",
+            Self::VideoSettings => "win.video-settings",
         }
     }
+
+    fn is_possible(self, info: &DownloadInfo) -> bool {
+        match self {
+            Self::OpenPage => page_of(info).is_some(),
+            Self::GetNewLink => info.page.as_deref().is_some_and(is_page),
+            // A video or torrent is found again by its address.
+            Self::EnterNewLink => info.kind == Kind::Http,
+            _ => true,
+        }
+    }
+}
+
+/// What a browser can show for this download.
+pub fn page_of(info: &DownloadInfo) -> Option<&str> {
+    let page = info.page.as_deref().filter(|page| is_page(page));
+    page.or(Some(info.url.as_str()).filter(|url| is_page(url)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +92,30 @@ pub struct Advice {
 
 const SIGN_IN: Advice = Advice {
     hint: "The page may want you to sign in again. Do that in the browser and start the download there.",
+    steps: &[Step::OpenPage, Step::Retry],
+};
+const EXPIRED: Advice = Advice {
+    hint: "Click the download on its page once more, and it goes on from where it was.",
+    steps: &[Step::GetNewLink, Step::EnterNewLink, Step::Retry],
+};
+const LOGIN: Advice = Advice {
+    hint: "The server asks for a login, which is kept for all files from there.",
+    steps: &[Step::SaveLogin, Step::OpenPage, Step::Retry],
+};
+const PROXY: Advice = Advice {
+    hint: "Everything goes through this proxy. Its address or login may be wrong.",
+    steps: &[Step::ProxySettings, Step::Retry],
+};
+const VIDEO_LOGIN: Advice = Advice {
+    hint: "Log in on the site in your browser, and add the video from there.",
+    steps: &[Step::OpenPage, Step::Retry],
+};
+const VIDEO_PROGRAMS: Advice = Advice {
+    hint: "Sites change often. Newer programs for videos may help.",
+    steps: &[Step::VideoSettings, Step::Retry],
+};
+const NO_VIDEO: Advice = Advice {
+    hint: "Another try does not change that. Look at the page in the browser.",
     steps: &[Step::OpenPage, Step::Retry],
 };
 const GONE: Advice = Advice {
@@ -102,7 +166,42 @@ const TORRENT_GONE: Advice = Advice {
 };
 const UNKNOWN: Advice = Advice { hint: "", steps: &[Step::Retry] };
 
-pub fn on(error: &str) -> Advice {
+/// The steps that are possible for this download, with the most helpful one first.
+pub fn for_download(info: &DownloadInfo) -> (&'static str, Vec<Step>) {
+    let error = info.error.as_deref().unwrap_or_default();
+    let advice = match info.kind {
+        _ if info.needs_new_link => EXPIRED,
+        Kind::Media => on_video(error),
+        _ => on(error),
+    };
+    (advice.hint, advice.steps.iter().copied().filter(|step| step.is_possible(info)).collect())
+}
+
+fn on_video(error: &str) -> Advice {
+    let text = error.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    if has(&["logged in", "log in", "a login", "is private", "have paid"]) {
+        VIDEO_LOGIN
+    } else if has(&["yt-dlp", "ffmpeg", "programs for videos"]) {
+        VIDEO_PROGRAMS
+    } else if has(&[
+        "(drm)",
+        "no video on this page",
+        "some countries only",
+        "not available any more",
+        "a password of its own",
+        "not live right now",
+        "nothing at this address",
+    ]) {
+        NO_VIDEO
+    } else if has(&["too many requests", "does not answer", "stopped sending", "refused to send"]) {
+        BUSY
+    } else {
+        on(error)
+    }
+}
+
+fn on(error: &str) -> Advice {
     let error = error.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| error.contains(word));
     match status(&error) {
@@ -111,7 +210,11 @@ pub fn on(error: &str) -> Advice {
         Some(429 | 500..=599) => return BUSY,
         _ => {}
     }
-    if has(&["nobody who"]) {
+    if has(&["proxy"]) {
+        PROXY
+    } else if has(&["wants a name and a password", "refuses the name or password"]) {
+        LOGIN
+    } else if has(&["nobody who"]) {
         NOBODY_ONLINE
     } else if has(&["torrent file is gone"]) {
         TORRENT_GONE
@@ -192,12 +295,56 @@ mod tests {
             ("the file does not match its SHA-256 checksum", Step::StartOver),
             ("the certificate of a.test has expired", Step::OpenPage),
             ("cannot connect to a.test: Connection refused", Step::Retry),
+            ("the server wants a name and a password (530)", Step::SaveLogin),
+            ("the server refuses the name or password (530)", Step::SaveLogin),
+            ("the proxy refuses the name or password", Step::ProxySettings),
+            ("the proxy cannot be reached: Connection refused", Step::ProxySettings),
             ("something new", Step::Retry),
         ] {
             assert_eq!(first(error), step, "{error}");
         }
         assert_eq!(on("nobody who has this file is online right now"), NOBODY_ONLINE);
         assert_eq!(on("the torrent file is gone, add it once more"), TORRENT_GONE);
+    }
+
+    #[test]
+    fn an_expired_link_is_renewed_where_it_came_from() {
+        let mut info = DownloadInfo {
+            needs_new_link: true,
+            page: Some("https://a.test/files".into()),
+            url: "https://cdn.test/x?sig=1".into(),
+            error: Some("the server answered 403 Forbidden".into()),
+            ..DownloadInfo::default()
+        };
+        assert_eq!(for_download(&info).1, [Step::GetNewLink, Step::EnterNewLink, Step::Retry]);
+        assert_eq!(page_of(&info), Some("https://a.test/files"));
+        info.page = Some("javascript:alert(1)".into());
+        assert_eq!(for_download(&info).1, [Step::EnterNewLink, Step::Retry]);
+        assert_eq!(page_of(&info), Some("https://cdn.test/x?sig=1"));
+    }
+
+    #[test]
+    fn videos_have_reasons_of_their_own() {
+        let first = |error: &str| {
+            let info = DownloadInfo {
+                kind: Kind::Media,
+                url: "https://a.test/watch".into(),
+                error: Some(error.into()),
+                ..DownloadInfo::default()
+            };
+            for_download(&info).1[0]
+        };
+        for (error, step) in [
+            ("the site shows this only to users who are logged in", Step::OpenPage),
+            ("yt-dlp does not understand this site at the moment", Step::VideoSettings),
+            ("the programs for videos are missing", Step::VideoSettings),
+            ("this video is protected against copying (DRM)", Step::OpenPage),
+            ("the site does not answer", Step::Retry),
+            ("the disk is full", Step::FreeSpace),
+            ("the proxy does not let this through", Step::ProxySettings),
+        ] {
+            assert_eq!(first(error), step, "{error}");
+        }
     }
 
     #[test]
@@ -233,6 +380,12 @@ mod tests {
             NO_CONNECTION,
             NOBODY_ONLINE,
             TORRENT_GONE,
+            EXPIRED,
+            LOGIN,
+            PROXY,
+            VIDEO_LOGIN,
+            VIDEO_PROGRAMS,
+            NO_VIDEO,
         ] {
             assert!(!advice.steps.is_empty() && !advice.hint.is_empty());
         }

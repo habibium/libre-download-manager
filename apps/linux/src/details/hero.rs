@@ -8,8 +8,10 @@ use ldm_ipc::types::{DownloadInfo, DownloadState, Priority};
 
 use crate::advice::{self, Step};
 use crate::menus::{self, MainAction};
-use crate::row::file_icon;
-use crate::widgets::{capitalized, set_fraction, set_running, set_text, unbreakable, without_hyphens};
+use crate::row::{CLICK_AGAIN, file_icon};
+use crate::widgets::{
+    Notice, capitalized, set_fraction, set_running, set_text, unbreakable, without_hyphens, wrapped_label,
+};
 
 pub struct Hero {
     pub root: gtk::Box,
@@ -31,12 +33,19 @@ struct Button {
     is_suggested: bool,
 }
 
+#[derive(Default)]
 struct ErrorCard {
-    root: gtk::Box,
-    reason: gtk::Label,
-    hint: gtk::Label,
-    steps: adw::WrapBox,
-    shown: RefCell<Option<(u64, String)>>,
+    notice: Notice,
+    shown: RefCell<Option<Shown>>,
+}
+
+/// What decides about the text and the buttons of an error.
+#[derive(PartialEq)]
+struct Shown {
+    id: u64,
+    error: String,
+    has_file: bool,
+    awaits_link: bool,
 }
 
 impl Default for Hero {
@@ -84,9 +93,10 @@ impl Default for Hero {
 
         let buttons = adw::WrapBox::builder().child_spacing(6).line_spacing(6).build();
         let error = ErrorCard::default();
+        error.notice.root.add_css_class("card");
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         root.append(&top);
-        root.append(&error.root);
+        root.append(&error.notice.root);
         root.append(&progress);
         root.append(&numbers);
         root.append(&buttons);
@@ -107,13 +117,10 @@ impl Default for Hero {
 }
 
 fn line(classes: &[&str]) -> gtk::Label {
-    gtk::Label::builder()
-        .xalign(0.0)
-        .hexpand(true)
-        .wrap(true)
-        .wrap_mode(pango::WrapMode::WordChar)
-        .css_classes(classes.to_vec())
-        .build()
+    let label = wrapped_label("");
+    label.set_hexpand(true);
+    label.set_css_classes(classes);
+    label
 }
 
 impl Hero {
@@ -170,15 +177,41 @@ fn labelled_button(action: MainAction, is_suggested: bool, info: &DownloadInfo) 
 /// Those that help with an error are next to it.
 fn buttons(info: &DownloadInfo) -> Vec<Button> {
     let quiet = |action| Button { action, is_suggested: false };
+    let suggested = |action| Button { action, is_suggested: true };
     let main = menus::main_action(info);
     let open = MainAction { icon: "document-open-symbolic", label: "Open", action: "win.open" };
     let stop =
         MainAction { icon: "media-playback-stop-symbolic", label: "Stop Seeding", action: "win.pause" };
     match info.state {
         DownloadState::Failed => Vec::new(),
-        DownloadState::Completed => vec![Button { action: open, is_suggested: true }, quiet(main)],
-        DownloadState::Seeding => {
-            vec![Button { action: open, is_suggested: true }, quiet(main), quiet(stop)]
+        DownloadState::Completed | DownloadState::Seeding => {
+            let mut buttons = vec![suggested(open), quiet(main)];
+            if info.is_page {
+                let icon = "video-x-generic-symbolic";
+                let look = MainAction { icon, label: "Look for a Video", action: "win.look-for-video" };
+                // There is little to see in the page itself.
+                buttons = vec![suggested(look), quiet(open), quiet(main)];
+            } else if info.unpacked.is_some() {
+                let (icon, label) = ("folder-open-symbolic", "Open Unpacked Folder");
+                buttons =
+                    vec![suggested(MainAction { icon, label, action: "win.open-unpacked" }), quiet(main)];
+            } else if menus::is_archive(&info.filename) && info.error.is_none() {
+                let icon = "package-x-generic-symbolic";
+                buttons.push(quiet(MainAction { icon, label: "Unpack", action: "win.unpack" }));
+            }
+            if info.state == DownloadState::Seeding {
+                buttons.push(quiet(stop));
+            }
+            buttons
+        }
+        DownloadState::Queued if info.start_at.is_some() => {
+            let change =
+                MainAction { icon: "alarm-symbolic", label: "Change Time…", action: "win.start-later" };
+            vec![quiet(main), quiet(change)]
+        }
+        DownloadState::Queued => {
+            let (icon, label) = ("media-playback-start-symbolic", "Start Now");
+            vec![quiet(MainAction { icon, label, action: "win.resume" }), quiet(main)]
         }
         _ => vec![quiet(main)],
     }
@@ -186,6 +219,7 @@ fn buttons(info: &DownloadInfo) -> Vec<Button> {
 
 fn status(info: &DownloadInfo) -> String {
     let mut parts = vec![match info.state {
+        DownloadState::Failed if info.awaits_link => "Waits for a new link".to_owned(),
         DownloadState::Failed => "Failed".to_owned(),
         _ => advice::plain(&info.text.status),
     }];
@@ -212,55 +246,56 @@ fn amount(info: &DownloadInfo) -> String {
     text
 }
 
-impl Default for ErrorCard {
-    fn default() -> Self {
-        let icon = gtk::Image::builder()
-            .icon_name("dialog-error-symbolic")
-            .valign(gtk::Align::Start)
-            .css_classes(["error"])
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .build();
-        let reason = line(&["heading"]);
-        reason.set_selectable(true);
-        reason.set_can_focus(false);
-        let hint = line(&[]);
-        let steps = adw::WrapBox::builder().child_spacing(6).line_spacing(6).margin_top(6).build();
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-        text.append(&reason);
-        text.append(&hint);
-        text.append(&steps);
-        let root = gtk::Box::builder().spacing(12).css_classes(["card", "error-card"]).build();
-        root.append(&icon);
-        root.append(&text);
-        Self { root, reason, hint, steps, shown: RefCell::default() }
-    }
-}
-
 impl ErrorCard {
     fn show(&self, info: &DownloadInfo) {
-        let failed = info.state == DownloadState::Failed;
-        self.root.set_visible(failed);
+        let has_file = info.state.has_file();
+        let has_failed = info.state == DownloadState::Failed;
+        // Unpacking may fail although the download is complete.
+        let is_shown = has_failed || has_file && info.error.is_some();
+        self.notice.root.set_visible(is_shown);
         let error = info.error.clone().unwrap_or_else(|| "it is not known why".into());
-        let wanted = (info.id, error);
-        if !failed || self.shown.borrow().as_ref() == Some(&wanted) {
+        let wanted = Shown { id: info.id, error, has_file, awaits_link: info.awaits_link };
+        if !is_shown || self.shown.borrow().as_ref() == Some(&wanted) {
             return;
         }
-        let advice = advice::on(&wanted.1);
-        self.reason.set_text(&sentence(&wanted.1));
-        self.hint.set_text(advice.hint);
-        self.hint.set_visible(!advice.hint.is_empty());
-        self.steps.remove_all();
-        for (index, &step) in advice.steps.iter().filter(|step| is_possible(**step, info)).enumerate() {
-            let action = MainAction { icon: step.icon(), label: step.label(), action: step.action() };
-            self.steps.append(&labelled_button(action, index == 0, info));
+        let reason = sentence(&wanted.error);
+        if has_file {
+            self.notice.show("dialog-warning-symbolic", &reason, "The file itself is complete.");
+        } else if info.awaits_link {
+            let hint = "The download goes on as soon as the browser has the new link. This works for ten minutes.";
+            self.notice.show("web-browser-symbolic", CLICK_AGAIN, hint);
+        } else {
+            self.notice.show("dialog-error-symbolic", &reason, advice::for_download(info).0);
+        }
+        let is_calm = has_file || info.awaits_link;
+        self.notice.set_is_error(!is_calm);
+        if is_calm {
+            self.notice.root.remove_css_class("error-card");
+        } else {
+            self.notice.root.add_css_class("error-card");
+        }
+        self.notice.steps.remove_all();
+        for (index, action) in steps(info).into_iter().enumerate() {
+            self.notice.steps.append(&labelled_button(action, index == 0 && !has_file, info));
         }
         self.shown.replace(Some(wanted));
     }
 }
 
-/// Only web pages can be opened in a browser.
-fn is_possible(step: Step, info: &DownloadInfo) -> bool {
-    step != Step::OpenPage || info.url.starts_with("http")
+fn steps(info: &DownloadInfo) -> Vec<MainAction> {
+    let action = |step: Step| MainAction { icon: step.icon(), label: step.label(), action: step.action() };
+    if info.state.has_file() {
+        let icon = "package-x-generic-symbolic";
+        let again = MainAction { icon, label: "Unpack Again", action: "win.unpack" };
+        return if menus::is_archive(&info.filename) { vec![again] } else { Vec::new() };
+    }
+    if info.awaits_link {
+        let icon = "media-playback-stop-symbolic";
+        let stop = MainAction { icon, label: "Stop Waiting", action: "win.stop-waiting" };
+        let again = MainAction { label: "Open the Page Again", ..action(Step::GetNewLink) };
+        return vec![again, action(Step::EnterNewLink), stop];
+    }
+    advice::for_download(info).1.into_iter().map(action).collect()
 }
 
 /// The engine writes reasons for the middle of a sentence.
@@ -309,6 +344,26 @@ mod tests {
         assert_eq!(actions(DownloadState::Completed), ["win.open", "win.show-in-folder"]);
         assert_eq!(actions(DownloadState::Seeding), ["win.open", "win.show-in-folder", "win.pause"]);
         assert_eq!(actions(DownloadState::Paused), ["win.resume"]);
+        assert_eq!(actions(DownloadState::Queued), ["win.resume", "win.pause"]);
         assert!(actions(DownloadState::Failed).is_empty());
+    }
+    #[test]
+    fn what_can_be_opened_comes_first() {
+        let first = |info: DownloadInfo| buttons(&info)[0].action.action;
+        let completed = info(1, DownloadState::Completed);
+        assert_eq!(first(DownloadInfo { is_page: true, ..completed.clone() }), "win.look-for-video");
+        let unpacked = DownloadInfo { unpacked: Some("/a".into()), ..completed.clone() };
+        assert_eq!(first(unpacked), "win.open-unpacked");
+        let archive = DownloadInfo { filename: "a.zip".into(), ..completed };
+        assert_eq!(buttons(&archive)[2].action.action, "win.unpack");
+        // An error has this button already.
+        let failed = DownloadInfo { error: Some("Not unpacked: it is damaged".into()), ..archive };
+        assert_eq!((buttons(&failed).len(), steps(&failed)[0].label), (2, "Unpack Again"));
+    }
+
+    #[test]
+    fn a_download_that_waits_for_a_link_can_stop_that() {
+        let info = DownloadInfo { awaits_link: true, ..info(1, DownloadState::Failed) };
+        assert_eq!(steps(&info).last().unwrap().action, "win.stop-waiting");
     }
 }
