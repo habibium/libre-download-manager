@@ -98,21 +98,28 @@ class View:
             self.input.click(*self.middle(node), button)
         time.sleep(0.4)
 
-    def open_page(self, name):
-        """GTK tells wrong positions for the pages in a header bar, so this is not a click."""
-        self.find(name, "page tab").do_action(0)
-        time.sleep(0.5)
+    def room_of(self, node):
+        """Top and bottom of what scrolls around `node`, or of the window."""
+        window = self.session.window()["rect"]
+        room = (window["y"] + 60, window["y"] + window["height"] - 40)
+        parent = node.get_parent()
+        while parent and parent.get_role_name() != "scroll pane":
+            parent = parent.get_parent()
+        if not parent:
+            return room
+        area = parent.get_component_iface().get_extents(Atspi.CoordType.WINDOW)
+        top, bottom = window["y"] + area.y, window["y"] + area.y + area.height
+        return max(room[0], top + 12), min(room[1], bottom - 12)
 
     def scroll_to(self, node):
         """Turns the wheel until `node` is on the screen."""
-        window = self.session.window()["rect"]
-        for _ in range(40):
+        for _ in range(60):
             x, y = self.middle(node)
-            distance = y - window["y"]
-            if 60 < distance < window["height"] - 40 or window["height"] < 200:
+            top, bottom = self.room_of(node)
+            if top < y < bottom or bottom - top < 100:
                 return
-            self.input.move(x, window["y"] + window["height"] / 2)
-            self.input.scroll(15 if distance > 0 else -15)
+            self.input.move(x, (top + bottom) / 2)
+            self.input.scroll(15 if y > top else -15)
             time.sleep(0.12)
             if self.middle(node) == (x, y):
                 return  # In a bar that does not move.

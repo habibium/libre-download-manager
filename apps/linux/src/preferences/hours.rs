@@ -29,8 +29,9 @@ impl HoursRows {
         let line = adw::WrapBox::builder().child_spacing(6).line_spacing(6).build();
         let days: Vec<gtk::ToggleButton> = (0..7)
             .map(|day| {
-                let button =
-                    gtk::ToggleButton::builder().label(weekday(day, "%a")).css_classes(["chip"]).build();
+                // Without a label of its own, the button can have a longer name for screen readers.
+                let short = gtk::Label::new(Some(&weekday(day, "%a")));
+                let button = gtk::ToggleButton::builder().child(&short).css_classes(["chip"]).build();
                 button.update_property(&[gtk::accessible::Property::Label(&weekday(day, "%A"))]);
                 line.append(&button);
                 button

@@ -92,6 +92,16 @@ impl PreferencesDialog {
         imp.results
             .upcast_ref::<gtk::Widget>()
             .update_property(&[gtk::accessible::Property::Label("Results")]);
+        imp.results.connect_row_activated(glib::clone!(
+            #[weak(rename_to = dialog)]
+            self,
+            move |_, row| {
+                let found = dialog.imp().found.borrow().get(row.index() as usize).cloned();
+                if let Some((group, row)) = found {
+                    dialog.lead_to(group, &row);
+                }
+            }
+        ));
         let nothing = gtk::Label::builder().label("No results found").css_classes(["dimmed"]).build();
         nothing.set_margin_top(24);
         imp.results.set_placeholder(Some(&nothing));
@@ -121,25 +131,17 @@ impl PreferencesDialog {
         let mut found: Vec<(u8, &Found)> =
             found.filter_map(|found| Some((found.rank(&words)?, found))).collect();
         found.sort_by_key(|(rank, _)| *rank);
+        let mut shown = Vec::new();
         for (_, found) in found {
             let group = GROUPS[found.group].title;
             let place = match found.section.as_str() {
                 "" => group.to_owned(),
                 section => format!("{group} · {section}"),
             };
-            let result = sidebar_row(None, &found.title, &place);
-            let (row, group) = (found.row.downgrade(), found.group);
-            result.connect_activate(glib::clone!(
-                #[weak(rename_to = dialog)]
-                self,
-                move |_| {
-                    if let Some(row) = row.upgrade() {
-                        dialog.lead_to(group, &row);
-                    }
-                }
-            ));
-            imp.results.append(&result);
+            imp.results.append(&sidebar_row(None, &found.title, &place));
+            shown.push((found.group, found.row.clone()));
         }
+        imp.found.replace(shown);
     }
 
     fn lead_to(&self, group: usize, row: &adw::PreferencesRow) {
@@ -164,7 +166,9 @@ impl PreferencesDialog {
                 {
                     expander.set_expanded(true);
                 }
-                row.child_focus(gtk::DirectionType::TabForward);
+                if !row.grab_focus() {
+                    row.child_focus(gtk::DirectionType::TabForward);
+                }
             }
         ));
     }

@@ -25,7 +25,7 @@ MODIFIERS = {"shift": (42, 1), "ctrl": (29, 4), "alt": (56, 8)}
 SYMBOLS = {
     " ": "space", ",": "comma", ".": "period", "/": "slash", "-": "minus", "=": "equal", ";": "semicolon",
     ":": "shift+semicolon", "?": "shift+slash", "&": "shift+7", "+": "shift+equal", "#": "shift+3",
-    "%": "shift+5", "_": "shift+minus", "\n": "Return", "[": "bracketleft", "]": "bracketright", "@": "shift+2",
+    "%": "shift+5", "_": "shift+minus", "\n": "Return", "[": "bracketleft", "]": "bracketright", "{": "shift+bracketleft", "}": "shift+bracketright", "@": "shift+2",
 }
 BUTTONS = {"left": 0x110, "right": 0x111}
 

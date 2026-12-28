@@ -117,6 +117,8 @@ mod imp {
         pub results: gtk::ListBox,
         pub pages: RefCell<Vec<adw::NavigationPage>>,
         pub index: OnceCell<Vec<search::Found>>,
+        /// Group and row for each of the results.
+        pub found: RefCell<Vec<(usize, adw::PreferencesRow)>>,
     }
 
     #[glib::object_subclass]

@@ -82,6 +82,12 @@ fn outlook(status: &EngineStatus) -> &'static str {
     }
 }
 
+/// One that is only folded away can still be read by screen readers.
+fn reveal(banner: &adw::Banner, is_shown: bool) {
+    banner.set_visible(is_shown);
+    banner.set_revealed(is_shown);
+}
+
 impl Window {
     pub(super) fn build_plan_banner(&self) -> adw::Banner {
         let banner = adw::Banner::builder().use_markup(false).build();
@@ -156,7 +162,7 @@ impl Window {
         let settings = imp.settings.borrow();
         let is_connected = imp.connection.get() == super::messages::Connection::Connected;
         let Some(settings) = settings.as_ref().filter(|_| is_connected) else {
-            return banner.set_revealed(false);
+            return reveal(banner, false);
         };
         let infos = self.visible_infos();
         let count = |test: fn(DownloadState) -> bool| infos.iter().filter(|info| test(info.state)).count();
@@ -169,9 +175,9 @@ impl Window {
                     banner.set_title(&text);
                 }
                 banner.set_button_label(Some(remedy.label()));
-                banner.set_revealed(true);
+                reveal(banner, true);
             }
-            None => banner.set_revealed(false),
+            None => reveal(banner, false),
         }
     }
 
