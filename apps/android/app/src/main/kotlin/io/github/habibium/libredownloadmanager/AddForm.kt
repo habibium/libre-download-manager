@@ -21,11 +21,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
-/** What another app has handed over, or nothing. */
-class Offer(val links: List<String> = emptyList(), val torrents: List<TorrentSource.File> = emptyList()) {
+/** What another app or part of this one has handed over, or nothing. */
+class Offer(
+    val links: List<String> = emptyList(),
+    val torrents: List<TorrentSource.File> = emptyList(),
+    /** The user wants what is on the pages, and not the pages. */
+    val arePages: Boolean = false,
+) {
     val isEmpty get() = links.isEmpty() && torrents.isEmpty()
 
-    operator fun plus(other: Offer) = Offer((links + other.links).distinct(), torrents + other.torrents)
+    operator fun plus(other: Offer) = Offer((links + other.links).distinct(), torrents + other.torrents, arePages || other.arePages)
 }
 
 /** A torrent in the form, and what is known about it. */
@@ -63,7 +68,9 @@ class AddForm(
     add: suspend (AddRequest) -> ULong,
     private val settings: StateFlow<Settings?>,
     val text: TextFieldState,
-    offered: List<TorrentSource.File> = emptyList(),
+    offer: Offer = Offer(),
+    /** Without the programs for that, a page with a video is a page like all others. Known once the engine is open. */
+    private val fetchesVideos: () -> Boolean = { false },
 ) {
     val adder = Adder(add)
 
@@ -79,8 +86,15 @@ class AddForm(
     var unreadableLines by mutableIntStateOf(0)
         private set
 
-    val torrentFiles = mutableStateListOf<TorrentEntry>().apply { addAll(offered.map(::TorrentEntry)) }
+    val torrentFiles = mutableStateListOf<TorrentEntry>().apply { addAll(offer.torrents.map(::TorrentEntry)) }
     private val linkedTorrents = mutableStateMapOf<String, TorrentEntry>()
+
+    /** Of a single link. */
+    var video by mutableStateOf<VideoDraft?>(null)
+        private set
+
+    /** Pages on which to look for a video, although they do not look as if they had one. */
+    private val pages = if (offer.arePages) offer.links.toMutableSet() else mutableSetOf()
 
     /** Null leaves the choice to the settings. */
     var directory by mutableStateOf<String?>(null)
@@ -108,9 +122,20 @@ class AddForm(
     private val lines get() = Links.lines(text.text.toString())
     val count get() = links.size + torrentFiles.size
 
-    /** Has a name, a checksum and mirrors. */
-    val isSingleFile get() = count == 1 && links.singleOrNull()?.kind?.let { it != LinkKind.TORRENT } == true
-    val hasOnlyTorrents get() = links.all { it.kind == LinkKind.TORRENT }
+    private val single get() = links.singleOrNull().takeIf { count == 1 }
+
+    private fun isVideo(link: Link): Boolean {
+        val draft = video?.takeIf { it.link == link.url } ?: return fetchesVideos() && link.kind == LinkKind.MEDIA
+        return draft.preview != null || link.kind == LinkKind.MEDIA && !draft.hasNone
+    }
+
+    /** Has a checksum and mirrors. */
+    val isSingleFile get() = single?.let { it.kind != LinkKind.TORRENT && !isVideo(it) } == true
+    val takesName get() = isSingleFile || single?.let(::isVideo) == true && video?.isList != true
+
+    /** Something that is loaded in parts and may be an archive. */
+    val hasFiles get() = links.any { it.kind != LinkKind.TORRENT && !isVideo(it) }
+    val videoCount get() = links.count(::isVideo)
     val torrentLinks: List<Link> get() = links.filter { it.kind == LinkKind.TORRENT }
 
     /** What the torrents need, as far as that is known. */
@@ -124,17 +149,30 @@ class AddForm(
     val areMirrorsValid get() = otherAddresses.all(Links::isWebLink)
     private val speedLimit get() = if (isLimited) SpeedLimit.parse(limit.text.toString()) else 0uL
 
-    val canSubmit get() = count > 0 && speedLimit != null && (!isSingleFile || isChecksumValid && areMirrorsValid)
+    /** Until then, nobody knows whether to fetch a video or to save the page. */
+    val waitsForVideo get() = video?.progress == VideoDraft.Progress.Looking && single?.kind != LinkKind.MEDIA
+
+    val canSubmit
+        get() = count > 0 && speedLimit != null && (!isSingleFile || isChecksumValid && areMirrorsValid) &&
+            video?.canBeAdded != false && !waitsForVideo
 
     /** Where the settings put it, which the folder alone does not say. */
     sealed interface Place {
         data class Of(val folder: String) : Place
+
+        /** For all videos of a list. */
+        data class New(val folder: String) : Place
         data object ByCategory : Place
     }
 
     fun place(settings: Settings): Place? {
+        video?.takeIf { it.isList }?.preview?.title?.ifEmpty { null }?.let { return Place.New(it) }
         if (directory != null || !settings.sortIntoFolders) return null
-        val category = links.singleOrNull().takeIf { count == 1 }?.category
+        val category = when {
+            single?.let(::isVideo) != true -> single?.category
+            video?.quality?.hasPicture != false -> "video"
+            else -> "music"
+        }
         val folder = settings.categories.find { it.id == category }?.folder
         return if (folder.isNullOrEmpty()) Place.ByCategory else Place.Of(folder)
     }
@@ -147,6 +185,7 @@ class AddForm(
         links = lines.map { known[it] ?: Links.guess(it) }
         isRead = links.isEmpty()
         unreadableLines = 0
+        if (video?.link != single?.url) video = null
     }
 
     suspend fun read() {
@@ -163,6 +202,25 @@ class AddForm(
         links = answer.ifEmpty { lines.map(Links::guess) }
         unreadableLines = if (answer.isEmpty()) 0 else lines.count { line -> Links.find(line).isEmpty() }
         isRead = true
+        if (video?.link != single?.url) video = null
+        single?.let { if (it.kind == LinkKind.MEDIA || it.url in pages) lookAt(it) }
+    }
+
+    // Videos
+
+    /** A single web page may hold one, but nobody looks without being asked. */
+    val canLookForVideo get() = fetchesVideos() && isRead && video == null && single?.kind == LinkKind.PAGE
+
+    fun lookForVideo() {
+        single?.let {
+            pages += it.url
+            lookAt(it)
+        }
+    }
+
+    private fun lookAt(link: Link) {
+        if (!fetchesVideos() || video?.link == link.url) return
+        video = VideoDraft(link.url, engine, settings.value?.media ?: return)
     }
 
     // Adding
@@ -180,18 +238,22 @@ class AddForm(
 
     private fun items(): List<Adder.Item> {
         val options = options()
-        val ofLinks = links.map { link ->
+        val name = name.text.trim().toString().ifEmpty { null }
+        val ofLinks = links.flatMap { link ->
+            val draft = video?.takeIf { it.link == link.url && isVideo(link) }
+            if (draft != null) return@flatMap draft.items(options.copy(unpack = null, filename = name.takeIf { takesName }))
             val request = when {
                 link.kind == LinkKind.TORRENT -> options.copy(url = link.url, files = linkedTorrents[link.url]?.files)
+                isVideo(link) -> options.copy(url = link.url, unpack = null, media = settings.value?.media?.request())
                 isSingleFile -> options.copy(
                     url = link.url,
-                    filename = name.text.trim().toString().ifEmpty { null },
+                    filename = name,
                     checksum = Checksum.parse(sum),
                     mirrors = otherAddresses,
                 )
                 else -> options.copy(url = link.url)
             }
-            Adder.Item(link.title, request)
+            listOf(Adder.Item(link.title, request))
         }
         return ofLinks + torrentFiles.mapNotNull { entry ->
             val source = entry.source as? TorrentSource.File ?: return@mapNotNull null

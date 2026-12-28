@@ -63,6 +63,11 @@ class Actions(
 ) {
     var question by mutableStateOf<Question?>(null)
 
+    /** Of a download that turned out to be a web page. The list opens the form for it. */
+    var videoPage by mutableStateOf<String?>(null)
+
+    val fetchesVideos get() = downloads.fetchesVideos
+
     /** Set where there are settings to show. */
     var showSettings: (SettingsGroup) -> Unit = {}
     private val downloads get() = app.downloads
@@ -169,6 +174,7 @@ class Actions(
             Step.EnterLink -> question = Question.NewLink(download)
             Step.AddLogin -> question = Question.Login(download)
             Step.CheckProxy -> showSettings(SettingsGroup.Network)
+            Step.CheckPrograms -> showSettings(SettingsGroup.Videos)
             Step.AllowLocalNetwork -> scope.launch {
                 if (requestPermission(LocalNetwork.PERMISSION)) {
                     resume(listOf(download))

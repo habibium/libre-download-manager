@@ -33,6 +33,7 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -90,6 +91,7 @@ import io.github.habibium.libredownloadmanager.Space
 import io.github.habibium.libredownloadmanager.TorrentEntry
 import io.github.habibium.libredownloadmanager.TorrentFiles
 import io.github.habibium.libredownloadmanager.TorrentSource
+import io.github.habibium.libredownloadmanager.VideoDraft
 import io.github.habibium.libredownloadmanager.engine.EngineException
 import io.github.habibium.libredownloadmanager.engine.Link
 import io.github.habibium.libredownloadmanager.engine.Settings
@@ -109,6 +111,8 @@ import kotlinx.coroutines.launch
 private sealed interface Detour {
     class Files(val entry: TorrentEntry) : Detour
     data object Links : Detour
+    class Subtitles(val video: VideoDraft) : Detour
+    class Entries(val video: VideoDraft) : Detour
 }
 
 /**
@@ -122,7 +126,7 @@ fun AddSheet(app: App, offer: Offer, onDone: (count: Int, id: ULong?) -> Unit, o
     val scope = rememberCoroutineScope()
     val text = rememberTextFieldState(offer.links.joinToString("\n"))
     val downloads = app.downloads
-    val form = remember { AddForm(downloads::engine, downloads::add, downloads.settings, text, offer.torrents) }
+    val form = remember { AddForm(downloads::engine, downloads::add, downloads.settings, text, offer) { downloads.fetchesVideos } }
     var detour by remember { mutableStateOf<Detour?>(null) }
     fun hide(then: () -> Unit) {
         scope.launch { sheet.hide() }.invokeOnCompletion { then() }
@@ -149,14 +153,15 @@ fun AddSheet(app: App, offer: Offer, onDone: (count: Int, id: ULong?) -> Unit, o
         when (val other = detour) {
             is Detour.Files -> ChooseFiles(app, other.entry, onDone = { detour = null })
             Detour.Links -> LinkList(form.links, onDone = { detour = null })
+            is Detour.Subtitles -> SubtitleList(other.video, onDone = { detour = null })
+            is Detour.Entries -> EntryList(other.video, onDone = { detour = null })
             null -> saved.SaveableStateProvider("form") {
                 AddFields(
                     app,
                     form,
                     low,
                     fromApp = !offer.isEmpty,
-                    onChoose = { detour = Detour.Files(it) },
-                    onShowLinks = { detour = Detour.Links },
+                    onDetour = { detour = it },
                     onDone = { count, id -> hide { onDone(count, id) } },
                     onCancel = { hide(onDismiss) },
                 )
@@ -171,8 +176,7 @@ private fun ColumnScope.AddFields(
     form: AddForm,
     low: Boolean,
     fromApp: Boolean,
-    onChoose: (TorrentEntry) -> Unit,
-    onShowLinks: () -> Unit,
+    onDetour: (Detour) -> Unit,
     onDone: (Int, ULong?) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -198,6 +202,9 @@ private fun ColumnScope.AddFields(
         }
     }
     for (entry in form.torrentFiles) LaunchedEffect(entry) { entry.inspect(app.downloads::engine) }
+    val video = form.video
+    // Not again after a detour.
+    if (video != null) LaunchedEffect(video, video.attempt) { if (video.preview == null) video.look() }
 
     fun addTorrent(uri: Uri) = scope.launch {
         try {
@@ -261,15 +268,33 @@ private fun ColumnScope.AddFields(
                 }
             }
         }
-        LinkSummary(form, onShowLinks)
-        for (entry in form.torrentFiles) TorrentCard(entry, onChoose = { onChoose(entry) }, onRemove = { form.torrentFiles -= entry })
+        LinkSummary(form, onShow = { onDetour(Detour.Links) })
+        if (form.canLookForVideo) {
+            FilledTonalButton(form::lookForVideo) {
+                Symbol(R.drawable.ic_movie, Modifier.size(18.dp))
+                Text(stringResource(R.string.look_for_video), Modifier.padding(start = 8.dp))
+            }
+        }
+        if (video != null) {
+            VideoCard(
+                video,
+                canBeAdded = !form.waitsForVideo,
+                onSubtitles = { onDetour(Detour.Subtitles(video)) },
+                onEntries = { onDetour(Detour.Entries(video)) },
+            )
+        }
+        for (entry in form.torrentFiles) {
+            TorrentCard(entry, onChoose = { onDetour(Detour.Files(entry)) }, onRemove = { form.torrentFiles -= entry })
+        }
         for (link in form.torrentLinks.take(MAX_CARDS)) {
             val entry = form.torrentOf(link)
-            TorrentCard(entry, onChoose = { onChoose(entry) }, onRemove = null)
+            TorrentCard(entry, onChoose = { onDetour(Detour.Files(entry)) }, onRemove = null)
         }
-        OutlinedButton({ picker.launch(TORRENT_TYPES) }, enabled = !busy) {
-            Symbol(R.drawable.ic_hub, Modifier.size(18.dp))
-            Text(stringResource(R.string.pick_torrent), Modifier.padding(start = 8.dp))
+        if (video == null) {
+            OutlinedButton({ picker.launch(TORRENT_TYPES) }, enabled = !busy) {
+                Symbol(R.drawable.ic_hub, Modifier.size(18.dp))
+                Text(stringResource(R.string.pick_torrent), Modifier.padding(start = 8.dp))
+            }
         }
         val size = form.torrentSize
         val free = remember(size) { Space.free() }
@@ -283,6 +308,7 @@ private fun ColumnScope.AddFields(
         if (settings != null) {
             val place = when (val place = form.place(settings)) {
                 is AddForm.Place.Of -> stringResource(R.string.into_folder, place.folder)
+                is AddForm.Place.New -> stringResource(R.string.into_new_folder, place.folder)
                 AddForm.Place.ByCategory -> stringResource(R.string.into_categories)
                 null -> null
             }
@@ -301,14 +327,18 @@ private fun ColumnScope.AddFields(
 @Composable
 private fun Options(app: App, form: AddForm, settings: Settings) {
     val status by app.downloads.status.collectAsState()
-    if (form.isSingleFile) {
+    if (form.takesName) {
         OutlinedTextField(
             state = form.name,
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.file_name)) },
-            supportingText = { Text(stringResource(R.string.file_name_text)) },
+            supportingText = {
+                Text(stringResource(if (form.isSingleFile) R.string.file_name_text else R.string.video_name_text))
+            },
             lineLimits = TextFieldLineLimits.SingleLine,
         )
+    }
+    if (form.isSingleFile) {
         OutlinedTextField(
             state = form.checksum,
             modifier = Modifier.fillMaxWidth(),
@@ -356,7 +386,7 @@ private fun Options(app: App, form: AddForm, settings: Settings) {
             { form.startsPaused = it },
         )
     }
-    if (!form.hasOnlyTorrents || form.count == 0) {
+    if (form.hasFiles || form.count == 0) {
         SwitchRow(
             stringResource(R.string.unpack),
             stringResource(R.string.unpack_text),
@@ -388,6 +418,8 @@ private fun LinkSummary(form: AddForm, onShow: () -> Unit) {
             )
             TextButton(onShow) { Text(stringResource(R.string.show_links)) }
         }
+        val videos = form.videoCount
+        if (videos > 0) Note(pluralStringResource(R.plurals.videos_as_settings, videos, videos))
     }
     val left = form.unreadableLines
     if (left > 0) Note(pluralStringResource(R.plurals.lines_without_link, left, left))
@@ -414,7 +446,7 @@ private fun ColumnScope.LinkList(links: List<Link>, onDone: () -> Unit) {
 }
 
 @Composable
-private fun DetourTitle(title: String, onBack: () -> Unit) {
+fun DetourTitle(title: String, onBack: () -> Unit) {
     Row(Modifier.padding(start = 8.dp, end = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         SymbolButton(R.drawable.ic_arrow_back, R.string.back, onBack)
         Text(title, Modifier.padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)

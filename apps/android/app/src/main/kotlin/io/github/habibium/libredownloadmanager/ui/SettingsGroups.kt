@@ -536,7 +536,7 @@ private fun NotificationSettings(on: Boolean) {
 }
 
 @Composable
-fun About() {
+fun About(app: App) {
     val context = LocalContext.current
     fun open(link: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri())) }
     TextRow(stringResource(R.string.version), BuildConfig.VERSION_NAME)
@@ -548,4 +548,5 @@ fun About() {
         "GPL-3.0-or-later",
         Modifier.clickable { open("https://www.gnu.org/licenses/gpl-3.0.html") },
     ) { Symbol(R.drawable.ic_open_in_new) }
+    if (app.downloads.fetchesVideos) TextRow(stringResource(R.string.others_parts), stringResource(R.string.others_licenses))
 }

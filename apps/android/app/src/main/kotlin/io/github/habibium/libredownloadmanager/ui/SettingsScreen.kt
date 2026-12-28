@@ -66,6 +66,7 @@ enum class SettingsGroup(@param:DrawableRes val icon: Int, @param:StringRes val 
     General(R.drawable.ic_folder, R.string.group_general, R.string.group_general_text),
     Downloads(R.drawable.ic_download, R.string.group_downloads, R.string.group_downloads_text),
     Speed(R.drawable.ic_speed, R.string.group_speed, R.string.group_speed_text),
+    Videos(R.drawable.ic_movie, R.string.group_videos, R.string.group_videos_text),
     Network(R.drawable.ic_lan, R.string.group_network, R.string.group_network_text),
     Torrents(R.drawable.ic_hub, R.string.group_torrents, R.string.group_torrents_text),
     About(R.drawable.ic_description, R.string.group_about, R.string.group_about_text),
@@ -141,6 +142,7 @@ private fun Groups(actions: Actions, shown: SettingsGroup?, onOpen: (SettingsGro
     Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = cardColor) {
         Column {
             for (group in SettingsGroup.entries) {
+                if (group == SettingsGroup.Videos && !actions.fetchesVideos) continue
                 Surface(color = if (group == shown) MaterialTheme.colorScheme.secondaryContainer else cardColor) {
                     Row(
                         Modifier.fillMaxWidth().clickable { onOpen(group) }.semantics { if (beside) selected = group == shown }
@@ -166,12 +168,13 @@ private fun GroupPage(app: App, actions: Actions, group: SettingsGroup, notifica
         WindowInsets.safeDrawing
     }
     SettingsPage(group.title, actions, insets, onBack) {
-        if (group == SettingsGroup.About) return@SettingsPage Section { About() }
+        if (group == SettingsGroup.About) return@SettingsPage Section { About(app) }
         val settings = current ?: return@SettingsPage
         when (group) {
             SettingsGroup.General -> GeneralSettings(app, settings, notificationsOn, ::change)
             SettingsGroup.Downloads -> DownloadSettings(settings, ::change)
             SettingsGroup.Speed -> SpeedSettings(settings, ::change)
+            SettingsGroup.Videos -> VideoSettings(app, settings.media) { change(SettingsChange(media = it)) }
             SettingsGroup.Network -> NetworkSettings(app, settings, ::change)
             SettingsGroup.Torrents -> TorrentSettings(settings, ::change)
             SettingsGroup.About -> {}

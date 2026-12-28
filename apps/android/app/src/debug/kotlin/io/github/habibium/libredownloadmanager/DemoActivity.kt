@@ -20,6 +20,7 @@ class DemoActivity : Activity() {
             return finish()
         }
         val scene = intent.getStringExtra("scene") ?: "mixed"
+        App.of(this).downloads.fetchesVideos = true
         App.of(this).downloads.opener = { listener -> DemoEngine(scene, listener) }
         startActivity(Intent(this, MainActivity::class.java))
         finish()

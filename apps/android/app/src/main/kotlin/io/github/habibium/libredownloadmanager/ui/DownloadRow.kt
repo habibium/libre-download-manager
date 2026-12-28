@@ -243,6 +243,7 @@ fun DownloadMenu(info: Download, actions: Actions, withMain: Boolean, onDone: ()
     if (info.canStartLater) {
         entry(if (info.startAt != null) R.string.change_time_menu else R.string.start_later_menu) { actions.question = Question.Start(info) }
     }
+    if (info.isPage && info.hasFile && actions.fetchesVideos) entry(R.string.look_for_video) { actions.videoPage = info.url }
     if (info.unpacked != null) {
         entry(R.string.open_unpacked) { actions.openUnpacked(info) }
     } else if (info.canBeUnpacked) {
@@ -288,7 +289,13 @@ val priorities = listOf(
 @DrawableRes
 fun iconFor(info: Download): Int {
     val icon = iconFor(info.filename)
-    return if (info.kind == Kind.TORRENT && icon == R.drawable.ic_draft) R.drawable.ic_hub else icon
+    return when {
+        icon != R.drawable.ic_draft -> icon
+        info.kind == Kind.TORRENT -> R.drawable.ic_hub
+        // Until the page is read, its name has no ending.
+        info.kind == Kind.MEDIA -> if (info.category == "music") R.drawable.ic_music_note else R.drawable.ic_movie
+        else -> icon
+    }
 }
 
 /** The same as those of the file types. Own categories have a tag. */

@@ -233,6 +233,9 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
                 FilledTonalButton({ actions.startNow(listOf(info)) }) { ButtonContent(R.drawable.ic_play_arrow, R.string.start_now) }
                 FilledTonalButton({ actions.question = Question.Start(info) }) { ButtonContent(R.drawable.ic_schedule, R.string.change_time) }
             }
+            if (info.isPage && info.hasFile && actions.fetchesVideos) {
+                FilledTonalButton({ actions.videoPage = info.url }) { ButtonContent(R.drawable.ic_movie, R.string.look_for_video) }
+            }
             if (info.unpacked != null) {
                 FilledTonalButton({ actions.openUnpacked(info) }) { ButtonContent(R.drawable.ic_unarchive, R.string.open_unpacked) }
             } else if (info.canBeUnpacked) {
@@ -587,6 +590,13 @@ private fun LazyListScope.about(info: Download, details: DownloadDetails, action
 @Composable
 private fun facts(info: Download, details: DownloadDetails): List<Fact> = buildList {
     val context = LocalContext.current
+    details.media?.let { media ->
+        if (media.title.isNotEmpty()) add(Fact(R.string.video_title, media.title))
+        val origin = listOf(media.author, media.site).filter(String::isNotEmpty).joinToString(" · ")
+        if (origin.isNotEmpty()) add(Fact(R.string.video_origin, origin))
+        media.duration?.let { add(Fact(R.string.video_length, Format.playingTime(it.toLong()))) }
+        if (media.quality.isNotEmpty()) add(Fact(R.string.quality, media.quality))
+    }
     if (info.url.isNotEmpty()) add(Fact(R.string.link, info.url, copies = true))
     info.page?.let { add(Fact(R.string.found_on, it, copies = true)) }
     add(Fact(R.string.folder, folderName(info.directory)))

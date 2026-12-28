@@ -7,7 +7,10 @@ import io.github.habibium.libredownloadmanager.engine.EngineException
 import io.github.habibium.libredownloadmanager.engine.EngineInterface
 import io.github.habibium.libredownloadmanager.engine.Link
 import io.github.habibium.libredownloadmanager.engine.LinkKind
+import io.github.habibium.libredownloadmanager.engine.MediaPreview
+import io.github.habibium.libredownloadmanager.engine.MediaQuality
 import io.github.habibium.libredownloadmanager.engine.PageLinks
+import io.github.habibium.libredownloadmanager.engine.Subtitle
 import java.lang.reflect.Proxy
 
 /** Everything that a test does not need fails. */
@@ -45,11 +48,38 @@ class FakeEngine(private val known: Set<String> = emptySet(), private val refuse
         return page
     }
 
+    /** What is behind a page, or an error. */
+    var media: Result<MediaPreview> = Result.success(clip)
+    var looks = 0
+
+    override suspend fun inspectMedia(url: String, cookies: List<Cookie>): MediaPreview {
+        looks++
+        return media.getOrThrow()
+    }
+
     override suspend fun resume(id: ULong): Download {
         resumed += id
         return download(id.toInt())
     }
 }
+
+val clip = MediaPreview(
+    url = "https://video.test/watch?v=1",
+    title = "Clip",
+    author = "Ada",
+    site = "VideoTest",
+    duration = 635u,
+    isLive = false,
+    thumbnail = null,
+    qualities = listOf(
+        MediaQuality(2160u, 60u, true, 1_300_000_000u),
+        MediaQuality(1080u, 30u, false, 310_000_000u),
+        MediaQuality(480u, 30u, false, null),
+    ),
+    audioSize = 10_000_000u,
+    subtitles = listOf(Subtitle("bn", "Bangla", false), Subtitle("de", "", true), Subtitle("en-GB", "English", false)),
+    entries = emptyList(),
+)
 
 fun linkTo(url: String, label: String = ""): Link {
     val name = url.substringAfterLast('/')

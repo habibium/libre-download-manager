@@ -11,6 +11,7 @@ import io.github.habibium.libredownloadmanager.engine.EngineException
 import io.github.habibium.libredownloadmanager.engine.EngineInterface
 import io.github.habibium.libredownloadmanager.engine.Link
 import io.github.habibium.libredownloadmanager.engine.LinkKind
+import io.github.habibium.libredownloadmanager.engine.MediaRequest
 import io.github.habibium.libredownloadmanager.engine.PageLinks
 import kotlinx.coroutines.flow.first
 
@@ -20,6 +21,8 @@ class PageForm(
     private val engine: suspend () -> EngineInterface,
     add: suspend (AddRequest) -> ULong,
     val categories: List<Category>,
+    /** For pages with videos. Without it, they are pages like all others. */
+    private val videos: MediaRequest? = null,
 ) {
     sealed interface Progress {
         data object Idle : Progress
@@ -95,7 +98,9 @@ class PageForm(
     private fun show(found: PageLinks, address: String): Progress {
         page = address
         title = found.title
-        rows = found.links.mapIndexed(::Row)
+        rows = found.links.mapIndexed { index, link ->
+            Row(index, if (link.kind == LinkKind.MEDIA && videos == null) link.copy(kind = LinkKind.PAGE) else link)
+        }
         chosen = emptySet()
         search = ""
         val all = listOf(Filter.Files) + categories.map(Filter::Of) + listOf(Filter.Torrents, Filter.Videos, Filter.Pages)
@@ -128,6 +133,7 @@ class PageForm(
                     url = link.url,
                     referrer = page.takeIf { link.kind != LinkKind.TORRENT },
                     folder = folder.trim().ifEmpty { null },
+                    media = videos.takeIf { link.kind == LinkKind.MEDIA },
                 ),
             )
         }

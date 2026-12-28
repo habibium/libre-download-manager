@@ -75,6 +75,7 @@ import io.github.habibium.libredownloadmanager.LocalNetwork
 import io.github.habibium.libredownloadmanager.PageForm
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.engine.LinkKind
+import io.github.habibium.libredownloadmanager.request
 import io.github.habibium.libredownloadmanager.title
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -88,7 +89,10 @@ fun PageLinksScreen(app: App, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val downloads = app.downloads
     val settings by downloads.settings.collectAsState()
-    val form = remember(settings?.categories) { PageForm(downloads::engine, downloads::add, settings?.categories.orEmpty()) }
+    val videos = settings?.media?.takeIf { downloads.fetchesVideos }?.request()
+    val form = remember(settings?.categories, videos) {
+        PageForm(downloads::engine, downloads::add, settings?.categories.orEmpty(), videos)
+    }
     val address = rememberTextFieldState()
     val folder = rememberTextFieldState()
     val search = rememberTextFieldState()

@@ -1,6 +1,9 @@
 package io.github.habibium.libredownloadmanager
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.habibium.libredownloadmanager.engine.AddRequest
 import io.github.habibium.libredownloadmanager.engine.Config
 import io.github.habibium.libredownloadmanager.engine.Download
@@ -94,6 +97,9 @@ class Downloads(
             openEngine.value = it
         }
     }
+
+    /** Whether this app has brought the programs for videos along. */
+    var fetchesVideos by mutableStateOf(false)
 
     /** Replaced where screens are tried out without a real engine. */
     var opener: (EngineListener) -> EngineInterface = { listener ->

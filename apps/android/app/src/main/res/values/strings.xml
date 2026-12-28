@@ -95,6 +95,7 @@
     <string name="move_first">To the top</string>
     <string name="move_last">To the end</string>
     <string name="unpack">Unpack</string>
+    <string name="look_for_video">Look for a video</string>
     <string name="open_unpacked">Open unpacked folder</string>
     <string name="rename">Rename</string>
     <string name="rename_menu">Rename…</string>
@@ -146,6 +147,12 @@
     <string name="help_password">The server wants a name and a password. A saved login is used for everything from there.</string>
     <string name="help_insecure">A login is not sent where others could read it. Look for an address that begins with https.</string>
     <string name="help_proxy">The proxy is in the settings, under Network.</string>
+    <string name="help_programs">Sites change often. The settings for videos may have a newer yt-dlp.</string>
+    <string name="help_video">Look at the page in the browser to see whether it plays there.</string>
+    <string name="help_no_video">Look at the page in the browser. The video may have another one.</string>
+    <string name="help_video_login">The site gives this only to browsers in which somebody has logged in. This app cannot do that.</string>
+    <string name="help_video_refused">The site does not hand this video out, so trying again will hardly help.</string>
+    <string name="help_video_later">Try again once it has begun.</string>
     <string name="help_expired">The link has expired. Get a new one from its page, and the download goes on where it stopped.</string>
     <string name="help_expired_elsewhere">The link has expired. Copy a new one from its page and enter it here. The download then goes on where it stopped.</string>
     <string name="help_awaited">Hold your finger on the download in the browser and share its link with this app. It then goes on here.</string>
@@ -296,6 +303,7 @@
     <string name="is_new_link">Is this the new link for “%1$s”?</string>
     <string name="continue_download">Continue that download</string>
     <string name="into_folder">Into “%1$s”</string>
+    <string name="into_new_folder">Into a folder named “%1$s”</string>
     <string name="into_categories">Into the folders of the categories</string>
     <string name="start_anyway">Start right away</string>
     <string name="start_anyway_text">Otherwise it waits until %1$s</string>
@@ -346,6 +354,36 @@
     <string name="folder_title">Choose a folder</string>
     <string name="folder_text">Android lets apps save files only in these two folders.</string>
 
+    <!-- Videos -->
+    <string name="looking_for_video">Looking for the video…</string>
+    <string name="looking_text">You can also add it now, with the quality from the settings</string>
+    <string name="add_saves_page">“Add” saves the page itself.</string>
+    <string name="video_needs_login">This app cannot log in to sites with videos.</string>
+    <string name="video_name_text">Leave it empty to use the title</string>
+    <string name="live_now">Live now</string>
+    <string name="quality">Quality</string>
+    <string name="quality_best">Best</string>
+    <string name="quality_up_to">Up to %1$dp</string>
+    <string name="sound_only">Sound only</string>
+    <string name="sound_mp3">Sound only as MP3</string>
+    <string name="plays_everywhere">Plays everywhere (MP4)</string>
+    <string name="plays_everywhere_text">Also on televisions and older devices</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="automatic_subtitle">Automatic</string>
+    <string name="and_others" tools:ignore="PluralsCandidate">%1$s and %2$d more</string>
+    <string name="which_videos">Which videos</string>
+    <plurals name="videos_chosen">
+        <item quantity="one">%1$d of %2$d video</item>
+        <item quantity="other">%1$d of %2$d videos</item>
+    </plurals>
+    <plurals name="videos_as_settings">
+        <item quantity="one">%1$d of them leads to a video, which comes as the settings say</item>
+        <item quantity="other">%1$d of them lead to videos, which come as the settings say</item>
+    </plurals>
+    <string name="video_title">Title</string>
+    <string name="video_origin">From</string>
+    <string name="video_length">Length</string>
+
     <!-- Links on a page -->
     <string name="page_links">Links on a page</string>
     <string name="page_address">Address of the page</string>
@@ -377,6 +415,8 @@
     <string name="group_downloads_text">How many at once, attempts, unpacking</string>
     <string name="group_speed">Speed and times</string>
     <string name="group_speed_text">Limit, slow mode, hours for downloads</string>
+    <string name="group_videos">Videos</string>
+    <string name="group_videos_text">Quality, subtitles, programs</string>
     <string name="group_network">Network</string>
     <string name="group_network_text">Wi‑Fi, proxy, logins, mirrors</string>
     <string name="group_torrents">Torrents</string>
@@ -419,6 +459,12 @@
     <string name="to">To</string>
     <string name="whole_day">The whole day</string>
     <string name="ends_next_day">Ends on the next day</string>
+    <string name="languages">Languages</string>
+    <string name="languages_text">By their short names, as far as a video has them</string>
+    <string name="video_programs">Programs for videos</string>
+    <string name="update_programs">Update (%1$s)</string>
+    <string name="keep_updated">Keep them up to date</string>
+    <string name="keep_updated_text">Sites change often, and an older yt-dlp stops working with them</string>
     <string name="proxy_system">Same as the system</string>
     <string name="proxy_manual">Manual</string>
     <string name="address">Address</string>
@@ -472,6 +518,8 @@
     <string name="version">Version</string>
     <string name="source_code">Source code</string>
     <string name="license">License</string>
+    <string name="others_parts">Programs for videos</string>
+    <string name="others_licenses">yt‑dlp (Unlicense), Python (PSF), FFmpeg (LGPL 3), LAME (LGPL 2), QuickJS‑ng (MIT), OpenSSL (Apache 2.0)</string>
 
     <!-- Notifications -->
     <string name="channel_progress">Running downloads</string>

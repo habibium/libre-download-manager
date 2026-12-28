@@ -3,6 +3,7 @@ package io.github.habibium.libredownloadmanager
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import io.github.habibium.libredownloadmanager.engine.Download
+import io.github.habibium.libredownloadmanager.engine.Kind
 import kotlinx.coroutines.flow.first
 
 /** What the user can do about a failed download. */
@@ -18,6 +19,7 @@ enum class Step(@param:StringRes val label: Int, @param:DrawableRes val icon: In
     EnterLink(R.string.enter_new_link, R.drawable.ic_link),
     AddLogin(R.string.add_login, R.drawable.ic_key),
     CheckProxy(R.string.proxy_settings, R.drawable.ic_lan),
+    CheckPrograms(R.string.video_programs, R.drawable.ic_movie),
 }
 
 /** Why a download has failed, in the words of somebody who wants to help, and what to try, the best first. */
@@ -30,6 +32,8 @@ data class Help(@param:StringRes val text: Int, val steps: List<Step>) {
             val error = download.error.orEmpty()
             val known = of(error, localNetworkBlocked)
             val help = when {
+                download.kind == Kind.MEDIA ->
+                    if (known.text == R.string.help_unknown) Help(R.string.help_video, Step.Retry, Step.OpenLink) else known
                 !download.needsNewLink -> known
                 isAwaited -> Help(R.string.help_awaited, Step.EnterLink, Step.GetNewLink)
                 // Nobody can tell from here which of the two helps.
@@ -40,6 +44,7 @@ data class Help(@param:StringRes val text: Int, val steps: List<Step>) {
             val steps = help.steps.filter { step ->
                 when (step) {
                     Step.OpenLink, Step.OpenWebsite -> Links.isWebLink(download.page ?: download.url)
+                    Step.EnterLink -> download.kind == Kind.HTTP
                     Step.GetNewLink -> download.page?.let(Links::isWebLink) == true
                     else -> true
                 }
@@ -59,6 +64,12 @@ data class Help(@param:StringRes val text: Int, val steps: List<Step>) {
                 says("only sent over a secure connection") -> Help(R.string.help_insecure, Step.EnterLink, Step.OpenLink)
                 says("name or password", "name and a password") || status == 401 ->
                     Help(R.string.help_password, Step.AddLogin, Step.OpenLink, Step.Retry)
+                says("yt-dlp", "programs for videos", "needs ffmpeg") -> Help(R.string.help_programs, Step.CheckPrograms, Step.Retry)
+                says("no video") -> Help(R.string.help_no_video, Step.OpenLink, Step.Retry)
+                says("logged in", "log in", "not a robot") -> Help(R.string.help_video_login, Step.OpenLink, Step.Retry)
+                says("(DRM)", "password of its own", "some countries only", "not available any more", "is private") ->
+                    Help(R.string.help_video_refused, Step.OpenLink, Step.Retry)
+                says("not live right now", "has not started yet") -> Help(R.string.help_video_later, Step.Retry, Step.OpenLink)
                 says("disk is full") -> Help(R.string.help_disk_full, Step.FreeSpace, Step.Retry)
                 says("download folder", "cannot write") -> Help(R.string.help_folder, Step.ChooseFolder, Step.Retry)
                 says("checksum") -> Help(R.string.help_checksum, Step.StartOver)

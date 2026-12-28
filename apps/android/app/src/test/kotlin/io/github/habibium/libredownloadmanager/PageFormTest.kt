@@ -10,7 +10,8 @@ import org.junit.Test
 
 class PageFormTest {
     private val engine = FakeEngine(refused = setOf("https://a.test/2.zip", "https://gone.test"))
-    private val form = PageForm({ engine }, engine::addNew, sampleSettings.categories)
+    private val videos = sampleSettings.media.request()
+    private val form = PageForm({ engine }, engine::addNew, sampleSettings.categories, videos)
 
     init {
         engine.page = PageLinks(
@@ -59,6 +60,20 @@ class PageFormTest {
         assertEquals("My scans", zip.folder)
         assertEquals("https://a.test/scans", zip.referrer)
         assertNull("other users need not know the page", magnet.referrer)
+    }
+
+    @Test
+    fun pagesWithVideosNeedThePrograms() = runTest {
+        form.look("a.test")
+        form.toggle(5)
+        form.submit("")
+        assertEquals(videos, engine.added.single().media)
+        val without = PageForm({ engine }, engine::addNew, sampleSettings.categories)
+        without.look("a.test")
+        assertFalse(without.filters.any { it.first == PageForm.Filter.Videos })
+        without.toggle(5)
+        without.submit("")
+        assertNull(engine.added.last().media)
     }
 
     @Test

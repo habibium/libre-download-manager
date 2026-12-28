@@ -18,9 +18,13 @@ import io.github.habibium.libredownloadmanager.engine.Kind
 import io.github.habibium.libredownloadmanager.engine.Link
 import io.github.habibium.libredownloadmanager.engine.LinkKind
 import io.github.habibium.libredownloadmanager.engine.Login
+import io.github.habibium.libredownloadmanager.engine.MediaDetails
+import io.github.habibium.libredownloadmanager.engine.MediaEntry
 import io.github.habibium.libredownloadmanager.engine.MediaFormat
 import io.github.habibium.libredownloadmanager.engine.MediaPreview
+import io.github.habibium.libredownloadmanager.engine.MediaQuality
 import io.github.habibium.libredownloadmanager.engine.MediaSettings
+import io.github.habibium.libredownloadmanager.engine.MediaTool
 import io.github.habibium.libredownloadmanager.engine.MediaTools
 import io.github.habibium.libredownloadmanager.engine.PageLinks
 import io.github.habibium.libredownloadmanager.engine.Peer
@@ -34,7 +38,9 @@ import io.github.habibium.libredownloadmanager.engine.Source
 import io.github.habibium.libredownloadmanager.engine.SourceRole
 import io.github.habibium.libredownloadmanager.engine.SourceState
 import io.github.habibium.libredownloadmanager.engine.Stats
+import io.github.habibium.libredownloadmanager.engine.Subtitle
 import io.github.habibium.libredownloadmanager.engine.TimeWindow
+import io.github.habibium.libredownloadmanager.engine.ToolOrigin
 import io.github.habibium.libredownloadmanager.engine.TorrentDetails
 import io.github.habibium.libredownloadmanager.engine.TorrentFile
 import io.github.habibium.libredownloadmanager.engine.TorrentPreview
@@ -185,7 +191,7 @@ class DemoEngine(private val scene: String, private val listener: EngineListener
             activeSeconds = 234u,
             checksum = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".takeIf { info.kind == Kind.HTTP },
             torrent = if (info.kind == Kind.TORRENT) torrent(info) else null,
-            media = null,
+            media = if (info.kind == Kind.MEDIA) MediaDetails("How the glass plates were restored", "Museum of Photography", "VideoExample", 635u, "1080p60 · VP9 · Opus") else null,
         )
     }
 
@@ -312,8 +318,39 @@ class DemoEngine(private val scene: String, private val listener: EngineListener
         return PageLinks("Scans of the glass plates, 1890 to 1920", others + pictures)
     }
 
-    override suspend fun inspectMedia(url: String, cookies: List<Cookie>): MediaPreview = throw EngineException.NoTools("videos do not work here")
-    override suspend fun mediaTools() = MediaTools(false, false, emptyList(), 0uL, null, null)
+    override suspend fun inspectMedia(url: String, cookies: List<Cookie>): MediaPreview {
+        delay(2000)
+        if ("video.example" !in url) throw EngineException.NoMedia("there is no video on this page")
+        if ("private" in url) throw EngineException.NeedsLogin("the site shows this only to users who are logged in")
+        val languages = listOf("en" to "English", "bn" to "Bangla", "de" to "German", "fr" to "French", "ar" to "Arabic")
+        val entries = if ("list" !in url) emptyList() else (1..24).map {
+            MediaEntry("https://video.example/watch/$it", "Lesson $it: What a compiler does with your code", (400 + it * 37).toULong())
+        }
+        return MediaPreview(
+            url = url,
+            title = if (entries.isEmpty()) "How the glass plates were restored" else "Compilers, summer 2026",
+            author = "Museum of Photography",
+            site = "VideoExample",
+            duration = 635u,
+            isLive = "live" in url,
+            thumbnail = null,
+            qualities = listOf(2160 to 1300 * MB, 1080 to 310 * MB, 720 to 140 * MB, 480 to 70 * MB)
+                .map { (height, size) -> MediaQuality(height.toUInt(), if (height > 1000) 60u else 30u, height == 2160, size.toULong()) },
+            audioSize = (10 * MB).toULong(),
+            subtitles = languages.map { (code, name) -> Subtitle(code, name, isAutomatic = code != "en") },
+            entries = entries,
+        )
+    }
+
+    override suspend fun mediaTools(): MediaTools {
+        val tools = listOf(
+            MediaTool("yt-dlp", "Finds and fetches videos", true, ToolOrigin.BUNDLED, "2026.12.12", null),
+            MediaTool("FFmpeg", "Joins picture and sound", false, ToolOrigin.BUNDLED, "", null),
+            MediaTool("QuickJS", "Runs the scripts of YouTube", false, ToolOrigin.BUNDLED, "", null),
+        )
+        return MediaTools(true, true, tools, (3 * MB).toULong(), null, null)
+    }
+
     override suspend fun installMediaTools() = mediaTools()
     override suspend fun removeMediaTools() = mediaTools()
 
@@ -416,6 +453,7 @@ class DemoEngine(private val scene: String, private val listener: EngineListener
             demo(6, "debian-13.2.0-amd64-DVD-1.iso", DownloadState.DOWNLOADING, 4 * GB, 1200 * MB, speed = 10800 * KB, kind = Kind.TORRENT, sending = 300 * KB, sent = 90 * MB),
             demo(7, "ubuntu-26.04-desktop-amd64.iso", DownloadState.DOWNLOADING, 5700 * MB, 2900 * MB, speed = 17100 * KB, priority = Priority.HIGH),
             demo(8, "annual-report-2026.pdf", DownloadState.QUEUED, 0, 0, known = false),
+            demo(12, "How the glass plates were restored.webm", DownloadState.DOWNLOADING, 310 * MB, 120 * MB, speed = 4200 * KB, kind = Kind.MEDIA),
             demo(9, "season-recap.mp4", DownloadState.QUEUED, 1900 * MB, 0).copy(startAt = 1_900_000_000u, statusText = "Starts at 02:00", summary = "Starts at 02:00 · 0 B of 1.9 GB"),
             demo(10, "course-material.7z", DownloadState.FAILED, 700 * MB, 420 * MB, error = "the server answered 403 Forbidden")
                 .copy(needsNewLink = true, page = "https://course.example.org/week-7"),

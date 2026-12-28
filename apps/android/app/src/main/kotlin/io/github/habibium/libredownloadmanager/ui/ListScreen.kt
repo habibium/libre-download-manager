@@ -145,6 +145,16 @@ fun ListScreen(
     var adding by rememberSaveable { mutableStateOf(false) }
     // From the clipboard, for the form.
     var offered by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var offersPage by rememberSaveable { mutableStateOf(false) }
+    val page = actions.videoPage
+    if (page != null) {
+        LaunchedEffect(page) {
+            offered = listOf(page)
+            offersPage = true
+            adding = true
+            actions.videoPage = null
+        }
+    }
     val clipboard = remember { ClipboardOffer(context, app.preferences) }
     val hasFocus = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(hasFocus) { if (hasFocus) clipboard.look() }
@@ -280,10 +290,11 @@ fun ListScreen(
     if (adding) {
         AddSheet(
             app,
-            offer = Offer(offered),
+            offer = Offer(offered, arePages = offersPage),
             onDone = { count, id ->
                 adding = false
                 offered = emptyList()
+                offersPage = false
                 closeSearch()
                 category = null
                 if (count == 0) {
@@ -298,6 +309,7 @@ fun ListScreen(
             onDismiss = {
                 adding = false
                 offered = emptyList()
+                offersPage = false
             },
         )
     }
