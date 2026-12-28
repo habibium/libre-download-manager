@@ -52,16 +52,22 @@ def point_at(prepare, chart, x=0.6):
 
 def add_magnet(view):
     view.key("ctrl+n")
+    view.find("Add Download", "dialog")
+    time.sleep(0.4)
     view.type(MAGNET)
     view.find("7 files")
     time.sleep(0.6)
 
 
-def adding(text, then=lambda view: None):
+def adding(text, answer, then=lambda view: None):
+    """`answer` is what appears once the engine has looked at `text`."""
     def show(view):
         view.key("ctrl+n")
+        view.find("Add Download", "dialog")
+        time.sleep(0.4)
         view.type(text)
-        time.sleep(2.5)
+        view.find(answer)
+        time.sleep(0.8)
         then(view)
         time.sleep(0.6)
 
@@ -75,6 +81,8 @@ MANY = "https://files.example.org/photos/[001-120].jpg https://www.youtube.com/w
 
 def add_options(view):
     view.key("ctrl+n")
+    view.find("Add Download", "dialog")
+    time.sleep(0.4)
     view.type("https://downloads.example.org/release.iso")
     view.click("More Options")
     view.click("Checksum (Optional)")
@@ -141,7 +149,10 @@ def countdown(view):
 
 
 def choose_category(view):
+    # It moves when the window gets its size.
+    time.sleep(1.5)
     view.click("Kind of file: All Kinds")
+    view.find("Videos, ", "list item")
     time.sleep(0.6)
 
 
@@ -161,12 +172,12 @@ def start_later(view):
 
 def select(view):
     view.click("Select Several", "button")
-    for name in ("blender", "Big Buck Bunny", "fedora"):
+    for name in ("blender", "Big Buck Bunny", "OpenStreetMap"):
         view.click(name, "list item")
 
 
 def remove(view):
-    view.click("Invoice archive.zip", "list item")
+    view.click("Big Buck Bunny 60fps", "list item")
     view.key("Delete")
     time.sleep(0.5)
 
@@ -203,14 +214,14 @@ PICTURES = {
     "add-torrent": ("everyday", (1000, 860), {}, add_magnet),
     "add-options": ("everyday", (1000, 940), {}, add_options),
     "add-phone-dark": ("everyday", PHONE, DARK, add_magnet),
-    "add-video": ("everyday", (1000, 900), {}, adding(VIDEO)),
-    "add-video-phone-dark": ("everyday", PHONE, DARK, adding(VIDEO)),
-    "add-playlist": ("everyday", (1000, 960), DARK, adding(PLAYLIST)),
-    "add-playlist-phone": ("everyday", PHONE, {}, adding(PLAYLIST)),
-    "add-programs": ("empty", (1000, 760), {}, adding(VIDEO)),
-    "add-login": ("everyday", (1000, 760), {}, adding("https://video.example.org/login")),
-    "add-page": ("everyday", (1000, 760), {}, adding("https://a.example.org/talk")),
-    "add-many": ("everyday", (1000, 960), {}, adding(MANY, lambda view: view.click("122 links"))),
+    "add-video": ("everyday", (1000, 900), {}, adding(VIDEO, "Quality")),
+    "add-video-phone-dark": ("everyday", PHONE, DARK, adding(VIDEO, "Quality")),
+    "add-playlist": ("everyday", (1000, 960), DARK, adding(PLAYLIST, "24 videos chosen")),
+    "add-playlist-phone": ("everyday", PHONE, {}, adding(PLAYLIST, "24 videos chosen")),
+    "add-programs": ("empty", (1000, 760), {}, adding(VIDEO, "Get Them")),
+    "add-login": ("everyday", (1000, 760), {}, adding("https://video.example.org/login", "Open in Browser")),
+    "add-page": ("everyday", (1000, 760), {}, adding("https://a.example.org/talk", "Look for a Video")),
+    "add-many": ("everyday", (1000, 960), {}, adding(MANY, "122 links", lambda view: view.click("122 links"))),
     "preferences-general": ("everyday", (1000, 760), {}, preferences("General")),
     "preferences-downloads": ("everyday", (1000, 760), DARK, preferences("Downloads")),
     "preferences-speed": ("everyday", (1000, 860), {}, preferences("Speed and Times", plan(
@@ -239,9 +250,9 @@ PICTURES = {
     "details-video": ("everyday", WIDE, {}, open_details("Big Buck Bunny 60fps")),
     "details-link": ("everyday", WIDE, DARK, search_and_open("Invoice archive.zip")),
     "details-unpacked": ("everyday", WIDE, {}, search_and_open("icon set.zip")),
-    "add-video-large-text": ("everyday", (360, 800), {}, adding(VIDEO), 1.5),
-    "add-video-right-to-left": ("everyday", (1000, 900), RIGHT_TO_LEFT, adding(VIDEO)),
-    "add-playlist-contrast": ("everyday", (1000, 960), CONTRAST, adding(PLAYLIST)),
+    "add-video-large-text": ("everyday", (360, 800), {}, adding(VIDEO, "Quality"), 1.5),
+    "add-video-right-to-left": ("everyday", (1000, 900), RIGHT_TO_LEFT, adding(VIDEO, "Quality")),
+    "add-playlist-contrast": ("everyday", (1000, 960), CONTRAST, adding(PLAYLIST, "24 videos chosen")),
     "preferences-large-text": ("everyday", (360, 800), {}, preferences("Speed and Times", plan(
         slow_hours={"is_on": True, "days": 31, "from": 540, "to": 1020})), 1.5),
     "preferences-right-to-left": ("everyday", (1000, 860), RIGHT_TO_LEFT, preferences("Network")),
@@ -250,7 +261,7 @@ PICTURES = {
     "list-right-to-left": ("everyday", (1000, 760), RIGHT_TO_LEFT, choose_category),
     "selection": ("everyday", (1000, 720), {}, select),
     "undo": ("everyday", (1000, 720), {}, remove),
-    "browser-help": ("everyday", (1000, 760), {}, lambda view: view.click("Show How", "button")),
+    "browser-help": ("everyday", (1000, 760), {}, lambda view: (view.click("Show How", "button"), time.sleep(1))),
     "empty": ("empty", (1000, 680), {}, nothing),
     "empty-phone-dark": ("empty", PHONE, DARK, nothing),
     "extremes": ("extreme", WIDE, {}, open_details("An extraordinarily")),
