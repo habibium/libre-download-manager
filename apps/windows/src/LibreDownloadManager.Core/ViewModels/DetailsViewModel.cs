@@ -325,11 +325,11 @@ public sealed class DetailsViewModel : Observable
         }
         if (info.Url.Length > 0)
         {
-            yield return new Fact(info.Kind == DownloadKind.Media ? "Page" : "Link", info.Url, info.Url);
+            yield return new Fact(info.Kind == DownloadKind.Media ? "Page" : "Link", Links.WithoutPassword(info.Url), info.Url);
         }
         if (info.Page is { Length: > 0 } page && page != info.Url)
         {
-            yield return new Fact("Found on", page, page);
+            yield return new Fact("Found on", Links.WithoutPassword(page), page);
         }
         yield return new Fact("Folder", info.Directory, Folder: info.Directory);
         if (info.Unpacked is { } unpacked)
