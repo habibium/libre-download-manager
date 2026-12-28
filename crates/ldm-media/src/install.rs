@@ -261,8 +261,11 @@ pub fn clean(folder: &Path) {
 
 fn is_due(mark: &Path, interval: Duration) -> bool {
     let last = fs::metadata(mark).and_then(|mark| mark.modified()).ok();
-    // A clock that was wrong must not stop this forever.
-    last.is_none_or(|last| SystemTime::now().duration_since(last).is_ok_and(|age| age >= interval))
+    last.is_none_or(|last| match SystemTime::now().duration_since(last) {
+        Ok(age) => age >= interval,
+        // A clock that was wrong must not stop this for years.
+        Err(ahead) => ahead.duration() >= interval,
+    })
 }
 
 struct Job {
@@ -521,6 +524,9 @@ mod tests {
         let file = fs::File::create(&mark).unwrap();
         assert!(!is_due(&mark, CHECK_INTERVAL));
         file.set_modified(SystemTime::now() - CHECK_INTERVAL).unwrap();
+        assert!(is_due(&mark, CHECK_INTERVAL));
+        // A clock that was wrong, or is wrong now.
+        file.set_modified(SystemTime::now() + 365 * CHECK_INTERVAL).unwrap();
         assert!(is_due(&mark, CHECK_INTERVAL));
     }
 }

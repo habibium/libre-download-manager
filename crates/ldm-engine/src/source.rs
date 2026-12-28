@@ -110,6 +110,7 @@ impl Source {
         let keeps_credentials = steps.windows(2).all(|pair| crate::http::is_same_origin(pair[0], pair[1]));
         let mut headers = self.headers.clone();
         headers.retain(|(name, _)| keeps_credentials || crate::http::is_safe_header(name));
+        crate::http::trim_referrer(&mut headers, &response.url);
         *self.target.lock().unwrap() =
             (is_simple && steps.len() > 1).then(|| Target { url: response.url.clone(), headers });
     }

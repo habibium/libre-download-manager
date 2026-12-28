@@ -365,3 +365,29 @@ fn brought_along_by_an_app() {
         assert_eq!(tools.tools[0].version.as_deref(), Some("2026.12.12"));
     });
 }
+
+/// For want of memory, for example, or while the system renews it.
+#[cfg(unix)]
+#[test]
+fn a_program_that_did_not_start_once_is_asked_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    run(async {
+        let fixture = Fixture::with(|options| {
+            let folder = &options.search[0];
+            let program = folder.join("yt-dlp");
+            fs::remove_file(&program).unwrap();
+            let script = format!("#!/bin/sh\n[ -e '{}/works' ] && echo 9999.01.01\n", folder.display());
+            fs::write(&program, script).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        })
+        .await;
+        assert!(!fixture.engine.media_tools().await.is_ready);
+        fs::write(fixture.root.join("bin/works"), "").unwrap();
+        let start = std::time::Instant::now();
+        while !fixture.engine.media_tools().await.is_ready {
+            assert!(start.elapsed() < Duration::from_secs(20), "missing until the engine is started again");
+            sleep(Duration::from_millis(50)).await;
+        }
+    });
+}

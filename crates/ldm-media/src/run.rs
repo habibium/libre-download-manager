@@ -23,6 +23,8 @@ use crate::trouble::{Stage, judge};
 use crate::{Inner, Patience};
 
 const TICK: Duration = Duration::from_millis(500);
+/// A site that wants more is not worth the wait, or it was not yt-dlp that said so.
+const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
 const JOINING: &str = "Joining picture and sound";
 const CONVERTING: &str = "Converting to MP3";
 const FINISHING: &str = "Finishing the file";
@@ -127,10 +129,8 @@ impl Watchdog {
 
     fn hears(&mut self, line: &str) {
         self.seen = Instant::now();
-        let seconds = line.strip_prefix("[download] Sleeping ").and_then(|rest| rest.split(' ').next());
-        if let Some(seconds) = seconds.and_then(|seconds| seconds.parse::<f64>().ok()) {
-            let pause = Duration::from_secs_f64(seconds.clamp(0.0, 3600.0));
-            self.sleeps_until = Some(self.seen + pause);
+        if let Some(pause) = announced_pause(line) {
+            self.sleeps_until = Some(self.seen + pause.min(LONGEST_PAUSE));
         }
     }
 
@@ -144,6 +144,19 @@ impl Watchdog {
         let since = self.sleeps_until.map_or(self.seen, |until| until.max(self.seen));
         since.elapsed()
     }
+}
+
+/// "[download] Sleeping 5.00 seconds as required by the site ...". Titles may have lines of their own that
+/// look like it, so the number can be anything.
+fn announced_pause(line: &str) -> Option<Duration> {
+    let (seconds, _) =
+        line.strip_prefix("[download] Sleeping ")?.strip_suffix("...")?.split_once(" seconds ")?;
+    Duration::try_from_secs_f64(seconds.parse().ok()?).ok()
+}
+
+/// Of a video that `--match-filters` leaves out. Its title is in there, too.
+fn is_left_out(line: &str) -> bool {
+    line.starts_with("[download] ") && line.contains("does not pass filter") && line.contains(", skipping")
 }
 
 fn patience_for(phase: MediaPhase, patience: &Patience) -> Duration {
@@ -210,7 +223,7 @@ impl Fetch {
                     Event::Line(Line::Out(line)) => {
                         watchdog.hears(&line);
                         let Some((kind, content)) = line.strip_prefix(&mark).and_then(|rest| rest.split_at_checked(1)) else {
-                            is_skipped |= line.contains("does not pass filter");
+                            is_skipped |= !has_begun && is_left_out(&line);
                             continue;
                         };
                         match kind {
@@ -570,4 +583,34 @@ pub fn cannot_start(error: &io::Error) -> MediaError {
 
 fn cannot_write(error: &io::Error) -> MediaError {
     MediaError::new(MediaErrorKind::Disk, ldm_engine::files::disk_error(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pauses_that_somebody_announces() {
+        let pause = |line: &str| announced_pause(line).map(|pause| pause.as_millis());
+        assert_eq!(pause("[download] Sleeping 5.00 seconds ..."), Some(5000));
+        assert_eq!(pause("[download] Sleeping 1.50 seconds as required by the site ..."), Some(1500));
+        for title in ["nan", "NaN", "inf", "-inf", "-1", "1e400", "", "a", "5 6"] {
+            assert_eq!(pause(&format!("[download] Sleeping {title} seconds ...")), None, "{title}");
+        }
+        assert_eq!(pause("[download] Sleeping nan seconds"), None);
+        // Nobody waits for ever, whatever a title says.
+        let mut watchdog = Watchdog::new();
+        for longest in ["1e19", "99999999999.00", "3601"] {
+            watchdog.hears(&format!("[download] Sleeping {longest} seconds ..."));
+            let until = watchdog.sleeps_until.unwrap();
+            assert!(until - watchdog.seen <= LONGEST_PAUSE, "{longest}");
+        }
+    }
+
+    #[test]
+    fn what_only_looks_like_a_message() {
+        assert!(is_left_out("[download] A stream does not pass filter (!is_live), skipping .."));
+        assert!(!is_left_out("My film does not pass filter (yet), skipping .."));
+        assert!(!is_left_out("[download] Destination: does not pass filter.mp4"));
+    }
 }

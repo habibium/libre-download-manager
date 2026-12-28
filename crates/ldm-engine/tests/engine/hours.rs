@@ -236,3 +236,23 @@ fn hours_that_make_no_sense() {
         assert_eq!(t.engine.settings().download_hours, TimeWindow::default());
     });
 }
+
+/// Also for one that did not have to go back into the queue first.
+#[test]
+fn a_pause_ends_what_was_resumed_by_hand() {
+    run(async {
+        let (_, t) = in_the_evening().await;
+        let id = t.add(slow_file(&t, "a").url()).await;
+        for all in [false, true] {
+            t.engine.resume(id).await.unwrap();
+            t.state(id, DownloadState::Downloading).await;
+            match all {
+                false => drop(t.engine.pause(id).await.unwrap()),
+                true => t.engine.pause_all().await.unwrap(),
+            }
+            t.engine.resume_all().await.unwrap();
+            sleep(Duration::from_millis(100)).await;
+            assert_eq!(t.get(id).text.status, "Waits until 01:00");
+        }
+    });
+}

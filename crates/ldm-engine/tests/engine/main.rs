@@ -6,6 +6,7 @@ mod categories;
 mod changed;
 mod checksums;
 mod connections;
+mod crashes;
 mod events;
 mod ftp;
 mod github;

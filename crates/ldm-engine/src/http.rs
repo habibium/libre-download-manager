@@ -15,7 +15,7 @@ use hyper::body::Incoming;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper::header::{
     AUTHORIZATION, HOST, HeaderMap, HeaderName, HeaderValue, LOCATION, PROXY_AUTHENTICATE,
-    PROXY_AUTHORIZATION, WWW_AUTHENTICATE,
+    PROXY_AUTHORIZATION, REFERER, WWW_AUTHENTICATE,
 };
 use hyper_util::rt::TokioIo;
 use ldm_types::ProxySettings;
@@ -25,6 +25,7 @@ use url::{Host, Position, Url};
 
 use crate::filename::percent_decode;
 use crate::ftp::Ftp;
+use crate::links;
 use crate::net::{
     BoxedStream, Challenge, Family, Network, PROXY_ATTEMPTS, Proxy, Target, best_challenge, io_text,
     is_public, permanent, transient,
@@ -49,6 +50,22 @@ const SAFE_HEADERS: [&str; 7] =
 
 pub(crate) fn is_safe_header(name: &str) -> bool {
     SAFE_HEADERS.iter().any(|safe| safe.eq_ignore_ascii_case(name))
+}
+
+/// Leaves in the headers what `target` may hear about the page, see [`links::referrer_for`].
+pub(crate) fn trim_referrer(headers: &mut Vec<(String, String)>, target: &str) {
+    headers.retain_mut(|(name, value)| {
+        if !name.eq_ignore_ascii_case("referer") {
+            return true;
+        }
+        match links::referrer_for(value, target) {
+            Some(referrer) => {
+                *value = referrer;
+                true
+            }
+            None => false,
+        }
+    });
 }
 
 pub(crate) fn has_credentials(url: &str) -> bool {
@@ -102,9 +119,14 @@ impl HttpTransport {
         let mut url = parse_url(&request.url)?;
         let mut headers = header_map(&request.headers)?;
         let mut route = request.route;
-        let mut login = own_login(&url).map(Arc::new).or(route.credentials.take());
+        // As for FTP, a name alone in the address stands for the saved password of this name.
+        let name = percent_decode(url.username());
+        let saved = route.credentials.take();
+        let saved =
+            saved.filter(|saved| url.password().is_none() && (name.is_empty() || name == saved.username));
         // Whoever puts it into the address has always seen it sent at once.
-        let is_eager = !url.username().is_empty();
+        let is_eager = saved.is_none() && !name.is_empty();
+        let mut login = saved.or_else(|| own_login(&url).map(Arc::new));
         let mut redirects = Vec::new();
         for _ in 0..=MAX_REDIRECTS {
             let (response, connection) =
@@ -121,6 +143,11 @@ impl HttpTransport {
                         .filter_map(|(name, value)| Some((name?, value)))
                         .filter(|(name, _)| is_safe_header(name.as_str()))
                         .collect();
+                }
+                let page = headers.remove(REFERER);
+                let page = page.and_then(|page| links::referrer_for(page.to_str().ok()?, next.as_str()));
+                if let Some(page) = page.and_then(|page| HeaderValue::from_str(&page).ok()) {
+                    headers.insert(REFERER, page);
                 }
                 redirects.push(Redirect {
                     url: std::mem::replace(&mut url, next).into(),

@@ -94,6 +94,10 @@ fn look_at(
     }
     let mut read = |text: String| match client.call::<ReadLinks>(ldm_ipc::protocol::Text { text }) {
         Ok(found) => Ok(found),
+        // The pattern itself is no address.
+        Err(IpcError::Rpc(error)) if has_pattern && error.code == error_code::INVALID => {
+            Err(Error::Failed(error.message))
+        }
         Err(IpcError::Rpc(_)) => Ok(Vec::new()),
         Err(error) => Err(Error::from(error)),
     };

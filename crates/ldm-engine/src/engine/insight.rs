@@ -111,14 +111,21 @@ async fn measure_regularly(inner: Weak<Inner>) {
     loop {
         let tick = ticks.tick().await;
         let Some(inner) = inner.upgrade() else { return };
-        let is_over = {
+        let (is_over, acquitted) = {
             let mut state = inner.lock();
             state.measure(tick);
             state.share_speed();
+            let had_suspects = state.has_suspects();
+            let acquitted = state.end_trials();
+            if had_suspects {
+                // Others have waited for that.
+                inner.start_queued(&mut state);
+            }
             let is_over = state.downloads.values().all(|entry| entry.live.is_none());
             state.is_measuring = !is_over;
-            is_over
+            (is_over, acquitted)
         };
+        let _ = inner.save_all(&acquitted).await;
         samples += 1;
         if is_over || samples % SAMPLES_PER_SAVE == 0 {
             inner.save_statistics().await;

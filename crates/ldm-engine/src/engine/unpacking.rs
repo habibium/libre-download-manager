@@ -14,7 +14,7 @@ use std::time::Duration;
 use ldm_archive::{Error as Failure, Limits};
 use ldm_types::{DownloadId, DownloadInfo, EngineEvent};
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::time::{MissedTickBehavior, interval};
 
 use super::{Engine, Entry, Inner, State};
@@ -54,6 +54,8 @@ pub(crate) struct Attempt {
 pub(super) struct Unpacking {
     position: AtomicU64,
     stop: AtomicBool,
+    /// For one that is still waiting for its turn.
+    stopped: Notify,
     ended: watch::Receiver<()>,
 }
 
@@ -65,6 +67,7 @@ impl Unpacking {
     /// Tells when it has ended.
     pub fn stop(&self) -> watch::Receiver<()> {
         self.stop.store(true, Ordering::Relaxed);
+        self.stopped.notify_one();
         self.ended.clone()
     }
 }
@@ -96,6 +99,7 @@ impl Engine {
         let refusal = match entry.record.content_name() {
             _ if !entry.record.state.has_file() => "only finished downloads can be unpacked",
             _ if entry.unpacking.is_some() => "this archive is being unpacked already",
+            _ if entry.is_moving() => "this archive is on its way to another folder",
             _ if entry.record.plan.is_file_gone => "the archive was deleted after unpacking it",
             Some(name) if ldm_archive::is_rar(name) => "RAR archives need another program",
             Some(name) if ldm_archive::is_archive(name) => {
@@ -122,21 +126,24 @@ impl Inner {
     pub(super) fn start_unpacking(self: &Arc<Self>, entry: &mut Entry, deletes: bool) {
         let record = &mut entry.record;
         let mut attempt = record.plan.unpacking.take().unwrap_or_default();
-        attempt.count += 1;
         // The same one again, so that whatever a crash has left in it is not forgotten.
         if attempt.folder.is_empty() {
             let unique = RandomState::new().hash_one(record.id);
             attempt.folder = format!(".{}.{unique:016x}.part", folder_for(&record.filename));
         }
         let (running, ended) = watch::channel(());
-        let unpacking =
-            Arc::new(Unpacking { position: AtomicU64::new(0), stop: AtomicBool::new(false), ended });
+        let unpacking = Arc::new(Unpacking {
+            position: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+            stopped: Notify::new(),
+            ended,
+        });
         let job = Job {
             directory: record.directory.clone(),
             filename: record.filename.clone(),
             folder: record.directory.join(&attempt.folder),
             url: record.url.clone(),
-            referrer: record.referrer().map(str::to_owned),
+            referrer: record.link.page.clone(),
             // Others still get a torrent from this file.
             deletes: deletes && record.torrent.is_none(),
             unpacking: unpacking.clone(),
@@ -155,7 +162,18 @@ impl Inner {
 
     async fn run_unpacking(self: &Arc<Self>, id: DownloadId, job: Job) {
         // One after the other, because each of them keeps a processor and the drive busy.
-        let _permit = self.unpacking.acquire().await;
+        let permit = tokio::select! {
+            permit = self.unpacking.acquire() => permit.ok(),
+            () = job.unpacking.stopped.notified() => None,
+        };
+        let has_begun = permit.is_some();
+        // Waiting is no attempt.
+        if has_begun
+            && let Some(entry) = self.lock().downloads.get_mut(&id)
+            && let Some(attempt) = &mut entry.record.plan.unpacking
+        {
+            attempt.count += 1;
+        }
         // Only a folder that the state knows about is deleted after a crash.
         let result = match self.save(id).await {
             Ok(()) => {
@@ -186,7 +204,9 @@ impl Inner {
             match result {
                 // It goes on with the next start.
                 Err(None) if is_shutting_down => {
-                    plan.unpacking = Some(Attempt::default());
+                    if has_begun {
+                        plan.unpacking = Some(Attempt::default());
+                    }
                 }
                 result => {
                     plan.unpacking = None;

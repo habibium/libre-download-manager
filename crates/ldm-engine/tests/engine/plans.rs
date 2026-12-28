@@ -1,8 +1,11 @@
 //! Planned starts, the order of the queue, and what happens when everything is done.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use ldm_engine::types::{DownloadId, DownloadState, EngineEvent, Priority, QueueMove, TimeWindow, WhenDone};
+use ldm_engine::{Clock, Engine, EngineConfig, PlanTiming, SystemClock};
 use ldm_testserver::{Handle, Resource, content_for};
 use tokio::time::sleep;
 
@@ -277,5 +280,37 @@ fn sleeping_through_the_countdown() {
         t.engine.set_when_done(WhenDone::ShutDown);
         watch.stop_at(MONDAY);
         eventually("the change", || t.engine.status().when_done_at == Some(MONDAY + MINUTE)).await;
+    });
+}
+
+#[derive(Debug, Default)]
+struct Counting(AtomicUsize);
+
+impl Clock for Counting {
+    fn now(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        SystemClock.now()
+    }
+
+    fn offset(&self, _: u64) -> i64 {
+        0
+    }
+}
+
+/// Until a client has asked what to do, there is nothing to do.
+#[test]
+fn the_end_of_the_countdown_is_no_reason_to_hurry() {
+    run(async {
+        let clock = Arc::new(Counting::default());
+        let plan_timing = PlanTiming { countdown: Duration::from_secs(1), ..PlanTiming::default() };
+        let config = EngineConfig { clock: clock.clone(), plan_timing, ..config(&new_root()) };
+        let engine = Engine::open(config).await.unwrap();
+        engine.set_when_done(WhenDone::Sleep);
+        sleep(Duration::from_millis(2100)).await;
+        let before = clock.0.load(Ordering::Relaxed);
+        sleep(Duration::from_secs(1)).await;
+        let rounds = clock.0.load(Ordering::Relaxed) - before;
+        assert!(rounds < 50, "{rounds} rounds in a second");
+        assert_eq!(engine.take_when_done(), Some(WhenDone::Sleep));
     });
 }

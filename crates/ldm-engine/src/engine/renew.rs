@@ -8,7 +8,7 @@ use bytes::Bytes;
 use ldm_types::{AddRequest, DownloadId, DownloadInfo, DownloadState, EngineEvent, Kind};
 use tokio::time::{Instant, sleep, timeout};
 
-use super::{Engine, Entry, Inner, State, request_headers, run_blocking};
+use super::{Engine, Entry, Inner, State, referring_page, request_headers, run_blocking};
 use crate::error::Error;
 use crate::mirrors::{random, read_sample};
 use crate::segments::Segments;
@@ -30,6 +30,7 @@ const OTHER_FILE: &str = "this link leads to another file";
 struct Offer {
     url: String,
     headers: Vec<(String, String)>,
+    page: Option<String>,
     response: Response,
     length: Option<u64>,
 }
@@ -46,6 +47,10 @@ struct Progress {
     remote: Remote,
     part: PathBuf,
     segments: Segments,
+}
+
+fn page_of(request: &AddRequest) -> Option<String> {
+    referring_page(request).and_then(links::page_address)
 }
 
 impl Engine {
@@ -66,7 +71,8 @@ impl Engine {
         // Only now, because a server may take its time, and others may want to pause the download.
         let _turn = self.inner.turn(id).await?;
         self.inner.lock().entry(id)?.check_renewable()?;
-        match self.inner.take_offer(id, Offer { url, headers, response, length }).await? {
+        let page = page_of(&request);
+        match self.inner.take_offer(id, Offer { url, headers, page, response, length }).await? {
             None => self.get(id),
             Some(_) => Err(Error::Rejected(OTHER_FILE.into())),
         }
@@ -119,7 +125,8 @@ impl Engine {
             let waiting = state.downloads.values().filter(|entry| entry.awaits_link());
             waiting.filter(|entry| entry.fits(&names, length)).map(|entry| entry.record.id).collect()
         };
-        let mut offer = Offer { url: url.to_owned(), headers: headers.to_vec(), response, length };
+        let page = page_of(request);
+        let mut offer = Offer { url: url.to_owned(), headers: headers.to_vec(), page, response, length };
         for id in candidates {
             let Ok(_turn) = self.inner.turn(id).await else { continue };
             if !self
@@ -320,15 +327,15 @@ impl Inner {
 
 impl Record {
     fn take_link(&mut self, offer: &Offer) {
-        let Offer { url, headers, response, length } = offer;
+        let Offer { url, headers, page, response, length } = offer;
         self.url.clone_from(url);
         self.headers.clone_from(headers);
         self.error = None;
         self.finished_at = None;
         self.handed_over = false;
         self.link.needs_new = false;
-        if let Some(page) = self.page_of_link() {
-            self.link.page = Some(page);
+        if page.is_some() {
+            self.link.page.clone_from(page);
         }
         if self.remote.is_some() {
             let ranges = match response.status {

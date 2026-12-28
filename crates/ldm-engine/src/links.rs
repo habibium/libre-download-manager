@@ -19,6 +19,40 @@ pub(crate) use text::find;
 /// Of one text or page.
 pub(crate) const MAX_LINKS: usize = 10_000;
 
+/// Of one address. Servers take half of that at most, and magnet links with many trackers fit.
+const MAX_LENGTH: usize = 16 * 1024;
+/// Of all addresses together, so that the answer stays far below what fits into one message.
+const MAX_KEPT: usize = 4 * 1024 * 1024;
+/// The same with those that occur more than once, because reading them takes time as well.
+const MAX_READ: usize = 32 * 1024 * 1024;
+
+/// What is left for more addresses of one text or page, in bytes.
+struct Room {
+    kept: usize,
+    read: usize,
+}
+
+impl Room {
+    fn new() -> Self {
+        Self { kept: MAX_KEPT, read: MAX_READ }
+    }
+
+    fn is_used_up(&self) -> bool {
+        self.kept == 0 || self.read == 0
+    }
+
+    fn has_read(&mut self, address: &str) {
+        self.read = self.read.saturating_sub(address.len());
+    }
+
+    /// False if it does not fit any more.
+    fn keeps(&mut self, address: &str) -> bool {
+        let left = self.kept.checked_sub(address.len());
+        self.kept = left.unwrap_or(0);
+        left.is_some()
+    }
+}
+
 /// Added by advertisers; the file is the same without them.
 const TRACKING: [&str; 4] = ["fbclid", "gclid", "msclkid", "igshid"];
 /// Parameters that make an address work for a while only.
@@ -64,6 +98,43 @@ pub(crate) fn parse(address: &str) -> Result<String> {
         "ftp" => Ok(url.into()),
         scheme => Err(Error::Invalid(format!("only http, https and ftp URLs are supported, not {scheme}"))),
     }
+}
+
+/// What `target` may hear about the page on which its address was, as browsers do it by default
+/// (`strict-origin-when-cross-origin`): all of it on the same server, and only the server otherwise.
+pub(crate) fn referrer_for(page: &str, target: &str) -> Option<String> {
+    let (page, (target, _)) = (plain_page(page)?, read(target)?);
+    if page.origin() == target.origin() {
+        return Some(page.into());
+    }
+    let is_kept = target.scheme() == "https" || target.scheme() == "http" && page.scheme() == "http";
+    is_kept.then(|| format!("{}/", page.origin().ascii_serialization()))
+}
+
+/// The page itself, without what is only for its server.
+pub(crate) fn page_address(page: &str) -> Option<String> {
+    plain_page(page).map(Into::into)
+}
+
+fn plain_page(page: &str) -> Option<Url> {
+    let (mut page, _) = read(page)?;
+    page.set_fragment(None);
+    if !matches!(page.scheme(), "http" | "https") {
+        return None;
+    }
+    page.set_username("").ok()?;
+    page.set_password(None).ok()?;
+    Some(page)
+}
+
+/// The same address without its password. A name stays, so that the saved password for it can be used.
+pub(crate) fn without_password(address: &str) -> String {
+    let Some((mut url, is_ftps)) = read(address).filter(|(url, _)| url.password().is_some()) else {
+        return address.to_owned();
+    };
+    // Whatever has a password can be without one.
+    let _ = url.set_password(None);
+    if is_ftps { format!("ftps{}", &url.as_str()[3..]) } else { url.into() }
 }
 
 /// They would end one command of FTP and begin another.
@@ -151,6 +222,47 @@ pub(crate) fn login_host(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn referrers() {
+        let page = "https://me:secret@a.example/album/1?token=x#top";
+        for (target, expected) in [
+            ("https://a.example/1.zip", Some("https://a.example/album/1?token=x")),
+            ("https://you:other@a.example:443/1.zip", Some("https://a.example/album/1?token=x")),
+            ("https://b.example/1.zip", Some("https://a.example/")),
+            ("https://a.example:8443/1.zip", Some("https://a.example/")),
+            ("http://a.example/1.zip", None),
+            ("ftp://a.example/1.zip", None),
+            ("ftps://a.example/1.zip", None),
+            ("magnet:?xt=1", None),
+            ("nonsense", None),
+        ] {
+            assert_eq!(referrer_for(page, target).as_deref(), expected, "{target}");
+        }
+        let plain = "http://a.example:8080/x";
+        assert_eq!(referrer_for(plain, "http://a.example:8080/y").as_deref(), Some(plain));
+        assert_eq!(referrer_for(plain, "https://b.example/").as_deref(), Some("http://a.example:8080/"));
+        assert_eq!(referrer_for(plain, "http://b.example/").as_deref(), Some("http://a.example:8080/"));
+        for strange in
+            ["", "about:blank", "file:///home/me/x.html", "ftp://a.example/", "a.example", "data:,x"]
+        {
+            assert_eq!(referrer_for(strange, "http://a.example/"), None, "{strange}");
+        }
+        assert_eq!(page_address(page).as_deref(), Some("https://a.example/album/1?token=x"));
+    }
+
+    #[test]
+    fn addresses_without_passwords() {
+        for (address, expected) in [
+            ("https://me:secret@a.example/x?y#z", "https://me@a.example/x?y#z"),
+            ("ftps://me:secret@a.example/x", "ftps://me@a.example/x"),
+            ("https://me@a.example/x", "https://me@a.example/x"),
+            ("https://a.example/x", "https://a.example/x"),
+            ("magnet:?xt=urn:btih:1", "magnet:?xt=urn:btih:1"),
+        ] {
+            assert_eq!(without_password(address), expected);
+        }
+    }
 
     #[test]
     fn only_addresses_of_files() {

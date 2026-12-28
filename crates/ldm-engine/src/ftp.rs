@@ -405,9 +405,8 @@ fn answer(status: u16, address: &str, headers: Vec<(&str, String)>, content: Byt
 /// Servers without `SIZE` often tell the length anyway: "150 Opening data connection for a (1234 bytes)".
 fn announced_size(reply: &Reply) -> Option<u64> {
     let text = reply.text().to_ascii_lowercase();
-    let before = &text[..text.rfind(" bytes")?];
-    let start = before.rfind(|c: char| !c.is_ascii_digit()).map_or(0, |start| start + 1);
-    before[start..].parse().ok()
+    let (before, _) = text.rsplit_once(" bytes")?;
+    before.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 /// The name in the encoding of the server, which the end of an address does not tell.
@@ -564,6 +563,7 @@ mod tests {
         let size = |text: &str| announced_size(&Reply { code: 150, lines: vec![text.to_owned()] });
         assert_eq!(size("Opening BINARY mode data connection for a 5.zip (1234 bytes)."), Some(1234));
         assert_eq!(size("1234 bytes to download"), Some(1234));
+        assert_eq!(size("打开数据连接（7 bytes)"), Some(7));
         assert_eq!(size("File status okay"), None);
         assert_eq!(size("(many bytes)"), None);
     }

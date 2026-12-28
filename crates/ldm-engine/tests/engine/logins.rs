@@ -128,3 +128,30 @@ fn the_list_of_logins() {
         assert!(!fs::read_to_string(&file).unwrap().contains("topsecret"));
     });
 }
+
+/// Its password would stay in the list for good. The saved one takes its place.
+#[test]
+fn a_finished_download_keeps_only_the_name() {
+    run(async {
+        let t = Fixture::new().await;
+        for (scheme, path) in [(Scheme::Basic, "/basic"), (Scheme::DigestSha256, "/digest")] {
+            let (resource, _) = protected(path, scheme);
+            let file = t.server.mount(path, resource);
+            let id = t.add(file.url().replace("://", "://me:top%20secret@")).await;
+            t.delivers(id, file.content()).await;
+            let url = t.get(id).url;
+            assert_eq!(url, file.url().replace("://", "://me@"));
+            let state = t.state_dir().join(format!("downloads/{id}.json"));
+            eventually("its end", || !fs::read_to_string(&state).unwrap_or_default().contains("secret"))
+                .await;
+
+            t.engine.set_login(&host(&t.server), "somebody else".into(), "top secret".into()).await.unwrap();
+            let again = t.add(&url).await;
+            let error = t.failed(again).await.error.unwrap();
+            assert!(error.contains("refuses the name or password"), "{error}");
+            t.engine.set_login(&host(&t.server), "me".into(), "top secret".into()).await.unwrap();
+            t.engine.resume(again).await.unwrap();
+            t.delivers(again, file.content()).await;
+        }
+    });
+}

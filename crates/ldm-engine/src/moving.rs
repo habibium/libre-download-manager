@@ -10,7 +10,8 @@ use crate::store::ignore_missing;
 const BUFFER: usize = 1024 * 1024;
 
 /// `to` must not exist yet. With `stretches`, only those hold data, and the rest stays empty. `progress`
-/// hears how many bytes were copied, and returns false to end it.
+/// hears how many bytes were copied, and returns false to end it. Leaves nothing behind if it fails, and
+/// nothing else is touched then.
 pub(crate) fn copy_file(
     from: &Path,
     to: &Path,
@@ -18,8 +19,24 @@ pub(crate) fn copy_file(
     progress: &dyn Fn(u64) -> bool,
 ) -> io::Result<File> {
     let mut source = File::open(from)?;
-    let found = source.metadata()?;
     let target = disk::create(to)?;
+    match fill(&mut source, &target, stretches, progress) {
+        Ok(()) => Ok(target),
+        Err(error) => {
+            drop(target);
+            let _ = fs::remove_file(to);
+            Err(error)
+        }
+    }
+}
+
+fn fill(
+    source: &mut File,
+    target: &File,
+    stretches: Option<&[(u64, u64)]>,
+    progress: &dyn Fn(u64) -> bool,
+) -> io::Result<()> {
+    let found = source.metadata()?;
     target.set_len(found.len())?;
     let whole = [(0, found.len())];
     let mut buffer = vec![0; BUFFER];
@@ -34,7 +51,7 @@ pub(crate) fn copy_file(
             }
             // What is empty here stays a hole there.
             if buffer[..read].iter().any(|&byte| byte != 0) {
-                disk::write_at(&target, &buffer[..read], position)?;
+                disk::write_at(target, &buffer[..read], position)?;
             }
             position += read as u64;
             if !progress(read as u64) {
@@ -48,8 +65,7 @@ pub(crate) fn copy_file(
     if let Ok(modified) = found.modified() {
         let _ = target.set_times(FileTimes::new().set_modified(modified));
     }
-    disk::sync(&target)?;
-    Ok(target)
+    disk::sync(target)
 }
 
 /// A folder with everything in it.
@@ -86,10 +102,17 @@ impl Tree {
         self.files.iter().map(|(_, size)| size).sum()
     }
 
+    /// `target` must not exist yet. Leaves nothing behind if it fails.
     pub fn copy_to(&self, target: &Path, progress: &dyn Fn(u64) -> bool) -> io::Result<()> {
-        self.folders.iter().try_for_each(|folder| fs::create_dir(target.join(folder)))?;
-        self.files.iter().try_for_each(|(file, _)| {
-            copy_file(&self.root.join(file), &target.join(file), None, progress).map(drop)
+        fs::create_dir(target)?;
+        let folders = self.folders.iter().filter(|folder| !folder.as_os_str().is_empty());
+        let copied = folders.map(|folder| target.join(folder)).try_for_each(fs::create_dir).and_then(|()| {
+            self.files.iter().try_for_each(|(file, _)| {
+                copy_file(&self.root.join(file), &target.join(file), None, progress).map(drop)
+            })
+        });
+        copied.inspect_err(|_| {
+            let _ = fs::remove_dir_all(target);
         })
     }
 
@@ -138,6 +161,7 @@ mod tests {
         assert_eq!((copied.len(), copied[2 * BUFFER + 7], copied[3 * BUFFER + 4]), (content.len(), 0, 1));
         let cancelled = copy_file(&from, &folder.path().join("c"), None, &|_| false).unwrap_err();
         assert_eq!(cancelled.kind(), io::ErrorKind::Interrupted);
+        assert!(!folder.path().join("c").exists());
     }
 
     #[test]
@@ -153,6 +177,11 @@ mod tests {
         tree.copy_to(&to, &|_| true).unwrap();
         assert_eq!(fs::read(to.join("x/y/2")).unwrap(), b"two");
         assert!(to.join("empty").is_dir());
+        // Neither what somebody else has there is touched, nor is anything of ours left there.
+        assert_eq!(tree.copy_to(&to, &|_| true).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(to.join("1").exists());
+        let cancelled = folder.path().join("c");
+        assert!(tree.copy_to(&cancelled, &|_| false).is_err() && !cancelled.exists());
         fs::write(from.join("x/new"), "mine").unwrap();
         tree.remove().unwrap();
         assert!(from.join("x/new").exists() && !from.join("1").exists() && !from.join("x/y").exists());

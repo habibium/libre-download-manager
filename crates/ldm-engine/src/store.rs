@@ -177,6 +177,9 @@ pub(crate) struct Record {
     /// Another downloader is fetching the missing pieces.
     #[serde(default)]
     pub handed_over: bool,
+    /// In a row, and none of them has come to an end yet.
+    #[serde(default)]
+    pub starts: u8,
     #[serde(default)]
     pub priority: Priority,
     /// Given by the user.
@@ -213,6 +216,8 @@ pub(crate) enum Leftover {
     File(PathBuf),
     /// With everything in it.
     Folder(PathBuf),
+    /// Of a file or a folder, on the way to another drive.
+    Copy(PathBuf),
 }
 
 impl Leftover {
@@ -220,6 +225,7 @@ impl Leftover {
         ignore_missing(match self {
             Self::File(path) => fs::remove_file(path),
             Self::Folder(path) => fs::remove_dir_all(path),
+            Self::Copy(path) => crate::moving::remove(path),
         })
     }
 }
@@ -238,6 +244,8 @@ pub(crate) struct LinkRecord {
     pub move_later: Option<PathBuf>,
     /// The file is on its way there. Known before that begins, so that a crash in between loses nothing.
     pub moving_to: Option<Home>,
+    /// Why the finished file is not in the folder of `move_later`.
+    pub not_moved: Option<String>,
 }
 
 /// Where a file is, or will be.
@@ -246,6 +254,9 @@ pub(crate) struct Home {
     pub directory: PathBuf,
     pub filename: String,
     pub part: Option<String>,
+    /// It is copied, because this is another drive. Until that is over, what is there is only a piece of it.
+    #[serde(default)]
+    pub is_copy: bool,
 }
 
 /// What belongs to a torrent, next to its record.
@@ -299,6 +310,7 @@ impl Record {
             queue_position,
             finalizing: false,
             handed_over: false,
+            starts: 0,
             priority: Priority::Normal,
             checksum: None,
             published: None,
@@ -341,24 +353,31 @@ impl Record {
         Some(if self.media.is_some() { Leftover::Folder(part) } else { Leftover::File(part) })
     }
 
-    /// Cookies are not needed any more once the file is there.
+    /// An unfinished copy that a crash has left, if there is one. Forgets it.
+    pub fn take_copy(&mut self) -> Option<Leftover> {
+        let home = self.link.moving_to.take().filter(|home| home.is_copy)?;
+        Some(Leftover::Copy(home.directory.join(home.part?)))
+    }
+
+    /// Cookies and passwords are not needed any more once the file is there. Whoever loads it again needs a
+    /// saved login, or gives the password once more.
     pub fn forget_secrets(&mut self) {
         self.headers.clear();
+        self.url = crate::links::without_password(&self.url);
         self.media.iter_mut().for_each(|media| media.request.cookies.clear());
     }
 
-    pub fn referrer(&self) -> Option<&str> {
+    pub fn has_needless_secrets(&self) -> bool {
         let is_referrer = |(name, _): &&(String, String)| name.eq_ignore_ascii_case("referer");
-        self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
+        let referrer = self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str());
+        let is_over = self.state == DownloadState::Completed;
+        referrer.is_some_and(|page| crate::links::referrer_for(page, &self.url).as_deref() != Some(page))
+            || is_over && (!self.headers.is_empty() || crate::links::without_password(&self.url) != self.url)
     }
 
-    /// The page on which the link was, without what is only for its server.
-    pub fn page_of_link(&self) -> Option<String> {
-        let (mut page, _) = crate::links::read(self.referrer()?)?;
-        page.set_fragment(None);
-        page.set_username("").ok()?;
-        page.set_password(None).ok()?;
-        matches!(page.scheme(), "http" | "https").then(|| page.into())
+    /// What the server may hear about the page, for a record that is older than this rule.
+    pub fn trim_referrer(&mut self) {
+        crate::http::trim_referrer(&mut self.headers, &self.url);
     }
 
     /// All that the finished file has to match. A strong one from the user settles it.

@@ -146,6 +146,48 @@ fn in_front_of_and_after_an_archive() {
     assert_eq!(tree(&place.out()), listed(&[("a", "1")]));
 }
 
+/// The number of entries has 16 bits, and programs that know nothing of ZIP64 write what remains of it.
+#[test]
+fn more_files_than_a_zip_can_count() {
+    let mut place = Place::new();
+    place.limits.entries = 100_000;
+    let folder = |_| ZipEntry { is_deflated: false, ..ZipEntry::new("a/", b"") };
+    let mut entries: Vec<_> = (0..65_536).map(folder).collect();
+    entries.extend(["a/1", "a/2", "a/3"].map(|name| ZipEntry::new(name, b"x")));
+    let content = place.unpack("x.zip", &zip(&entries)).unwrap();
+    assert_eq!(content.left_out, 0);
+    assert_eq!(tree(&content.root), listed(&[("1", "x"), ("2", "x"), ("3", "x")]));
+
+    // One that is missing is still noticed.
+    let mut archive = zip(&entries[65_530..]);
+    let end = archive.len();
+    archive[end - 12] += 1;
+    assert!(matches!(Place::new().unpack("x.zip", &archive), Err(Error::Damaged)));
+}
+
+/// Whoever deletes archives after unpacking has to know.
+#[test]
+fn two_archives_in_one_file() {
+    let zips = ["1", "2"].map(|name| zip(&[ZipEntry::new(name, b"x")]));
+    let tars = ["1", "2"].map(|name| Tar::default().file(name, "x").finish());
+    let seven = fs::read(data("ppmd.7z")).unwrap();
+    let gzips = tars.each_ref().map(|tar| gzip(tar));
+    let single = [gzip(b"x"), b"something else".to_vec()];
+    for (name, parts) in [
+        ("x.zip", zips),
+        ("x.tar", tars),
+        ("x.tgz", gzips),
+        ("x.txt.gz", single),
+        ("x.7z", [seven.clone(), seven]),
+    ] {
+        let place = Place::new();
+        assert_eq!(place.unpack(name, &parts[0]).unwrap().left_out, 0, "{name}");
+        let place = Place::new();
+        assert_eq!(place.unpack(name, &parts.concat()).unwrap().left_out, 1, "{name}");
+        assert_eq!(tree(&place.out()).len(), 1, "{name}");
+    }
+}
+
 #[test]
 fn an_empty_zip() {
     let place = Place::new();

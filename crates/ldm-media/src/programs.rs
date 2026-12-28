@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, io};
 
 use ldm_engine::types::ToolOrigin;
@@ -16,6 +16,8 @@ use crate::version::Version;
 
 /// The first start of a downloaded program takes long where the system examines it.
 const PROBE_PATIENCE: Duration = Duration::from_secs(60);
+/// In times of what the attempt took.
+const PAUSE_AFTER_FAILURE: u32 = 10;
 const MAX_ANSWER: usize = 64 * 1024;
 /// Older ones do not know `--js-runtimes`.
 const OLDEST_YT_DLP: &str = "2025.11.12";
@@ -145,6 +147,14 @@ impl Kind {
     }
 }
 
+/// What a program has said, or that it did not start.
+struct Answer {
+    stamp: Stamp,
+    version: Option<Version>,
+    /// It may start again, once there is more memory or an update is over.
+    until: Option<Instant>,
+}
+
 #[derive(PartialEq, Eq, Clone, Copy)]
 struct Stamp(u64, Option<SystemTime>);
 
@@ -152,7 +162,7 @@ pub struct Programs {
     search: Vec<PathBuf>,
     bundled: Option<Bundled>,
     /// What programs have said about their version.
-    answers: tokio::sync::Mutex<HashMap<PathBuf, (Stamp, Option<Version>)>>,
+    answers: tokio::sync::Mutex<HashMap<PathBuf, Answer>>,
     leases: Mutex<HashMap<PathBuf, Weak<Lease>>>,
 }
 
@@ -284,7 +294,8 @@ impl Programs {
         Err(too_old)
     }
 
-    /// Its version, or `None` if it does not start. Asks again only after it has changed.
+    /// Its version, or `None` if it does not start. Asks again only after it has changed, or after a failure when
+    /// some time has passed.
     async fn ask(
         &self,
         kind: Kind,
@@ -295,10 +306,11 @@ impl Programs {
         let key = arguments.iter().rev().map(Path::new).find(|path| path.is_absolute()).unwrap_or(program);
         let (key, stamp) = (key.to_owned(), stamp(key)?);
         let mut answers = self.answers.lock().await;
-        if let Some((known, version)) = answers.get(&key)
-            && *known == stamp
+        if let Some(known) = answers.get(&key)
+            && known.stamp == stamp
+            && known.until.is_none_or(|until| Instant::now() < until)
         {
-            return version.clone();
+            return known.version.clone();
         }
         arguments.extend(kind.question().iter().map(OsString::from));
         let call = Call {
@@ -311,9 +323,12 @@ impl Programs {
             longest_line: MAX_ANSWER,
             folder: None,
         };
+        let start = Instant::now();
         let answer = call.output(PROBE_PATIENCE).await.ok().flatten();
         let version = answer.and_then(|(_, answer)| kind.version_in(&answer));
-        answers.insert(key, (stamp, version.clone()));
+        // One that hangs is asked less often, because everybody waits for it.
+        let until = version.is_none().then(|| Instant::now() + start.elapsed() * PAUSE_AFTER_FAILURE);
+        answers.insert(key, Answer { stamp, version: version.clone(), until });
         version
     }
 
