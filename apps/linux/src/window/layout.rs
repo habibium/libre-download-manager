@@ -331,7 +331,8 @@ impl Window {
         let imp = self.imp();
         let wanted = self.memory().wants_browser_hint();
         let bar = imp.browser_hint.get().unwrap();
-        bar.set_visible(wanted && has_list && !self.selecting());
+        // One such line is enough.
+        bar.set_visible(wanted && has_list && !self.selecting() && imp.copied.borrow().is_empty());
         imp.browser_hint_on_empty_page.get().unwrap().set_visible(wanted);
     }
 

@@ -233,6 +233,8 @@ PICTURES = {
     "plan-countdown-phone": ("everyday", PHONE, {}, countdown),
     "categories": ("everyday", (1000, 760), {}, choose_category),
     "categories-phone-dark": ("everyday", PHONE, DARK, choose_category),
+    "clipboard": ("everyday", (1000, 720), {"COPIED": VIDEO.replace("aqz", "abc")}, nothing),
+    "clipboard-phone-dark": ("everyday", PHONE, DARK | {"COPIED": "https://files.example.org/release-5.2.tar.xz"}, nothing),
     "start-later": ("everyday", (1000, 760), {}, start_later),
     "details-video": ("everyday", WIDE, {}, open_details("Big Buck Bunny 60fps")),
     "details-link": ("everyday", WIDE, DARK, search_and_open("Invoice archive.zip")),
@@ -272,6 +274,9 @@ def take_one(name, folder):
             settings.parent.mkdir(parents=True)
             settings.write_text(f"[Settings]\ngtk-xft-dpi={int(96 * 1024 * text[0])}\n")
         session.start_fake_engine(scene)
+        environment = dict(environment)
+        if copied := environment.pop("COPIED", None):
+            subprocess.run(["wl-copy", copied], env=session.environment, check=True)
         session.start_app(**environment)
         session.resize(*size)
         view = View(session)

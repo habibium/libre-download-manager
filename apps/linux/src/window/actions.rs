@@ -187,7 +187,7 @@ impl Window {
             return;
         };
         imp.copied.take();
-        imp.clipboard_bar.get().unwrap().set_visible(false);
+        self.show_copied();
         let dialog = AddDialog::new(self, self.engine(), &settings, offer);
         imp.add_dialog.set(Some(&dialog));
         dialog.present(Some(self));

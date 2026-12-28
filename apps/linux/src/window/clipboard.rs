@@ -63,9 +63,10 @@ impl Window {
         self.hint_bar("edit-paste-symbolic", &self.imp().clipboard_text, &add, &close)
     }
 
-    fn show_copied(&self) {
+    pub(super) fn show_copied(&self) {
         let bar = self.imp().clipboard_bar.get().expect("set by build()");
         bar.set_visible(!self.imp().copied.borrow().is_empty());
+        self.show_browser_hint(!self.visible_infos().is_empty());
     }
 
     pub(super) fn look_at_clipboard(&self) {
