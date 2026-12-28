@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use ldm_ipc::protocol::*;
 use ldm_ipc::types::{
-    AddRequest, Cookie, MediaEntry, MediaPreview, MediaQuality, MediaRequest, MediaSettings, MediaTools,
-    ToolOrigin, format,
+    AddRequest, Cookie, MediaEntry, MediaPreview, MediaQuality, MediaRequest, MediaSettings, MediaTool,
+    MediaTools, ToolOrigin, format,
 };
 use ldm_ipc::{Client, Error as IpcError};
 
@@ -35,6 +35,11 @@ pub fn video(options: args::Video) -> Result<bool, Error> {
     let settings = client.call::<GetSettings>(Empty {})?.media;
     let media = request(&options, &settings, cookies);
 
+    let tools = client.call::<GetMediaTools>(Empty {})?;
+    if let Some(lack) = lack(&tools) {
+        let size = format::size(tools.download_size);
+        eprintln!("ldm: {lack}. 'ldm video-tools install' gets it ({size})");
+    }
     let mut adding = Adding::new(client, &options.placement);
     for page in &options.pages {
         let preview = match inspect(&mut adding.client, page, &media.cookies) {
@@ -153,10 +158,21 @@ fn get_programs(client: &mut Client) -> Result<(), Error> {
     install(client)
 }
 
+fn missing(tools: &MediaTools) -> impl Iterator<Item = &MediaTool> {
+    tools.tools.iter().filter(|tool| tool.origin == ToolOrigin::Missing)
+}
+
+/// Videos work, but not as well as they could.
+pub fn lack(tools: &MediaTools) -> Option<String> {
+    let fetches = tools.is_ready && tools.download_size > 0 && tools.progress.is_none();
+    let missing = missing(tools).next().filter(|_| fetches)?;
+    let why = missing.note.as_deref().unwrap_or("Without it, videos are not as good as they could be");
+    Some(format!("{} is missing. {}", clean(&missing.name), clean(why)))
+}
+
 /// "Videos need yt-dlp and FFmpeg. Both are free and come from their projects on GitHub (72 MB)"
 pub fn need(tools: &MediaTools) -> String {
-    let missing = tools.tools.iter().filter(|tool| tool.is_required && tool.origin == ToolOrigin::Missing);
-    let missing: Vec<String> = missing.map(|tool| clean(&tool.name)).collect();
+    let missing: Vec<String> = missing(tools).map(|tool| clean(&tool.name)).collect();
     let size = match tools.download_size {
         0 => String::new(),
         size => format!(" ({})", format::size(size)),
@@ -344,7 +360,7 @@ fn row(name: &str, value: &str) -> Line {
 
 #[cfg(test)]
 mod tests {
-    use ldm_ipc::types::{MediaFormat, MediaTool};
+    use ldm_ipc::types::MediaFormat;
 
     use super::*;
 
@@ -354,7 +370,7 @@ mod tests {
             |name: &str, is_required| MediaTool { name: name.into(), is_required, ..MediaTool::default() };
         let mut tools = MediaTools {
             is_supported: true,
-            tools: vec![tool("yt-dlp", true), tool("FFmpeg", true), tool("QuickJS", false)],
+            tools: vec![tool("yt-dlp", true), tool("FFmpeg", false)],
             download_size: 72_000_000,
             ..MediaTools::default()
         };
@@ -364,6 +380,13 @@ mod tests {
         );
         tools.tools[0].origin = ToolOrigin::System;
         assert!(need(&tools).starts_with("Videos need FFmpeg. It is free"));
+        assert_eq!(lack(&tools), None);
+        tools.is_ready = true;
+        tools.tools[1].note = Some("Without it, many videos come in a low quality only".into());
+        assert_eq!(
+            lack(&tools).unwrap(),
+            "FFmpeg is missing. Without it, many videos come in a low quality only"
+        );
     }
 
     #[test]

@@ -389,6 +389,7 @@ fn serve(
         let result = answer(method, params).unwrap_or_else(|| match method {
             Info::NAME => Ok(json!({ "version": "9.9", "protocol": PROTOCOL_VERSION, "pid": 1 })),
             "events.subscribe" => Ok(json!({})),
+            "settings.get" => Ok(json!(ldm_ipc::types::Settings::default())),
             method => {
                 Err((ldm_ipc::protocol::error_code::METHOD_NOT_FOUND, format!("unknown method {method}")))
             }

@@ -26,7 +26,10 @@ pub enum Advice {
 static REASONS: [(&[&str], Advice); 6] = [
     (&["programs for videos", "needs ffmpeg"], Advice::Programs),
     (&["the proxy"], Advice::Proxy),
-    (&["wants a name and a password", "refuses the name or password"], Advice::Login(String::new())),
+    (
+        &["wants a name and a password", "refuses the name or password", "401 unauthorized"],
+        Advice::Login(String::new()),
+    ),
     (&["log in", "logged in", "a login", "only accounts"], Advice::BrowserLogin),
     (&["disk is full", "not enough space", "no space left", "quota"], Advice::OtherFolder),
     (&["no permission", "access is denied", "read-only", "write protected"], Advice::OtherFolder),
@@ -121,7 +124,9 @@ mod tests {
     fn every_reason_has_its_remedy() {
         for (error, expected) in [
             ("the server wants a name and a password (401)", Advice::Login("files.example.org:2121".into())),
+            ("the server answered 401 Unauthorized", Advice::Login("files.example.org:2121".into())),
             ("the proxy refuses the name or password", Advice::Proxy),
+            ("this video needs FFmpeg, which is not there", Advice::Programs),
             ("the programs for videos are missing", Advice::Programs),
             ("the disk is full", Advice::OtherFolder),
             ("the site wants you to log in for this video", Advice::BrowserLogin),
