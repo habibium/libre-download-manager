@@ -259,7 +259,7 @@ impl Window {
 
     /// For a server that has refused without one. The download goes on with it.
     fn save_login(&self, info: &DownloadInfo) {
-        let host = links::host(&info.url).unwrap_or_default();
+        let host = links::server(&info.url).unwrap_or_default();
         let (id, known) = (info.id, Login { host, username: String::new() });
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]

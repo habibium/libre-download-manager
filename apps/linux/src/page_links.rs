@@ -368,7 +368,7 @@ impl PageLinksDialog {
             ..imp.quality.get().unwrap().request()
         };
         let items = chosen.iter().map(|link| Item {
-            name: link.filename.clone().unwrap_or_else(|| link.url.clone()),
+            name: link.filename.clone().unwrap_or_else(|| links::without_password(&link.url)),
             request: AddRequest {
                 folder: folder.clone(),
                 media: (link.kind == LinkKind::Media).then(|| media.clone()),

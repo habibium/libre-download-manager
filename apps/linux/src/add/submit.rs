@@ -9,7 +9,7 @@ use super::AddDialog;
 use super::torrent::Source;
 use crate::adding::{Item, Outcome, add_all, describe_failures};
 use crate::checksum;
-use crate::links::is_web_link;
+use crate::links::{is_web_link, without_password};
 use crate::menus::PRIORITIES;
 use crate::video::Stage;
 
@@ -71,7 +71,7 @@ impl AddDialog {
             let is_video = link.kind == LinkKind::Media && !is_alone;
             let media = is_video.then(|| many.media(&self.settings().media));
             let request = AddRequest { url: link.url.clone(), media, ..options.clone() };
-            (Origin::Link(link.url.clone()), Item { name: link.url.clone(), request })
+            (Origin::Link(link.url.clone()), Item { name: without_password(&link.url), request })
         };
         let links = chosen.into_iter().map(link);
         let torrents = imp.torrents.borrow();

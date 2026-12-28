@@ -7,6 +7,7 @@ use ldm_ipc::types::{Category, Link, LinkKind, MediaRequest, MediaSettings};
 
 use crate::category::{link_groups, link_icon};
 use crate::checklist::{CheckList, Entry};
+use crate::links::without_password;
 use crate::video::QualityRows;
 
 const TALLEST: i32 = 300;
@@ -60,21 +61,17 @@ impl Many {
 }
 
 pub fn entry(link: &Link) -> Entry {
+    let address = without_password(&link.url);
     let name = link.filename.clone().filter(|name| !name.is_empty());
     let has_name = name.is_some();
     let title = name.or_else(|| Some(link.label.clone()).filter(|label| !label.is_empty()));
     let is_label_news = has_name && !link.label.is_empty() && Some(&link.label) != title.as_ref();
     let subtitle = match (&title, is_label_news) {
         (None, _) => String::new(),
-        (Some(_), true) => format!("{} · {}", link.label, link.url),
-        (Some(_), false) => link.url.clone(),
+        (Some(_), true) => format!("{} · {address}", link.label),
+        (Some(_), false) => address.clone(),
     };
-    Entry {
-        title: title.unwrap_or_else(|| link.url.clone()),
-        subtitle,
-        icon: link_icon(link),
-        ..Entry::default()
-    }
+    Entry { title: title.unwrap_or(address), subtitle, icon: link_icon(link), ..Entry::default() }
 }
 
 #[cfg(test)]
@@ -97,5 +94,7 @@ mod tests {
         assert_eq!(link(Some("x.pdf"), "x.pdf"), both("x.pdf", "https://a.test/x"));
         assert_eq!(link(None, "About us"), both("About us", "https://a.test/x"));
         assert_eq!(link(None, ""), both("https://a.test/x", ""));
+        let private = Link { url: "ftp://ada:secret@a.test/x".into(), ..Link::default() };
+        assert_eq!(entry(&private).title, "ftp://ada:•••@a.test/x");
     }
 }
