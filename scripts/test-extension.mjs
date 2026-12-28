@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   dirs,
@@ -36,7 +37,7 @@ import {
   until,
   useAnswers,
 } from "./test-extension-shared.mjs";
-import { pageChecks } from "./test-extension-pages.mjs";
+import { pageChecks, READ_MS } from "./test-extension-pages.mjs";
 
 const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
 const profile = path.join(env.XDG_CONFIG_HOME, "chromium");
@@ -371,6 +372,7 @@ const checks = {
         return button();
       });
       await mouse(tab, "mouseMoved", box.x + 9, box.y + 9);
+      await sleep(READ_MS);
       await press(tab, box.x + 9, box.y + 9);
       const asked = await until(`the question for ${address}`, () => requests.of("media.inspect")[0]);
       assert.equal(asked.url, page);
@@ -406,14 +408,14 @@ const checks = {
 
   async "keeps cookies back that the browser keeps back from other sites"() {
     const target = `http://localhost:${port}`;
-    for (const sameSite of ["strict", "lax"]) {
+    for (const sameSite of ["strict", "lax", "unspecified"]) {
       const cookie = JSON.stringify({ url: target, name: sameSite, value: "1", sameSite });
       await worker.evaluate(`chrome.cookies.set(${cookie})`);
     }
     await click(`${target}/samesite.bin`);
     await expectCaptured("samesite.bin");
     const [own] = log.filter(({ path }) => path === "/samesite.bin");
-    assert.equal(own.headers.cookie, "lax=1");
+    assert.equal(own.headers.cookie, "lax=1; unspecified=1");
     assert.equal(engineRequests("/samesite.bin")[0].headers.cookie, own.headers.cookie);
   },
 
