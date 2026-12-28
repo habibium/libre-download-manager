@@ -15,7 +15,6 @@ struct EngineSettingsForm<Rows: View>: View {
                 "The Download Engine Is Not Running", systemImage: "exclamationmark.triangle",
                 description: Text("Its settings can be changed once it runs")
             )
-            .frame(height: 240)
         }
     }
 }
@@ -29,22 +28,5 @@ private struct EditedForm<Rows: View>: View {
         Form { rows(editor) }
             .formStyle(.grouped)
             .followsSettings(of: downloads, in: editor)
-    }
-}
-
-struct GeneralSections: View {
-    let editor: SettingsEditor
-    @State private var isChoosingFolder = false
-
-    var body: some View {
-        Section {
-            LabeledContent("Download folder") {
-                FolderButton(path: editor.downloadDirectory, isChoosing: $isChoosingFolder)
-            }
-            .folderPicker(isPresented: $isChoosingFolder, current: editor.downloadDirectory) {
-                editor.downloadDirectory = $0
-            }
-        }
-        Section { QueueRows(editor: editor) }
     }
 }

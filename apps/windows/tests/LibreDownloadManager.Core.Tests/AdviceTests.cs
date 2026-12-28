@@ -21,7 +21,11 @@ public class AdviceTests
     [InlineData("the site shows this only to users who are logged in", DownloadCommand.OpenPage)]
     [InlineData("there is no video on this page", DownloadCommand.OpenPage)]
     [InlineData("the site gets too many requests from here right now. Try again later", DownloadCommand.Resume)]
-    [InlineData("the proxy does not let this through", DownloadCommand.Resume)]
+    [InlineData("the proxy does not let this through", DownloadCommand.ShowProxySettings)]
+    [InlineData("the proxy wants a name and a password", DownloadCommand.ShowProxySettings)]
+    [InlineData("the server wants a name and a password (530)", DownloadCommand.EnterLogin)]
+    [InlineData("the server refuses the name or password (401 Unauthorized)", DownloadCommand.EnterLogin)]
+    [InlineData("the saved password is only sent over a secure connection (401 Unauthorized)", DownloadCommand.EnterNewLink)]
     [InlineData("something new", DownloadCommand.Resume)]
     public void The_first_step_fits_the_reason(string error, DownloadCommand first) =>
         Assert.Equal(first, Advice.On(error).Remedies[0]);

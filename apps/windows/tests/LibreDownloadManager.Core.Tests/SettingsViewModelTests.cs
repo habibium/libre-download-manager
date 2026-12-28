@@ -197,17 +197,17 @@ public sealed class SettingsViewModelTests : IDisposable
     public async Task Logins_are_kept_by_the_engine()
     {
         engine.Answer = (method, parameters) => Task.FromResult<object>(
-            method == "logins.set" ? new Login[] { new(((LoginParams)parameters!).Host, "me") } : Array.Empty<Login>());
+            method == "logins.set" ? new Login[] { new("files.example.org:8443", "me") } : Array.Empty<Login>());
         await view.LoadMoreAsync();
         Assert.False(view.HasLogins);
         shell.Login = draft =>
         {
-            draft.Host = "https://Files.example.org:8443/private/";
+            draft.Host = " https://Files.example.org:8443/private/";
             draft.Username = "me";
             draft.Password = "topsecret";
         };
         await view.AddLoginAsync();
-        Assert.Equal(("logins.set", new LoginParams("files.example.org:8443", "me", "topsecret")), engine.Calls[^1]);
+        Assert.Equal(("logins.set", new LoginParams("https://Files.example.org:8443/private/", "me", "topsecret")), engine.Calls[^1]);
         Assert.True(view.HasLogins);
         await view.RemoveLoginAsync(view.Logins[0]);
         Assert.Equal(("logins.remove", new HostParams("files.example.org:8443")), engine.Calls[^1]);

@@ -129,7 +129,7 @@ public sealed class AddViewModel : AddingViewModel
     }
 
     public string MirrorsNote => WrongMirror is { } wrong
-        ? $"“{wrong}” is not a web link, so it cannot be a mirror"
+        ? $"“{wrong}” is not a link to a file, so it cannot be a mirror"
         : "Other links to the same file, each on its own line. Parts come from all of them";
 
     public bool StartPaused { get => startPaused; set => Set(ref startPaused, value); }
@@ -195,7 +195,7 @@ public sealed class AddViewModel : AddingViewModel
     /// <summary>The only link leads to a video, as far as anybody knows.</summary>
     private bool IsVideo => videoLink is not null && Video.IsWanted;
 
-    private string? WrongMirror => Links.Lines(MirrorsText).FirstOrDefault(link => !Links.IsWebLink(link));
+    private string? WrongMirror => Links.Lines(MirrorsText).FirstOrDefault(link => !Links.IsFileLink(link));
 
     public async Task PickFolderAsync()
     {

@@ -36,6 +36,8 @@ public static class Glyphs
         DownloadCommand.GetNewLink or DownloadCommand.EnterNewLink => "\uE71B",
         DownloadCommand.StopWaiting => "\uE711",
         DownloadCommand.ShowVideoPrograms or DownloadCommand.LookForVideo => "\uE714",
+        DownloadCommand.EnterLogin => "\uE72E",
+        DownloadCommand.ShowProxySettings => "\uE713",
         DownloadCommand.StartNow => "\uE768",
         DownloadCommand.ChangeTime => "\uE823",
         DownloadCommand.MoveUp => "\uE74A",

@@ -2,8 +2,7 @@ import LdmKit
 import SwiftUI
 
 /// The speed limit of one or more downloads while it is being edited.
-struct SpeedLimitForm: Identifiable {
-    var id: Set<DownloadID> { ids }
+struct SpeedLimitForm {
     let ids: Set<DownloadID>
     let title: String
     var limit: SpeedLimitField
@@ -22,28 +21,16 @@ struct SpeedLimitForm: Identifiable {
 struct SpeedLimitView: View {
     @State var form: SpeedLimitForm
     let apply: @MainActor (UInt64, Set<DownloadID>) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Form {
+        QuestionForm(title: "Speed Limit", confirm: "Apply", canConfirm: form.limit.value != nil) {
+            () async throws(EngineError) in
+            if let limit = form.limit.value { apply(limit, form.ids) }
+        } fields: {
             Section {
                 SpeedLimitRows(limit: $form.limit)
             } header: {
                 Text(form.title).lineLimit(1).truncationMode(.middle)
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("Speed Limit")
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel", role: .cancel) { dismiss() }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Apply") {
-                    if let limit = form.limit.value { apply(limit, form.ids) }
-                    dismiss()
-                }
-                .disabled(form.limit.value == nil)
             }
         }
     }
@@ -58,8 +45,20 @@ struct SpeedLimitRows: View {
     var body: some View {
         Toggle(title, isOn: $limit.isOn)
             .onChange(of: limit.isOn, commit)
-        LabeledContent("Maximum") {
-            TextField("Maximum", text: $limit.text)
+        SpeedRow(limit: $limit, commit: commit)
+            .disabled(!limit.isOn)
+    }
+}
+
+/// A speed alone, for limits that are always there.
+struct SpeedRow: View {
+    var title: LocalizedStringKey = "Maximum"
+    @Binding var limit: SpeedLimitField
+    var commit: @MainActor () -> Void = {}
+
+    var body: some View {
+        LabeledContent(title) {
+            TextField(title, text: $limit.text)
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
                 .onSubmit {
@@ -67,6 +66,5 @@ struct SpeedLimitRows: View {
                     commit()
                 }
         }
-        .disabled(!limit.isOn)
     }
 }

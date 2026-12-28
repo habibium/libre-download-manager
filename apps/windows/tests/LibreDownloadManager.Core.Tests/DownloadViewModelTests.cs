@@ -38,6 +38,19 @@ public class DownloadViewModelTests
     }
 
     [Fact]
+    public void Stopping_a_live_stream_is_no_pause()
+    {
+        var live = Info(1, Downloading) with { Kind = DownloadKind.Media };
+        var download = new DownloadViewModel(live);
+        Assert.Equal("Pause", download.MainLabel);
+        var changes = new List<string?>();
+        download.PropertyChanged += (_, change) => changes.Add(change.PropertyName);
+        download.Update(live with { Total = null });
+        Assert.Equal("Stop recording", download.MainLabel);
+        Assert.Contains(nameof(download.MainLabel), changes);
+    }
+
+    [Fact]
     public void The_button_of_a_failed_download_helps_with_the_reason()
     {
         var download = new DownloadViewModel(Info(1, Failed) with { Error = "the disk is full" });

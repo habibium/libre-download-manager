@@ -1,6 +1,7 @@
 import LdmKit
 import SwiftUI
 
+/// The groups of the settings, each with a page of its own.
 struct SettingsScreen: View {
     let phone: PhoneModel
     @Environment(\.dismiss) private var dismiss
@@ -9,11 +10,11 @@ struct SettingsScreen: View {
         NavigationStack {
             Group {
                 if let settings = phone.downloads.settings {
-                    SettingsForm(
-                        editor: SettingsEditor(engine: phone.engine, settings: settings), downloads: phone.downloads)
+                    Groups(
+                        editor: SettingsEditor(engine: phone.engine, settings: settings), phone: phone)
                 } else {
                     // The engine could not be opened; the list says why.
-                    Form { GeneralSections() }.plainHeaders()
+                    Form { AboutSections() }.plainHeaders()
                 }
             }
             .navigationTitle("Settings")
@@ -27,29 +28,63 @@ struct SettingsScreen: View {
     }
 }
 
-private struct SettingsForm: View {
+private struct Groups: View {
     @State var editor: SettingsEditor
-    let downloads: DownloadsModel
+    let phone: PhoneModel
 
     var body: some View {
         Form {
-            Section { QueueRows(editor: editor) }
-            SpeedSettings(editor: editor)
-            MirrorSettings(editor: editor)
             Section {
-                Text("Torrents run while this app is open. The system does not let them go on in the background")
-            } header: {
-                Text("Torrents")
+                page("General", "gearshape") {
+                    Section {
+                        Toggle(isOn: Bindable(phone.clipboard).isOn) {
+                            Text("Offer links from the clipboard")
+                            Text("The app only asks whether there is one. It reads the link when you tap “Paste”")
+                        }
+                    }
+                    CategorySettings(editor: editor)
+                }
+                page("Downloads", "arrow.down.circle") {
+                    Section { QueueRows(editor: editor) }
+                    Section { UnpackRows(editor: editor) }
+                }
+                page("Speed and Times", "gauge.with.dots.needle.67percent") { SpeedSettings(editor: editor) }
+                page("Network", "network") {
+                    ProxySettingsRows(editor: editor)
+                    LoginSettings(engine: phone.engine)
+                    MirrorSettings(editor: editor)
+                }
+                page("Torrents", "point.3.connected.trianglepath.dotted") {
+                    Section {
+                        Text(
+                            "Torrents run while this app is open. The system does not let them go on in the background")
+                    }
+                    TorrentSettings(editor: editor)
+                }
             }
-            TorrentSettings(editor: editor)
-            GeneralSections()
+            AboutSections()
         }
         .plainHeaders()
-        .followsSettings(of: downloads, in: editor)
+        .followsSettings(of: phone.downloads, in: editor)
+    }
+
+    private func page(
+        _ title: LocalizedStringKey, _ symbol: String, @ViewBuilder rows: @escaping () -> some View
+    ) -> some View {
+        NavigationLink {
+            Form { rows() }
+                .plainHeaders()
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                // What was typed last, when the way back is taken without closing the keyboard.
+                .onDisappear(perform: editor.applyFields)
+        } label: {
+            Label(title, systemImage: symbol)
+        }
     }
 }
 
-private struct GeneralSections: View {
+private struct AboutSections: View {
     private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     private static let website = URL(string: "https://github.com/habibium/libre-download-manager")!
 

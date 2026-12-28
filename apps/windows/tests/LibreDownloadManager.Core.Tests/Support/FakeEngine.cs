@@ -73,7 +73,10 @@ internal sealed class FakeEngine : IEngine
                 return (TResult)(object)await Page!(page.Url);
             default:
                 SlowCalls.Add(method.Name);
-                return await CallAsync(method, parameters);
+                var answer = await CallAsync(method, parameters);
+                return answer is null && parameters is RelocateParams { Id: var id, Filename: var name }
+                    ? (TResult)(object)(Downloads.Info(id) with { Filename = name ?? $"{id}.iso" })
+                    : answer;
         }
     }
 

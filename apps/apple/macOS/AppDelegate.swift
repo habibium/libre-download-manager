@@ -22,8 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.start()
     }
 
+    /// With its item in the menu bar, the app is still there to be used.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        !app.showsMenuBarItem
     }
 
     /// Opening the app again is a request to have the engine back.
@@ -33,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeOcclusionState(_ notification: Notification) {
-        app.downloads.isOnScreen = NSApp.occlusionState.contains(.visible)
+        app.downloads.isOnScreen = app.showsMenuBarItem || NSApp.occlusionState.contains(.visible)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -56,6 +56,9 @@ public interface IShell
     /// <summary>Opens the settings at the programs for videos.</summary>
     void ShowVideoPrograms();
 
+    /// <summary>Opens the settings at the proxy.</summary>
+    void ShowProxySettings();
+
     /// <summary>Null takes the message away.</summary>
     void Show(Notice? notice);
 

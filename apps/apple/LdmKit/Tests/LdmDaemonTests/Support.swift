@@ -76,7 +76,7 @@ final class Fixture {
     func startConnected() async throws -> (engine: DaemonEngine, model: DownloadsModel) {
         let (engine, model) = start()
         try await until("the engine answers") { model.connection == .connected }
-        _ = try await engine.updateSettings(SettingsChange(downloadDirectory: downloads.path))
+        _ = try await engine.updateSettings(SettingsChange { $0.downloadDirectory = downloads.path })
         return (engine, model)
     }
 

@@ -13,6 +13,8 @@ final class PhoneUITests: XCTestCase {
         continueAfterFailure = false
         isPhone = try setting("LDM_TEST_DEVICE") == "iPhone"
         app = XCUIApplication()
+        // Torrents only ask the tracker of the test.
+        app.launchEnvironment["LDM_TORRENT_NODES"] = ""
         app.launch()
     }
 
@@ -54,12 +56,21 @@ final class PhoneUITests: XCTestCase {
     func testLooksAndSettings() throws {
         if !isPhone { keepScreenshot("ios-light-empty", of: app) }
         app.buttons["Settings"].firstMatch.appears().tap()
+        keepScreenshot("ios-light-settings", of: app)
+        app.buttons["Downloads"].firstMatch.appears().tap()
         app.element(with: "Simultaneous downloads").appears()
+        app.navigationBars["Downloads"].buttons.firstMatch.tap()
+        app.buttons["General"].firstMatch.appears().tap()
+        app.element(with: "Sort into folders").appears()
+        keepScreenshot("ios-light-settings-general", of: app)
+        app.navigationBars["General"].buttons.firstMatch.tap()
+        app.buttons["Speed and Times"].firstMatch.appears().tap()
         // 1 MB/s for all, so that there is something to look at. A tap in the middle would only hit the text.
         app.switches["Limit download speed"].firstMatch.appears()
             .coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-        keepScreenshot("ios-light-settings", of: app)
-        app.buttons["Done"].firstMatch.tap()
+        keepScreenshot("ios-light-settings-speed", of: app)
+        app.navigationBars["Speed and Times"].buttons.firstMatch.tap()
+        app.buttons["Done"].firstMatch.appears().tap()
 
         try add("/no-range.bin")
         app.element(with: "Continues only while this app is open").appears()
