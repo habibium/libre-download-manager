@@ -26,7 +26,7 @@ use ldm_types::{
 use tokio::runtime;
 use tokio::sync::{Notify, OwnedMutexGuard, OwnedRwLockReadGuard, Semaphore, broadcast, watch};
 use tokio::task::{JoinError, JoinSet};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::checksum::Checksum;
 use crate::clock::{Clock, SystemClock};
@@ -35,12 +35,13 @@ use crate::history::History;
 use crate::http::{HttpTransport, has_credentials};
 use crate::limiter::Limiter;
 use crate::logins::Logins;
+use crate::media::MediaClient;
 use crate::mirrors::{Fetcher, GitHub, Mirror};
 use crate::segments::UNKNOWN_END;
 use crate::source::{Source, announced_length};
 use crate::sources::Sources;
 use crate::statistics::Statistics;
-use crate::store::{Record, Remote, Store, ignore_missing};
+use crate::store::{Leftover, Record, Remote, Store};
 use crate::torrent::TorrentClient;
 use crate::transfer::{Outcome, Transfer, suggested_name};
 use crate::transport::{Response, Transport};
@@ -48,6 +49,7 @@ use crate::worker::Shared;
 use crate::{Result, filename, links as addresses, net};
 
 pub use handover::{FetchedPiece, HandOver, Piece};
+pub(crate) use media::{MediaRecord, likely_name};
 pub(crate) use planning::Plan;
 pub use planning::PlanTiming;
 pub use torrents::TorrentPatience;
@@ -94,6 +96,10 @@ pub struct EngineConfig {
     /// Without one, magnet links are refused and `.torrent` files are files like any other.
     pub torrents: Option<Arc<dyn TorrentClient>>,
     pub torrent_patience: TorrentPatience,
+    /// Without one, there are no videos from web pages.
+    pub media: Option<Arc<dyn MediaClient>>,
+    /// How long [`Engine::await_link`] waits for a click in the browser.
+    pub link_patience: Duration,
     /// For the hours of the week and planned downloads.
     pub clock: Arc<dyn Clock>,
     pub plan_timing: PlanTiming,
@@ -109,6 +115,8 @@ impl EngineConfig {
             timing: Timing::default(),
             torrents: None,
             torrent_patience: TorrentPatience::default(),
+            media: None,
+            link_patience: Duration::from_secs(600),
             clock: Arc::new(SystemClock),
             plan_timing: PlanTiming::default(),
         }
@@ -173,14 +181,19 @@ struct Inner {
     transport: Arc<dyn Transport>,
     github: Arc<GitHub>,
     timing: Timing,
+    link_patience: Duration,
     limiter: Arc<Limiter>,
     logins: Arc<Logins>,
     events: broadcast::Sender<EngineEvent>,
     /// Callers may poll our futures outside of Tokio, for example from Swift or Kotlin.
     runtime: runtime::Handle,
     torrents: torrents::Torrents,
+    media: Option<Arc<dyn MediaClient>>,
+    state_dir: PathBuf,
     /// Taken for reading to change single downloads, and for writing to stop or hand over all of them.
     changes: Arc<tokio::sync::RwLock<()>>,
+    /// Taken for reading from the end of a transfer until its result is saved, which a shutdown waits for.
+    ending: Arc<tokio::sync::RwLock<()>>,
     /// Two requests for the same torrent must not both find that it is new.
     adding: tokio::sync::Mutex<()>,
     /// Wakes up whoever watches the clock.
@@ -253,6 +266,7 @@ struct Live {
     active_time: Duration,
     active_before: u64,
     torrent: Option<Arc<torrents::LiveTorrent>>,
+    media: Option<Arc<media::LiveMedia>>,
 }
 
 impl Live {
@@ -272,6 +286,7 @@ impl Live {
             active_time: Duration::ZERO,
             active_before,
             torrent: None,
+            media: None,
         }
     }
 }
@@ -301,17 +316,21 @@ impl Engine {
 
     pub async fn open_with_transport(config: EngineConfig, transport: Arc<dyn Transport>) -> Result<Self> {
         let (state_dir, home) = (config.state_dir.clone(), config.home.clone());
+        let (media, media_state) = (config.media.clone(), config.state_dir.clone());
         let torrents = torrents::Torrents {
             client: config.torrents,
             settings: watch::Sender::default(),
             upload_limiter: Arc::new(Limiter::new(0)),
             patience: config.torrent_patience,
-            cache: config.state_dir,
+            cache: config.state_dir.clone(),
             lists: trackers::Lists::default(),
         };
         let (store, settings, mut records, statistics, logins) =
             run_blocking(&runtime::Handle::current(), move || {
                 let store = Store::open(&state_dir, home)?;
+                if let Some(media) = media {
+                    media.clean(&media_state);
+                }
                 let settings = store.load_settings();
                 let mut records = store.load_downloads()?;
                 records.iter_mut().for_each(recover);
@@ -362,11 +381,15 @@ impl Engine {
             transport,
             github: Arc::default(),
             timing: config.timing,
+            link_patience: config.link_patience,
             logins: Arc::new(Logins::new(logins)),
             events: broadcast::Sender::new(EVENT_BACKLOG),
             runtime: runtime::Handle::current(),
             torrents,
+            media: config.media,
+            state_dir: config.state_dir,
             changes: Arc::default(),
+            ending: Arc::default(),
             adding: tokio::sync::Mutex::default(),
             planner: Arc::default(),
             unpacking: Semaphore::new(1),
@@ -387,7 +410,9 @@ impl Engine {
     /// Also tells whether the download is new. A torrent that is in the list already is not, nor is one that
     /// has waited for this link.
     pub async fn add_or_find(&self, request: AddRequest) -> Result<(DownloadInfo, bool)> {
-        if let Some(added) = self.add_if_torrent(&request).await {
+        if request.media.is_none()
+            && let Some(added) = self.add_if_torrent(&request).await
+        {
             return added;
         }
         let headers = request_headers(&request)?;
@@ -395,6 +420,9 @@ impl Engine {
         if request.if_known == IfKnown::Refuse {
             let known = self.inner.lock().find_known(&url, request.media.is_some(), !request.verify);
             known.map_or(Ok(()), |id| Err(Error::Known(id)))?;
+        }
+        if let Some(media) = &request.media {
+            return self.add_media(&request, &url, media).await.map(|info| (info, true));
         }
         let checksum = request.checksum.as_deref().map(str::trim).filter(|text| !text.is_empty());
         let checksum = checksum.map(Checksum::parse).transpose().map_err(Error::Invalid)?;
@@ -592,7 +620,7 @@ impl Engine {
             if entry.record.state == DownloadState::Completed {
                 return Err(Error::WrongState("this download is already finished"));
             }
-            let part = entry.record.own_part_path();
+            let part = entry.record.own_part();
             entry.record.forget_progress();
             entry.record.state = DownloadState::Cancelled;
             entry.record.error = None;
@@ -805,6 +833,10 @@ impl Engine {
     /// queued continue on the next `open`.
     pub async fn shutdown(&self) {
         self.inner.wait_for(self.inner.begin_shutdown()).await;
+        // What has ended by itself a moment before is not among those.
+        let (ending, patience) = (self.inner.ending.clone(), self.inner.timing.ending);
+        let saved = async move { timeout(patience, ending.write_owned()).await.is_ok() };
+        let _ = self.inner.runtime.spawn(saved).await;
         self.inner.save_statistics().await;
         let inner = self.inner.clone();
         // The state may be opened again from here on, even while clones of this engine exist.
@@ -920,6 +952,9 @@ impl Inner {
         if entry.record.torrent.is_some() {
             return self.start_torrent(entry);
         }
+        if entry.record.media.is_some() {
+            return self.start_media(entry);
+        }
         let id = entry.record.id;
         let record = &entry.record;
         let origin = self.source(record.url.clone(), record.headers.clone());
@@ -952,6 +987,7 @@ impl Inner {
     }
 
     async fn ended(self: &Arc<Self>, id: DownloadId, outcome: Outcome) {
+        let _ending = self.ending.read().await;
         {
             let mut state = self.lock();
             let received = state.entry(id).map_or(0, |entry| entry.measure(Instant::now()));
@@ -976,8 +1012,7 @@ impl Inner {
                         } else if unpacks {
                             self.start_unpacking(entry, deletes);
                         }
-                        // Cookies are not needed any more.
-                        entry.record.headers.clear();
+                        entry.record.forget_secrets();
                     }
                     Outcome::Stopped | Outcome::Torrent(_) => record.state = then,
                     Outcome::Failed(message) => {
@@ -1094,12 +1129,12 @@ impl Inner {
             let mut state = self.lock();
             for id in ids {
                 let Some(entry) = state.downloads.remove(id) else { continue };
-                files.extend(entry.record.own_part_path());
+                files.extend(entry.record.own_part());
                 let is_file = entry.record.torrent.is_none()
                     && entry.record.state == DownloadState::Completed
                     && !entry.record.plan.is_file_gone;
                 if delete_files && is_file {
-                    files.push(entry.record.directory.join(&entry.record.filename));
+                    files.push(Leftover::File(entry.record.directory.join(&entry.record.filename)));
                 }
                 self.send(EngineEvent::Removed(*id));
             }
@@ -1185,11 +1220,8 @@ impl Inner {
         outcome
     }
 
-    async fn delete_files(&self, files: Vec<PathBuf>) -> Result<()> {
-        run_blocking(&self.runtime, move || {
-            files.into_iter().try_for_each(|file| ignore_missing(fs::remove_file(file)))
-        })
-        .await
+    async fn delete_files(&self, files: Vec<Leftover>) -> Result<()> {
+        run_blocking(&self.runtime, move || files.iter().try_for_each(Leftover::delete)).await
     }
 }
 
@@ -1214,9 +1246,10 @@ impl State {
             .downloads
             .values_mut()
             .filter(|entry| entry.record.priority < priority)
-            .filter(|entry| match entry.record.torrent {
-                Some(_) => entry.record.state.is_active(),
-                None => {
+            .filter(|entry| match (&entry.record.torrent, &entry.record.media) {
+                (Some(_), _) => entry.record.state.is_active(),
+                (_, Some(media)) => entry.can_stop_media(media),
+                _ => {
                     entry.record.state == DownloadState::Downloading
                         && entry.record.remote.as_ref().is_some_and(|remote| remote.ranges)
                 }
@@ -1273,6 +1306,9 @@ impl Entry {
         let record = &self.record;
         if let Some(torrent) = &record.torrent {
             return self.torrent_info(torrent);
+        }
+        if let Some(media) = &record.media {
+            return self.media_info(media);
         }
         let total = record.remote.as_ref().and_then(|remote| remote.total);
         let checked = self.live.as_ref().map(|live| live.shared.checked.load(Ordering::Relaxed));
@@ -1392,6 +1428,13 @@ impl Handle {
         self.inner.save(self.id).await
     }
 
+    /// It may have been removed in the meantime.
+    pub async fn save_if_known(&self) {
+        if self.inner.lock().downloads.contains_key(&self.id) {
+            let _ = self.save().await;
+        }
+    }
+
     pub fn fetcher(&self, public_only: bool) -> Fetcher {
         self.inner.fetcher(public_only)
     }
@@ -1439,12 +1482,15 @@ fn recover(record: &mut Record) {
         return;
     }
     record.finalizing = false;
+    if record.media.is_some() {
+        return media::recover(record);
+    }
     let target = record.directory.join(&record.filename);
     let part_is_gone = record.part_path().is_some_and(|part| !part.exists());
     if part_is_gone && fs::metadata(target).is_ok_and(|file| file.len() == record.downloaded()) {
         record.state = DownloadState::Completed;
         record.part = None;
-        record.headers.clear();
+        record.forget_secrets();
         record.finished_at = Some(now());
     }
 }

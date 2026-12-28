@@ -5,6 +5,7 @@
 
 pub mod console;
 pub mod folders;
+pub mod job;
 pub mod power;
 pub mod process;
 pub mod registry;

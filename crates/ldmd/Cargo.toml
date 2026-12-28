@@ -8,12 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["torrents"]
+default = ["torrents", "videos"]
 torrents = ["dep:ldm-torrent"]
+videos = ["dep:ldm-media"]
 
 [dependencies]
 ldm-engine.workspace = true
 ldm-ipc.workspace = true
+ldm-media = { workspace = true, optional = true }
 ldm-torrent = { workspace = true, optional = true }
 lexopt.workspace = true
 serde_json.workspace = true

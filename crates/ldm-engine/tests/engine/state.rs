@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ldm_engine::Engine;
-use ldm_engine::types::AddRequest;
+use ldm_engine::types::{AddRequest, DownloadState, EngineEvent};
 use ldm_testserver::{Resource, TestServer, content_for};
 
 use crate::support::*;
@@ -137,6 +137,27 @@ fn credentials_never_appear_in_results() {
         assert!(!format!("{info:?}").contains("topsecret"));
         while let Ok(event) = events.try_recv() {
             assert!(!format!("{event:?}").contains("topsecret"));
+        }
+    });
+}
+
+/// Whatever a client has heard of is known after the next start as well.
+#[test]
+fn an_end_right_before_the_shutdown() {
+    run(async {
+        let mut t = Fixture::new().await;
+        for _ in 0..25 {
+            let (_, mut events) = t.engine.subscribe();
+            let id = t.add(t.server.url("/missing.bin")).await;
+            // As soon as anybody can know.
+            while !matches!(
+                events.recv().await.unwrap(),
+                EngineEvent::Updated(info) if info.state == DownloadState::Failed
+            ) {}
+            t.restart().await;
+            let info = t.get(id);
+            assert_eq!(info.state, DownloadState::Failed, "{info:#?}");
+            t.engine.remove(id, false).await.unwrap();
         }
     });
 }
