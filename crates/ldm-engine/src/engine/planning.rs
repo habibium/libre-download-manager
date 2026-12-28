@@ -472,11 +472,15 @@ impl Inner {
 
         let queued = state.downloads.values().filter(|entry| entry.record.state == DownloadState::Queued);
         let own = [waits_until, closes(&hours), opens(&slow_hours), closes(&slow_hours)];
+        // It is forgotten if nobody has carried it out by then.
+        let done_at = state.plans.status.when_done_at;
+        let done_at = done_at.map(|at| if at > now { at } else { at.saturating_add(TOO_LATE + 1) });
         let next = own
             .into_iter()
-            .chain([state.plans.status.when_done_at, self.follow_trackers(state, now)])
+            .chain([done_at, self.follow_trackers(state, now)])
             .chain(queued.map(|entry| entry.record.plan.start_at))
             .flatten()
+            .filter(|at| *at > now)
             .min();
         if next != state.plans.next {
             state.plans.next = next;
