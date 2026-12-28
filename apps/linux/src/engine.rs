@@ -153,7 +153,7 @@ impl Engine {
             }
         });
         let result = result.recv().await.unwrap_or(Err(Error::Disconnected));
-        waiting.is_over();
+        waiting.finish();
         result.map_err(Problem::from)
     }
 
@@ -192,7 +192,7 @@ impl Default for Waiting {
 }
 
 impl Waiting {
-    fn is_over(self) {
+    fn finish(self) {
         if let Ok(closer) = &mut *self.0.lock().unwrap() {
             closer.take();
         }

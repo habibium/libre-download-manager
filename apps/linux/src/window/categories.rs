@@ -133,7 +133,7 @@ impl Window {
         let has_label = imp.room.get() != Room::Narrow && !self.is_split();
         imp.category_label.set_visible(has_label);
         let label = format!("Kind of file: {name}");
-        imp.category_button.set_tooltip_text(Some(label.as_str()).filter(|_| !has_label));
+        imp.category_button.set_tooltip_text((!has_label).then_some(label.as_str()));
         imp.category_button.update_property(&[gtk::accessible::Property::Label(&label)]);
         // A filter that is easy to forget has to be seen.
         if current.is_some() {
