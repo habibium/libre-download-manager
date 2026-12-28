@@ -180,7 +180,7 @@ and this one is not signed yet. So for now there are these ways:
 
 **For good, in Firefox ESR, Developer Edition or Nightly:**
 
-1. Run `make xpi`. It creates `target/libre-download-manager-0.1.0.xpi` and needs `zip`.
+1. Run `make xpi`. It creates `target/libre-download-manager-<version>.xpi` and needs `zip`.
 2. Open `about:config` and set `xpinstall.signatures.required` to `false`. Firefox then accepts
    unsigned extensions in general, so be careful what you install.
 3. Open `about:addons`, click the gear, then **Install Add-on From File**, and choose the `.xpi`.
