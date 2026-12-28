@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use crate::{Answer, DownloadState, Item, Kind, MB, Priority, World, now, read};
 
 /// Known to have videos; everything else is judged by its ending.
-const VIDEO_SITES: [&str; 3] = ["youtube.com/watch", "youtu.be/", "video.example.org/"];
+const VIDEO_SITES: [&str; 4] =
+    ["youtube.com/watch", "youtube.com/playlist", "youtu.be/", "video.example.org/"];
 
 pub struct Extras {
     pub status: EngineStatus,
