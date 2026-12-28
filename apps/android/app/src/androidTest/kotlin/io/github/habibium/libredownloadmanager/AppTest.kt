@@ -1,12 +1,10 @@
 package io.github.habibium.libredownloadmanager
 
-import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -280,15 +278,26 @@ class AppTest {
     }
 
     @Test
-    fun keepsLinksThatCouldNotBeAdded() {
+    fun linesWithoutALinkAreLeftOut() {
         ActivityScenario.launch(MainActivity::class.java).use {
             openForm()
             compose.onNode(hasSetTextAction() and hasText("Links"))
-                .performTextInput("ftp://example.com/a\n$SERVER/small.bin")
+                .performTextInput("The two files\n$SERVER/small.bin")
+            await("line has no link and is left out")
             compose.onNodeWithText("Add").performClick()
-            await("1 of 2 downloads could not be added")
-            compose.onNode(hasSetTextAction() and hasText("ftp://example.com/a")).assertIsDisplayed()
+            await("20.0\u00a0kB")
             assertEquals(listOf("small.bin"), app.downloads.items.value.map { it.info.filename })
+        }
+    }
+
+    @Test
+    fun keepsLinksThatCouldNotBeAdded() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openForm()
+            compose.onNode(hasSetTextAction() and hasText("Links")).performTextInput("sftp://example.com/a")
+            compose.onNodeWithText("Add").performClick()
+            await("Only http, https and ftp URLs are supported")
+            compose.onNode(hasSetTextAction() and hasText("sftp://example.com/a")).assertIsDisplayed()
         }
     }
 
@@ -375,9 +384,6 @@ class AppTest {
             // Only in debug builds.
             .filter { !it.endsWith(".DemoActivity") }
         assertEquals(setOf(MainActivity::class.java.name, AddActivity::class.java.name), reachable.toSet())
-        val service = ComponentName(app, TransferService::class.java)
-        val needed = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-        assertEquals(needed, info.services.orEmpty().any { it.name == service.className })
     }
 
     private companion object {

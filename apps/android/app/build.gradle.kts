@@ -227,7 +227,7 @@ fun CargoTask.useWorkspace() {
     sources.from(
         workspace.file("Cargo.toml"),
         workspace.file("Cargo.lock"),
-        listOf("ldm-ffi", "ldm-engine", "ldm-types").map { crate ->
+        listOf("ldm-ffi", "ldm-engine", "ldm-types", "ldm-media", "ldm-torrent", "ldm-archive").map { crate ->
             workspace.dir("crates/$crate").map { it.asFileTree.matching { exclude("tests/**") } }
         },
     )

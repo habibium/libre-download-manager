@@ -4,10 +4,16 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadState
 import java.io.File
+import java.io.Closeable
 import java.io.FileInputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 
@@ -54,4 +60,44 @@ suspend fun clearDownloads() {
     val engine = app.downloads.engine()
     engine.list().forEach { engine.remove(it.id, deleteFile = true) }
     app.preferences.setUnmeteredOnly(false)
+}
+
+/** Answers on this device, for what the test server of the repository does not have. */
+class LittleServer : Closeable {
+    class Answer(val content: ByteArray, val type: String = "application/octet-stream", val status: String = "200 OK", val headers: String = "")
+
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val address = "http://127.0.0.1:${socket.localPort}"
+
+    /** Gets the path and all headers. */
+    @Volatile
+    var answer: (String, List<String>) -> Answer = { _, _ -> missing }
+    val missing = Answer(ByteArray(0), status = "404 Not Found")
+
+    init {
+        thread(isDaemon = true) {
+            while (true) {
+                val client = try {
+                    socket.accept()
+                } catch (_: IOException) {
+                    return@thread
+                }
+                thread(isDaemon = true) { runCatching { client.use(::serve) } }
+            }
+        }
+    }
+
+    private fun serve(client: Socket) {
+        val lines = generateSequence(client.getInputStream().bufferedReader()::readLine).takeWhile { it.isNotEmpty() }.toList()
+        val answer = answer(lines.first().split(' ')[1], lines.drop(1))
+        val head = "HTTP/1.1 ${answer.status}\r\nContent-Type: ${answer.type}\r\nContent-Length: ${answer.content.size}\r\n" +
+            "${answer.headers}Connection: close\r\n\r\n"
+        client.getOutputStream().run {
+            write(head.toByteArray())
+            write(answer.content)
+            flush()
+        }
+    }
+
+    override fun close() = socket.close()
 }
