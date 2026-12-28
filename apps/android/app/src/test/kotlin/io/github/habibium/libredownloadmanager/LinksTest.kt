@@ -1,5 +1,7 @@
 package io.github.habibium.libredownloadmanager
 
+import io.github.habibium.libredownloadmanager.engine.Link
+import io.github.habibium.libredownloadmanager.engine.LinkKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,6 +15,8 @@ class LinksTest {
             "https://example.com",
             "http://example.com/a.iso?x=1#f",
             "HTTPS://EXAMPLE.COM/a",
+            "ftp://example.com/a",
+            "FTPS://example.com/a",
             "http://[::1]:80/",
             "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=a",
             "MAGNET:?dn=x&xt=urn:btmh:1220abcd",
@@ -22,7 +26,8 @@ class LinksTest {
         for (other in listOf(
             "",
             "example.com/a",
-            "ftp://example.com/a",
+            "ftp://",
+            "sftp://example.com/a",
             "https://",
             "https:///a",
             "https://a b",
@@ -69,6 +74,14 @@ class LinksTest {
         assertNull(Links.only("see https://a.test/1"))
         assertNull(Links.only("https://a.test/1\npassword"))
         assertNull(Links.only(" \n "))
+    }
+
+    @Test
+    fun aLinkHasTheBestNameThereIs() {
+        assertEquals("a.zip", Link("https://a.test/a.zip?x", LinkKind.FILE, "a.zip", null, "Download").title)
+        assertEquals("Contact", Link("https://a.test/contact", LinkKind.PAGE, null, null, "Contact").title)
+        assertEquals("Free Film", Links.guess("magnet:?xt=urn:btih:abc&dn=Free+Film").title)
+        assertEquals("https://a.test/", Links.guess("https://a.test/").title)
     }
 
     @Test

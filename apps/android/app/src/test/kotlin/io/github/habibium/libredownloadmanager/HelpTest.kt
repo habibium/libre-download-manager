@@ -2,6 +2,7 @@ package io.github.habibium.libredownloadmanager
 
 import io.github.habibium.libredownloadmanager.engine.DownloadState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -23,6 +24,11 @@ class HelpTest {
             "the file keeps changing on the server" to Step.StartOver,
             "the file does not match its SHA-256 checksum" to Step.StartOver,
             "the server redirects in circles" to Step.OpenWebsite,
+            "the server refuses the name or password (401 Unauthorized)" to Step.AddLogin,
+            "the server wants a name and a password (530)" to Step.AddLogin,
+            "the saved password is only sent over a secure connection (401 Unauthorized)" to Step.EnterLink,
+            "the proxy wants a name and a password" to Step.CheckProxy,
+            "the proxy cannot be reached: 10.0.0.1 does not answer" to Step.CheckProxy,
             "the certificate of example.com has expired" to Step.Retry,
             "cannot find the server example.com" to Step.Retry,
             "nobody who has this file is online right now (tracker example.org: the server answered 404 Not Found)" to Step.Retry,
@@ -40,8 +46,22 @@ class HelpTest {
     fun withoutALinkNothingNeedsOne() {
         for (error in listOf("the download folder is not available", "the server answered 403 Forbidden", "the server redirects in circles")) {
             val failed = download(1, state = DownloadState.FAILED).copy(url = "", error = error)
-            assertEquals(error, listOf(Step.Retry), Help.of(failed).steps)
+            assertFalse(error, Help.of(failed).steps.any { it == Step.OpenLink || it == Step.OpenWebsite })
         }
+        val refused = download(1, state = DownloadState.FAILED).copy(url = "", error = "the server redirects in circles")
+        assertEquals(listOf(Step.Retry), Help.of(refused).steps)
+    }
+
+    @Test
+    fun anExpiredLinkIsReplaced() {
+        val expired = download(1, state = DownloadState.FAILED).copy(needsNewLink = true, error = "the server answered 403 Forbidden")
+        assertEquals(listOf(Step.EnterLink, Step.OpenWebsite, Step.Retry), Help.of(expired).steps)
+        val withPage = expired.copy(page = "https://a.test/page")
+        assertEquals(Step.GetNewLink, Help.of(withPage).steps.first())
+        assertEquals(R.string.help_awaited, Help.of(withPage, isAwaited = true).text)
+        val login = expired.copy(error = "the server refuses the name or password (401 Unauthorized)")
+        assertEquals(listOf(Step.AddLogin, Step.EnterLink), Help.of(login).steps.filter { it == Step.AddLogin || it == Step.EnterLink })
+        assertEquals(Step.AddLogin, Help.of(login).steps.first())
     }
 
     @Test

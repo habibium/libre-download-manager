@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 class Downloads(
     private val context: Context,
     private val scope: CoroutineScope,
+    proxy: Flow<SystemProxy?>,
     /** Whether the engine may use the network now. */
     mayRun: Flow<Boolean>,
     onEnded: (Download) -> Unit,
@@ -53,6 +54,8 @@ class Downloads(
 
     val items get() = list.items
     val busy get() = list.busy
+    val status get() = list.status
+    val nextStart get() = list.nextStart
 
     /** Unknown until the engine is open. */
     val settings: StateFlow<Settings?> = mutableSettings
@@ -63,7 +66,14 @@ class Downloads(
     /** What went wrong with something the user asked for. */
     val messages = messageQueue.receiveAsFlow()
 
+    fun lookAtClock() = list.lookAtClock()
+
     init {
+        scope.launch {
+            combine(openEngine.filterNotNull(), proxy, ::Pair).collect { (engine, proxy) ->
+                engine.setSystemProxy(proxy?.address, proxy?.bypass.orEmpty())
+            }
+        }
         scope.launch {
             combine(openEngine.filterNotNull(), mayRun.distinctUntilChanged(), ::Pair).collectLatest { (engine, mayRun) ->
                 if (mayRun) {
@@ -163,6 +173,14 @@ class Downloads(
         return Removal(ids, pausing).also { removal = it }
     }
 
+    /** For which the user is looking for a new link in the browser. */
+    val awaited = MutableStateFlow<ULong?>(null)
+
+    suspend fun renew(id: ULong, link: String) {
+        engine().renew(id, AddRequest(url = link))
+        awaited.compareAndSet(id, null)
+    }
+
     private suspend fun succeeds(action: suspend EngineInterface.() -> Unit) = try {
         engine().action()
         true
@@ -212,5 +230,9 @@ val EngineException.reason: String
         is EngineException.Invalid -> reason
         is EngineException.Rejected -> reason
         is EngineException.WrongState -> reason
+        is EngineException.Known -> reason
+        is EngineException.NoMedia -> reason
+        is EngineException.NeedsLogin -> reason
+        is EngineException.NoTools -> reason
         is EngineException.Io -> reason
     }.replaceFirstChar(Char::titlecase)
