@@ -70,8 +70,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun VideoCard(
     video: VideoDraft,
-    /** Without knowing what there is. */
-    canBeAdded: Boolean,
     onSubtitles: () -> Unit,
     onEntries: () -> Unit,
 ) = Surface(
@@ -87,7 +85,7 @@ fun VideoCard(
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             Column {
                 Text(stringResource(R.string.looking_for_video), style = MaterialTheme.typography.bodyLarge)
-                if (canBeAdded) Note(stringResource(R.string.looking_text))
+                Note(stringResource(R.string.looking_text))
             }
         }
         is VideoDraft.Progress.Failed -> Failure(progress.error, video::lookAgain)

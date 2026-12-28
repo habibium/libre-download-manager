@@ -356,7 +356,7 @@
 
     <!-- Videos -->
     <string name="looking_for_video">Looking for the video…</string>
-    <string name="looking_text">You can also add it now, with the quality from the settings</string>
+    <string name="looking_text">You need not wait to add it</string>
     <string name="add_saves_page">“Add” saves the page itself.</string>
     <string name="video_needs_login">This app cannot log in to sites with videos.</string>
     <string name="wants_proof">The site wants to know that you are not a robot</string>

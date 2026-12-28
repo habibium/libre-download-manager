@@ -85,6 +85,18 @@ class LinksTest {
     }
 
     @Test
+    fun passwordsAreNotShown() {
+        for ((link, shown) in listOf(
+            "ftp://anna:p@ss@files.test:21/a.zip" to "ftp://anna:•••@files.test:21/a.zip",
+            "https://anna@files.test/a" to "https://anna@files.test/a",
+            "https://anna:@files.test/a" to "https://anna:@files.test/a",
+            "https://files.test:80/a:b@c" to "https://files.test:80/a:b@c",
+            "magnet:?xt=urn:btih:abc" to "magnet:?xt=urn:btih:abc",
+        )) assertEquals(shown, Links.withoutPassword(link))
+        assertEquals("https://anna:•••@files.test/", Links.guess("https://anna:secret@files.test/").title)
+    }
+
+    @Test
     fun linesKeepWhatWasTyped() {
         assertEquals(listOf("ftp://a.test/1", "hello world"), Links.lines(" ftp://a.test/1\n\nhello world \nftp://a.test/1"))
     }

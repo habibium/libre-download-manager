@@ -14,6 +14,7 @@ import io.github.habibium.libredownloadmanager.engine.MediaQuality
 import io.github.habibium.libredownloadmanager.engine.MediaRequest
 import io.github.habibium.libredownloadmanager.engine.MediaSettings
 import io.github.habibium.libredownloadmanager.engine.Subtitle
+import kotlinx.coroutines.CompletableDeferred
 
 /** One choice for picture and sound. The format for old devices is a switch of its own. */
 sealed interface VideoQuality {
@@ -94,8 +95,14 @@ class VideoDraft(val link: String, private val engine: suspend () -> EngineInter
     /** Of a list, by index. */
     var chosen by mutableStateOf(emptySet<Int>())
 
+    private var answered = CompletableDeferred<Unit>()
+
+    /** Returns once it is known what there is. */
+    suspend fun settled() = answered.await()
+
     /** Takes several seconds, and ends when it is cancelled. */
     suspend fun look() {
+        if (answered.isCompleted) answered = CompletableDeferred()
         progress = Progress.Looking
         progress = try {
             engine().inspectMedia(link, emptyList()).let { found ->
@@ -107,6 +114,7 @@ class VideoDraft(val link: String, private val engine: suspend () -> EngineInter
         } catch (error: EngineException) {
             Progress.Failed(error)
         }
+        answered.complete(Unit)
     }
 
     fun lookAgain() {
@@ -162,7 +170,7 @@ class VideoDraft(val link: String, private val engine: suspend () -> EngineInter
         // Nobody knows which subtitles the videos of a list have.
         val wanted = if (isList && found?.subtitles.isNullOrEmpty()) settings.subtitles else subtitles.toList()
         val request = options.copy(media = quality.request(playsEverywhere, wanted))
-        if (found == null) return listOf(Adder.Item(link, request.copy(url = link)))
+        if (found == null) return listOf(Adder.Item(Links.withoutPassword(link), request.copy(url = link)))
         if (!isList) return listOf(Adder.Item(found.title.ifEmpty { link }, request.copy(url = found.url)))
         return chosen.sorted().map { index ->
             val entry = found.entries[index]

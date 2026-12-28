@@ -42,6 +42,16 @@ object Links {
             text.none { it.isWhitespace() || it.isISOControl() }
     }
 
+    /** For the screen. An address may hold a password, and somebody may look over the shoulder. */
+    fun withoutPassword(link: String): String {
+        val start = link.indexOf("://").takeIf { it >= 0 }?.plus(3) ?: return link
+        val authority = link.substring(start).takeWhile { it !in "/?#" }
+        val end = authority.lastIndexOf('@')
+        val colon = authority.indexOf(':')
+        if (colon < 0 || colon + 1 >= end) return link
+        return link.substring(0, start + colon + 1) + "•••" + link.substring(start + end)
+    }
+
     /** What can be said about a line before the engine has read it. */
     fun guess(line: String) = Link(line, if (isTorrent(line)) LinkKind.TORRENT else LinkKind.FILE, null, null, "")
 
@@ -62,4 +72,4 @@ object Links {
 val Link.title: String
     get() = filename?.ifEmpty { null }
         ?: (if (kind == LinkKind.TORRENT) Links.torrentName(url) else null)
-        ?: label.ifEmpty { url }
+        ?: label.ifEmpty { Links.withoutPassword(url) }

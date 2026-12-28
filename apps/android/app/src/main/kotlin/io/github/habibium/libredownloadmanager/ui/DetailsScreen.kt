@@ -64,6 +64,7 @@ import io.github.habibium.libredownloadmanager.DownloadItem
 import io.github.habibium.libredownloadmanager.FileTree
 import io.github.habibium.libredownloadmanager.Format
 import io.github.habibium.libredownloadmanager.Help
+import io.github.habibium.libredownloadmanager.Links
 import io.github.habibium.libredownloadmanager.LocalNetwork
 import io.github.habibium.libredownloadmanager.Moments
 import io.github.habibium.libredownloadmanager.R
@@ -556,7 +557,9 @@ private fun PeerRow(peer: Peer, index: Int, count: Int) = Item(index, count) {
     }
 }
 
-private class Fact(@param:StringRes val name: Int, val value: String, val copies: Boolean = false)
+private class Fact(@param:StringRes val name: Int, val value: String, val copies: Boolean = false) {
+    val shown get() = if (copies) Links.withoutPassword(value) else value.keepUnits()
+}
 
 private fun LazyListScope.about(info: Download, details: DownloadDetails, actions: Actions) {
     heading("about", R.string.about_title) { null }
@@ -579,7 +582,7 @@ private fun LazyListScope.about(info: Download, details: DownloadDetails, action
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(fact.value.let { if (fact.copies) it else it.keepUnits() }, style = MaterialTheme.typography.bodyLarge)
+                        Text(fact.shown, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

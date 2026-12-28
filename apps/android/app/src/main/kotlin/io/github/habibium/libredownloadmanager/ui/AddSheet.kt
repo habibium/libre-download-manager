@@ -278,7 +278,6 @@ private fun ColumnScope.AddFields(
         if (video != null) {
             VideoCard(
                 video,
-                canBeAdded = !form.waitsForVideo,
                 onSubtitles = { onDetour(Detour.Subtitles(video)) },
                 onEntries = { onDetour(Detour.Entries(video)) },
             )
@@ -434,8 +433,8 @@ private fun ColumnScope.LinkList(links: List<Link>, onDone: () -> Unit) {
         items(links) { link ->
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 Text(link.title, style = MaterialTheme.typography.bodyMedium.asName())
-                if (link.title != link.url) {
-                    Text(link.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (link.title != Links.withoutPassword(link.url)) {
+                    Text(Links.withoutPassword(link.url), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

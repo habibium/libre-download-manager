@@ -60,7 +60,7 @@ data class Help(@param:StringRes val text: Int, val steps: List<Step>) {
                 // Goes on with what a tracker has answered, so it comes first.
                 error.startsWith("nobody") -> Help(R.string.help_nobody, Step.Retry)
                 // The proxy may want a name and a password as well, or not reach a server.
-                says("the proxy") -> Help(R.string.help_proxy, Step.CheckProxy, Step.Retry)
+                says("the proxy") || status == 407 -> Help(R.string.help_proxy, Step.CheckProxy, Step.Retry)
                 says("only sent over a secure connection") -> Help(R.string.help_insecure, Step.EnterLink, Step.OpenLink)
                 says("name or password", "name and a password") || status == 401 ->
                     Help(R.string.help_password, Step.AddLogin, Step.OpenLink, Step.Retry)

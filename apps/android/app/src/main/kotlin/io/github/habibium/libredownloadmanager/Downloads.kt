@@ -167,7 +167,11 @@ class Downloads(
     }
 
     /** Entries that the user has removed but can still bring back. */
-    class Removal internal constructor(val ids: Set<ULong>, internal val pausing: Deferred<List<ULong>>)
+    class Removal internal constructor(
+        val ids: Set<ULong>,
+        /** As they were before. */
+        internal val pausing: Deferred<List<Download>>,
+    )
 
     private var removal: Removal? = null
 
@@ -177,8 +181,8 @@ class Downloads(
         val ids = downloads.mapTo(HashSet()) { it.id }
         list.hide(ids)
         // To pause a torrent that is complete would end its seeding.
-        val running = downloads.filter { it.canPause && it.state != DownloadState.SEEDING }.map { it.id }
-        val pausing = scope.async { running.filter { id -> succeeds { pause(id) } } }
+        val running = downloads.filter { it.canPause && it.state != DownloadState.SEEDING }
+        val pausing = scope.async { running.filter { succeeds { pause(it.id) } } }
         return Removal(ids, pausing).also { removal = it }
     }
 
@@ -201,7 +205,20 @@ class Downloads(
         if (this.removal !== removal) return
         this.removal = null
         list.show(removal.ids)
-        scope.launch { removal.pausing.await().forEach { id -> succeeds { resume(id) } } }
+        scope.launch {
+            for (before in removal.pausing.await()) {
+                succeeds { if (before.state == DownloadState.QUEUED) putBack(before) else resume(before.id) }
+            }
+        }
+    }
+
+    /**
+     * With the time it had. "Resume" would start it right now, also outside of the hours for downloads, and the engine takes
+     * what is paused back into the queue only with a time that is still to come.
+     */
+    private suspend fun EngineInterface.putBack(before: Download) {
+        setStartAt(before.id, (System.currentTimeMillis() / 1000 + 60).toULong())
+        setStartAt(before.id, before.startAt)
     }
 
     /** Does nothing if [removal] is not the last one any more. */

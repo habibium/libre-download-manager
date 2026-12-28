@@ -27,6 +27,7 @@ class HelpTest {
             "the server refuses the name or password (401 Unauthorized)" to Step.AddLogin,
             "the server wants a name and a password (530)" to Step.AddLogin,
             "the saved password is only sent over a secure connection (401 Unauthorized)" to Step.EnterLink,
+            "the server answered 407 Proxy Authentication Required" to Step.CheckProxy,
             "the proxy wants a name and a password" to Step.CheckProxy,
             "the proxy cannot be reached: 10.0.0.1 does not answer" to Step.CheckProxy,
             "the certificate of example.com has expired" to Step.Retry,

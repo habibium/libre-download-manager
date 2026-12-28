@@ -77,7 +77,9 @@ class AddActivity : ComponentActivity() {
 
     private fun take(new: Offer, @StringRes otherwise: Int = R.string.no_link_shared) {
         if (!new.isEmpty) {
-            offer = if (abandoned) new else offer + new
+            // Until the engine is open, nobody could have answered the last one.
+            val hadAnswer = App.of(this).downloads.settings.value != null
+            offer = if (abandoned && hadAnswer) new else offer + new
         } else if (offer.isEmpty) {
             Toast.makeText(this, otherwise, Toast.LENGTH_LONG).show()
             finish()

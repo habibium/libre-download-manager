@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.App
+import io.github.habibium.libredownloadmanager.Links
 import io.github.habibium.libredownloadmanager.LocalNetwork
 import io.github.habibium.libredownloadmanager.PageForm
 import io.github.habibium.libredownloadmanager.R
@@ -287,7 +288,7 @@ private fun LinkRow(row: PageForm.Row, chosen: Boolean, onToggle: () -> Unit) {
         Checkbox(chosen, onCheckedChange = null)
         Column(Modifier.weight(1f)) {
             Text(link.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge.asName())
-            val more = link.label.takeIf { it.isNotEmpty() && it != link.title } ?: link.url.takeIf { it != link.title }
+            val more = link.label.takeIf { it.isNotEmpty() && it != link.title } ?: Links.withoutPassword(link.url).takeIf { it != link.title }
             if (more != null) {
                 Text(
                     more,

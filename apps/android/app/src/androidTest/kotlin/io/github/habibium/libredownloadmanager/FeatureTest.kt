@@ -122,6 +122,19 @@ class FeatureTest {
     }
 
     @Test
+    fun aRemovedPlanComesBackAsItWas() = runBlocking<Unit> {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val start = (System.currentTimeMillis() / 1000).toULong() + 3600u
+            val id = app.downloads.add(AddRequest("$SERVER/small.bin", startAt = start))
+            await("Starts ")
+            menuOf("small.bin", "Remove from list")
+            awaitHere(id, DownloadState.PAUSED)
+            compose.onNodeWithText("Undo").performClick()
+            awaitHere(id, "the same plan") { it.state == DownloadState.QUEUED && it.startAt == start }
+        }
+    }
+
+    @Test
     fun aPlanCanBeMadeAndDropped() = runBlocking<Unit> {
         ActivityScenario.launch(MainActivity::class.java).use {
             val id = app.downloads.add(AddRequest("$SERVER/slow.bin", filename = "later.bin", speedLimit = 200_000u))

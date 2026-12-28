@@ -154,12 +154,9 @@ class AddForm(
     val areMirrorsValid get() = otherAddresses.all(Links::isWebLink)
     private val speedLimit get() = if (isLimited) SpeedLimit.parse(limit.text.toString()) else 0uL
 
-    /** Until then, nobody knows whether to fetch a video or to save the page. */
-    val waitsForVideo get() = video?.progress == VideoDraft.Progress.Looking && single?.kind != LinkKind.MEDIA
-
     val canSubmit
         get() = count > 0 && speedLimit != null && (!isSingleFile || isChecksumValid && areMirrorsValid) &&
-            video?.canBeAdded != false && !waitsForVideo
+            video?.canBeAdded != false
 
     /** Where the settings put it, which the folder alone does not say. */
     sealed interface Place {
@@ -268,10 +265,14 @@ class AddForm(
 
     /**
      * What failed stays in the form. [blocked] tells which links the system keeps out of reach and why, or null if the
-     * user has thought better of it.
+     * user has thought better of it. Null as well if there is something to choose that nobody could know of before.
      */
     suspend fun submit(blocked: suspend (List<String>) -> Map<String, String>?): Adder.Outcome? {
         if (!isRead) read()
+        video?.takeIf { it.progress == VideoDraft.Progress.Looking }?.let { draft ->
+            draft.settled()
+            if (draft.preview == null || draft.isList) return null
+        }
         val items = items()
         val outOfReach = blocked(links.map { it.url }) ?: return null
         val (stuck, free) = items.partition { it.request.url in outOfReach }

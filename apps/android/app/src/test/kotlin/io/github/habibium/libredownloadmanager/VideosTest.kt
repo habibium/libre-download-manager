@@ -9,6 +9,9 @@ import io.github.habibium.libredownloadmanager.engine.MediaFormat
 import io.github.habibium.libredownloadmanager.engine.MediaRequest
 import io.github.habibium.libredownloadmanager.engine.MediaSettings
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,14 +110,41 @@ class VideosTest {
         assertNull(added.unpack)
     }
 
+    /** Adds before anybody knows what is there, which comes a moment later. */
+    private suspend fun TestScope.addAtOnce(link: String, look: Look = Look.Nowhere): Pair<AddForm, Adder.Outcome?> {
+        val state = MutableStateFlow(sampleSettings.copy(media = settings(height = 720)))
+        val form = AddForm({ engine }, engine::addNew, state, TextFieldState(link), Offer(listOf(link), look = look)) { true }
+        form.guess()
+        form.read()
+        var outcome: Adder.Outcome? = null
+        val adding = launch { outcome = form.submitFreely() }
+        runCurrent()
+        assertTrue("it waits", adding.isActive && engine.added.isEmpty())
+        form.video!!.look()
+        adding.join()
+        return form to outcome
+    }
+
     @Test
     fun whoeverIsQuickGetsTheUsualQuality() = runTest {
-        val state = MutableStateFlow(sampleSettings.copy(media = settings(height = 720)))
-        val form = AddForm({ engine }, engine::addNew, state, TextFieldState("https://video.test/1")) { true }
-        form.guess()
-        assertEquals(1, form.submitFreely()?.added?.size)
-        assertEquals(wish(height = 720), engine.added.single().media)
-        assertEquals(0, engine.looks)
+        assertEquals(1, addAtOnce("https://video.test/1").second?.added?.size)
+        assertEquals(wish(height = 480), engine.added.single().media)
+    }
+
+    @Test
+    fun whoeverIsQuickIsAskedAgainIfThereAreSeveral() = runTest {
+        engine.media = Result.success(clip.copy(title = "Course", entries = listOf(MediaEntry("https://video.test/1", "One", null))))
+        val (form, outcome) = addAtOnce("https://video.test/list")
+        assertNull(outcome)
+        assertTrue(engine.added.isEmpty())
+        assertEquals("now that they are seen", 1, form.submitFreely()?.added?.size)
+    }
+
+    @Test
+    fun whoeverIsQuickDoesNotGetThePageInstead() = runTest {
+        engine.media = Result.failure(EngineException.NoMedia("there is no video on this page"))
+        assertNull(addAtOnce("https://a.test/page", Look.OnPages).second)
+        assertTrue(engine.added.isEmpty())
     }
 
     @Test
@@ -156,17 +186,6 @@ class VideosTest {
         form.submitFreely()
         assertEquals(wish(), engine.added.single().media)
         assertEquals(clip.url, engine.added.single().url)
-    }
-
-    @Test
-    fun whetherAPageHasAVideoIsAwaited() = runTest {
-        val offer = Offer(listOf("https://a.test/page"), look = Look.OnPages)
-        val form = AddForm({ engine }, engine::addNew, MutableStateFlow(sampleSettings), TextFieldState("https://a.test/page"), offer) { true }
-        form.guess()
-        form.read()
-        assertFalse("it could be saved as a page by mistake", form.canSubmit)
-        form.video!!.look()
-        assertTrue(form.canSubmit)
     }
 
     @Test
