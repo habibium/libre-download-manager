@@ -8,6 +8,7 @@ mod relocate;
 mod renew;
 mod torrents;
 mod trackers;
+mod trial;
 mod unpacking;
 
 use std::cmp::Reverse;
@@ -135,6 +136,8 @@ pub struct Timing {
     /// How long a command waits until a transfer that it stops has saved everything. A drive that hangs
     /// must not keep somebody from using the others.
     pub ending: Duration,
+    /// After this time, a download is not suspected any more of taking the engine down with it.
+    pub trial: Duration,
 }
 
 impl Default for Timing {
@@ -145,6 +148,7 @@ impl Default for Timing {
             backoff_base: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
             ending: Duration::from_secs(30),
+            trial: Duration::from_secs(30),
         }
     }
 }
@@ -226,6 +230,8 @@ struct State {
     sent_since: u64,
     previews: Vec<torrents::Preview>,
     plans: planning::Plans,
+    /// [`Timing::trial`]
+    trial: Duration,
 }
 
 struct Entry {
@@ -375,6 +381,7 @@ impl Engine {
                 sent_since: 0,
                 previews: Vec::new(),
                 plans,
+                trial: config.timing.trial,
             }),
             store: RwLock::new(store),
             save_lanes: Default::default(),
@@ -906,6 +913,7 @@ impl Inner {
                 .values()
                 .filter(|entry| entry.record.state == DownloadState::Queued && entry.live.is_none())
                 .filter(|entry| !entry.is_moving() && !state.has_to_wait(&entry.record))
+                .filter(|entry| !state.waits_for_trial(&entry.record))
                 .min_by_key(|entry| {
                     // Among those that have yielded, the priority would always bring back the same one.
                     let priority = (!entry.has_yielded).then_some(entry.record.priority);
@@ -939,6 +947,9 @@ impl Inner {
         };
         let ids: Vec<_> = state.downloads.values().filter(is_resting).map(|entry| entry.record.id).collect();
         for id in &ids {
+            if state.downloads.get(id).is_some_and(|entry| state.waits_for_trial(&entry.record)) {
+                continue;
+            }
             if let Some(entry) = state.downloads.get_mut(id) {
                 self.start(entry);
             }
@@ -949,6 +960,7 @@ impl Inner {
     }
 
     fn start(self: &Arc<Self>, entry: &mut Entry) {
+        entry.record.starts = entry.record.starts.saturating_add(1);
         if entry.record.torrent.is_some() {
             return self.start_torrent(entry);
         }
@@ -972,6 +984,8 @@ impl Inner {
 
         let inner = self.clone();
         self.runtime.spawn(async move {
+            // The start has to be known before anything can go wrong.
+            let _ = inner.save(id).await;
             let handle = Handle { inner: inner.clone(), id };
             let transfer = Transfer::new(handle, shared, inner.limiter.clone(), stopped);
             let outcome = match transfer.run(initial).await {
@@ -1002,7 +1016,7 @@ impl Inner {
             if let Some(entry) = state.downloads.get_mut(&id) {
                 let then = entry.live.take().map_or(DownloadState::Paused, |live| live.then);
                 let record = &mut entry.record;
-                record.error = None;
+                (record.error, record.starts) = (None, 0);
                 match outcome {
                     Outcome::Completed => {
                         record.state = DownloadState::Completed;
@@ -1478,6 +1492,7 @@ fn recover(record: &mut Record) {
     if record.state.is_active() && !record.handed_over {
         record.state = DownloadState::Queued;
     }
+    record.give_up_after_crashes();
     if !record.finalizing {
         return;
     }

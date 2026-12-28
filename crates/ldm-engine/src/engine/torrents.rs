@@ -751,6 +751,7 @@ impl Inner {
 
         let inner = self.clone();
         self.runtime.spawn(async move {
+            let _ = inner.save(id).await;
             let outcome = inner.run_torrent(id, live, stopped, is_seeding).await;
             inner.torrent_ended(id, outcome).await;
             drop(running);
@@ -952,7 +953,7 @@ impl Inner {
                 if let Some(numbers) = numbers.filter(|numbers| numbers.total > 0) {
                     (torrent.downloaded, torrent.total) = (numbers.downloaded, Some(numbers.total));
                 }
-                record.error = None;
+                (record.error, record.starts) = (None, 0);
                 let will_go_on =
                     then == DownloadState::Queued && matches!(outcome, Ok(TorrentOutcome::Stopped));
                 record.state = match outcome {

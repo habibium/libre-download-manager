@@ -67,6 +67,7 @@ pub fn config(root: &Path) -> EngineConfig {
         backoff_base: Duration::from_millis(50),
         backoff_max: Duration::from_millis(500),
         ending: Duration::from_secs(20),
+        trial: Duration::from_secs(2),
     };
     config.plan_timing = PlanTiming { check: Duration::from_millis(20), countdown: Duration::from_secs(60) };
     config

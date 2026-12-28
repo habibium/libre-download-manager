@@ -347,6 +347,7 @@ Whoever made an archive is a stranger, so `ldm-archive` keeps to these rules:
 | Links | They are made at the very end, so nothing is written through one. Those that lead out of the folder are left out, and those that go up after another name, because that could be a link itself |
 | Hard links | Only to files from the same archive |
 | Devices, pipes | Left out |
+| Whatever follows the end of an archive | Not unpacked, and counted as left out, so the archive is not deleted |
 | The same name twice | The second one gets a number |
 | Size | At most 200 times the archive or 10 GB, whichever is more, and never more than there is space. What an archive says about itself is checked before the first file, and counted all the same |
 | Number of files | At most a million, and 10,000 plus one for every 20 bytes of the archive |
@@ -464,6 +465,12 @@ other programs. Looking at a page may take 75 seconds and ends when the browser 
 download of the browser waits for has 10.
 
 ## Surviving a crash
+
+**When a download is to blame.** An answer that nobody has thought of could end the engine, and end it again at every
+start. So each start is counted and saved before anything happens (`trial.rs`), and forgotten when the download has
+ended in any way or has run for 30 seconds; a page with a video gets three minutes. Whatever still has a count at the
+next start is a suspect. Suspects start one after the other, so that it turns out who it is, and after three starts
+without an end the download is paused and says why. A regular end, or a loss of power later on, never counts.
 
 Every two seconds the engine syncs the partial file and then saves which ranges are on disk, in this
 order, so the saved state never claims bytes that could be lost. After a restart it continues from

@@ -177,6 +177,9 @@ pub(crate) struct Record {
     /// Another downloader is fetching the missing pieces.
     #[serde(default)]
     pub handed_over: bool,
+    /// In a row, and none of them has come to an end yet.
+    #[serde(default)]
+    pub starts: u8,
     #[serde(default)]
     pub priority: Priority,
     /// Given by the user.
@@ -299,6 +302,7 @@ impl Record {
             queue_position,
             finalizing: false,
             handed_over: false,
+            starts: 0,
             priority: Priority::Normal,
             checksum: None,
             published: None,
