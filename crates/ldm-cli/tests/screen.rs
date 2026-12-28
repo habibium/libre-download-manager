@@ -302,23 +302,25 @@ fn a_shell_can_stop_and_continue_it() {
         .env("BASH_SILENCE_DEPRECATION_WARNING", "1");
     shell.env("HISTFILE", "");
     let mut screen = Pty::start(shell, 80, 24);
-    screen.wait_for("ready>");
+    // Older prompts stay on the screen.
+    let is_ready = |text: &str| text.trim_end().ends_with("ready>");
+    screen.wait_until("the prompt", is_ready);
     for _ in 0..2 {
         screen.send(format!("{LDM} tui\r"));
         screen.wait_for("No downloads");
         screen.send("\x1a");
-        screen.wait_until("the shell", |text| text.contains("Stopped") && !text.contains("No downloads"));
+        screen.wait_until("the shell", |text| text.contains("Stopped") && is_ready(text));
         // In the modes that the shell had set.
         screen.send("stty -a | tr ';' '\\n' | grep -c ' icanon\\|^icanon\\| echo '\r");
         screen.wait_until("the modes of the shell", |text| {
-            text.lines().any(|line| line.trim() == "1" || line.trim() == "2")
+            is_ready(text) && text.lines().any(|line| line.trim() == "1" || line.trim() == "2")
         });
         screen.send("fg\r");
         screen.wait_until("the screen", |text| text.contains("No downloads") && !text.contains("ready>"));
         screen.send("q");
-        screen.wait_until("the end", |text| !text.contains("No downloads") && text.contains("ready>"));
+        screen.wait_until("the end", is_ready);
         screen.send("clear\r");
-        screen.wait_until("an empty screen", |text| !text.contains("Stopped"));
+        screen.wait_until("an empty screen", |text| !text.contains("Stopped") && is_ready(text));
     }
 }
 
