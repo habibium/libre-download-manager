@@ -156,7 +156,7 @@ impl Types {
 pub fn kind_name(link: &Link, settings: &Settings) -> String {
     let known = settings.categories.iter().find(|category| Some(&category.id) == link.category.as_ref());
     match (link.kind, known) {
-        (LinkKind::Media, _) => "Video".into(),
+        (LinkKind::Media, _) => "Video page".into(),
         (LinkKind::Torrent, _) => "Torrent".into(),
         (LinkKind::Page, _) => "Page".into(),
         (LinkKind::File, Some(category)) => clean(&category.name),
@@ -263,8 +263,8 @@ mod tests {
         let text = |line: &Line| line.iter().map(|span| span.text.as_str()).collect::<String>();
         let lines = lines("My\u{1b}[2J page", &found[..2], &Settings::default());
         assert_eq!(text(&lines[0]), "My\u{fffd}[2J page  2 links");
-        assert_eq!(text(&lines[1]), " 1  Videos  a.mp4       Get it");
-        assert_eq!(text(&lines[2]), " 2  Video   youtu.be/x  Get it");
+        assert_eq!(text(&lines[1]), " 1  Videos      a.mp4       Get it");
+        assert_eq!(text(&lines[2]), " 2  Video page  youtu.be/x  Get it");
         assert!(holds(&links[0], "GET") && holds(&links[2], "PDF") && !holds(&links[2], "mp4"));
     }
 }
