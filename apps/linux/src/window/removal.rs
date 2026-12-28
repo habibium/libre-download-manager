@@ -7,7 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{gio, glib};
-use ldm_ipc::protocol::{Cancel, Id, Pause, Remove, RemoveDownload, Resume};
+use ldm_ipc::protocol::{Cancel, Id, Pause, Remove, RemoveDownload, Resume, SetStartAt, StartAtParams};
 use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState};
 
 use super::Window;
@@ -18,8 +18,8 @@ const TIME_TO_UNDO: u32 = 7;
 pub struct Removal {
     ids: Vec<DownloadId>,
     index: HashSet<DownloadId>,
-    /// Were running, and go on after an undo.
-    paused: Vec<DownloadId>,
+    /// Were running or waiting, and do that again after an undo.
+    paused: Vec<Rc<DownloadInfo>>,
     /// Goes to the trash with it.
     file: Option<gio::File>,
     toast: adw::Toast,
@@ -66,13 +66,13 @@ impl Window {
 
     fn hide(&self, infos: &[Rc<DownloadInfo>], file: Option<gio::File>, title: &str) {
         self.commit_removal();
-        let paused: Vec<DownloadId> = infos
+        let paused: Vec<Rc<DownloadInfo>> = infos
             .iter()
             .filter(|info| info.state.can_pause() && info.state != DownloadState::Seeding)
-            .map(|info| info.id)
+            .cloned()
             .collect();
-        for &id in &paused {
-            self.send::<Pause>(Id { id });
+        for info in &paused {
+            self.send::<Pause>(Id { id: info.id });
         }
         let toast = adw::Toast::builder()
             .title(title)
@@ -107,11 +107,33 @@ impl Window {
 
     pub(super) fn undo_removal(&self) {
         let Some(removal) = self.imp().removal.take() else { return };
-        for id in removal.paused {
-            self.send::<Resume>(Id { id });
+        for info in removal.paused {
+            match info.state {
+                DownloadState::Queued => self.queue_again(&info),
+                _ => self.send::<Resume>(Id { id: info.id }),
+            }
         }
         removal.toast.dismiss();
         self.refilter();
+    }
+
+    /// With the time it had. "Resume" would start it right now, also outside of the hours, and the engine takes
+    /// what is paused back into the queue only with a time that is still to come.
+    fn queue_again(&self, info: &DownloadInfo) {
+        let soon = glib::real_time() as u64 / 1_000_000 + 60;
+        let (id, times) = (info.id, [Some(soon), info.start_at]);
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let engine = window.engine().clone();
+                for start_at in times {
+                    if let Err(message) = engine.call::<SetStartAt>(StartAtParams { id, start_at }).await {
+                        return window.show_message(&message);
+                    }
+                }
+            }
+        ));
     }
 
     /// Makes the last removal final. Does not wait for the engine, so it also works while the app exits.
