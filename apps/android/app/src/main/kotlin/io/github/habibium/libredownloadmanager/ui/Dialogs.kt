@@ -49,16 +49,17 @@ import io.github.habibium.libredownloadmanager.SpeedLimit
 
 /** [content] scrolls if the text is large or the screen low. */
 @Composable
-private fun QuestionDialog(
+fun QuestionDialog(
     title: String,
     confirm: String,
     dismiss: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    canConfirm: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     if (isWindowLow) {
-        LowDialog(title, confirm, dismiss, onConfirm, onDismiss, content)
+        LowDialog(title, confirm, dismiss, onConfirm, onDismiss, canConfirm, content)
         return
     }
     AlertDialog(
@@ -67,7 +68,7 @@ private fun QuestionDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { content() }
         },
-        confirmButton = { TextButton(onConfirm) { Text(confirm) } },
+        confirmButton = { TextButton(onConfirm, enabled = canConfirm) { Text(confirm) } },
         dismissButton = { TextButton(onDismiss) { Text(dismiss) } },
     )
 }
@@ -81,6 +82,7 @@ private fun LowDialog(
     dismiss: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    canConfirm: Boolean,
     content: @Composable () -> Unit,
 ) = BasicAlertDialog(onDismiss) {
     Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor) {
@@ -91,7 +93,7 @@ private fun LowDialog(
             }
             Row(Modifier.align(Alignment.End), Arrangement.spacedBy(8.dp)) {
                 TextButton(onDismiss) { Text(dismiss) }
-                TextButton(onConfirm) { Text(confirm) }
+                TextButton(onConfirm, enabled = canConfirm) { Text(confirm) }
             }
         }
     }
@@ -116,8 +118,9 @@ fun SpeedLimitDialog(
     onConfirm: (ULong) -> Unit,
     onDismiss: () -> Unit,
     title: String = stringResource(R.string.speed_limit),
+    canBeOff: Boolean = true,
 ) {
-    var limited by rememberSaveable { mutableStateOf(limit > 0uL) }
+    var limited by rememberSaveable { mutableStateOf(limit > 0uL || !canBeOff) }
     val value = rememberTextFieldState(SpeedLimit.format(if (limit > 0uL) limit else SpeedLimit.DEFAULT))
     QuestionDialog(
         title = title,
@@ -130,17 +133,20 @@ fun SpeedLimitDialog(
         onDismiss = onDismiss,
     ) {
         if (name != null) Text(name)
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(limited, role = Role.Switch, onValueChange = { limited = it }),
-            Arrangement.SpaceBetween,
-            Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.limit_speed), Modifier.weight(1f), MaterialTheme.colorScheme.onSurface)
-            Switch(limited, onCheckedChange = null)
-        }
+        if (canBeOff) SwitchLine(stringResource(R.string.limit_speed), limited) { limited = it }
         if (limited) SpeedField(value, showError = true)
     }
+}
+
+/** In a dialog, which has margins of its own. */
+@Composable
+fun SwitchLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
+    Arrangement.SpaceBetween,
+    Alignment.CenterVertically,
+) {
+    Text(label, Modifier.weight(1f).padding(end = 16.dp), MaterialTheme.colorScheme.onSurface)
+    Switch(checked, onCheckedChange = null)
 }
 
 /** One of several choices, which takes effect with the tap. */
@@ -159,7 +165,7 @@ fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, current: T, 
 }
 
 @Composable
-private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
@@ -202,30 +208,36 @@ fun PortDialog(port: Int, onConfirm: (Int) -> Unit, onDismiss: () -> Unit) {
 
 /** Addresses of services, one per line. */
 @Composable
-fun AddressesDialog(addresses: List<String>, onConfirm: (List<String>) -> Unit, onDismiss: () -> Unit) {
+fun AddressesDialog(
+    title: String,
+    explanation: String,
+    addresses: List<String>,
+    onConfirm: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val text = rememberTextFieldState(addresses.joinToString("\n"))
     val entered = Links.lines(text.text.toString())
-    val valid = entered.size <= MAX_PROXIES && entered.all { Links.isWebLink(it) && it.startsWith("https://", ignoreCase = true) }
+    val valid = entered.size <= MAX_ADDRESSES && entered.all { Links.isWebLink(it) && it.startsWith("https://", ignoreCase = true) }
     QuestionDialog(
-        title = stringResource(R.string.github_proxies),
+        title = title,
         confirm = stringResource(R.string.apply),
         dismiss = stringResource(R.string.dismiss),
         onConfirm = { if (valid) onConfirm(entered) },
         onDismiss = onDismiss,
     ) {
-        Text(stringResource(R.string.proxies_explanation))
+        Text(explanation)
         OutlinedTextField(
             state = text,
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.addresses)) },
             isError = !valid,
-            supportingText = { Text(stringResource(if (valid) R.string.one_per_line else R.string.addresses_invalid, MAX_PROXIES)) },
+            supportingText = { Text(stringResource(if (valid) R.string.one_per_line else R.string.addresses_invalid, MAX_ADDRESSES)) },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
         )
     }
 }
 
-private const val MAX_PROXIES = 16
+private const val MAX_ADDRESSES = 16
 
 @Composable
 fun FolderDialog(directory: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {

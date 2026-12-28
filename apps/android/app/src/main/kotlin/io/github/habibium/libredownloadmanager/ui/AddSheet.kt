@@ -1,14 +1,10 @@
 package io.github.habibium.libredownloadmanager.ui
 
 import android.Manifest
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
-import android.view.textclassifier.TextClassifier
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,17 +46,15 @@ import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -80,74 +74,69 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.habibium.libredownloadmanager.AddForm
+import io.github.habibium.libredownloadmanager.Adder
 import io.github.habibium.libredownloadmanager.App
-import io.github.habibium.libredownloadmanager.Checksum
+import io.github.habibium.libredownloadmanager.Clipboard
 import io.github.habibium.libredownloadmanager.FileTree
 import io.github.habibium.libredownloadmanager.Format
 import io.github.habibium.libredownloadmanager.Links
 import io.github.habibium.libredownloadmanager.LocalNetwork
+import io.github.habibium.libredownloadmanager.Moments
+import io.github.habibium.libredownloadmanager.Offer
+import io.github.habibium.libredownloadmanager.Plans
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.Space
-import io.github.habibium.libredownloadmanager.SpeedLimit
+import io.github.habibium.libredownloadmanager.TorrentEntry
 import io.github.habibium.libredownloadmanager.TorrentFiles
 import io.github.habibium.libredownloadmanager.TorrentSource
-import io.github.habibium.libredownloadmanager.asLong
-import io.github.habibium.libredownloadmanager.engine.AddRequest
 import io.github.habibium.libredownloadmanager.engine.EngineException
-import io.github.habibium.libredownloadmanager.engine.Priority
-import io.github.habibium.libredownloadmanager.engine.TorrentPreview
+import io.github.habibium.libredownloadmanager.engine.Link
+import io.github.habibium.libredownloadmanager.engine.Settings
 import io.github.habibium.libredownloadmanager.inspect
 import io.github.habibium.libredownloadmanager.reason
+import io.github.habibium.libredownloadmanager.title
 import java.io.IOException
+import java.time.ZonedDateTime
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** What another app has handed over, or nothing. */
-class Offer(val links: List<String> = emptyList(), val torrents: List<TorrentSource.File> = emptyList()) {
-    val isEmpty get() = links.isEmpty() && torrents.isEmpty()
-
-    operator fun plus(other: Offer) = Offer((links + other.links).distinct(), torrents + other.torrents)
+/** What the sheet shows in place of the form. */
+private sealed interface Detour {
+    class Files(val entry: TorrentEntry) : Detour
+    data object Links : Detour
 }
 
-/** A torrent in the form, and what is known about it. */
-@Stable
-private class TorrentEntry(val source: TorrentSource) {
-    var preview by mutableStateOf<TorrentPreview?>(null)
-    var problem by mutableStateOf<String?>(null)
-
-    /** Null means all files. */
-    var chosen by mutableStateOf<Set<UInt>?>(null)
-
-    val size: Long
-        get() = preview?.let { known -> known.files.sumOf { if (chosen?.contains(it.index) != false) it.size.asLong() else 0 } } ?: 0
-
-    /** For the engine. */
-    val files: List<UInt>? get() = chosen?.sorted()
-
-    suspend fun inspect(app: App) {
-        if (preview != null) return
-        problem = null
-        try {
-            preview = app.downloads.engine().inspect(source)
-        } catch (error: EngineException) {
-            problem = error.reason
-        }
-    }
-}
-
-/** Asks for new downloads. [onAdded] tells how many there are and which one is the newest. */
+/**
+ * Asks for new downloads. [onDone] tells how many there are and which one is the newest, or which one was in the list
+ * already if there are none.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(app: App, offer: Offer, onAdded: (count: Int, newest: ULong) -> Unit, onDismiss: () -> Unit) {
+fun AddSheet(app: App, offer: Offer, onDone: (count: Int, id: ULong?) -> Unit, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val torrents = remember { mutableStateListOf<TorrentEntry>().apply { addAll(offer.torrents.map(::TorrentEntry)) } }
-    val linked = remember { mutableStateMapOf<String, TorrentEntry>() }
     val text = rememberTextFieldState(offer.links.joinToString("\n"))
-    var choosing by remember { mutableStateOf<TorrentEntry?>(null) }
+    val downloads = app.downloads
+    val form = remember { AddForm(downloads::engine, downloads::add, downloads.settings, text, offer.torrents) }
+    var detour by remember { mutableStateOf<Detour?>(null) }
     fun hide(then: () -> Unit) {
         scope.launch { sheet.hide() }.invokeOnCompletion { then() }
     }
+    LaunchedEffect(form) {
+        snapshotFlow { text.text.toString() }.collectLatest {
+            form.guess()
+            if (form.isRead) return@collectLatest
+            // Turns typing into one question.
+            delay(300.milliseconds)
+            form.read()
+        }
+    }
+    KnownDialog(form.adder)
     val low = isWindowLow
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -155,22 +144,20 @@ fun AddSheet(app: App, offer: Offer, onAdded: (count: Int, newest: ULong) -> Uni
         sheetMaxWidth = 640.dp,
         dragHandle = if (low) null else ({ BottomSheetDefaults.DragHandle() }),
     ) {
-        val entry = choosing
-        // The form keeps what was typed while the files are chosen.
-        val form = rememberSaveableStateHolder()
-        if (entry != null) {
-            ChooseFiles(app, entry, onDone = { choosing = null })
-        } else {
-            form.SaveableStateProvider("form") {
-                AddForm(
+        // The form keeps its place meanwhile.
+        val saved = rememberSaveableStateHolder()
+        when (val other = detour) {
+            is Detour.Files -> ChooseFiles(app, other.entry, onDone = { detour = null })
+            Detour.Links -> LinkList(form.links, onDone = { detour = null })
+            null -> saved.SaveableStateProvider("form") {
+                AddFields(
                     app,
+                    form,
                     low,
-                    text,
                     fromApp = !offer.isEmpty,
-                    torrents,
-                    linked,
-                    onChoose = { choosing = it },
-                    onAdded = { count, newest -> hide { onAdded(count, newest) } },
+                    onChoose = { detour = Detour.Files(it) },
+                    onShowLinks = { detour = Detour.Links },
+                    onDone = { count, id -> hide { onDone(count, id) } },
                     onCancel = { hide(onDismiss) },
                 )
             }
@@ -179,15 +166,14 @@ fun AddSheet(app: App, offer: Offer, onAdded: (count: Int, newest: ULong) -> Uni
 }
 
 @Composable
-private fun ColumnScope.AddForm(
+private fun ColumnScope.AddFields(
     app: App,
+    form: AddForm,
     low: Boolean,
-    text: TextFieldState,
     fromApp: Boolean,
-    torrents: MutableList<TorrentEntry>,
-    linked: MutableMap<String, TorrentEntry>,
     onChoose: (TorrentEntry) -> Unit,
-    onAdded: (Int, ULong) -> Unit,
+    onShowLinks: () -> Unit,
+    onDone: (Int, ULong?) -> Unit,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -197,43 +183,25 @@ private fun ColumnScope.AddForm(
     val explainLocalNetwork = rememberLocalNetworkQuestion()
     val current by app.downloads.settings.collectAsState()
     val settings = current
-
-    val name = rememberTextFieldState()
-    val checksum = rememberTextFieldState()
-    val mirrors = rememberTextFieldState()
-    val limit = rememberTextFieldState(SpeedLimit.format(SpeedLimit.DEFAULT))
-    var directory by rememberSaveable { mutableStateOf<String?>(null) }
-    var priority by rememberSaveable { mutableStateOf(Priority.NORMAL) }
-    var connections by rememberSaveable { mutableStateOf<Int?>(null) }
-    var limited by rememberSaveable { mutableStateOf(false) }
-    var paused by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val entered = Links.lines(text.text.toString())
-    // A name, a checksum and mirrors belong to one file.
-    val single = entered.size == 1 && torrents.isEmpty() && !Links.isTorrent(entered[0])
-    val sum = checksum.text.trim().toString()
-    val sumValid = sum.isEmpty() || Checksum.parse(sum) != null
-    val otherAddresses = Links.lines(mirrors.text.toString())
-    val mirrorsValid = otherAddresses.all(Links::isWebLink)
-    val limitValid = !limited || SpeedLimit.parse(limit.text.toString()) != null
 
     LaunchedEffect(Unit) {
-        if (text.text.isEmpty() && torrents.isEmpty()) {
-            Clipboard.suggestion(context)?.let { found ->
+        if (form.text.text.isEmpty() && form.torrentFiles.isEmpty()) {
+            Clipboard.suggestion(context, app.preferences)?.let { found ->
                 // Typing replaces the suggestion.
-                text.edit {
+                form.text.edit {
                     append(found.joinToString("\n"))
                     selection = TextRange(0, length)
                 }
             }
         }
     }
-    for (entry in torrents) LaunchedEffect(entry) { entry.inspect(app) }
+    for (entry in form.torrentFiles) LaunchedEffect(entry) { entry.inspect(app.downloads::engine) }
 
     fun addTorrent(uri: Uri) = scope.launch {
         try {
-            torrents += TorrentEntry(TorrentFiles.read(context, uri))
+            form.torrentFiles += TorrentEntry(TorrentFiles.read(context, uri))
             error = null
         } catch (_: IOException) {
             error = resources.getString(R.string.no_torrent)
@@ -241,72 +209,39 @@ private fun ColumnScope.AddForm(
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { it.forEach(::addTorrent) }
 
-    fun request(link: String) = AddRequest(
-        url = link,
-        directory = directory,
-        filename = name.text.trim().toString().takeIf { single && it.isNotEmpty() },
-        connections = connections?.toUInt(),
-        speedLimit = if (limited) SpeedLimit.parse(limit.text.toString()) ?: 0uL else 0uL,
-        startPaused = paused,
-        priority = priority,
-        checksum = if (single) Checksum.parse(sum) else null,
-        mirrors = if (single) otherAddresses else emptyList(),
-        files = linked[link]?.files,
-    )
+    /** Those that Android keeps out of reach, or null if the user does not want to be asked. */
+    suspend fun blocked(links: List<String>): Map<String, String>? {
+        val blocked = LocalNetwork.blocked(context, links)
+        if (blocked.isEmpty()) return emptyMap()
+        if (!explainLocalNetwork(LocalNetwork.hostOf(blocked.first()).orEmpty())) return null
+        if (requestPermission(LocalNetwork.PERMISSION)) return emptyMap()
+        return blocked.associateWith { resources.getString(R.string.local_blocked) }
+    }
 
-    suspend fun submit() {
-        var blocked = LocalNetwork.blocked(context, entered)
-        if (blocked.isNotEmpty()) {
-            if (!explainLocalNetwork(LocalNetwork.hostOf(blocked.first()).orEmpty())) return
-            if (requestPermission(LocalNetwork.PERMISSION)) blocked = emptyList()
-        }
-        val count = entered.size + torrents.size
-        val failures = blocked.mapTo(mutableListOf()) { it to resources.getString(R.string.local_blocked) }
-        var newest: ULong? = null
-        for (link in entered - blocked) {
+    fun run(action: suspend () -> Unit) {
+        error = null
+        busy = true
+        scope.launch {
             try {
-                newest = app.downloads.add(request(link))
-            } catch (exception: EngineException) {
-                failures += link to exception.reason
+                action()
+            } finally {
+                busy = false
             }
         }
-        val badLinks = failures.map { it.first }
-        for (entry in torrents.toList()) {
-            val source = entry.source as? TorrentSource.File ?: continue
-            try {
-                newest = app.downloads.add(request("").copy(torrent = source.base64, files = entry.files))
-                torrents -= entry
-            } catch (exception: EngineException) {
-                failures += source.name to exception.reason
-            }
-        }
-        if (newest != null) askForNotifications(app, requestPermission)
-        if (failures.isEmpty() && newest != null) {
-            onAdded(count, newest)
+    }
+
+    fun submit() = run {
+        val outcome = form.submit(::blocked) ?: return@run
+        if (outcome.added.isNotEmpty()) askForNotifications(app, requestPermission)
+        if (outcome.failures.isEmpty()) {
+            onDone(outcome.added.size, outcome.added.lastOrNull() ?: outcome.known)
         } else {
-            text.setTextAndPlaceCursorAtEnd(badLinks.joinToString("\n"))
-            error = describeFailures(resources, count, failures)
+            error = describeFailures(resources, outcome.total, outcome.failures.map { it.item.name to it.reason })
         }
     }
 
     val buttons = @Composable { modifier: Modifier ->
-        FormButtons(
-            busy,
-            enabled = (entered.isNotEmpty() || torrents.isNotEmpty()) && limitValid && (!single || sumValid && mirrorsValid),
-            onAdd = {
-                error = null
-                busy = true
-                scope.launch {
-                    try {
-                        submit()
-                    } finally {
-                        busy = false
-                    }
-                }
-            },
-            onCancel,
-            modifier.padding(vertical = 16.dp),
-        )
+        FormButtons(busy, form.adder.progress, form.canSubmit, ::submit, onCancel, modifier.padding(vertical = 16.dp))
     }
 
     if (!low) FormTitle(Modifier.padding(horizontal = 24.dp))
@@ -315,17 +250,28 @@ private fun ColumnScope.AddForm(
         Arrangement.spacedBy(12.dp),
     ) {
         if (low) FormTitle(Modifier.padding(top = 16.dp))
-        LinksField(text, error, enabled = !busy, focused = !fromApp)
-        for (entry in torrents) TorrentCard(entry, onChoose = { onChoose(entry) }, onRemove = { torrents -= entry })
-        for (link in entered.filter(Links::isTorrent).take(MAX_CARDS)) {
-            val entry = linked.getOrPut(link) { TorrentEntry(TorrentSource.Link(link)) }
+        LinksField(form.text, error, enabled = !busy, focused = !fromApp)
+        AwaitedCard(app, form, busy) { id ->
+            run {
+                try {
+                    app.downloads.renew(id, form.links.single().url)
+                    onDone(1, id)
+                } catch (failure: EngineException) {
+                    error = failure.reason
+                }
+            }
+        }
+        LinkSummary(form, onShowLinks)
+        for (entry in form.torrentFiles) TorrentCard(entry, onChoose = { onChoose(entry) }, onRemove = { form.torrentFiles -= entry })
+        for (link in form.torrentLinks.take(MAX_CARDS)) {
+            val entry = form.torrentOf(link)
             TorrentCard(entry, onChoose = { onChoose(entry) }, onRemove = null)
         }
         OutlinedButton({ picker.launch(TORRENT_TYPES) }, enabled = !busy) {
             Symbol(R.drawable.ic_hub, Modifier.size(18.dp))
             Text(stringResource(R.string.pick_torrent), Modifier.padding(start = 8.dp))
         }
-        val size = torrents.sumOf { it.size } + entered.sumOf { linked[it]?.size ?: 0 }
+        val size = form.torrentSize
         val free = remember(size) { Space.free() }
         if (size > free) {
             Text(
@@ -335,56 +281,179 @@ private fun ColumnScope.AddForm(
             )
         }
         if (settings != null) {
-            FolderRow(directory ?: settings.downloadDir, enabled = !busy) { directory = it }
+            val place = when (val place = form.place(settings)) {
+                is AddForm.Place.Of -> stringResource(R.string.into_folder, place.folder)
+                AddForm.Place.ByCategory -> stringResource(R.string.into_categories)
+                null -> null
+            }
+            FolderRow(form.directory ?: settings.downloadDir, place, enabled = !busy) { form.directory = it }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(stringResource(R.string.priority), style = MaterialTheme.typography.titleSmall)
-                Choices(priorityChoices(), priority, { priority = it })
+                Choices(priorityChoices(), form.priority, { form.priority = it })
             }
-            MoreOptions {
-                if (single) {
-                    OutlinedTextField(
-                        state = name,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.file_name)) },
-                        supportingText = { Text(stringResource(R.string.file_name_text)) },
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                    )
-                    OutlinedTextField(
-                        state = checksum,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.checksum)) },
-                        isError = !sumValid,
-                        supportingText = { Text(stringResource(if (sumValid) R.string.checksum_text else R.string.checksum_invalid)) },
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
-                    )
-                    OutlinedTextField(
-                        state = mirrors,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.mirrors)) },
-                        isError = !mirrorsValid,
-                        supportingText = { Text(stringResource(if (mirrorsValid) R.string.mirrors_text else R.string.mirrors_invalid)) },
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
-                    )
-                }
-                if (entered.any { !Links.isTorrent(it) }) {
-                    NumberRow(
-                        title = stringResource(R.string.connections),
-                        text = null,
-                        value = connections ?: settings.connections.toInt(),
-                        range = 1..MAX_CONNECTIONS,
-                        onChange = { connections = it },
-                    )
-                }
-                SwitchRow(stringResource(R.string.limit_speed), null, limited, { limited = it })
-                if (limited) SpeedField(limit, showError = true, Modifier.padding(horizontal = 16.dp))
-                SwitchRow(stringResource(R.string.start_paused), stringResource(R.string.start_paused_text), paused, { paused = it })
-            }
+            MoreOptions { Options(app, form, settings) }
         }
         if (low) buttons(Modifier)
     }
     if (!low) buttons(Modifier.padding(horizontal = 24.dp))
+}
+
+@Composable
+private fun Options(app: App, form: AddForm, settings: Settings) {
+    val status by app.downloads.status.collectAsState()
+    if (form.isSingleFile) {
+        OutlinedTextField(
+            state = form.name,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.file_name)) },
+            supportingText = { Text(stringResource(R.string.file_name_text)) },
+            lineLimits = TextFieldLineLimits.SingleLine,
+        )
+        OutlinedTextField(
+            state = form.checksum,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.checksum)) },
+            isError = !form.isChecksumValid,
+            supportingText = {
+                Text(stringResource(if (form.isChecksumValid) R.string.checksum_text else R.string.checksum_invalid))
+            },
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+        )
+        OutlinedTextField(
+            state = form.mirrors,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.mirrors)) },
+            isError = !form.areMirrorsValid,
+            supportingText = {
+                Text(stringResource(if (form.areMirrorsValid) R.string.mirrors_text else R.string.mirrors_invalid))
+            },
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+        )
+    }
+    val waitsUntil = status.waitsUntil
+    if (waitsUntil != null && !form.startsLater && !form.startsPaused) {
+        SwitchRow(
+            stringResource(R.string.start_anyway),
+            stringResource(R.string.start_anyway_text, Moments.soon(LocalContext.current, waitsUntil.toLong())),
+            form.startsAnyway,
+            { form.startsAnyway = it },
+        )
+    }
+    SwitchRow(stringResource(R.string.start_later), null, form.startsLater, {
+        form.startsLater = it
+        if (form.startAt == null) form.startAt = Plans.suggestion(ZonedDateTime.now()).toEpochSecond().toULong()
+    })
+    val startAt = form.startAt
+    if (form.startsLater && startAt != null) {
+        StartTimeFields(startAt, { form.startAt = it }, Modifier.padding(horizontal = 16.dp))
+    } else {
+        SwitchRow(
+            stringResource(R.string.start_paused),
+            stringResource(R.string.start_paused_text),
+            form.startsPaused,
+            { form.startsPaused = it },
+        )
+    }
+    if (!form.hasOnlyTorrents || form.count == 0) {
+        SwitchRow(
+            stringResource(R.string.unpack),
+            stringResource(R.string.unpack_text),
+            form.unpacks ?: settings.unpack,
+            { form.unpacks = it },
+        )
+        NumberRow(
+            title = stringResource(R.string.connections),
+            text = null,
+            value = form.connections ?: settings.connections.toInt(),
+            range = 1..MAX_CONNECTIONS,
+            onChange = { form.connections = it },
+        )
+    }
+    SwitchRow(stringResource(R.string.limit_speed), null, form.isLimited, { form.isLimited = it })
+    if (form.isLimited) SpeedField(form.limit, showError = true, Modifier.padding(horizontal = 16.dp))
+}
+
+/** What a text with several lines or a pattern stands for. */
+@Composable
+private fun LinkSummary(form: AddForm, onShow: () -> Unit) {
+    if (form.links.size > 1) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Symbol(R.drawable.ic_link, Modifier.padding(end = 12.dp))
+            Text(
+                pluralStringResource(R.plurals.links_count, form.links.size, form.links.size),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            TextButton(onShow) { Text(stringResource(R.string.show_links)) }
+        }
+    }
+    val left = form.unreadableLines
+    if (left > 0) Note(pluralStringResource(R.plurals.lines_without_link, left, left))
+}
+
+/** The links that a pattern makes or a long list holds, in place of the form. */
+@Composable
+private fun ColumnScope.LinkList(links: List<Link>, onDone: () -> Unit) {
+    BackHandler(onBack = onDone)
+    DetourTitle(pluralStringResource(R.plurals.links_count, links.size, links.size), onDone)
+    LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 24.dp)) {
+        items(links) { link ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Text(link.title, style = MaterialTheme.typography.bodyMedium.asName())
+                if (link.title != link.url) {
+                    Text(link.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), Arrangement.End) {
+        Button(onDone) { Text(stringResource(R.string.done)) }
+    }
+}
+
+@Composable
+private fun DetourTitle(title: String, onBack: () -> Unit) {
+    Row(Modifier.padding(start = 8.dp, end = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        SymbolButton(R.drawable.ic_arrow_back, R.string.back, onBack)
+        Text(title, Modifier.padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+/** After "Get new link", what arrives next is most likely that one. */
+@Composable
+private fun AwaitedCard(app: App, form: AddForm, busy: Boolean, onContinue: (ULong) -> Unit) {
+    val awaited by app.downloads.awaited.collectAsState()
+    val items by app.downloads.items.collectAsState()
+    val download = items.find { it.id == awaited }?.info?.takeIf { it.needsNewLink } ?: return
+    if (!form.isSingleFile) return
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
+            Text(stringResource(R.string.is_new_link, download.filename), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            TextButton({ onContinue(download.id) }, Modifier.align(Alignment.End), enabled = !busy) {
+                Text(stringResource(R.string.continue_download))
+            }
+        }
+    }
+}
+
+/** Asks what to do with what is in the list already. */
+@Composable
+fun KnownDialog(adder: Adder) {
+    val question = adder.question ?: return
+    ConfirmDialog(
+        title = stringResource(R.string.known_title),
+        text = when {
+            question.total == 1 -> stringResource(R.string.known_text, question.first)
+            question.count == 1 -> stringResource(R.string.known_one_of, question.first, question.total)
+            else -> stringResource(R.string.known_some_of, question.count, question.total)
+        },
+        confirm = stringResource(R.string.download_again),
+        dismiss = stringResource(R.string.skip),
+        onConfirm = { question.answer(again = true) },
+        onDismiss = { question.answer(again = false) },
+    )
 }
 
 @Composable
@@ -395,11 +464,22 @@ private fun FormTitle(modifier: Modifier) = Text(
 )
 
 @Composable
-private fun FormButtons(busy: Boolean, enabled: Boolean, onAdd: () -> Unit, onCancel: () -> Unit, modifier: Modifier) = Row(
+private fun FormButtons(
+    busy: Boolean,
+    /** Of many, which one is being added. */
+    progress: Pair<Int, Int>?,
+    enabled: Boolean,
+    onAdd: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier,
+) = Row(
     modifier.fillMaxWidth(),
     Arrangement.spacedBy(8.dp, Alignment.End),
     Alignment.CenterVertically,
 ) {
+    if (progress != null) {
+        Text(stringResource(R.string.adding, progress.first, progress.second), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+    }
     TextButton(onCancel) { Text(stringResource(R.string.dismiss)) }
     val adding = stringResource(R.string.add)
     Button(onAdd, enabled = enabled && !busy) {
@@ -460,15 +540,8 @@ private fun TorrentCard(entry: TorrentEntry, onChoose: () -> Unit, onRemove: (()
 private fun ColumnScope.ChooseFiles(app: App, entry: TorrentEntry, onDone: () -> Unit) {
     val preview = entry.preview
     BackHandler(onBack = onDone)
-    LaunchedEffect(entry) { entry.inspect(app) }
-    Row(Modifier.padding(start = 8.dp, end = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        SymbolButton(R.drawable.ic_arrow_back, R.string.back, onDone)
-        Text(
-            stringResource(R.string.choose_files),
-            Modifier.padding(start = 8.dp).semantics { heading() },
-            style = MaterialTheme.typography.titleLarge,
-        )
-    }
+    LaunchedEffect(entry) { entry.inspect(app.downloads::engine) }
+    DetourTitle(stringResource(R.string.choose_files), onDone)
     if (preview == null) {
         val problem = entry.problem
         Column(Modifier.padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
@@ -527,12 +600,12 @@ private fun ColumnScope.ChooseFiles(app: App, entry: TorrentEntry, onDone: () ->
 }
 
 @Composable
-private fun FolderRow(directory: String, enabled: Boolean, onDirectory: (String) -> Unit) {
+private fun FolderRow(directory: String, hint: String?, enabled: Boolean, onDirectory: (String) -> Unit) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
         TextRow(
             stringResource(R.string.folder),
-            folderName(directory),
+            listOfNotNull(folderName(directory), hint).joinToString("\n"),
             Modifier.clickable(enabled) { choosing = true },
         ) { Symbol(R.drawable.ic_folder) }
     }
@@ -610,27 +683,6 @@ fun describeFailures(resources: Resources, total: Int, failures: List<Pair<Strin
     failures.take(shown).mapTo(lines) { (link, message) -> "$link: $message" }
     if (failures.size > shown) lines += resources.getString(R.string.and_more, failures.size - shown)
     return lines.joinToString("\n")
-}
-
-private object Clipboard {
-    fun links(context: Context): List<String> {
-        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip ?: return emptyList()
-        val texts = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).coerceToText(context) }
-        return Links.find(texts.joinToString("\n"))
-    }
-
-    /** Android tells the user when an app reads the clipboard, so this happens only for something that looks like a link. */
-    fun suggestion(context: Context): List<String>? {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        val description = clipboard.primaryClipDescription ?: return null
-        if (!description.hasMimeType("text/*")) return null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val classified = description.classificationStatus == ClipDescription.CLASSIFICATION_COMPLETE
-            if (!classified || description.getConfidenceScore(TextClassifier.TYPE_URL) < 0.5f) return null
-        }
-        val item = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return null
-        return Links.only(item.coerceToText(context).toString())
-    }
 }
 
 /** Asks once, when there is a first download to report on. */

@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -19,7 +20,6 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import io.github.habibium.libredownloadmanager.ui.AddSheet
 import io.github.habibium.libredownloadmanager.ui.AppTheme
-import io.github.habibium.libredownloadmanager.ui.Offer
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -46,7 +46,7 @@ class AddActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 if (!offer.isEmpty) {
-                    key(offer) { AddSheet(app, offer, onAdded = { count, _ -> added(app, count) }, onDismiss = ::finish) }
+                    key(offer) { AddSheet(app, offer, onDone = { count, _ -> added(app, count) }, onDismiss = ::finish) }
                 }
             }
         }
@@ -100,7 +100,8 @@ class AddActivity : ComponentActivity() {
     }
 
     private fun added(app: App, count: Int) {
-        Toast.makeText(this, resources.getQuantityString(R.plurals.added, count, count), Toast.LENGTH_SHORT).show()
+        val message = if (count == 0) getString(R.string.nothing_added) else resources.getQuantityString(R.plurals.added, count, count)
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             // Once this window is gone, the system may refuse to let the downloads run.
             app.background.settle()

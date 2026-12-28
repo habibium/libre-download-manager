@@ -9,6 +9,7 @@
     <string name="search_downloads">Search downloads</string>
     <string name="close_search">Close search</string>
     <string name="clear_text">Clear text</string>
+    <string name="close">Close</string>
     <string name="more_options">More options</string>
     <string name="filter_all">All</string>
     <string name="filter_active">Active</string>
@@ -30,6 +31,12 @@
     <string name="pause_all">Pause all</string>
     <string name="resume_all">Resume all</string>
     <string name="clear_finished">Clear finished</string>
+    <string name="page_links_menu">Links on a page…</string>
+    <string name="slow_mode">Slow mode</string>
+    <string name="link_in_clipboard">There is a link in the clipboard</string>
+    <string name="waits_until">Downloads wait until %1$s</string>
+    <string name="is_slow">Slow mode: %1$s at most</string>
+    <string name="turn_off">Turn off</string>
     <string name="settings">Settings</string>
     <string name="statistics">Statistics</string>
     <string name="show_statistics">Show statistics</string>
@@ -77,6 +84,28 @@
     <string name="allow_access">Allow access</string>
     <string name="download_again">Download again</string>
     <string name="stop_seeding">Stop seeding</string>
+    <string name="start_now">Start now</string>
+    <string name="start_later">Start later</string>
+    <string name="start_later_menu">Start later…</string>
+    <string name="change_time">Change time</string>
+    <string name="change_time_menu">Change time…</string>
+    <string name="queue">Queue</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="move_first">To the top</string>
+    <string name="move_last">To the end</string>
+    <string name="unpack">Unpack</string>
+    <string name="open_unpacked">Open unpacked folder</string>
+    <string name="rename">Rename</string>
+    <string name="rename_menu">Rename…</string>
+    <string name="move_menu">Move to folder…</string>
+    <string name="now_called">Now called “%1$s”, because the other name was taken</string>
+    <string name="get_new_link">Get new link</string>
+    <string name="enter_new_link">Enter new link</string>
+    <string name="enter_new_link_menu">Enter new link…</string>
+    <string name="share_new_link">Hold your finger on the download there, and share its link with this app</string>
+    <string name="add_login">Add login</string>
+    <string name="proxy_settings">Proxy settings</string>
     <string name="limit_speed_menu">Limit speed…</string>
     <string name="copy_link">Copy link</string>
     <string name="cancel_download">Cancel</string>
@@ -114,6 +143,12 @@
     <string name="help_checksum">The file is damaged or is not the one the checksum belongs to. Starting over gets a new copy.</string>
     <string name="help_changed">There is a newer version on the server, so the part you have is of no use. Starting over gets the new one.</string>
     <string name="help_login">The website may want you to log in, or only hands out files to its own visitors. Open the link in the browser and start the download there.</string>
+    <string name="help_password">The server wants a name and a password. A saved login is used for everything from there.</string>
+    <string name="help_insecure">A login is not sent where others could read it. Look for an address that begins with https.</string>
+    <string name="help_proxy">The proxy is in the settings, under Network.</string>
+    <string name="help_expired">The link has expired. Get a new one from its page, and the download goes on where it stopped.</string>
+    <string name="help_expired_elsewhere">The link has expired. Copy a new one from its page and enter it here. The download then goes on where it stopped.</string>
+    <string name="help_awaited">Hold your finger on the download in the browser and share its link with this app. It then goes on here.</string>
     <string name="help_gone">Nothing is at this address any more. The website may have a newer link.</string>
     <string name="help_busy">The server has too much to do, or allows only a few connections. Wait a little and try again.</string>
     <string name="help_server">Something is wrong on the server, not on your device. Try again later.</string>
@@ -128,6 +163,23 @@
 
     <!-- Questions -->
     <string name="keep">Keep</string>
+    <string name="skip">Skip</string>
+    <string name="save">Save</string>
+    <string name="known_title">Already in the list</string>
+    <string name="known_text">“%1$s” is in the list already. Download it again?</string>
+    <string name="known_one_of" tools:ignore="PluralsCandidate">“%1$s” is one of %2$d and in the list already. Download it again?</string>
+    <string name="known_some_of" tools:ignore="PluralsCandidate">%1$d of %2$d are in the list already. Download them again?</string>
+    <string name="new_name">New name of the file</string>
+    <string name="new_link">New link</string>
+    <string name="new_link_text">If it leads to the same file as “%1$s”, the download goes on where it was.</string>
+    <string name="start_then">Start then</string>
+    <string name="not_exact">Android may start it up to an hour later, or wait until the device is charging or in use. To allow this app exact times prevents that.</string>
+    <string name="allow_exact">Allow exact times</string>
+    <string name="login">Login</string>
+    <string name="login_text">Sent only to this site. The password cannot be shown again.</string>
+    <string name="site">Site</string>
+    <string name="user_name">Name</string>
+    <string name="password">Password</string>
     <string name="cancel_title">Cancel download?</string>
     <string name="cancel_text">The part of “%1$s” downloaded so far will be deleted.</string>
     <string name="cancel_confirm">Cancel download</string>
@@ -188,6 +240,9 @@
     <string name="up">↑\u00a0%1$s</string>
     <string name="about_title">About</string>
     <string name="added_at">Added</string>
+    <string name="found_on">Page</string>
+    <string name="unpacked_to">Unpacked to</string>
+    <string name="starts_at">Starts</string>
     <string name="finished_at">Finished</string>
     <string name="took">Took</string>
     <string name="active_time">Running time</string>
@@ -228,7 +283,25 @@
 
     <!-- Adding -->
     <string name="links">Links</string>
-    <string name="links_hint">Links and magnet links, one per line</string>
+    <string name="links_hint" tools:ignore="TypographyDashes">One per line. [001-120] in a link stands for all numbers from 1 to 120</string>
+    <plurals name="links_count">
+        <item quantity="one">%1$d link</item>
+        <item quantity="other">%1$d links</item>
+    </plurals>
+    <string name="show_links">Show</string>
+    <plurals name="lines_without_link">
+        <item quantity="one">%1$d line has no link and is left out</item>
+        <item quantity="other">%1$d lines have no link and are left out</item>
+    </plurals>
+    <string name="is_new_link">Is this the new link for “%1$s”?</string>
+    <string name="continue_download">Continue that download</string>
+    <string name="into_folder">Into “%1$s”</string>
+    <string name="into_categories">Into the folders of the categories</string>
+    <string name="start_anyway">Start right away</string>
+    <string name="start_anyway_text">Otherwise it waits until %1$s</string>
+    <string name="unpack_text">Archives go into a folder next to them when they are complete</string>
+    <string name="adding" tools:ignore="PluralsCandidate">Adding %1$d of %2$d…</string>
+    <string name="nothing_added">Nothing added</string>
     <string name="pick_torrent">Choose torrent file</string>
     <string name="torrent">Torrent</string>
     <string name="no_torrent">This is not a torrent file</string>
@@ -273,6 +346,22 @@
     <string name="folder_title">Choose a folder</string>
     <string name="folder_text">Android lets apps save files only in these two folders.</string>
 
+    <!-- Links on a page -->
+    <string name="page_links">Links on a page</string>
+    <string name="page_address">Address of the page</string>
+    <string name="page_address_text">Lists the files, pictures and videos that it leads to</string>
+    <string name="show_page_links">Show links</string>
+    <string name="no_links_on_page">There are no links on this page</string>
+    <string name="page_folder_text">A new folder for everything from this page</string>
+    <string name="links_chosen" tools:ignore="PluralsCandidate">%1$d of %2$d chosen</string>
+    <string name="all_files">All files</string>
+    <string name="video_pages">Pages with videos</string>
+    <string name="web_pages">Web pages</string>
+    <plurals name="add_links">
+        <item quantity="one">Add %1$d</item>
+        <item quantity="other">Add %1$d</item>
+    </plurals>
+
     <!-- Speed limit -->
     <string name="limit_speed">Limit speed</string>
     <string name="speed_limit">Speed limit</string>
@@ -282,18 +371,68 @@
     <string name="apply">Apply</string>
 
     <!-- Settings -->
-    <string name="section_downloads">Downloads</string>
-    <string name="section_network">Network</string>
+    <string name="group_general">General</string>
+    <string name="group_general_text">Folder, categories, clipboard, notifications</string>
+    <string name="group_downloads">Downloads</string>
+    <string name="group_downloads_text">How many at once, attempts, unpacking</string>
+    <string name="group_speed">Speed and times</string>
+    <string name="group_speed_text">Limit, slow mode, hours for downloads</string>
+    <string name="group_network">Network</string>
+    <string name="group_network_text">Wi‑Fi, proxy, logins, mirrors</string>
+    <string name="group_torrents">Torrents</string>
+    <string name="group_torrents_text">Sending to others, port, trackers</string>
+    <string name="group_about">About</string>
+    <string name="group_about_text">Version, source code, license</string>
     <string name="section_mirrors">Mirrors</string>
     <string name="section_torrents">Torrents</string>
-    <string name="section_about">About</string>
     <string name="download_folder">Download folder</string>
+    <string name="offer_clipboard">Offer links from the clipboard</string>
+    <string name="offer_clipboard_text">When you open the app, once for each link</string>
+    <string name="categories">Categories</string>
+    <string name="category">Category</string>
+    <string name="new_category">New category</string>
+    <string name="add_category">Add category</string>
+    <string name="remove_category">Remove category</string>
+    <string name="sort_into_folders">Sort into folders</string>
+    <string name="sort_into_folders_text">Each category has its own, unless you choose another folder for a download</string>
+    <string name="category_folder_text">In the download folder. Without one, it is called like the category</string>
+    <string name="endings">Endings of file names</string>
+    <string name="endings_text">A file belongs to the first category that has its ending</string>
+    <string name="endings_like">%1$s …</string>
     <string name="simultaneous">Simultaneous downloads</string>
     <string name="simultaneous_text">Further downloads wait in the queue</string>
     <string name="connections_per_download">Connections per download</string>
     <string name="connections_text">More can be faster, but some servers allow only a few</string>
     <string name="retries">Retries</string>
     <string name="retries_text">Attempts without progress before a download fails</string>
+    <string name="unpack_archives">Unpack finished archives</string>
+    <string name="delete_unpacked">Delete archives that have been unpacked</string>
+    <string name="slow_now">Slow mode now</string>
+    <string name="slow_mode_text">Leaves room for everything else that uses the connection</string>
+    <string name="slow_limit">Speed in slow mode</string>
+    <string name="slow_hours">Slow mode by the clock</string>
+    <string name="slow_hours_text">It is on during these hours</string>
+    <string name="hours_title">Hours for downloads</string>
+    <string name="download_hours">Download only at certain hours</string>
+    <string name="download_hours_text">Outside of these, downloads wait</string>
+    <string name="from">From</string>
+    <string name="to">To</string>
+    <string name="whole_day">The whole day</string>
+    <string name="ends_next_day">Ends on the next day</string>
+    <string name="proxy_system">Same as the system</string>
+    <string name="proxy_manual">Manual</string>
+    <string name="address">Address</string>
+    <string name="proxy_text">HTTP, HTTPS or SOCKS5</string>
+    <string name="proxy_invalid">Enter an address such as socks5://proxy.example.org:1080</string>
+    <string name="optional_name">Name (optional)</string>
+    <string name="optional_password">Password (optional)</string>
+    <string name="bypass">Reached directly</string>
+    <string name="bypass_text">Sites, separated by commas</string>
+    <string name="bypass_local">Reach the local network directly</string>
+    <string name="logins">Logins</string>
+    <string name="no_logins">No logins</string>
+    <string name="no_logins_text">For servers that ask for a name and a password</string>
+    <string name="remove_login">Remove login</string>
     <string name="wifi_only">Only over Wi‑Fi</string>
     <string name="wifi_only_text">On mobile data and other metered networks, downloads wait and torrents send nothing</string>
     <string name="unlimited">Unlimited</string>
@@ -323,6 +462,10 @@
     <string name="port_invalid">Enter a number from 1024 to 65535</string>
     <string name="torrent_upnp">Ask the router to open the port</string>
     <string name="torrent_upnp_text">More users can connect to you, which makes torrents faster. Only works at home</string>
+    <string name="extra_trackers">Ask more trackers</string>
+    <string name="extra_trackers_text">Finds more people for public torrents. The lists are fetched once a day</string>
+    <string name="tracker_lists">Lists of trackers</string>
+    <string name="tracker_lists_text">Each address leads to a list with one tracker per line.</string>
     <string name="notifications">Notifications</string>
     <string name="notifications_on">Progress and finished downloads</string>
     <string name="notifications_off">Switched off</string>
