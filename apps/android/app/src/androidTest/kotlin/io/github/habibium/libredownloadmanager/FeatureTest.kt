@@ -1,5 +1,7 @@
 package io.github.habibium.libredownloadmanager
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.ConnectivityManager
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
@@ -34,6 +36,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -311,6 +314,34 @@ class FeatureTest {
             }
         } finally {
             shell("settings put global http_proxy :0")
+        }
+    }
+
+    @Test
+    fun aCopiedLinkIsOfferedOnce() {
+        val copy = { text: String ->
+            app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("No downloads")
+            it.onActivity { copy("https://files.example/film.mp4") }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(20_000) {
+                compose.onAllNodes(hasText("There is a link in the clipboard")).fetchSemanticsNodes().isNotEmpty() ||
+                    !Clipboard.looksLikeLink(Clipboard.description(app) ?: return@waitUntil false)
+            }
+            val offers = compose.onAllNodes(hasText("There is a link in the clipboard")).fetchSemanticsNodes().isNotEmpty()
+            assumeTrue("this device does not recognise links", offers)
+            compose.onNodeWithText("Add").performClick()
+            await("https://files.example/film.mp4")
+            compose.onNodeWithText("Cancel").performClick()
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("No downloads")
+            Thread.sleep(1_000)
+            awaitGone("There is a link in the clipboard")
+            it.onActivity { copy("no link at all") }
         }
     }
 

@@ -10,6 +10,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 
 /** Android tells the user when an app reads the clipboard, so this happens once for each link, and only for links. */
 object Clipboard {
@@ -41,6 +43,10 @@ object Clipboard {
             description.getConfidenceScore(TextClassifier.TYPE_URL) >= 0.5f
     }
 
+    /** Whether the system has judged the text, or never will. */
+    fun isKnown(description: ClipDescription) = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        description.classificationStatus != ClipDescription.CLASSIFICATION_NOT_COMPLETE
+
     fun description(context: Context): ClipDescription? = manager(context).primaryClipDescription
 
     /** What this app has copied is no news. */
@@ -56,8 +62,14 @@ class ClipboardOffer(private val context: Context, private val preferences: Pref
         private set
 
     /** Needs the focus, without which Android hides the clipboard. */
-    fun look() {
-        val description = Clipboard.description(context)
+    suspend fun look() {
+        var description = Clipboard.description(context)
+        // The system takes a moment to find out what it is.
+        for (attempt in 1..10) {
+            if (description == null || Clipboard.isKnown(description)) break
+            delay(300.milliseconds)
+            description = Clipboard.description(context)
+        }
         if (description == null || !preferences.offersClipboard.value) return dismiss()
         if (description.timestamp == preferences.offeredClip) return
         preferences.offeredClip = description.timestamp
