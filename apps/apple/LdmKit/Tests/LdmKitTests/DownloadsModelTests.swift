@@ -392,6 +392,9 @@ struct DetailsModelTests {
         info.resumable = false
         info.createdAt = Date(timeIntervalSince1970: 1_797_847_200)
         #expect(Fact.about(info, model).map(\.title) == ["Address", "Added", "Can Be Resumed"])
+        info.url = "https://ada:secret@a.test/1"
+        #expect(Fact.about(info, model)[0].value == "https://ada:•••@a.test/1")
+        #expect(Fact.about(info, model)[0].copy == info.url)
         info.state = .completed
         info.isVerified = true
         info.finishedAt = info.createdAt

@@ -11,12 +11,12 @@ struct LinkRows: View {
             DisclosureGroup(summary, isExpanded: $showsLinks) {
                 LongRows(count: form.settledLinks.count, most: 160) {
                     ForEach(Array(form.settledLinks.enumerated()), id: \.offset) { _, link in
-                        Text(link.url)
+                        Text(Links.withoutPassword(link.url))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .help(link.url)
+                            .help(Links.withoutPassword(link.url))
                     }
                 }
             }

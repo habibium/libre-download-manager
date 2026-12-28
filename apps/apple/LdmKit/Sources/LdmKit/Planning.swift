@@ -344,7 +344,7 @@ public struct FoundLink: Decodable, Sendable, Equatable {
     public var title: String {
         if let filename, !filename.isEmpty { return filename }
         if kind == .torrent, let name = Links.torrentName(url) { return name }
-        return label.isEmpty ? url : label
+        return label.isEmpty ? Links.withoutPassword(url) : label
     }
 }
 
