@@ -417,8 +417,8 @@ public final class DownloadsModel {
                 isOne ? "“\(first.filename)” moved to the Trash" : "\(downloads.count) files moved to the Trash"
             case (true, false): isOne ? "“\(first.filename)” deleted" : "\(downloads.count) files deleted"
             }
-        let paused = downloads.filter { $0.state.canPause && $0.state != .seeding }.map(\.id)
-        send(paused) { engine, id throws(EngineError) in try await engine.pause(id) }
+        let paused = downloads.filter { $0.state.canPause && $0.state != .seeding }
+        send(paused.map(\.id)) { engine, id throws(EngineError) in try await engine.pause(id) }
         removals += 1
         let removal = Removal(
             id: removals, ids: Set(downloads.map(\.id)), title: title, withFiles: withFiles, paused: paused)
@@ -434,7 +434,19 @@ public final class DownloadsModel {
         guard let removal else { return }
         self.removal = nil
         list.hidden = []
-        send(removal.paused) { engine, id throws(EngineError) in try await engine.resume(id) }
+        let waiting = removal.paused.filter { $0.state == .queued }
+        send(removal.paused.filter { $0.state != .queued }.map(\.id)) { engine, id throws(EngineError) in
+            try await engine.resume(id)
+        }
+        // With the time they had. "Resume" would start them right now, also outside of the hours, and the engine takes
+        // what is paused back into the queue only with a time that is still to come.
+        for download in waiting {
+            let (id, time) = (download.id, download.startAt)
+            send { engine throws(EngineError) in
+                try await engine.setStart(id, at: Date(timeIntervalSinceNow: 60))
+                try await engine.setStart(id, at: time)
+            }
+        }
     }
 
     /// Makes the last removal final. Does not wait for the engine, so it also works while the app ends.
