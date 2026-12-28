@@ -276,3 +276,41 @@ fn one_after_the_other_and_not_in_the_way() {
         assert_eq!(t.files(), ["c.bin", "first", "first.tar", "second", "second.tar"]);
     });
 }
+
+/// The one at work may take hours.
+#[test]
+fn an_archive_that_waits_obeys() {
+    run(async {
+        let mut t = Fixture::new().await;
+        let first = t.add(mount(&t, "/first.tar", many_files(2 * MANY)).url()).await;
+        let second = t.add(mount(&t, "/second.tar", many_files(3)).url()).await;
+        for id in [first, second] {
+            t.completed(id).await;
+        }
+        t.engine.unpack(first).await.unwrap();
+        t.wait(first, "progress", |info| info.downloaded > 0).await;
+        for index in 0..3 {
+            assert_eq!(t.engine.unpack(second).await.unwrap().state, DownloadState::Processing);
+            let info = match index {
+                0 => t.engine.pause(second).await.unwrap(),
+                1 => t.engine.cancel(second).await.unwrap(),
+                _ => break,
+            };
+            assert_eq!((info.state, info.error, info.unpacked), (DownloadState::Completed, None, None));
+        }
+        assert_eq!(t.get(first).state, DownloadState::Processing);
+
+        // Both go on after a restart.
+        t.restart().await;
+        for id in [first, second] {
+            t.wait(id, "the content", |info| info.unpacked.is_some()).await;
+        }
+        t.engine.unpack(first).await.unwrap();
+        t.wait(first, "progress", |info| info.downloaded > 0).await;
+        t.engine.unpack(second).await.unwrap();
+        t.engine.remove(second, true).await.unwrap();
+        assert_eq!(t.get(first).state, DownloadState::Processing);
+        t.engine.pause(first).await.unwrap();
+        assert_eq!(t.files(), ["first", "first.tar", "second"]);
+    });
+}
