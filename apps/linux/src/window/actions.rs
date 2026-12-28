@@ -183,7 +183,7 @@ impl Window {
         }
         let settings = imp.settings.borrow().clone();
         let Some(settings) = settings.filter(|_| imp.connection.get() == Connection::Connected) else {
-            imp.waiting.replace(Some(offer));
+            imp.waiting.borrow_mut().get_or_insert_default().append(offer);
             return;
         };
         imp.copied.take();
