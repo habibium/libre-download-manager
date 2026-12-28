@@ -19,6 +19,8 @@ public sealed class SettingsViewModel : Observable
     private Settings shown;
     private SettingsPatch unsent = new();
     private bool wantsOwnProxy;
+    /// <summary>As it is typed, also while it has no address yet.</summary>
+    private ProxyParts proxy = new("", "", "");
     private int requests;
     private int changes;
 
@@ -233,20 +235,29 @@ public sealed class SettingsViewModel : Observable
 
     public bool HasOwnProxy => ProxyIndex == (int)ProxyMode.Manual;
 
-    public string ProxyUrl
+    /// <summary>Without name and password, which are taken out of a pasted one.</summary>
+    public string ProxyAddress { get => proxy.Address; set => Change(proxy with { Address = value }); }
+    public string ProxyUsername { get => proxy.Username; set => Change(proxy with { Username = value }); }
+    public string ProxyPassword { get => proxy.Password; set => Change(proxy with { Password = value }); }
+
+    private void Change(ProxyParts typed)
     {
-        get => shown.Proxy.Url;
-        set
+        typed = typed.Sorted();
+        if (typed == proxy)
         {
-            var url = value.Trim();
-            if (url == shown.Proxy.Url || (url.Length == 0 && wantsOwnProxy))
-            {
-                return;
-            }
-            wantsOwnProxy = url.Length == 0;
-            Change(shown.Proxy with { Url = url, Mode = url.Length > 0 ? ProxyMode.Manual : ProxyMode.System });
-            Notify(nameof(ProxyUrl));
+            return;
         }
+        proxy = typed;
+        Notify(nameof(ProxyAddress));
+        Notify(nameof(ProxyUsername));
+        Notify(nameof(ProxyPassword));
+        var url = proxy.Url;
+        if (url == shown.Proxy.Url || (url.Length == 0 && wantsOwnProxy))
+        {
+            return;
+        }
+        wantsOwnProxy = url.Length == 0;
+        Change(shown.Proxy with { Url = url, Mode = url.Length > 0 ? ProxyMode.Manual : ProxyMode.System });
     }
 
     /// <summary>One name or address per line.</summary>
@@ -467,6 +478,10 @@ public sealed class SettingsViewModel : Observable
         SlowLimit.Load(Math.Max(shown.SlowLimit, SpeedInput.Lowest));
         SlowHours.Load(shown.SlowHours);
         DownloadHours.Load(shown.DownloadHours);
+        if (proxy.Url != shown.Proxy.Url)
+        {
+            proxy = ProxyParts.Of(shown.Proxy.Url);
+        }
         var usual = VideoQuality.Usual(shown.Media.MaxHeight);
         if (!usual.SequenceEqual(qualities))
         {

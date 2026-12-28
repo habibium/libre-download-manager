@@ -19,6 +19,8 @@ public sealed class PageLinksViewModel : AddingViewModel
     private bool isLooking;
     private bool hasLooked;
     private string problem = "";
+    /// <summary>Where <see cref="links"/> are from, even if the address was changed since.</summary>
+    private string source = "";
     private IReadOnlyList<Link> links = [];
     private IReadOnlyList<Kind> kinds = [];
     private int kind;
@@ -146,6 +148,7 @@ public sealed class PageLinksViewModel : AddingViewModel
             var found = await Engine.AskAsync(Methods.PageLinks, new PageParams(page), cancellation);
             cancellation.ThrowIfCancellationRequested();
             Show(found);
+            source = page;
             Subfolder = found.Title.Length > 0 ? found.Title : Links.HostOf(page);
             hasLooked = true;
         }
@@ -175,18 +178,19 @@ public sealed class PageLinksViewModel : AddingViewModel
 
     protected override void StopLooking() => looking.Cancel();
 
-    protected override Task<IReadOnlyList<Item>> ItemsAsync()
+    protected override Task<IReadOnlyList<Item>?> ItemsAsync()
     {
         var common = new AddRequest
         {
             Directory = folder,
             Folder = Subfolder.Trim() is { Length: > 0 } name ? name : null,
         };
-        return Task.FromResult<IReadOnlyList<Item>>(
+        return Task.FromResult<IReadOnlyList<Item>?>(
         [
             .. Choices.Chosen.Select(position => links[position]).Select(link => new Item(NameOf(link), common with
             {
                 Url = link.Url,
+                Referrer = link.Kind == LinkKind.Torrent ? null : source,
                 Media = link.Kind == LinkKind.Media ? VideoViewModel.Usual(settings.Media) : null,
             })),
         ]);
@@ -227,11 +231,11 @@ public sealed class PageLinksViewModel : AddingViewModel
     ];
 
     private static string NameOf(Link link) =>
-        link.Filename is { Length: > 0 } filename ? filename : link.Label.Length > 0 ? link.Label : link.Url;
+        link.Filename is { Length: > 0 } filename ? filename : link.Label.Length > 0 ? link.Label : Links.WithoutPassword(link.Url);
 
     /// <summary>What the page calls it, and where it leads.</summary>
     private static string Describe(Link link) =>
-        link.Label.Length > 0 && link.Label != NameOf(link) ? $"{link.Label} · {Links.HostOf(link.Url)}" : link.Url;
+        link.Label.Length > 0 && link.Label != NameOf(link) ? $"{link.Label} · {Links.HostOf(link.Url)}" : Links.WithoutPassword(link.Url);
 
     private void Filter()
     {

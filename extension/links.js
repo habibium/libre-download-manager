@@ -1,7 +1,7 @@
 // All links, pictures and videos of a tab, or only the selected ones, to choose from.
 import { showAccepted } from "./badge.js";
 import { cookieRecordsFor, cookiesFor, referrerFor } from "./cookies.js";
-import { callHost, callSlowHost } from "./host.js";
+import { callHost, callSlowHost, inRequests } from "./host.js";
 
 const MOST_LINKS = 10_000;
 /** Below the limit of the browsers for one message, which is counted in bytes. */
@@ -117,7 +117,7 @@ async function read() {
   links = [...found.values()].slice(0, MOST_LINKS).map(({ url, type, label, page }) => {
     const kind = kinds.get(escape(url)) ?? kinds.get(url);
     const isFile = kind?.kind === "file" || type !== "link";
-    const name = (isFile && (kind?.filename || nameIn(url))) || label || nameIn(url) || url;
+    const name = (isFile && (kind?.filename || nameIn(url))) || label || nameIn(url) || withoutPassword(url);
     return {
       url,
       page,
@@ -138,6 +138,12 @@ function nameIn(url) {
   } catch {
     return name;
   }
+}
+
+/** For the eyes only. */
+function withoutPassword(address) {
+  const url = URL.canParse(address) ? new URL(address) : undefined;
+  return url?.password ? address.replace(/^([^:]+:\/\/[^:/@]*):[^/?#]*@/, "$1:•••@") : address;
 }
 
 // List
@@ -173,7 +179,8 @@ function rowOf(link) {
   const input = create("input", { type: "checkbox" });
   const title = create("span", { className: "name", dir: "auto" }, link.name);
   if (link.label) title.append(create("small", { textContent: link.label }));
-  const address = create("span", { className: "address", dir: "ltr", textContent: link.url, title: link.url });
+  const shownUrl = withoutPassword(link.url);
+  const address = create("span", { className: "address", dir: "ltr", textContent: shownUrl, title: shownUrl });
   const kind = create("span", { className: "kind", textContent: names.get(link.category) });
   link.row = create("li", {}, create("label", {}, input, create("span", {}, title, address), kind));
   return link.row;
@@ -270,17 +277,20 @@ async function addAll(chosen) {
   for (let start = 0; start < chosen.length; start += MOST_AT_ONCE) {
     if (chosen.length > MOST_AT_ONCE) say(`Adding, ${start} of ${chosen.length}…`);
     const part = chosen.slice(start, start + MOST_AT_ONCE);
-    const answer = await callSlowHost({
-      type: "add-links",
-      links: await Promise.all(part.map(describe)),
-      folder,
-      userAgent: navigator.userAgent,
-      format,
-      height: height && Number(height),
-    });
-    for (const name of Object.keys(counts)) counts[name] += answer[name];
-    problem ??= answer.error;
-    choose(part, false);
+    let done = 0;
+    for (const links of inRequests(await Promise.all(part.map(describe)))) {
+      const answer = await callSlowHost({
+        type: "add-links",
+        links,
+        folder,
+        userAgent: navigator.userAgent,
+        format,
+        height: height && Number(height),
+      });
+      for (const name of Object.keys(counts)) counts[name] += answer[name];
+      problem ??= answer.error;
+      choose(part.slice(done, (done += links.length)), false);
+    }
   }
   if (counts.added > 0) showAccepted();
   say(summary(counts, problem), counts.failed > 0);
@@ -288,7 +298,7 @@ async function addAll(chosen) {
 }
 
 async function describe({ url, kind, page }) {
-  if (url.startsWith("magnet:")) return { url };
+  if (!/^https?:/.test(url)) return { url };
   const context = { storeId: tab.cookieStoreId, from: page };
   const link = { url, referrer: referrerFor(page, url) };
   if (kind === "media") return { ...link, video: await cookieRecordsFor(url, context) };

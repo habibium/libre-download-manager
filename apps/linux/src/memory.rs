@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gtk::glib;
 use ldm_ipc::types::DownloadId;
@@ -9,10 +10,13 @@ use ldm_ipc::types::DownloadId;
 const FILE: &str = "app.ini";
 const WINDOW: &str = "Window";
 const BROWSER: &str = "Browser";
+const CLIPBOARD: &str = "Clipboard";
 
+/// All clones share their values.
+#[derive(Clone)]
 pub struct Memory {
     path: PathBuf,
-    values: RefCell<glib::KeyFile>,
+    values: Rc<RefCell<glib::KeyFile>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +32,7 @@ impl Memory {
         let values = glib::KeyFile::new();
         // Without the file, everything has its default.
         let _ = values.load_from_file(&path, glib::KeyFileFlags::NONE);
-        Self { path, values: RefCell::new(values) }
+        Self { path, values: Rc::new(RefCell::new(values)) }
     }
 
     pub fn window_size(&self) -> Option<WindowSize> {
@@ -73,6 +77,27 @@ impl Memory {
         }
     }
 
+    pub fn offers_clipboard(&self) -> bool {
+        self.values.borrow().boolean(CLIPBOARD, "offers-links").unwrap_or(true)
+    }
+
+    pub fn set_offers_clipboard(&self, offers: bool) {
+        let values = self.values.borrow();
+        values.set_boolean(CLIPBOARD, "offers-links", offers);
+        self.save(&values);
+    }
+
+    /// A hash of what was offered last, because the text itself is nobody's business.
+    pub fn last_offer(&self) -> Option<String> {
+        self.values.borrow().string(CLIPBOARD, "last").ok().map(Into::into)
+    }
+
+    pub fn set_last_offer(&self, hash: &str) {
+        let values = self.values.borrow();
+        values.set_string(CLIPBOARD, "last", hash);
+        self.save(&values);
+    }
+
     fn save(&self, values: &glib::KeyFile) {
         // Not worth a message: at worst the window has its usual size again.
         let _ = values.save_to_file(&self.path);
@@ -93,10 +118,15 @@ mod tests {
         memory.set_window_size(size);
         memory.forget_browser_hint();
         memory.set_newest(12);
+        assert!(memory.offers_clipboard() && memory.last_offer().is_none());
+        memory.clone().set_offers_clipboard(false);
+        memory.set_last_offer("abc");
+        assert!(!memory.offers_clipboard());
 
         let memory = Memory::open(folder.path());
         assert_eq!((memory.window_size(), memory.newest()), (Some(size), Some(12)));
         assert!(!memory.wants_browser_hint());
+        assert_eq!((memory.offers_clipboard(), memory.last_offer().as_deref()), (false, Some("abc")));
     }
 
     #[test]

@@ -5,6 +5,8 @@ use std::io::{self, Write};
 use ldm_ipc::types::{DownloadInfo, DownloadState, Priority};
 use unicode_width::UnicodeWidthChar;
 
+use crate::secret::mask;
+
 /// More marks on one letter than any language needs.
 const MAX_MARKS: usize = 4;
 
@@ -19,23 +21,8 @@ pub fn clean(text: &str) -> String {
         match c {
             '\u{2028}' | '\u{2029}' => result.push('\u{fffd}'),
             c if c.is_control() => result.push('\u{fffd}'),
-            '\u{ad}'
-            | '\u{61c}'
-            | '\u{115f}'
-            | '\u{1160}'
-            | '\u{180e}'
-            | '\u{200b}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{1f3fb}'..='\u{1f3ff}'
-            | '\u{e0000}'..='\u{e0fff}' => {}
+            '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' => {}
+            c if is_invisible(c) => {}
             // Needed inside of words of some languages.
             '\u{200c}' | '\u{200d}' if !previous.is_some_and(|c| c.is_alphabetic() || is_mark(c)) => {}
             c if is_mark(c) => {
@@ -51,6 +38,42 @@ pub fn clean(text: &str) -> String {
             c => result.push(c),
         }
         marks = 0;
+    }
+    result
+}
+
+/// Reorders or hides text.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{180e}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+/// JSON as it is for every program that reads it, but a terminal shows what is in there instead of obeying it.
+pub fn escape_hidden(json: &str) -> String {
+    let mut result = String::with_capacity(json.len());
+    for c in json.chars() {
+        // The formatter has escaped the first of them itself, all but its own line breaks.
+        if c != '\n' && (c.is_control() || is_invisible(c) || matches!(c, '\u{2028}' | '\u{2029}')) {
+            c.encode_utf16(&mut [0; 2]).iter().for_each(|unit| result.push_str(&format!("\\u{unit:04x}")));
+        } else {
+            result.push(c);
+        }
     }
     result
 }
@@ -147,6 +170,11 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     }
     lines.push(rest.to_owned());
     lines
+}
+
+/// For JSON. A name and password in the address are for its server alone.
+pub fn without_password(info: DownloadInfo) -> DownloadInfo {
+    DownloadInfo { url: mask(&info.url), ..info }
 }
 
 pub fn percent(info: &DownloadInfo) -> String {
@@ -269,6 +297,15 @@ pub mod tests {
         let towering = format!("e{}x", "\u{301}".repeat(500));
         assert_eq!(clean(&towering), format!("e{}x", "\u{301}".repeat(MAX_MARKS)));
         assert_eq!(clean("\u{301}a"), "\u{25cc}\u{301}a");
+    }
+
+    #[test]
+    fn json_stays_the_same_and_drives_no_terminal() {
+        let text = "a\u{9b}2J\u{7f}\u{202e}gpj\u{2028}\u{e0041} 日本語\n\u{1b}";
+        let escaped = escape_hidden(&serde_json::to_string_pretty(&[text]).unwrap());
+        assert!(!escaped.contains(|c: char| c != '\n' && (c.is_control() || is_invisible(c))), "{escaped}");
+        assert!(escaped.contains("日本語") && escaped.contains("\\u009b"), "{escaped}");
+        assert_eq!(serde_json::from_str::<[String; 1]>(&escaped).unwrap(), [text]);
     }
 
     #[test]

@@ -253,7 +253,7 @@ public class AddViewModelTests
         await Eventually.True(() => add.InspectionProblem == "This torrent holds no files");
         Assert.True(add.CanSubmit);
         add.Text = "https://a.test/1";
-        Assert.False(add.HasInspectionProblem);
+        await Eventually.True(() => !add.HasInspectionProblem);
     }
 
     [Fact]

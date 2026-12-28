@@ -4,7 +4,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Libre Download Manager</name>
-  <summary>Download files faster and pick up where you left off</summary>
+  <summary>Download files and videos, and pick up where you left off</summary>
   <developer id="io.github.habibium">
     <name>habibium</name>
   </developer>
@@ -16,12 +16,16 @@
     <ul>
       <li>Pause and resume downloads, even after a restart</li>
       <li>Add links, magnet links and torrent files by pasting or dropping them</li>
+      <li>Fetch videos, playlists or only their sound from many sites, in the quality you choose</li>
+      <li>Pick from all links of a web page, or load a numbered series with a single one</li>
+      <li>Plan when downloads run, and let the computer sleep or shut down when everything is done</li>
+      <li>Sort files into folders by their kind, and unpack archives</li>
       <li>See the speed, a map of the parts and the servers of every download</li>
       <li>Fetch a file from several mirrors at once and compare it with its checksum</li>
       <li>Give urgent downloads priority, and limit the speed of one or of all of them</li>
       <li>Choose which files of a torrent you want</li>
       <li>See how much you have downloaded each day</li>
-      <li>Get told what helps when a download fails</li>
+      <li>Get told what helps when a download fails, such as a new link for one that has expired</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.habibium.LibreDownloadManager.desktop</launchable>

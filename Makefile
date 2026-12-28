@@ -179,7 +179,8 @@ test-torrents:
 test-install:
 	scripts/test-install.sh
 
-# Needs sway, grim, xkbcli, at-spi2-core and python-gobject; opens no window on your screen.
+# Needs sway, grim, xkbcli, at-spi2-core and python-gobject; opens no window on your screen. Leaves out what needs
+# wl-copy, yt-dlp or FFmpeg if they are missing.
 test-linux-ui:
 	$(CARGO) build -p ldm-gtk -p ldmd -p ldm-testserver
 	$(CARGO) build -p ldm-demo

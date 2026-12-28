@@ -21,6 +21,16 @@ struct LinksTests {
         #expect(!Links.isLink(text))
     }
 
+    @Test(arguments: [
+        ("ftp://ada:se:c@ret@files.test:21/a@b:c", "ftp://ada:•••@files.test:21/a@b:c"),
+        ("https://ada@a.test/", "https://ada@a.test/"),
+        ("https://a.test/a:b@c", "https://a.test/a:b@c"),
+        ("magnet:?xt=urn:btih:abc", "magnet:?xt=urn:btih:abc"),
+    ])
+    func passwordsAreNotShown(link: String, shown: String) {
+        #expect(Links.withoutPassword(link) == shown)
+    }
+
     @Test func magnetLinksNameATorrent() {
         let hash = "9f9165d9a281a9b8e782cd5176bbcc8256fd1871"
         #expect(Links.isLink("magnet:?xt=urn:btih:\(hash)"))

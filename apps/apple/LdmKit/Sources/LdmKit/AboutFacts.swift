@@ -6,6 +6,9 @@ public struct Fact: Sendable, Equatable, Identifiable {
     public let value: String
     /// Worth copying.
     public var isCopyable = false
+    /// What to copy, if it is not what is shown.
+    public var hidden: String?
+    public var copy: String { hidden ?? value }
     public var id: String { title }
 }
 
@@ -13,8 +16,9 @@ extension Fact {
     @MainActor
     public static func about(_ download: Download, _ details: DetailsModel) -> [Fact] {
         var facts: [Fact] = []
-        func add(_ title: String, _ value: String?, isCopyable: Bool = false) {
-            if let value, !value.isEmpty { facts.append(Fact(title: title, value: value, isCopyable: isCopyable)) }
+        func add(_ title: String, _ value: String?, isCopyable: Bool = false, hidden: String? = nil) {
+            guard let value, !value.isEmpty else { return }
+            facts.append(Fact(title: title, value: value, isCopyable: isCopyable, hidden: hidden))
         }
         let hasEnded = download.state.hasFile || download.state.isFinished
         if let media = details.media {
@@ -23,8 +27,9 @@ extension Fact {
             add("Length", media.duration.map(Format.playingTime))
             add("Quality", media.quality)
         }
-        add("Address", download.url, isCopyable: true)
-        add("Page", download.page == download.url ? nil : download.page, isCopyable: true)
+        add("Address", Links.withoutPassword(download.url), isCopyable: true, hidden: download.url)
+        let page = download.page == download.url ? nil : download.page
+        add("Page", page.map(Links.withoutPassword), isCopyable: true, hidden: page)
         add("Added", date(download.createdAt))
         add("Starts", download.state == .queued ? download.startAt.flatMap(date) : nil)
         add("Finished", hasEnded ? download.finishedAt.flatMap(date) : nil)

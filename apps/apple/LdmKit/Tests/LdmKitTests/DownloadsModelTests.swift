@@ -126,6 +126,21 @@ struct DownloadsModelTests {
         #expect(engine.calls.count == 2)
     }
 
+    @Test func undoLeavesWhatWasWaitingInTheQueueWithItsTime() async {
+        var planned = download(1, .queued)
+        planned.startAt = Date(timeIntervalSince1970: 4_000_000_000)
+        show(planned, download(2, .queued))
+        model.perform(.remove, on: [1, 2])
+        #expect(await eventually { engine.calls.count == 2 })
+        model.undoRemoval()
+        #expect(await eventually { engine.calls.count == 6 })
+        let starts = engine.calls.suffix(4)
+        #expect(starts.last { $0.hasPrefix("start 1") } == "start 1 4000000000")
+        // The engine leaves it paused without a time to come.
+        #expect(starts.first { $0.hasPrefix("start 2") } != "start 2 now")
+        #expect(starts.last { $0.hasPrefix("start 2") } == "start 2 now")
+    }
+
     @Test func removingIsFinalAfterAWhile() async {
         model.timeToUndo = .milliseconds(50)
         show(download(1, .completed), download(2, .completed))
@@ -377,6 +392,9 @@ struct DetailsModelTests {
         info.resumable = false
         info.createdAt = Date(timeIntervalSince1970: 1_797_847_200)
         #expect(Fact.about(info, model).map(\.title) == ["Address", "Added", "Can Be Resumed"])
+        info.url = "https://ada:secret@a.test/1"
+        #expect(Fact.about(info, model)[0].value == "https://ada:•••@a.test/1")
+        #expect(Fact.about(info, model)[0].copy == info.url)
         info.state = .completed
         info.isVerified = true
         info.finishedAt = info.createdAt

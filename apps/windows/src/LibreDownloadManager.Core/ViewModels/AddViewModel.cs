@@ -253,9 +253,11 @@ public sealed class AddViewModel : AddingViewModel
         return true;
     }
 
+    private void StopReading() => reading.Cancel();
+
     protected override void StopLooking()
     {
-        reading.Cancel();
+        StopReading();
         inspection.Cancel();
         Video.Close();
     }
@@ -427,13 +429,35 @@ public sealed class AddViewModel : AddingViewModel
         Refresh();
     }
 
-    protected override async Task<IReadOnlyList<Item>> ItemsAsync()
+    protected override async Task<IReadOnlyList<Item>?> ItemsAsync()
     {
         SpeedLimit.Commit();
         if (links is null)
         {
             // Whoever is faster than the pause for typing.
+            StopReading();
             Show(await FindAsync(Text));
+            if (!IsClosed)
+            {
+                await ReadAsync(TimeSpan.Zero);
+            }
+            else if (links is [{ Kind: LinkKind.Media }])
+            {
+                return null;
+            }
+        }
+        if (Video.IsLooking)
+        {
+            await Video.SettledAsync();
+            // It may be a list, or nothing at all, which nobody knew when they decided.
+            if (!Video.IsReady || Video.IsList)
+            {
+                return null;
+            }
+        }
+        if (links is null)
+        {
+            return null;
         }
         var isVideo = IsVideo && links is [var only] && only.Url == videoLink;
         var common = new AddRequest
@@ -460,10 +484,10 @@ public sealed class AddViewModel : AddingViewModel
                 Mirrors = Links.Lines(MirrorsText) is { Count: > 0 } others ? others : null,
             };
         }
-        var wanted = Found.HasAny ? Found.Chosen.Select(position => links![position]) : links!;
+        var wanted = Found.HasAny ? Found.Chosen.Select(position => links[position]) : links;
         return
         [
-            .. wanted.Select(link => new Item(link.Url, common with
+            .. wanted.Select(link => new Item(Links.WithoutPassword(link.Url), common with
             {
                 Url = link.Url,
                 Media = link.Kind == LinkKind.Media ? VideoViewModel.Usual(settings.Media) : null,

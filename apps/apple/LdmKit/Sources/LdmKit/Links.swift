@@ -54,6 +54,17 @@ public enum Links {
         text.unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .control }
     }
 
+    /// For the eyes only: "ftp://ada:•••@files.example.org/a".
+    public static func withoutPassword(_ link: String) -> String {
+        guard let separator = link.range(of: "://") else { return link }
+        let rest = link[separator.upperBound...]
+        let end = rest.firstIndex { "/?#".contains($0) } ?? rest.endIndex
+        guard let at = rest[..<end].lastIndex(of: "@"), let colon = rest[..<at].firstIndex(of: ":"),
+            rest.index(after: colon) < at
+        else { return link }
+        return "\(link[...colon])•••\(link[at...])"
+    }
+
     /// Every link in `text`, without duplicates.
     public static func find(in text: String) -> [String] {
         unique(text.split { $0.isWhitespace }.filter { isLink($0) }.map(String.init))

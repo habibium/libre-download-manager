@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::answer::{Answer, Problem, Response};
-use super::{connect, has_scheme, not_empty};
+use super::{connect, file_address, has_scheme, not_empty};
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,9 +34,7 @@ impl File {
         if has_scheme(&self.url, "magnet:?") {
             return Ok(AddRequest::new(self.url));
         }
-        if !has_scheme(&self.url, "http://") && !has_scheme(&self.url, "https://") {
-            return Err("only http, https and magnet links can be downloaded".into());
-        }
+        let url = file_address(self.url)?;
         Ok(AddRequest {
             filename: not_empty(self.filename),
             cookies: not_empty(self.cookies),
@@ -44,7 +42,7 @@ impl File {
             user_agent: not_empty(self.user_agent),
             verify: true,
             expected_size: self.expected_size,
-            ..AddRequest::new(self.url)
+            ..AddRequest::new(url)
         })
     }
 }
@@ -88,9 +86,11 @@ mod tests {
     }
 
     #[test]
-    fn only_web_links_are_accepted() {
+    fn only_links_to_files_are_accepted() {
+        let request = |url: &str| File { url: url.into(), ..File::default() }.request();
         for url in ["blob:https://e.com/1", "file:///etc/passwd", "data:,x", "http:/", "ä://é", "magnet:"] {
-            assert!(File { url: url.into(), ..File::default() }.request().is_err(), "{url}");
+            assert!(request(url).is_err(), "{url}");
         }
+        assert_eq!(request("ftp://e.com/a.iso").unwrap().url, "ftp://e.com/a.iso");
     }
 }

@@ -1,9 +1,11 @@
+using System.Text.RegularExpressions;
+
 namespace LibreDownloadManager.Core;
 
 /// <summary>
 /// Finds web and magnet links in text from the clipboard, a drop, the command line or the add dialog.
 /// </summary>
-public static class Links
+public static partial class Links
 {
     private const string MagnetStart = "magnet:?";
     private static readonly string[] Beginnings = ["http://", "https://", "ftp://", "ftps://", "magnet:"];
@@ -28,14 +30,20 @@ public static class Links
     public static bool IsTorrent(string text) => IsMagnet(text)
         || (IsWebLink(text) && text.Split('?', '#')[0].EndsWith(TorrentFiles.Extension, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The name that a magnet link gives its download, or else the link.</summary>
+    /// <summary>For the eyes only: "ftp://ada:•••@files.example.org/a".</summary>
+    public static string WithoutPassword(string link) => Password().Replace(link, "$1:•••@");
+
+    [GeneratedRegex(@"^([^:/?#]+://[^:/?#@]*):[^/?#]+@")]
+    private static partial Regex Password();
+
+    /// <summary>The name that a magnet link gives its download, or else the link as it may be shown.</summary>
     public static string NameOf(string link)
     {
         var name = IsMagnet(link)
             ? Parameters(link).FirstOrDefault(part => part.StartsWith("dn=", StringComparison.OrdinalIgnoreCase))
             : null;
         name = name is null ? "" : Uri.UnescapeDataString(name[3..].Replace('+', ' ')).Trim();
-        return name.Length > 0 ? name : link;
+        return name.Length > 0 ? name : WithoutPassword(link);
     }
 
     public static bool IsWebLink(string text) => HasScheme(text, "http", "https");

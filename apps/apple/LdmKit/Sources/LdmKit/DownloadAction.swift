@@ -91,6 +91,6 @@ public struct Removal: Sendable, Equatable, Identifiable {
     /// "“a.iso” removed"
     public let title: String
     let withFiles: Bool
-    /// Were running, and go on after an undo.
-    let paused: [DownloadID]
+    /// Were running or waiting, and do that again after an undo.
+    let paused: [Download]
 }

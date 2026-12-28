@@ -65,16 +65,14 @@ function pageOf({ frameUrl, pageUrl }) {
 
 async function addFile(url, info, tab, isPart = false) {
   const page = info.frameUrl || info.pageUrl;
-  await addDownload({
-    url,
-    cookies: await cookiesFor(url, {
-      storeId: tab?.cookieStoreId,
-      embeddedIn: isPart ? info.pageUrl : undefined,
-      from: page,
-    }),
+  const context = { storeId: tab?.cookieStoreId, embeddedIn: isPart ? info.pageUrl : undefined, from: page };
+  // An FTP server has no use for any of this.
+  const request = siteOf(url) && {
+    cookies: await cookiesFor(url, context),
     referrer: referrerFor(page, url),
     userAgent: navigator.userAgent,
-  });
+  };
+  await addDownload({ url, ...request });
   showAccepted();
 }
 

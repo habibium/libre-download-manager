@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings
+
+
+
+  ╭─ Add download ───────────────────────────────────────────────────────────╮
+  │ Links         https://e.com/[001-120].jpg                                │
+  │                                                                          │
+  │               120 links, from 001.jpg to 120.jpg                         │
+  │                                                                          │
+  │ Chosen        120 of 120 ▸                                               │
+  │ Folder        /home/ada/Downloads                                        │
+  │ Priority      ‹ Normal ›                                                 │
+  │                                                                          │
+  │ ▸ More options                                                           │
+  │                                                                          │
+  │                                                                          │
+  │ [ Add ]  [ Cancel ]                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+ Enter Add  Tab Next field  Alt+Enter New line  Esc Cancel

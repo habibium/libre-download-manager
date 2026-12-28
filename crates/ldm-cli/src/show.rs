@@ -7,12 +7,12 @@ use ldm_ipc::protocol::*;
 use ldm_ipc::types::{DownloadId, TorrentFile, TorrentPreview, format};
 use ldm_ipc::{Client, Paths};
 
-use crate::args::Torrent;
+use crate::args::{Completion, Torrent};
 use crate::look::{Ink, Line, Look, span};
-use crate::output::clean;
+use crate::output::{clean, without_password};
 use crate::report::{self, Page};
 use crate::torrent::{self, Selection, Source, is_torrent_link};
-use crate::{Error, about, calendar, connect, platform, print_json};
+use crate::{Error, about, advice, calendar, connect, platform, print_json};
 
 const DEFAULT_WIDTH: usize = 80;
 const MAX_WIDTH: usize = 120;
@@ -20,7 +20,7 @@ const GRAPH_HEIGHT: usize = 4;
 /// Other users have to send the list of a magnet link.
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(120);
 
-fn page() -> Page {
+pub fn page() -> Page {
     let is_terminal = io::stdout().is_terminal() && platform::can_redraw();
     let columns = platform::terminal_size().filter(|&(columns, _)| is_terminal && columns > 0);
     // One column stays free: some terminals wrap as soon as the last one is used.
@@ -28,7 +28,7 @@ fn page() -> Page {
     Page { width, now: calendar::now(), look: Look::of_output(is_terminal) }
 }
 
-fn print(mut lines: Vec<Line>, page: Page, out: &mut impl Write) -> io::Result<()> {
+pub fn print(mut lines: Vec<Line>, page: Page, out: &mut impl Write) -> io::Result<()> {
     report::cut_lines(&mut lines, page);
     lines.iter().try_for_each(|line| writeln!(out, "{}", page.look.paint(line)))
 }
@@ -38,13 +38,16 @@ pub fn info(id: DownloadId, json: bool, out: &mut impl Write) -> Result<(), Erro
     let info = client.call::<Get>(Id { id }).map_err(|error| about(id, error))?;
     let details = client.call::<Details>(Id { id }).map_err(|error| about(id, error))?;
     if json {
+        let info = without_password(info);
         print_json(out, &serde_json::json!({ "download": info, "details": details }))?;
         return Ok(());
     }
     let page = page();
+    let categories = client.call::<GetSettings>(Empty {})?.categories;
     let mut top = vec![vec![span(clean(&info.filename), Ink::Strong)]];
     top.extend(report::status(&info, page));
-    let overview = report::overview(&info, &details, page, GRAPH_HEIGHT);
+    top.extend(advice::command(&info).iter().flat_map(|text| report::advice(text, page)));
+    let overview = report::overview(&info, &details, &categories, page, GRAPH_HEIGHT);
     let peers = match &details.torrent {
         Some(torrent) if !torrent.peers.is_empty() => report::peers(&details, page),
         _ => Vec::new(),
@@ -143,11 +146,25 @@ pub fn stats(days: usize, json: bool, out: &mut impl Write) -> Result<(), Error>
 }
 
 /// Must not start an engine just because somebody presses Tab.
-pub fn complete_ids(out: &mut impl Write) -> Result<(), Error> {
+pub fn complete(what: Completion, out: &mut impl Write) -> Result<(), Error> {
     let Ok(mut client) = Client::connect(&Paths::from_env().socket) else { return Ok(()) };
     client.set_timeout(Some(Duration::from_secs(1))).map_err(ldm_ipc::Error::from)?;
-    for info in client.call::<List>(Empty {})? {
-        writeln!(out, "{}\t{}", info.id, clean(&info.filename))?;
+    let rows: Vec<(String, String)> = match what {
+        Completion::Ids => {
+            let downloads = client.call::<List>(Empty {})?;
+            downloads.into_iter().map(|info| (info.id.to_string(), info.filename)).collect()
+        }
+        Completion::Categories => {
+            let settings = client.call::<GetSettings>(Empty {})?;
+            settings.categories.into_iter().map(|category| (category.id, category.name)).collect()
+        }
+        Completion::Logins => {
+            let logins = client.call::<ListLogins>(Empty {})?;
+            logins.into_iter().map(|login| (login.host, login.username)).collect()
+        }
+    };
+    for (value, name) in rows {
+        writeln!(out, "{}\t{}", clean(&value), clean(&name))?;
     }
     Ok(())
 }

@@ -1,0 +1,24 @@
+  ╭─ Choose links ───────────────────────────────────────────────────────────╮
+  │   [x] 001.jpg                                                 Pictures ┃ │
+  │ ▌ [ ] 002.jpg                                                 Pictures ┃ │
+  │   [x] 003.jpg                                                 Pictures ┃ │
+  │   [x] 004.jpg                                                 Pictures │ │
+  │   [x] 005.jpg                                                 Pictures │ │
+  │   [x] 006.jpg                                                 Pictures │ │
+  │   [x] 007.jpg                                                 Pictures │ │
+  │   [x] 008.jpg                                                 Pictures │ │
+  │   [x] 009.jpg                                                 Pictures │ │
+  │   [x] 010.jpg                                                 Pictures │ │
+  │   [x] 011.jpg                                                 Pictures │ │
+  │   [x] 012.jpg                                                 Pictures │ │
+  │   [x] 013.jpg                                                 Pictures │ │
+  │   [x] 014.jpg                                                 Pictures │ │
+  │   [x] 015.jpg                                                 Pictures │ │
+  │   [x] 016.jpg                                                 Pictures │ │
+  │   [x] 017.jpg                                                 Pictures │ │
+  │   [x] 018.jpg                                                 Pictures │ │
+  │   [x] 019.jpg                                                 Pictures │ │
+  │                                                                          │
+  │ 119 of 120 chosen                                                        │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+ Space Choose  * All or none  Enter Done

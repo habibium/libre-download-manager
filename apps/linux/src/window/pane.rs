@@ -21,8 +21,7 @@ impl Window {
         let Some(download) = imp.downloads.object(id) else { return };
         // Made when it is needed for the first time, because many people never open it.
         let page = imp.details.get_or_init(|| DetailsPage::new(self.engine()));
-        let limit = imp.settings.borrow().as_ref().map_or(0, |settings| settings.speed_limit);
-        page.set_limit_of_all(limit);
+        page.set_limit_of_all(self.limit_of_all());
         page.show(&download);
         if imp.split.content().as_ref() != Some(page.upcast_ref()) {
             imp.split.set_content(Some(page));

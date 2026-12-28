@@ -90,8 +90,12 @@ public sealed partial record Advice(string Hint, params IReadOnlyList<DownloadCo
         {
             switch (int.Parse(answer.Groups[1].ValueSpan, provider: null))
             {
-                case 401 or 403 or 407:
+                case 401:
+                    return WrongLogin;
+                case 403:
                     return SignIn;
+                case 407:
+                    return NoProxy;
                 case 404 or 410:
                     return Gone;
                 case 429 or >= 500:

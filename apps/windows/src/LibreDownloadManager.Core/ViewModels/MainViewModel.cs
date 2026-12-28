@@ -406,7 +406,7 @@ public sealed class MainViewModel : Observable
         }
         if (connection != Connection.Connected || Settings is null || form is not null)
         {
-            waitingOffer = offer.IsEmpty ? waitingOffer : offer;
+            waitingOffer = offer.IsEmpty ? waitingOffer : waitingOffer?.And(offer) ?? offer;
             return;
         }
         var dialog = new AddViewModel(engine, shell, Settings, driveOf);

@@ -13,7 +13,6 @@ public abstract class AddingViewModel(IEngine engine) : Observable
     private string error = "";
     private string busyNote = "";
     private bool isBusy;
-    private bool isClosed;
 
     protected IEngine Engine { get; } = engine;
 
@@ -90,7 +89,7 @@ public abstract class AddingViewModel(IEngine engine) : Observable
         var again = known;
         return IsBusy || again.Count == 0
             ? Task.FromResult(false)
-            : running = RunAsync(() => Task.FromResult(again), IfKnown.Add);
+            : running = RunAsync(() => Task.FromResult<IReadOnlyList<Item>?>(again), IfKnown.Add);
     }
 
     /// <summary>
@@ -99,13 +98,16 @@ public abstract class AddingViewModel(IEngine engine) : Observable
     /// </summary>
     public async Task<string?> CloseAsync()
     {
-        isClosed = true;
+        IsClosed = true;
         StopLooking();
         return !running.IsCompleted && !await running && HasError ? Error : null;
     }
 
-    /// <summary>What is to be added right now.</summary>
-    protected abstract Task<IReadOnlyList<Item>> ItemsAsync();
+    /// <summary>What was submitted before is still added, but nobody can be asked any more.</summary>
+    protected bool IsClosed { get; private set; }
+
+    /// <summary>What is to be added right now. Null if the user has to look at something new first.</summary>
+    protected abstract Task<IReadOnlyList<Item>?> ItemsAsync();
 
     /// <summary>Some were added. Leaves the others in the form.</summary>
     protected abstract void Keep(IReadOnlyList<Item> rest);
@@ -124,15 +126,19 @@ public abstract class AddingViewModel(IEngine engine) : Observable
         known = [];
     }
 
-    private async Task<bool> RunAsync(Func<Task<IReadOnlyList<Item>>> itemsAsync, IfKnown ifKnown)
+    private async Task<bool> RunAsync(Func<Task<IReadOnlyList<Item>?>> itemsAsync, IfKnown ifKnown)
     {
         Forget();
         IsBusy = true;
-        var items = await itemsAsync();
+        if (await itemsAsync() is not { } items)
+        {
+            IsBusy = false;
+            return false;
+        }
         var outcome = await submission.RunAsync(items, ifKnown, done =>
         {
             BusyNote = items.Count > 5 ? $"{done:N0} of {items.Count:N0} added" : "";
-            return !isClosed;
+            return !IsClosed;
         });
         BusyNote = "";
         IsBusy = false;

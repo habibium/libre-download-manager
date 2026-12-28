@@ -1,4 +1,4 @@
-//! Finds web and magnet links in text from the clipboard, a drop, the command line or the add dialog.
+//! Finds web, FTP and magnet links in text from the clipboard, a drop, the command line or the add dialog.
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -8,11 +8,21 @@ use gtk::{gdk, gio, glib};
 pub struct Offer {
     pub links: Vec<String>,
     pub torrents: Vec<gio::File>,
+    /// Whoever sent it knows that there is a video, although the address may not say so.
+    pub is_for_video: bool,
 }
 
 impl Offer {
     pub fn is_empty(&self) -> bool {
         self.links.is_empty() && self.torrents.is_empty()
+    }
+
+    pub fn append(&mut self, other: Self) {
+        self.links = unique(self.links.iter().chain(&other.links).map(String::as_str));
+        let new =
+            other.torrents.into_iter().filter(|file| !self.torrents.iter().any(|known| known.equal(file)));
+        self.torrents.extend(new.collect::<Vec<_>>());
+        self.is_for_video |= other.is_for_video;
     }
 
     /// From files and links that the system passes on.
@@ -32,7 +42,7 @@ impl Offer {
 
 impl From<Vec<String>> for Offer {
     fn from(links: Vec<String>) -> Self {
-        Self { links, torrents: Vec::new() }
+        Self { links, ..Self::default() }
     }
 }
 
@@ -48,7 +58,7 @@ pub fn dropped(value: &glib::Value) -> Offer {
     let text = value.get::<String>().unwrap_or_default();
     let files = text.split_whitespace().filter(|word| word.starts_with("file://"));
     let files = Offer::from_files(files.map(gio::File::for_uri));
-    Offer { links: find(&text), torrents: files.torrents }
+    Offer { links: find(&text), ..files }
 }
 
 /// `None` if the user closed the dialog.
@@ -64,7 +74,7 @@ pub async fn pick_torrents(parent: &impl IsA<gtk::Widget>) -> Option<Offer> {
     let window = parent.root().and_downcast::<gtk::Window>();
     let files = dialog.open_multiple_future(window.as_ref()).await.ok()?;
     let files = files.iter::<gio::File>().filter_map(Result::ok).collect::<Vec<_>>();
-    Some(Offer { links: Vec::new(), torrents: files })
+    Some(Offer { torrents: files, ..Offer::default() })
 }
 
 pub fn is_link(text: &str) -> bool {
@@ -87,11 +97,45 @@ pub fn magnet_name(link: &str) -> Option<String> {
 }
 
 pub fn is_web_link(text: &str) -> bool {
+    has_scheme(text, &["http", "https", "ftp", "ftps"])
+}
+
+/// Something that a browser shows.
+pub fn is_page(text: &str) -> bool {
+    has_scheme(text, &["http", "https"])
+}
+
+fn has_scheme(text: &str, schemes: &[&str]) -> bool {
     let Some((scheme, rest)) = text.split_once("://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+    schemes.iter().any(|known| scheme.eq_ignore_ascii_case(known))
         && !host.is_empty()
         && !text.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+/// Where a link leads to, without a login that may be in it.
+pub fn host(link: &str) -> Option<String> {
+    let host = server(link)?;
+    Some(host.trim_start_matches("www.").to_owned()).filter(|host| !host.is_empty())
+}
+
+/// The same for a login, which holds for exactly this host and port.
+pub fn server(link: &str) -> Option<String> {
+    let (_, rest) = link.split_once("://")?;
+    let server = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    Some(server.to_owned()).filter(|server| !server.is_empty())
+}
+
+/// For the eyes only: "ftp://ada:•••@files.example.com/a".
+pub fn without_password(link: &str) -> String {
+    let Some((scheme, rest)) = link.split_once("://") else { return link.to_owned() };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rsplit_once('@').and_then(|(login, host)| Some((login.split_once(':')?, host))) {
+        Some(((name, password), host)) if !password.is_empty() => {
+            format!("{scheme}://{name}:•••@{host}{}", &rest[end..])
+        }
+        _ => link.to_owned(),
+    }
 }
 
 /// Every link in `text`, without duplicates.
@@ -133,13 +177,14 @@ mod tests {
             "http://example.com/a.iso?x=1#f",
             "HTTPS://EXAMPLE.COM/a",
             "http://[::1]:80/",
+            "ftp://example.com/a",
         ] {
             assert!(is_link(link), "{link}");
         }
         for other in [
             "",
             "example.com/a",
-            "ftp://example.com/a",
+            "sftp://example.com/a",
             "https://",
             "https:///a",
             "https://a b",
@@ -148,6 +193,51 @@ mod tests {
         ] {
             assert!(!is_link(other), "{other}");
         }
+    }
+
+    #[test]
+    fn browsers_show_only_some_of_them() {
+        assert!(is_page("https://example.com/a"));
+        for other in ["ftp://example.com/a", "javascript://a/%0aalert(1)", "file:///etc/passwd", ""] {
+            assert!(!is_page(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_shown_without_what_is_private() {
+        assert_eq!(host("https://www.example.com/a?b").as_deref(), Some("example.com"));
+        assert_eq!(
+            host("ftp://ada:secret@files.example.com:2121/a").as_deref(),
+            Some("files.example.com:2121")
+        );
+        assert_eq!(host("magnet:?xt=urn:btih:abc"), None);
+        // The engine sends a login nowhere else.
+        assert_eq!(
+            server("https://ada:secret@www.example.com:8443/a").as_deref(),
+            Some("www.example.com:8443")
+        );
+    }
+
+    #[test]
+    fn passwords_are_not_shown() {
+        for (link, shown) in [
+            ("ftp://ada:se:c@ret@files.test:21/a@b:c", "ftp://ada:•••@files.test:21/a@b:c"),
+            ("https://ada:x@a.test", "https://ada:•••@a.test"),
+            ("https://ada@a.test/", "https://ada@a.test/"),
+            ("https://a.test/a:b@c", "https://a.test/a:b@c"),
+            ("magnet:?xt=urn:btih:abc", "magnet:?xt=urn:btih:abc"),
+        ] {
+            assert_eq!(without_password(link), shown);
+        }
+    }
+
+    #[test]
+    fn offers_come_together() {
+        let file = |name: &str| gio::File::for_uri(&format!("file:///tmp/{name}.torrent"));
+        let mut offer = Offer::from_files([file("a"), gio::File::for_uri("https://a.test/1")]);
+        offer.append(Offer::from_files([file("a"), file("b")]));
+        offer.append(vec!["https://a.test/1".to_owned(), "https://a.test/2".to_owned()].into());
+        assert_eq!((offer.links.len(), offer.torrents.len()), (2, 2));
     }
 
     #[test]
