@@ -116,7 +116,7 @@ enum Failure {
 fn inspect(client: &mut Client, page: &str, cookies: &[Cookie]) -> Result<MediaPreview, Failure> {
     let rest = |error: IpcError| Failure::Rest(error.into());
     if io::stderr().is_terminal() {
-        eprintln!("Looking at {}", clean(page));
+        eprintln!("Looking at {}", clean(&secret::mask(page)));
     }
     let mut may_ask = true;
     loop {
@@ -288,7 +288,7 @@ fn list(client: &mut Client, options: &args::Video, cookies: &[Cookie]) -> Resul
         match inspect(client, page, cookies) {
             Ok(preview) => previews.push(preview),
             Err(Failure::Page(message)) => {
-                eprintln!("ldm: {}: {}", clean(page), clean(&message));
+                eprintln!("ldm: {}: {}", clean(&secret::mask(page)), clean(&message));
                 ok = false;
             }
             Err(Failure::Rest(error)) => return Err(error),

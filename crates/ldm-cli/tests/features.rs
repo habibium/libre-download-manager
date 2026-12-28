@@ -288,8 +288,21 @@ fn passwords_are_asked_for_and_never_shown() {
     let logins = home.run(&["login", "--json"]);
     assert!(logins.contains("ftp.example") && !logins.contains("other.example"), "{logins}");
     home.run(&["login", "ftp.example", "--remove"]);
+    let with_login = file.url().replacen("://", "://ada:s3cret@", 1);
+    let added = home.run(&["add", &with_login, "--again", "--paused", "--json"]);
+    assert!(added.contains("ada:***@"), "{added}");
+    let refused = fail(&home, &["add", &with_login]);
     let error = fail(&home, &["login", "ftp.example", "--remove"]);
-    assert_secret(&home, &[shown, logins, error, home.run(&["login"]), home.run(&["info", "1", "--json"])]);
+    let texts = [
+        &["login"][..],
+        &["list", "--json"],
+        &["list"],
+        &["info", "2"],
+        &["info", "2", "--json"],
+        &["info", "1", "--json"],
+    ];
+    let texts = texts.map(|arguments| home.run(arguments)).into_iter();
+    assert_secret(&home, &texts.chain([shown, logins, error, added, refused]).collect::<Vec<_>>());
 }
 
 #[test]

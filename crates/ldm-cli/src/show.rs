@@ -9,7 +9,7 @@ use ldm_ipc::{Client, Paths};
 
 use crate::args::{Completion, Torrent};
 use crate::look::{Ink, Line, Look, span};
-use crate::output::clean;
+use crate::output::{clean, without_password};
 use crate::report::{self, Page};
 use crate::torrent::{self, Selection, Source, is_torrent_link};
 use crate::{Error, about, advice, calendar, connect, platform, print_json};
@@ -38,6 +38,7 @@ pub fn info(id: DownloadId, json: bool, out: &mut impl Write) -> Result<(), Erro
     let info = client.call::<Get>(Id { id }).map_err(|error| about(id, error))?;
     let details = client.call::<Details>(Id { id }).map_err(|error| about(id, error))?;
     if json {
+        let info = without_password(info);
         print_json(out, &serde_json::json!({ "download": info, "details": details }))?;
         return Ok(());
     }

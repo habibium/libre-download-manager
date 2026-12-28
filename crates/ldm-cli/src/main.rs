@@ -137,7 +137,10 @@ fn run(command: Command) -> Result<bool, Error> {
             drop(out);
             return links::links(*options);
         }
-        Command::List { json: true } => print_json(&mut out, &connect()?.call::<List>(Empty {})?)?,
+        Command::List { json: true } => {
+            let downloads = connect()?.call::<List>(Empty {})?.into_iter();
+            print_json(&mut out, &downloads.map(output::without_password).collect::<Vec<_>>())?;
+        }
         Command::List { json: false } => {
             let snapshot = plans::snapshot()?;
             output::table(&snapshot.downloads, &mut out)?;

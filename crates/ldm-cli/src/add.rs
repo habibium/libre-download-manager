@@ -10,9 +10,9 @@ use ldm_ipc::types::{AddRequest, Cookie, DownloadInfo, DownloadState, IfKnown, L
 use ldm_ipc::{Client, Error as IpcError};
 
 use crate::args::{self, Identity, Placement, Text};
-use crate::output::clean;
+use crate::output::{clean, without_password};
 use crate::torrent::{self, Selection, Source};
-use crate::{Error, connect, explain, follow, print_json, settings};
+use crate::{Error, connect, explain, follow, print_json, secret, settings};
 
 /// Far above any real header, far below what could fill the memory.
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
@@ -76,9 +76,10 @@ fn look_at(
     link: String,
     is_literal: bool,
 ) -> Result<(Vec<String>, Option<LinkKind>), Error> {
-    let is_local = torrent::is_magnet(&link) || !link.contains("://");
+    let has_scheme = link.contains("://");
+    let is_bare = !has_scheme && link.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("www."));
     let has_pattern = !is_literal && link.contains(['[', '{']);
-    if is_local {
+    if torrent::is_magnet(&link) || !has_scheme && !is_bare {
         return Ok((vec![link], None));
     }
     let found = match client.call::<ReadLinks>(ldm_ipc::protocol::Text { text: link.clone() }) {
@@ -87,7 +88,7 @@ fn look_at(
         Err(error) => return Err(error.into()),
     };
     let kind = found.first().map(|link| link.kind);
-    if !has_pattern || found.is_empty() {
+    if !has_pattern && !is_bare || found.is_empty() {
         return Ok((vec![link], kind));
     }
     if found.len() >= MAX_LINKS {
@@ -138,14 +139,15 @@ impl<'a> Adding<'a> {
     }
 
     pub fn fail(&mut self, link: &str, message: &str) {
-        eprintln!("ldm: {}: {}", clean(link), clean(message));
+        eprintln!("ldm: {}: {}", clean(&secret::mask(link)), clean(message));
         self.has_failed = true;
     }
 
     /// Returns whether everything was added and, if followed, completed.
     pub fn finish(self) -> Result<bool, Error> {
         if self.placement.json {
-            print_json(&mut io::stdout().lock(), &self.added)?;
+            let added: Vec<_> = self.added.iter().cloned().map(without_password).collect();
+            print_json(&mut io::stdout().lock(), &added)?;
         }
         let ids: Vec<_> = self.added.iter().map(|info| info.id).collect();
         let all_completed = !self.placement.follow || ids.is_empty() || follow::follow(self.client, &ids)?;

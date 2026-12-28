@@ -12,7 +12,7 @@ use crate::look::{Ink, Line, span};
 use crate::output::{clean, cut_middle, fit, width};
 use crate::report::heading;
 use crate::video::file_name;
-use crate::{Error, connect, print_json, settings, show};
+use crate::{Error, connect, print_json, secret, settings, show};
 
 /// The engine gives up after 45 seconds.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -24,7 +24,7 @@ pub fn links(options: args::Links) -> Result<bool, Error> {
     let settings = client.call::<GetSettings>(Empty {})?;
     let types = Types::parse(&options.types, &settings).map_err(Error::Usage)?;
     if io::stderr().is_terminal() {
-        eprintln!("Looking at {}", clean(&options.page));
+        eprintln!("Looking at {}", clean(&secret::mask(&options.page)));
     }
     client.set_timeout(Some(TIMEOUT)).map_err(ldm_ipc::Error::from)?;
     let page =
