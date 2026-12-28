@@ -782,7 +782,7 @@ async fn checkpoint(handle: &Handle, session: &Session) -> Result<(), Fault> {
     };
     let file = session.file.clone();
     blocking(move || disk::sync_data(&file)).await?;
-    handle.record(|record| (record.spans, record.foreign) = (spans, foreign));
+    handle.note_progress(spans, foreign);
     // If this fails, the older state still holds.
     let _ = handle.save().await;
     Ok(())

@@ -271,8 +271,12 @@ pub struct Crashable {
 
 impl Crashable {
     pub async fn open(root: &Path) -> Self {
+        Self::open_with(config(root)).await
+    }
+
+    pub async fn open_with(config: EngineConfig) -> Self {
         let runtime = new_runtime();
-        let engine = runtime.spawn(Engine::open(config(root))).await.unwrap().unwrap();
+        let engine = runtime.spawn(Engine::open(config)).await.unwrap().unwrap();
         Self { runtime, engine }
     }
 

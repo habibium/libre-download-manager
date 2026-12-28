@@ -473,8 +473,8 @@ download of the browser waits for has 10.
 
 **When a download is to blame.** An answer that nobody has thought of could end the engine, and end it again at every
 start. So each start is counted and saved before anything happens (`trial.rs`), and forgotten when the download has
-ended in any way or has run for 30 seconds; a page with a video gets three minutes. Whatever still has a count at the
-next start is a suspect. Suspects start one after the other, so that it turns out who it is, and after three starts
+ended in any way, has run for 30 seconds or has saved another megabyte; a page with a video gets three minutes. Whatever
+still has a count at the next start is a suspect. Suspects start one after the other, so that it turns out who it is, and after three starts
 without an end the download is paused and says why. A regular end, or a loss of power later on, never counts.
 
 Every two seconds the engine syncs the partial file and then saves which ranges are on disk, in this

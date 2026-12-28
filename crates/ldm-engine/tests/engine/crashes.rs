@@ -1,5 +1,6 @@
 //! Downloads that were running when the engine ended without notice, again and again.
 
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -125,5 +126,37 @@ fn everything_runs_again_after_a_while() {
         }
         assert!(ids.iter().all(|id| engine.engine.get(*id).unwrap().state == DownloadState::Downloading));
         engine.crash().await;
+    });
+}
+
+/// Phones close apps whenever they like, and some people never leave one open for long.
+#[test]
+fn neither_is_what_gets_further_every_time() {
+    run(async {
+        let (root, server) = (new_root(), TestServer::start().await);
+        let file = slow(&server, "a");
+        file.update(|resource| {
+            *resource = Resource::new(content_for("/a.bin", 40 * MB)).throttle(500 * KB);
+        });
+        let open = || {
+            let mut config = config(&root);
+            config.timing.trial = Duration::from_secs(600);
+            Crashable::open_with(config)
+        };
+        let engine = open().await;
+        let id = engine.add(request(file.url(), |_| {})).await;
+        engine.crash().await;
+        let state = root.join(format!("state/downloads/{id}.json"));
+        let starts = || {
+            let record = serde_json::from_slice(&fs::read(&state).ok()?).ok();
+            record.and_then(|record: serde_json::Value| record["starts"].as_u64())
+        };
+        for _ in 0..4 {
+            let engine = open().await;
+            assert_ne!(engine.engine.get(id).unwrap().state, DownloadState::Paused);
+            eventually("a new start", || starts().is_some_and(|starts| starts > 0)).await;
+            eventually("some progress", || starts() == Some(0)).await;
+            engine.crash().await;
+        }
     });
 }

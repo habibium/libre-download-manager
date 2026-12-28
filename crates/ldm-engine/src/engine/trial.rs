@@ -1,18 +1,22 @@
 //! A download that takes the engine down with it must not do so at every start.
 //!
-//! Every start is counted before anything happens, and forgotten when the download has ended in any way or has
-//! run for a while. What is still there at the next start did not come to an end.
+//! Every start is counted before anything happens, and forgotten when the download has ended in any way, has
+//! run for a while, or has come further. What is still there at the next start did not come to an end.
 
 use std::time::Duration;
 
 use ldm_types::{DownloadId, DownloadState};
 
-use super::{Entry, State};
+use super::{Entry, Handle, State};
+use crate::segments::{Span, Stretch};
 use crate::store::Record;
 
 const MAX_STARTS: u8 = 3;
 /// yt-dlp may take so long before it says anything about a page, compared to other downloads.
 const PATIENCE_WITH_PAGES: u32 = 6;
+
+/// In bytes. Whoever gains that much with every start is complete some day, whatever ends the engine.
+const PROGRESS: u64 = 1024 * 1024;
 
 const GIVEN_UP: &str =
     "the engine has ended unexpectedly three times while this download was starting. Resume it to try again";
@@ -49,6 +53,25 @@ impl Entry {
         let is_reading = self.record.media.is_some() && self.record.state == DownloadState::Connecting;
         let trial = if is_reading { trial * PATIENCE_WITH_PAGES } else { trial };
         self.record.starts > 0 && self.live.as_ref().is_some_and(|live| live.active_time >= trial)
+    }
+
+    fn has_come_further(&self) -> bool {
+        let before = self.live.as_ref().map(|live| live.saved_before);
+        self.record.starts > 0 && before.is_some_and(|before| self.record.downloaded() >= before + PROGRESS)
+    }
+}
+
+impl Handle {
+    /// Notes what has reached the disk. The caller saves it.
+    pub fn note_progress(&self, spans: Vec<Span>, foreign: Vec<Stretch>) {
+        let mut state = self.inner.lock();
+        let Some(entry) = state.downloads.get_mut(&self.id) else { return };
+        (entry.record.spans, entry.record.foreign) = (spans, foreign);
+        if entry.has_come_further() {
+            entry.record.starts = 0;
+            // Others may have waited for that.
+            self.inner.start_queued(&mut state);
+        }
     }
 }
 

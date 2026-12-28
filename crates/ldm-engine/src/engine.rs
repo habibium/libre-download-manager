@@ -283,6 +283,8 @@ struct Live {
     measured_bytes: u64,
     active_time: Duration,
     active_before: u64,
+    /// What the state knew of the file at the start, in bytes.
+    saved_before: u64,
     torrent: Option<Arc<torrents::LiveTorrent>>,
     media: Option<Arc<media::LiveMedia>>,
 }
@@ -303,6 +305,7 @@ impl Live {
             measured_bytes: 0,
             active_time: Duration::ZERO,
             active_before,
+            saved_before: 0,
             torrent: None,
             media: None,
         }
@@ -998,7 +1001,10 @@ impl Inner {
         let initial = entry.initial.take();
         let (stop, stopped) = watch::channel(false);
         let (running, ended) = watch::channel(());
-        entry.live = Some(Live::new(shared.clone(), stop, ended, entry.record.active_seconds));
+        entry.live = Some(Live {
+            saved_before: entry.record.downloaded(),
+            ..Live::new(shared.clone(), stop, ended, entry.record.active_seconds)
+        });
         entry.record.state = DownloadState::Connecting;
         entry.record.error = None;
         entry.record.link.needs_new = false;
