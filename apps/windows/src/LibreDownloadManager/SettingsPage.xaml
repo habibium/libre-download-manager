@@ -234,7 +234,7 @@
                     </ComboBox>
                 </local:SettingCard>
                 <local:SettingCard
-                    Description="Such as socks5://name:password@example.org:1080"
+                    Description="Such as socks5://example.org:1080"
                     Header="Address of the proxy"
                     Visibility="{x:Bind ViewModel.HasOwnProxy, Mode=OneWay}">
                     <local:FieldBox
@@ -243,7 +243,27 @@
                         AutomationProperties.AutomationId="ProxyAddress"
                         FlowDirection="LeftToRight"
                         PlaceholderText="http://"
-                        Value="{x:Bind ViewModel.ProxyUrl, Mode=TwoWay}" />
+                        Value="{x:Bind ViewModel.ProxyAddress, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="Only if the proxy asks for one"
+                    Header="Name for the proxy"
+                    Visibility="{x:Bind ViewModel.HasOwnProxy, Mode=OneWay}">
+                    <local:FieldBox
+                        x:Name="ProxyNameBox"
+                        Width="{StaticResource WideFieldWidth}"
+                        AutomationProperties.AutomationId="ProxyName"
+                        Value="{x:Bind ViewModel.ProxyUsername, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="It belongs to the name"
+                    Header="Password for the proxy"
+                    Visibility="{x:Bind ViewModel.HasOwnProxy, Mode=OneWay}">
+                    <PasswordBox
+                        x:Name="ProxyPasswordBox"
+                        Width="{StaticResource WideFieldWidth}"
+                        AutomationProperties.AutomationId="ProxyPassword"
+                        Password="{x:Bind ViewModel.ProxyPassword, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
                 </local:SettingCard>
                 <local:SettingCard
                     Description="Names or addresses that are reached without the proxy, each on its own line. &lt;local&gt; is the network around this computer"

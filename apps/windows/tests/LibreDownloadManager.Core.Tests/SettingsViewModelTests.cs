@@ -151,10 +151,12 @@ public sealed class SettingsViewModelTests : IDisposable
     {
         view.ProxyIndex = 2;
         Assert.True(view.HasOwnProxy);
-        view.ProxyUrl = "";
+        view.ProxyAddress = "";
+        view.ProxyUsername = "me";
         await view.FlushAsync();
         Assert.Empty(engine.Calls);
-        view.ProxyUrl = " socks5://me:topsecret@proxy.test:1080 ";
+        Assert.Equal("me", view.ProxyUsername);
+        view.ProxyAddress = " socks5://me:topsecret@proxy.test:1080 ";
         view.ProxyBypass = "a.test\rb.test";
         await view.FlushAsync();
         Assert.Equal(
@@ -165,6 +167,30 @@ public sealed class SettingsViewModelTests : IDisposable
         view.ProxyIndex = 1;
         await view.FlushAsync();
         Assert.Equal((ProxyMode.None, "socks5://me:topsecret@proxy.test:1080"), (Sent.Proxy!.Mode, Sent.Proxy.Url));
+    }
+
+    [Fact]
+    public async Task The_password_of_a_proxy_has_a_field_of_its_own()
+    {
+        view.Load(Initial with { Proxy = new ProxySettings { Mode = ProxyMode.Manual, Url = "http://ada:p%40ss%3Aword@proxy.test:3128" } });
+        Assert.Equal(
+            ("http://proxy.test:3128", "ada", "p@ss:word"), (view.ProxyAddress, view.ProxyUsername, view.ProxyPassword));
+        view.ProxyPassword = "/new";
+        await view.FlushAsync();
+        Assert.Equal("http://ada:%2Fnew@proxy.test:3128", Sent.Proxy!.Url);
+    }
+
+    [Theory]
+    [InlineData("socks5://proxy.test:1080", "socks5://proxy.test:1080", "", "")]
+    [InlineData("http://ada@proxy.test", "http://proxy.test", "ada", "")]
+    [InlineData("ada:x@proxy.test/a@b", "proxy.test/a@b", "ada", "x")]
+    [InlineData("", "", "", "")]
+    public void An_address_is_taken_apart_and_put_together(string url, string address, string username, string password)
+    {
+        var parts = ProxyParts.Of(url);
+        Assert.Equal(new ProxyParts(address, username, password), parts);
+        Assert.Equal(url, parts.Url);
+        Assert.DoesNotContain("x@", parts.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

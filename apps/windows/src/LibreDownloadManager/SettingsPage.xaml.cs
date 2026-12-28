@@ -79,10 +79,11 @@ public sealed partial class SettingsPage : UserControl
         // Before that, the field is empty.
         if (IsLoaded)
         {
-            foreach (var box in (ReadOnlySpan<FieldBox>)[RunAfterBox, SubtitlesBox, ProxyBox, BypassBox, ProxiesBox, TrackersBox])
+            foreach (var box in (ReadOnlySpan<FieldBox>)[RunAfterBox, SubtitlesBox, ProxyBox, ProxyNameBox, BypassBox, ProxiesBox, TrackersBox])
             {
                 box.Commit();
             }
+            ViewModel.ProxyPassword = ProxyPasswordBox.Password;
         }
         ViewModel.Tools.Close();
         return ViewModel.FlushAsync();
