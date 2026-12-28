@@ -1,8 +1,11 @@
+use std::io::{self, Read};
 use std::time::Instant;
 
+use flate2::Compression;
+use flate2::read::{DeflateEncoder, GzEncoder, ZlibEncoder};
 use ldm_engine::Error;
 use ldm_engine::types::{Cookie, LinkKind};
-use ldm_testserver::{Resource, TestServer};
+use ldm_testserver::{Body, Resource, TestServer};
 
 use crate::support::*;
 
@@ -78,6 +81,38 @@ fn what_is_no_page() {
         let text = Resource::html("https://a.example/x.zip\nftp://b.example/y").content_type("text/plain");
         let page = t.engine.page_links(&t.server.mount("/list.txt", text).url(), Vec::new()).await.unwrap();
         assert_eq!(page.links.len(), 2);
+    });
+}
+
+/// Nobody has asked for that, but some servers do it all the same.
+#[test]
+fn compressed_pages() {
+    run(async {
+        let t = Fixture::new().await;
+        let html = b"<title>Packed</title><a href='/a.zip'>A</a>".as_slice();
+        let bomb = [html, &vec![b' '; 200_000_000]].concat();
+        let level = Compression::fast();
+        let read = |mut reader: Box<dyn Read>| {
+            let mut packed = Vec::new();
+            reader.read_to_end(&mut packed).unwrap();
+            packed
+        };
+        let whole = read(Box::new(GzEncoder::new(html, level)));
+        for (encoding, content) in [
+            ("gzip", whole.clone()),
+            ("GZIP", whole[..whole.len() - 8].to_vec()),
+            ("gzip", read(Box::new(GzEncoder::new(io::Cursor::new(bomb), level)))),
+            ("deflate", read(Box::new(ZlibEncoder::new(html, level)))),
+            ("deflate", read(Box::new(DeflateEncoder::new(html, level)))),
+        ] {
+            let mut resource = Resource::html("").header("Content-Encoding", encoding);
+            resource.body = Body::Bytes(content.into());
+            let page = t.engine.page_links(&t.server.mount("/", resource).url(), Vec::new()).await.unwrap();
+            assert_eq!((page.title.as_str(), page.links.len()), ("Packed", 1), "{encoding}");
+        }
+        let odd = t.server.mount("/", Resource::html(".").header("Content-Encoding", "zstd"));
+        let error = t.engine.page_links(&odd.url(), Vec::new()).await.unwrap_err();
+        assert!(error.to_string().contains("compressed"), "{error}");
     });
 }
 

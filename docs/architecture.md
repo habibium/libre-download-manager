@@ -16,7 +16,7 @@ have a native one. Closing a UI ends its process; the engine keeps downloading.
 | `crates/ldm-engine` | The engine as a library. No processes, sockets or IPC in here |
 | `crates/ldm-torrent` | BitTorrent client that the engine uses for torrents, see [torrents.md](torrents.md) |
 | `crates/ldm-archive` | Unpacks archives from strangers. Knows nothing of the engine |
-| `crates/ldm-media` | Runs yt-dlp for videos and fetches the programs for that |
+| `crates/ldm-media` | Runs yt-dlp for videos and fetches the programs for that, see [videos.md](videos.md) |
 | `crates/ldm-ipc` | Protocol, blocking client, starting the engine on demand |
 | `crates/ldmd` | Background process: engine plus API server |
 | `crates/ldm-cli`, `crates/ldm-native-host` | Command line and browser host |
@@ -382,6 +382,16 @@ crate does not know which client that is. [torrents.md](torrents.md) has the det
 - **Priorities.** While something more important is loading, a torrent asks at most two users for data.
 - **Nothing runs without a torrent.** Port, DHT and all connections belong to an object that the running torrents
   share. The last one takes it along.
+
+## Videos
+
+Pages with a video are downloads with a third way to get their data. `engine/media.rs` settles the folder, the name,
+attempts and limits; a `MediaClient` runs yt-dlp and FFmpeg, which the engine crate knows nothing about.
+[videos.md](videos.md) has the details.
+
+- **Limits.** The programs get the lower one of the limit of the download and its share of the common one when they start,
+  and are started again when that changes for good (`engine/media/pace.rs`).
+- **No process outlives the engine**, however it ends, and nothing private is in the arguments of one.
 
 ## How a browser download is taken over
 

@@ -1,8 +1,11 @@
 //! Links that are known already or have stopped working.
 
-use ldm_engine::Error;
-use ldm_engine::types::{AddRequest, DownloadState, IfKnown};
-use ldm_testserver::{Content, Etag, Handle, Resource, content_for};
+use std::time::Duration;
+
+use ldm_engine::types::{AddRequest, DownloadState, EngineEvent, IfKnown};
+use ldm_engine::{Engine, EngineConfig, Error};
+use ldm_testserver::{Content, Etag, Handle, Resource, TestServer, content_for};
+use tokio::time::timeout;
 
 use crate::support::*;
 
@@ -158,6 +161,28 @@ fn the_next_click_in_the_browser_renews_a_download() {
         assert_eq!(info.page.as_deref(), Some("https://page.example/new"));
         t.delivers(id, content()).await;
         assert!(new.sent() < SIZE, "{} bytes", new.sent());
+    });
+}
+
+/// Nobody may be surprised by a click that comes much later.
+#[test]
+fn waiting_for_a_click_ends() {
+    run(async {
+        let config = EngineConfig { link_patience: Duration::from_millis(400), ..config(&new_root()) };
+        let engine = Engine::open(config).await.unwrap();
+        let server = TestServer::start().await;
+        let file = server.file("/a.bin", KB);
+        let id = engine.add(request(file.url(), |r| r.start_paused = true)).await.unwrap().id;
+        assert!(engine.await_link(id, true).await.unwrap().awaits_link);
+        let (_, mut events) = engine.subscribe();
+        let EngineEvent::Updated(info) =
+            timeout(Duration::from_secs(10), events.recv()).await.unwrap().unwrap()
+        else {
+            panic!("another event")
+        };
+        assert!(info.id == id && !info.awaits_link && !engine.is_busy());
+        let (other, is_new) = engine.add_or_find(request(file.url(), |r| r.verify = true)).await.unwrap();
+        assert!(is_new && other.id != id);
     });
 }
 

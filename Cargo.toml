@@ -14,6 +14,7 @@ ldm-archive = { path = "crates/ldm-archive" }
 ldm-types = { path = "crates/ldm-types" }
 ldm-ipc = { path = "crates/ldm-ipc" }
 ldm-engine = { path = "crates/ldm-engine" }
+ldm-media = { path = "crates/ldm-media" }
 ldm-torrent = { path = "crates/ldm-torrent" }
 ldm-testserver = { path = "crates/ldm-testserver" }
 ldm-windows = { path = "crates/ldm-windows" }

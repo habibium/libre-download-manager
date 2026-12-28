@@ -16,8 +16,10 @@ path = "src/bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
-default = ["torrents"]
+default = ["torrents", "videos"]
 torrents = ["dep:ldm-torrent"]
+# Of no effect on iOS, where apps cannot start programs.
+videos = ["dep:ldm-media"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
@@ -25,6 +27,9 @@ ldm-engine.workspace = true
 ldm-torrent = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uniffi = "0.33"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+ldm-media = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.22", default-features = false }
