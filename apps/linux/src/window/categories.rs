@@ -36,7 +36,8 @@ impl Window {
             .propagate_natural_height(true)
             .build();
         let popover = gtk::Popover::builder().child(&scroller).css_classes(["menu"]).build();
-        popover.connect_show(glib::clone!(
+        // Before it appears, so that it has its size from the start.
+        imp.category_button.set_create_popup_func(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| window.fill_categories()

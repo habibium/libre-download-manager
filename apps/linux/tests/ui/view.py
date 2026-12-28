@@ -95,6 +95,9 @@ class View:
             # As screen readers do: GTK tells positions of buttons that are off by their padding.
             node.do_action(0)
         else:
+            # A tooltip from where the pointer was may still cover this. It goes away when the pointer moves.
+            self.input.move(*self.middle(node))
+            time.sleep(0.2)
             self.input.click(*self.middle(node), button)
         time.sleep(0.4)
 
