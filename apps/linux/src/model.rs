@@ -99,8 +99,15 @@ impl Downloads {
         self.get(info.id).is_some_and(|known| {
             known.state == info.state
                 && known.filename == info.filename
+                && known.directory == info.directory
+                && known.category == info.category
                 && known.priority == info.priority
                 && known.total == info.total
+                && known.error == info.error
+                && known.start_at == info.start_at
+                && known.unpacked == info.unpacked
+                && (known.needs_new_link, known.awaits_link, known.is_page)
+                    == (info.needs_new_link, info.awaits_link, info.is_page)
         })
     }
 
@@ -264,6 +271,7 @@ pub mod tests {
         let progress = DownloadInfo { downloaded: 50, ..info(1, Downloading) };
         assert!(downloads.is_mere_progress(&progress));
         assert!(!downloads.is_mere_progress(&info(1, Completed)));
+        assert!(!downloads.is_mere_progress(&DownloadInfo { awaits_link: true, ..progress.clone() }));
         assert!(!downloads.is_mere_progress(&DownloadInfo { filename: "b".into(), ..progress }));
         assert!(!downloads.is_mere_progress(&info(2, Downloading)));
     }

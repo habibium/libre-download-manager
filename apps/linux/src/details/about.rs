@@ -1,15 +1,23 @@
 use adw::prelude::*;
 use gtk::glib;
-use ldm_ipc::types::{DownloadDetails, DownloadInfo, DownloadState, Kind, format};
+use ldm_ipc::types::{DownloadDetails, DownloadInfo, DownloadState, Kind, MediaDetails, format};
 
+use crate::video::length;
 use crate::widgets::Fact;
 use crate::{checksum, folder};
 
 pub struct AboutSection {
     pub root: adw::PreferencesGroup,
+    title: Fact,
+    channel: Fact,
+    quality: Fact,
+    length: Fact,
     address: Fact,
+    page: Fact,
     folder: Fact,
     open: gtk::Button,
+    unpacked: Fact,
+    starts: Fact,
     added: Fact,
     finished: Fact,
     time: Fact,
@@ -33,9 +41,16 @@ impl Default for AboutSection {
         folder.row.add_suffix(&open);
         let section = Self {
             root: root.clone(),
+            title: Fact::new("Title"),
+            channel: Fact::new("Channel"),
+            quality: Fact::new("Quality"),
+            length: Fact::new("Length"),
             address: Fact::with_copy("Address"),
+            page: Fact::with_copy("Page"),
             folder,
             open,
+            unpacked: Fact::new("Unpacked Into"),
+            starts: Fact::new("Starts"),
             added: Fact::new("Added"),
             finished: Fact::new("Finished"),
             time: Fact::new("Time Taken"),
@@ -46,8 +61,15 @@ impl Default for AboutSection {
             trackers: Fact::new("Trackers"),
         };
         for fact in [
+            &section.title,
+            &section.channel,
+            &section.quality,
+            &section.length,
             &section.address,
+            &section.page,
             &section.folder,
+            &section.unpacked,
+            &section.starts,
             &section.added,
             &section.finished,
             &section.time,
@@ -66,6 +88,11 @@ impl Default for AboutSection {
 impl AboutSection {
     pub fn show(&self, info: &DownloadInfo, details: Option<&DownloadDetails>) {
         self.address.set(Some(info.url.as_str()).filter(|url| !url.is_empty()));
+        let page = info.page.as_deref().filter(|page| *page != info.url && !page.is_empty());
+        self.page.set(page);
+        self.unpacked.set(info.unpacked.as_deref().map(folder::display).as_deref());
+        let start = info.start_at.filter(|_| info.state == DownloadState::Queued);
+        self.starts.set(start.and_then(date).as_deref());
         self.folder.set(Some(&folder::display(&info.directory)));
         self.open.set_action_target_value(Some(&info.id.to_variant()));
         self.open.set_action_name(Some("win.open-folder"));
@@ -76,6 +103,12 @@ impl AboutSection {
         self.resumable.set(resumable(info));
 
         let Some(details) = details else { return };
+        let media = details.media.clone().unwrap_or_default();
+        let some = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
+        self.title.set(some(&media.title).as_deref());
+        self.channel.set(channel(&media).as_deref());
+        self.quality.set(some(&media.quality).as_deref());
+        self.length.set(media.duration.map(length).as_deref());
         self.time.set((details.active_seconds > 0).then(|| time(details)).as_deref());
         if let Some(value) = &details.checksum {
             let (kind, digits) = checksum::display(value);
@@ -94,6 +127,15 @@ impl AboutSection {
     }
 }
 
+/// "Blender on YouTube"
+fn channel(media: &MediaDetails) -> Option<String> {
+    match (media.author.as_str(), media.site.as_str()) {
+        ("", "") => None,
+        ("", name) | (name, "") => Some(name.into()),
+        (author, site) => Some(format!("{author} on {site}")),
+    }
+}
+
 fn outcome(info: &DownloadInfo) -> Option<&'static str> {
     match info.state {
         _ if info.verified => Some("Verified"),
@@ -104,7 +146,8 @@ fn outcome(info: &DownloadInfo) -> Option<&'static str> {
 }
 
 fn resumable(info: &DownloadInfo) -> Option<&'static str> {
-    if info.state.has_file() || info.kind == Kind::Torrent {
+    // A video always goes on where it was.
+    if info.state.has_file() || info.kind != Kind::Http {
         return None;
     }
     info.resumable.map(|resumable| match resumable {
@@ -143,6 +186,16 @@ mod tests {
         };
         assert_eq!(time(&details(720, 3_400_000)), "12 min with 3.4 MB/s on average");
         assert_eq!(time(&details(5, 0)), "5 s");
+    }
+
+    #[test]
+    fn a_channel_may_be_unknown() {
+        let media = |author: &str, site: &str| {
+            channel(&MediaDetails { author: author.into(), site: site.into(), ..MediaDetails::default() })
+        };
+        assert_eq!(media("Blender", "YouTube").as_deref(), Some("Blender on YouTube"));
+        assert_eq!(media("", "YouTube").as_deref(), Some("YouTube"));
+        assert_eq!(media("", ""), None);
     }
 
     #[test]

@@ -32,11 +32,40 @@ listview.downloads > row {
   padding: 9px 14px 9px 6px;
 }
 
-/* Both are in a card, which has a background of its own. */
+/* All are in a card, which has a background of its own. */
 listview.file-tree,
+listview.check-list,
 textview.links,
 textview.links > text {
   background: none;
+}
+
+.check-row {
+  padding: 4px 12px;
+  min-height: 36px;
+}
+
+.category-list {
+  background: none;
+}
+
+.category-list > row {
+  min-width: 220px;
+  padding: 9px 12px;
+  border-radius: 6px;
+}
+
+listview.check-list > row {
+  padding: 0;
+}
+
+.video-picture {
+  border-radius: 9px;
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.notice {
+  padding: 15px;
 }
 
 .total-speed {
@@ -48,7 +77,6 @@ textview.links > text {
 }
 
 .error-card {
-  padding: 15px;
   background-color: color-mix(in srgb, var(--error-bg-color) 14%, transparent);
   box-shadow: none;
 }
@@ -76,4 +104,22 @@ progressbar.resting > trough > progress {
 
 progressbar.over > trough > progress {
   background-color: var(--error-bg-color);
+}
+
+/* One of several filters that wrap into more lines where there is little room. */
+button.chip {
+  min-height: 24px;
+  padding: 4px 12px;
+  border-radius: 99px;
+  font-weight: normal;
+}
+
+button.chip:checked {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+/* A setting that was looked for. */
+row.found {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 25%, transparent);
 }

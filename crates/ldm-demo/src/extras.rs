@@ -116,6 +116,8 @@ fn video() -> MediaPreview {
         author: "Blender".into(),
         site: "YouTube".into(),
         duration: Some(635),
+        // A drawing, so that it belongs to nobody.
+        thumbnail: Some(include_str!("picture.b64").trim().into()),
         qualities: vec![
             quality(2160, 60, 1_270 * MB),
             quality(1440, 60, 640 * MB),
