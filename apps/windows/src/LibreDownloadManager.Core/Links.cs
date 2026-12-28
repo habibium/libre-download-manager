@@ -8,7 +8,10 @@ public static class Links
     private const string MagnetStart = "magnet:?";
     private static readonly string[] Beginnings = ["http://", "https://", "ftp://", "ftps://", "magnet:"];
 
-    public static bool IsLink(string text) => IsWebLink(text) || IsMagnet(text) || HasScheme(text, "ftp", "ftps");
+    public static bool IsLink(string text) => IsFileLink(text) || IsMagnet(text);
+
+    /// <summary>What the engine can fetch a file from.</summary>
+    public static bool IsFileLink(string text) => IsWebLink(text) || HasScheme(text, "ftp", "ftps");
 
     /// <summary>Whether a line has a link of a known kind in it, also with other words around it.</summary>
     public static bool HoldsLink(string line) =>
@@ -63,6 +66,12 @@ public static class Links
     /// <summary>The site of a link, or the link itself if it has none.</summary>
     public static string HostOf(string link) =>
         Uri.TryCreate(link, UriKind.Absolute, out var address) && address.Host.Length > 0 ? address.Host : link;
+
+    /// <summary>The host, with its port if that is not the usual one.</summary>
+    public static string SiteOf(string link) =>
+        Uri.TryCreate(link, UriKind.Absolute, out var address) && address.Host.Length > 0
+            ? address.IsDefaultPort ? address.Host : $"{address.Host}:{address.Port}"
+            : "";
 
     /// <summary>Every link in the text, without duplicates.</summary>
     public static IReadOnlyList<string> Find(string text) =>

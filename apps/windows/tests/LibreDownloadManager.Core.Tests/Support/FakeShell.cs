@@ -39,6 +39,7 @@ internal sealed class FakeShell : IShell
     public Task<string?> PickProgramAsync() => Task.FromResult(Program);
     public Task ShowPageLinksAsync(PageLinksViewModel page) => WhileChoosingLinks(page);
     public void ShowVideoPrograms() => Opened.Add("video programs");
+    public void ShowProxySettings() => Opened.Add("proxy settings");
 
     private static Task<bool> Fill<T>(Action<T>? fill, T draft)
     {

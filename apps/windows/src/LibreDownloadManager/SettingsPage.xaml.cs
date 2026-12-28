@@ -42,6 +42,8 @@ public sealed partial class SettingsPage : UserControl
 
     public void ShowVideoPrograms() => Show(VideosTitle);
 
+    public void ShowNetwork() => Show(NetworkTitle);
+
     private void Show(FrameworkElement title)
     {
         if (IsLoaded)

@@ -111,7 +111,7 @@ public sealed class PageLinksViewModel : AddingViewModel
         get
         {
             var typed = Address.Trim();
-            return Links.IsLink(typed) && !Links.IsMagnet(typed) ? typed
+            return Links.IsFileLink(typed) ? typed
                 : typed.Contains('.') && Links.IsWebLink($"https://{typed}") && !typed.Contains("://", StringComparison.Ordinal) ? $"https://{typed}"
                 : null;
         }

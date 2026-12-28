@@ -25,6 +25,7 @@ public sealed class DownloadList : Observable
     private string? category;
     private string search = "";
     private IReadOnlyList<Category> known = [];
+    private bool isClosed;
 
     /// <summary>Downloads have come or gone, or changed their state.</summary>
     public event Action? Changed;
@@ -73,6 +74,16 @@ public sealed class DownloadList : Observable
 
     public string CategoryLabel => Categories.FirstOrDefault(tab => tab.Id == Category)?.Name ?? "All types";
 
+    /// <summary>The hours for downloads have ended or begun.</summary>
+    internal bool IsClosed
+    {
+        set
+        {
+            isClosed = value;
+            all.ForEach(download => download.IsClosed = value);
+        }
+    }
+
     internal void Know(IReadOnlyList<Category> categories)
     {
         if (!categories.SequenceEqual(known))
@@ -117,7 +128,7 @@ public sealed class DownloadList : Observable
         }
         else
         {
-            var download = new DownloadViewModel(info);
+            var download = new DownloadViewModel(info) { IsClosed = isClosed };
             byId.Add(info.Id, download);
             var position = all.FindIndex(other => other.Id < info.Id);
             all.Insert(position < 0 ? all.Count : position, download);
@@ -172,7 +183,7 @@ public sealed class DownloadList : Observable
             {
                 known.Update(info);
             }
-            all.Add(known ?? new DownloadViewModel(info));
+            all.Add(known ?? new DownloadViewModel(info) { IsClosed = isClosed });
         }
         byId.Clear();
         foreach (var download in all)
