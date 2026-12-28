@@ -258,11 +258,11 @@ fn lists_of_trackers() {
         torrent.assert_files(&b.downloads());
 
         // A private one stays among its own.
-        let known = tracker.announces().len();
         let private = TestTorrent::file("private.bin", Content::new(9, MB)).private();
         let id = b.add(&private).await;
         b.state(id, DownloadState::Retrying).await;
-        assert_eq!(tracker.announces().len(), known);
+        // The other one may only now tell that it is complete.
+        assert!(tracker.announces().iter().all(|announce| announce.info_hash != private.info_hash()));
         assert_eq!(list.hits().len(), 1);
         b.engine.shutdown().await;
 
