@@ -332,7 +332,7 @@ impl Inner {
                 self.lock().entry(id)?.record.link.moving_to = Some(home.clone());
                 self.save(id).await?;
                 let (from, to, work_thing) = (old.clone(), home.clone(), thing.clone());
-                let origin = (record.url.clone(), record.referrer().map(str::to_owned));
+                let origin = (record.url.clone(), record.link.page.clone());
                 let progress = copied.clone();
                 let copying = move || copy_on_disk(&from, &to, &work_thing, &origin, &progress);
                 leftovers = match self.show_while(id, copied, copying).await {

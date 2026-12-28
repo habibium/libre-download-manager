@@ -293,6 +293,9 @@ address of the user to the server that sent it. MD5 and SHA-1 are compared as we
 A checksum from the user does not open it either: it proves the file, not that the origin wants it to come
 from elsewhere.
 
+- `Referer` follows the rule of browsers: the whole page for its own server, `https://host/` for others, nothing from
+  HTTPS to HTTP, nothing for FTP, and never a name, password or fragment. The rule holds again after every redirect.
+  Whoever takes over a download (iOS) follows redirects unseen, so it gets the host at most.
 - Mirrors get no cookies, credentials, `Referer` or other headers of the download, and see the user agent of
   the engine instead of that of the browser.
 - A download with cookies, credentials or unusual headers only uses mirrors of the user, because the file may

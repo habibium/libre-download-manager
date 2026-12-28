@@ -16,6 +16,8 @@ use crate::store::Record;
 use crate::transport::{Body, BoxFuture, Response, TransportError};
 use crate::{Result, disk, http, net};
 
+/// Another origin than that of any page.
+const ANYWHERE: &str = "http://redirected.invalid/";
 const COPY_BUFFER: usize = 256 * 1024;
 
 /// A running download whose missing parts somebody else is to fetch.
@@ -88,7 +90,10 @@ impl Engine {
                         entry.record.state = DownloadState::Queued;
                     }
                 } else {
-                    let source = self.inner.source(entry.record.url.clone(), entry.record.headers.clone());
+                    let mut headers = entry.record.headers.clone();
+                    // The system takes them along to wherever it is redirected, and nobody can change that.
+                    http::trim_referrer(&mut headers, ANYWHERE);
+                    let source = self.inner.source(entry.record.url.clone(), headers);
                     let validator = entry.record.remote.as_ref().and_then(|remote| remote.if_range());
                     orders.push(HandOver {
                         id: *id,

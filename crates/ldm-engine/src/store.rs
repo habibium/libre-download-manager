@@ -365,20 +365,6 @@ impl Record {
         self.media.iter_mut().for_each(|media| media.request.cookies.clear());
     }
 
-    pub fn referrer(&self) -> Option<&str> {
-        let is_referrer = |(name, _): &&(String, String)| name.eq_ignore_ascii_case("referer");
-        self.headers.iter().find(is_referrer).map(|(_, value)| value.as_str())
-    }
-
-    /// The page on which the link was, without what is only for its server.
-    pub fn page_of_link(&self) -> Option<String> {
-        let (mut page, _) = crate::links::read(self.referrer()?)?;
-        page.set_fragment(None);
-        page.set_username("").ok()?;
-        page.set_password(None).ok()?;
-        matches!(page.scheme(), "http" | "https").then(|| page.into())
-    }
-
     /// All that the finished file has to match. A strong one from the user settles it.
     pub fn checksums(&self) -> Vec<Checksum> {
         let is_settled = self.checksum.as_ref().is_some_and(|checksum| checksum.algorithm.is_strong());

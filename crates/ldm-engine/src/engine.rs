@@ -498,7 +498,7 @@ impl Engine {
                 plan,
                 ..Record::new(id, queue_position)
             };
-            record.link.page = record.page_of_link();
+            record.link.page = referring_page(&request).and_then(addresses::page_address);
             let outlook = state.plans.outlook.clone();
             let entry = Entry::new(record, initial.map(|(response, _)| response), &outlook);
             self.inner.send(EngineEvent::Added(entry.info()));
@@ -1555,18 +1555,30 @@ fn checked_mirrors(urls: &[String], url: &str) -> Result<Vec<Mirror>> {
     Ok(mirrors)
 }
 
+/// The page that a client names, in whichever way.
+fn referring_page(request: &AddRequest) -> Option<&str> {
+    let own = request.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("referer"));
+    let page = request.referrer.as_deref().filter(|page| !page.is_empty());
+    page.or(own.map(|(_, page)| page.as_str()))
+}
+
 /// The headers to send, with those that belong to the engine left out.
 fn request_headers(request: &AddRequest) -> Result<Vec<(String, String)>> {
-    let special =
-        [("User-Agent", &request.user_agent), ("Referer", &request.referrer), ("Cookie", &request.cookies)];
+    let referrer = referring_page(request).and_then(|page| addresses::referrer_for(page, &request.url));
+    let special = [
+        ("User-Agent", request.user_agent.clone()),
+        ("Referer", referrer),
+        ("Cookie", request.cookies.clone()),
+    ];
     let mut headers: Vec<(String, String)> = special
         .into_iter()
-        .filter_map(|(name, value)| Some((name.to_owned(), value.clone().filter(|value| !value.is_empty())?)))
+        .filter_map(|(name, value)| Some((name.to_owned(), value.filter(|value| !value.is_empty())?)))
         .collect();
     for (name, value) in &request.headers {
         let known =
             |list: &[(String, String)]| list.iter().any(|(other, _)| other.eq_ignore_ascii_case(name));
-        if !RESERVED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) && !known(&headers) {
+        let lower = name.to_ascii_lowercase();
+        if !RESERVED_HEADERS.contains(&lower.as_str()) && lower != "referer" && !known(&headers) {
             headers.push((name.clone(), value.trim().to_owned()));
         }
     }

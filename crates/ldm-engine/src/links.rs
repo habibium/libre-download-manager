@@ -100,6 +100,33 @@ pub(crate) fn parse(address: &str) -> Result<String> {
     }
 }
 
+/// What `target` may hear about the page on which its address was, as browsers do it by default
+/// (`strict-origin-when-cross-origin`): all of it on the same server, and only the server otherwise.
+pub(crate) fn referrer_for(page: &str, target: &str) -> Option<String> {
+    let (page, (target, _)) = (plain_page(page)?, read(target)?);
+    if page.origin() == target.origin() {
+        return Some(page.into());
+    }
+    let is_kept = target.scheme() == "https" || target.scheme() == "http" && page.scheme() == "http";
+    is_kept.then(|| format!("{}/", page.origin().ascii_serialization()))
+}
+
+/// The page itself, without what is only for its server.
+pub(crate) fn page_address(page: &str) -> Option<String> {
+    plain_page(page).map(Into::into)
+}
+
+fn plain_page(page: &str) -> Option<Url> {
+    let (mut page, _) = read(page)?;
+    page.set_fragment(None);
+    if !matches!(page.scheme(), "http" | "https") {
+        return None;
+    }
+    page.set_username("").ok()?;
+    page.set_password(None).ok()?;
+    Some(page)
+}
+
 /// They would end one command of FTP and begin another.
 fn has_control_characters(url: &Url) -> bool {
     let parts = [url.username(), url.password().unwrap_or_default(), url.path()];
@@ -185,6 +212,34 @@ pub(crate) fn login_host(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn referrers() {
+        let page = "https://me:secret@a.example/album/1?token=x#top";
+        for (target, expected) in [
+            ("https://a.example/1.zip", Some("https://a.example/album/1?token=x")),
+            ("https://you:other@a.example:443/1.zip", Some("https://a.example/album/1?token=x")),
+            ("https://b.example/1.zip", Some("https://a.example/")),
+            ("https://a.example:8443/1.zip", Some("https://a.example/")),
+            ("http://a.example/1.zip", None),
+            ("ftp://a.example/1.zip", None),
+            ("ftps://a.example/1.zip", None),
+            ("magnet:?xt=1", None),
+            ("nonsense", None),
+        ] {
+            assert_eq!(referrer_for(page, target).as_deref(), expected, "{target}");
+        }
+        let plain = "http://a.example:8080/x";
+        assert_eq!(referrer_for(plain, "http://a.example:8080/y").as_deref(), Some(plain));
+        assert_eq!(referrer_for(plain, "https://b.example/").as_deref(), Some("http://a.example:8080/"));
+        assert_eq!(referrer_for(plain, "http://b.example/").as_deref(), Some("http://a.example:8080/"));
+        for strange in
+            ["", "about:blank", "file:///home/me/x.html", "ftp://a.example/", "a.example", "data:,x"]
+        {
+            assert_eq!(referrer_for(strange, "http://a.example/"), None, "{strange}");
+        }
+        assert_eq!(page_address(page).as_deref(), Some("https://a.example/album/1?token=x"));
+    }
 
     #[test]
     fn only_addresses_of_files() {

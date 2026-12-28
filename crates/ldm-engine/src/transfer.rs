@@ -704,8 +704,7 @@ impl Transfer {
         let (part, directory, name) = self.handle.record(|record| {
             (record.part_path().expect("a partial file"), record.directory.clone(), record.filename.clone())
         });
-        let (url, referrer) =
-            self.handle.record(|record| (record.url.clone(), record.referrer().map(str::to_owned)));
+        let (url, referrer) = self.handle.record(|record| (record.url.clone(), record.link.page.clone()));
         let path = part.clone();
         let promises_file = links::promises_file(&url, &name);
         let is_page = blocking(move || {

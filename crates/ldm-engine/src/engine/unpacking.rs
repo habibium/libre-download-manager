@@ -143,7 +143,7 @@ impl Inner {
             filename: record.filename.clone(),
             folder: record.directory.join(&attempt.folder),
             url: record.url.clone(),
-            referrer: record.referrer().map(str::to_owned),
+            referrer: record.link.page.clone(),
             // Others still get a torrent from this file.
             deletes: deletes && record.torrent.is_none(),
             unpacking: unpacking.clone(),
