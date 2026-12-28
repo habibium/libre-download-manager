@@ -773,6 +773,7 @@ fn a_stopped_or_lost_engine_is_explained() {
     assert_screen("stopped", &mut screen);
     screen.press(KeyCode::Char('r'));
     assert!(screen.orders().contains(&Order::Reconnect));
+    assert!(screen.text().contains("Starting the download engine…"));
     screen.app.lost("Reconnecting to the download engine…".into());
     assert!(screen.text().contains("Reconnecting to the download engine…"));
     let settings = Settings::default();
@@ -1252,6 +1253,13 @@ fn the_menu_holds_what_is_possible_and_nothing_else() {
     screen.press(KeyCode::Enter);
     assert_eq!(screen.commands(), [Command::WhenDone(WhenDone::ShutDown)]);
 
+    // Space means the download, not one of its files.
+    let mut screen = seeding(80, 44);
+    screen.press(KeyCode::Enter);
+    screen.press(KeyCode::Right);
+    screen.keys("m ");
+    assert_eq!(screen.commands(), [Command::Pause(5)]);
+
     // Also where not everything fits.
     let mut screen = Screen::with(UNICODE, 40, 8, varied());
     screen.keys("m");
@@ -1344,6 +1352,19 @@ fn videos_of_a_playlist_go_into_a_folder() {
 }
 
 #[test]
+fn the_folder_of_a_playlist_leaves_with_it() {
+    const LIST: &str = "https://v.example/list";
+    let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+    screen.send(Event::Paste(LIST.into()));
+    screen.app.answer(Answer::Video(LIST.into(), Ok(Box::new(playlist()))), screen.now);
+    screen.send(Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)));
+    screen.keys("https://e.com/a.iso");
+    screen.press(KeyCode::Enter);
+    let request = requests(&mut screen).remove(0);
+    assert_eq!((request.url.as_str(), request.folder), ("https://e.com/a.iso", None));
+}
+
+#[test]
 fn a_page_may_hold_a_video() {
     let mut screen = Screen::with(UNICODE, 80, 24, varied());
     screen.send(Event::Paste("https://e.com/news.html".into()));
@@ -1425,6 +1446,15 @@ fn programs_for_videos_are_offered_and_watched() {
     assert_eq!(screen.orders(), [Order::Tools(ToolsAsk::Show)]);
     screen.app.answer(Answer::Tools(Ok(tools(ToolOrigin::Own, None))), screen.now);
     assert_eq!(looks(&mut screen), [FILM], "it looks again by itself");
+}
+
+#[test]
+fn links_of_every_kind_can_be_pasted() {
+    for link in ["ftp://e.com/a.zip", "FTPS://e.com/a.zip", "magnet:?xt=urn:btih:c12f"] {
+        let mut screen = Screen::with(UNICODE, 80, 24, Vec::new());
+        screen.send(Event::Paste(format!("Have a look: {link}")));
+        assert!(screen.text().contains(&format!("Links         {link}")), "{}", screen.text());
+    }
 }
 
 #[test]
@@ -1517,6 +1547,14 @@ fn settings_are_changed_in_place() {
     screen.press(KeyCode::Enter);
     let commands = screen.commands();
     assert!(matches!(&commands[..], [Command::Update(patch)] if patch.max_concurrent == Some(5)));
+
+    screen.click("Speed limit");
+    screen.press(KeyCode::Enter);
+    let commands = screen.commands();
+    assert!(
+        matches!(&commands[..], [Command::Update(patch)] if patch.speed_limit == Some(0)),
+        "{commands:?}"
+    );
 
     screen.press(KeyCode::End);
     assert!(screen.text().contains("Lists of trackers"));

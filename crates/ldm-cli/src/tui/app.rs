@@ -27,6 +27,7 @@ use crate::advice::{self, Advice, can_unpack};
 use crate::look::Look;
 use crate::output::{clean, priority_name};
 use crate::platform::is_web_page;
+use crate::secret::mask;
 use crate::torrent::{Source, tree};
 
 const VIEW_INTERVAL: Duration = Duration::from_secs(1);
@@ -1007,7 +1008,13 @@ impl App {
                 match act {
                     Act::Call(command) => self.call(command),
                     Act::Press(key) => {
-                        self.key_in_view(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE), now);
+                        let event = KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE);
+                        // Space is about the download here, also while its files are shown.
+                        if menu::GENERAL.contains(key) {
+                            self.key_in_view(event, now);
+                        } else {
+                            self.key_on_download(event, now);
+                        }
                     }
                 }
             }
@@ -1534,7 +1541,9 @@ impl App {
 
     fn ask_about_known(&mut self, known: Vec<AddRequest>) {
         let text = match known.as_slice() {
-            [request] => format!("{} is in the list already. Download it again?", clean(&request.url)),
+            [request] => {
+                format!("{} is in the list already. Download it again?", clean(&mask(&request.url)))
+            }
             several => format!("{} of these links are in the list already.", several.len()),
         };
         let behind = match self.dialog.take() {

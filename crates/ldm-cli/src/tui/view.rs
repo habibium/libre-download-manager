@@ -131,10 +131,13 @@ fn banners(app: &App, now: u64) -> Vec<Banner> {
     if let Some((text, button)) = lost {
         return vec![banner(text, Ink::Warn, Some(button))];
     }
-    let mut banners = Vec::new();
-    if app.connection != Connection::Connected {
-        return banners;
+    if app.connection == Connection::Starting && !app.downloads.is_empty() {
+        return vec![banner("Starting the download engine…".into(), Ink::Accent, None)];
     }
+    if app.connection != Connection::Connected {
+        return Vec::new();
+    }
+    let mut banners = Vec::new();
     let when_done = plans::when_done(&app.status, now);
     let is_counting = app.status.when_done_at.is_some();
     if let Some(text) = when_done.clone().filter(|_| is_counting) {

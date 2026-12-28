@@ -250,7 +250,9 @@ fn it_survives_a_crash_and_a_stop_of_the_engine() {
     thread::sleep(Duration::from_millis(1500));
     assert!(!home.paths().socket.exists(), "it must not start the engine unasked");
     screen.send("r");
-    screen.wait_until("the engine", |text| !text.contains("was stopped") && text.contains("Paused"));
+    screen.wait_until("the engine", |text| {
+        !text.contains("was stopped") && !text.contains("Starting") && text.contains("Paused")
+    });
     screen.send(" ");
     screen.wait_for("/s");
     home.run(&["stop"]);

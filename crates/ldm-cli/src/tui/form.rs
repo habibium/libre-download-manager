@@ -103,6 +103,8 @@ pub struct AddForm {
     mirrors: Input,
     start_at: Input,
     inside: Input,
+    /// The title of a playlist, which leaves together with it.
+    suggested: String,
     unpack: bool,
     paused: bool,
     pub focus: Field,
@@ -196,6 +198,7 @@ impl AddForm {
             mirrors: Input::default(),
             start_at: Input::default(),
             inside: Input::default(),
+            suggested: String::new(),
             unpack: settings.unpack,
             paused: false,
             focus: Field::Links,
@@ -238,7 +241,8 @@ impl AddForm {
         self.asked = lines;
         if self.asked.is_empty() {
             (self.read, self.read_for) = (Vec::new(), Vec::new());
-            (self.video, self.chosen) = (Video::None, Picks::default());
+            self.forget_video();
+            self.chosen = Picks::default();
         } else {
             self.wants.push(Want::ReadLinks(self.asked.clone()));
         }
@@ -256,7 +260,7 @@ impl AddForm {
         match self.single() {
             Some(link) if self.is_about(&link.url) => {}
             Some(link) if link.kind == LinkKind::Media => self.look(link.url.clone()),
-            _ => self.video = Video::None,
+            _ => self.forget_video(),
         }
         self.submit_again()
     }
@@ -283,7 +287,16 @@ impl AddForm {
         looked_at == url || self.asked.first() == Some(looked_at)
     }
 
+    fn forget_video(&mut self) {
+        self.video = Video::None;
+        let suggested = std::mem::take(&mut self.suggested);
+        if !suggested.is_empty() && self.inside.text == suggested {
+            self.inside = Input::default();
+        }
+    }
+
     fn look(&mut self, url: String) {
+        self.forget_video();
         self.wants.extend([Want::Media(url.clone()), Want::Tools]);
         self.video = Video::Looking(url);
     }
@@ -307,8 +320,10 @@ impl AddForm {
             Ok(preview) => {
                 let found = Found::new(url, *preview, &self.settings.media);
                 if found.is_list() {
-                    let title = file_name(&found.preview.title).unwrap_or_default();
-                    self.inside = Input::new(&title);
+                    if self.inside.text.trim().is_empty() {
+                        self.suggested = file_name(&found.preview.title).unwrap_or_default();
+                        self.inside = Input::new(&self.suggested);
+                    }
                     // Somebody has to see first how many there are.
                     self.submits = false;
                 }
@@ -756,12 +771,7 @@ impl AddForm {
                 }
                 let is_video = link.kind == LinkKind::Media && !is_single;
                 requests.push(AddRequest {
-                    // Without a pattern, it stays as it was typed.
-                    url: if links.len() == 1 && !line.contains(['[', '{']) {
-                        line.clone()
-                    } else {
-                        link.url.clone()
-                    },
+                    url: link.url.clone(),
                     media: is_video.then(|| as_in_settings(media)),
                     ..template.clone()
                 });

@@ -134,7 +134,14 @@ impl Ask {
             }
             About::StartAt(id) => Command::StartAt(id, Some(calendar::parse_moment(text, calendar::now())?)),
             About::Setting(key) => {
-                let mut patch = key.patch(text, settings.ok_or("The download engine is not there yet.")?)?;
+                let settings = settings.ok_or("The download engine is not there yet.")?;
+                // An empty field means none of it, whatever that is called here.
+                let nothing = ["none", "off", "unlimited", "any"].iter().filter(|_| text.is_empty());
+                let mut patches = nothing.map(|word| key.patch(word, settings));
+                let mut patch = match patches.find(Result::is_ok) {
+                    Some(patch) => patch?,
+                    None => key.patch(text, settings)?,
+                };
                 if let Some(directory) = &mut patch.download_dir {
                     *directory = absolute(text)?;
                 }

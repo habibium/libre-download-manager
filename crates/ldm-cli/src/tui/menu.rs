@@ -14,6 +14,9 @@ use crate::advice::can_unpack;
 use crate::look::Ink;
 use crate::output::clean;
 
+/// Keys that work in every view.
+pub const GENERAL: &str = "apSw,";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     /// The same as this key outside of the menu.

@@ -11,6 +11,7 @@ use super::view::{centered, draw_input};
 use crate::links::{holds, kind_name, name, request};
 use crate::look::Ink;
 use crate::output::{clean, wrap};
+use crate::secret::mask;
 use crate::video::file_name;
 
 #[derive(Debug)]
@@ -149,7 +150,7 @@ impl Page {
             State::Looking | State::Failed(_) => {
                 let text = match &self.state {
                     State::Failed(message) => clean(message),
-                    _ => format!("Looking at {}", clean(&self.url)),
+                    _ => format!("Looking at {}", clean(&mask(&self.url))),
                 };
                 let lines = wrap(&text, usize::from(width.saturating_sub(4)));
                 let height = lines.len() as u16 + 4;
