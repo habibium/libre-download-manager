@@ -145,6 +145,7 @@ impl Application {
             ("window.close", &["<Control>w"]),
             ("win.add", &["<Control>n"]),
             ("win.add-torrent", &["<Control>o"]),
+            ("win.page-links", &["<Control>l"]),
             ("win.search", &["<Control>f"]),
             ("win.statistics", &["<Control>t"]),
             ("win.toggle-current", &["<Control>p"]),

@@ -120,7 +120,7 @@ const NO_VIDEO: Advice = Advice {
 };
 const GONE: Advice = Advice {
     hint: "The file has moved or no longer exists. Its page may have a new link.",
-    steps: &[Step::OpenPage, Step::Retry],
+    steps: &[Step::OpenPage, Step::EnterNewLink, Step::Retry],
 };
 const BUSY: Advice =
     Advice { hint: "The server has a problem of its own. Try again later.", steps: &[Step::Retry] };

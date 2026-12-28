@@ -35,9 +35,15 @@ usually cannot start programs outside its sandbox, so it does not work there.
 
 If `ldm` is not found afterwards, add `~/.local/bin` to your `PATH`.
 
-Paste links with Ctrl+V, or drop them onto the window, also magnet links and torrent files. Click a download to
-see its speed, a map of its parts and the servers it comes from. The button with the bars shows how much you
-have downloaded each day. Removing can be undone with Ctrl+Z, and Ctrl+? lists all keys.
+Paste links with Ctrl+V, or drop them onto the window, also magnet links and torrent files. For a page with a video, the
+form shows the video and asks for the quality. **Links on a Page** in the menu lists everything that a page leads to.
+Click a download to see its speed, a map of its parts and the servers it comes from. A right click has everything else,
+such as a new name, another folder, a later start or a new link for one that has expired. The button with the bars shows
+how much you have downloaded each day. Removing can be undone with Ctrl+Z, and Ctrl+? lists all keys.
+
+**Slow Mode** and **When Everything Is Done** are in the menu, the hours for both and for downloads in the preferences.
+When you come back to the window with a link in the clipboard, it offers to download it, once; the preferences
+switch that off.
 
 ## Windows
 

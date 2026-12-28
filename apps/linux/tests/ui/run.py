@@ -5,8 +5,8 @@
     run.py NAME…           only these
     run.py --screenshots DIRECTORY
 
-Needs sway, grim, xkbcli (libxkbcommon), at-spi2-core and python-gobject, and the programs in
-target/debug; `make test-linux-ui` builds them. Everything runs in a folder and a session of its own.
+Needs sway, grim, xkbcli (libxkbcommon), at-spi2-core and python-gobject, for some tests wl-copy, yt-dlp and
+FFmpeg, and the programs in target/debug; `make test-linux-ui` builds them. Everything runs in a folder and a session of its own.
 """
 
 import argparse
@@ -471,8 +471,8 @@ def settings_arrive_at_the_engine(case):
 class Site:
     """A web server with what the tests need and `ldm-testserver` does not have."""
 
-    def __init__(self, folder):
-        handler = functools.partial(QuietHandler, directory=str(folder))
+    def __init__(self, folder, handler=None):
+        handler = functools.partial(handler or QuietHandler, directory=str(folder))
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.address = f"http://127.0.0.1:{self.server.server_port}"
@@ -481,6 +481,18 @@ class Site:
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
+
+
+class LoginHandler(QuietHandler):
+    """Only for ada, whose password is secret."""
+
+    def do_GET(self):
+        if self.headers.get("Authorization") == "Basic " + base64.b64encode(b"ada:secret").decode():
+            return super().do_GET()
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="files"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 def newest(case):
@@ -764,6 +776,42 @@ def an_expired_link_gets_a_new_one(case):
     view.type("https://files.example.org/fresh.zip")
     view.click("Continue", "button")
     wait_for(lambda: case.engine.state("Invoice archive.zip") == "downloading", "going on")
+
+
+@test
+def a_login_helps_where_a_server_asks_for_one(case):
+    folder = case.session.folder / "site"
+    folder.mkdir()
+    (folder / "report.pdf").write_bytes(b"numbers" * 1000)
+    case.real_engine(max_retries=0)
+    view = case.view
+    case.session.resize(1200, 800)
+    case.engine.call("download.add", url=Site(folder, LoginHandler).address + "/report.pdf")
+    wait_for(lambda: case.engine.state("report.pdf") == "failed", "the error")
+    view.click("report.pdf", "list item")
+    view.click("Enter Login…", "button")
+    view.find("Login for a Server")
+    # The server is there already.
+    view.type("ada")
+    view.key("Tab")
+    view.type("secret")
+    view.key("Return")
+    wait_for(lambda: case.engine.state("report.pdf") == "completed", "the download")
+    assert "secret" not in case.session.app_log.read_text(errors="replace")
+
+
+@test
+def a_new_link_with_the_real_engine(case):
+    case.real_engine(max_retries=0)
+    view = case.view
+    case.session.resize(1200, 800)
+    case.add("/error-404.bin")
+    wait_for(lambda: case.engine.state("error-404.bin") == "failed", "the error")
+    view.click("error-404.bin", "list item")
+    view.click("Enter New Link…", "button")
+    view.type(case.server + "/small.bin")
+    view.click("Continue", "button")
+    wait_for(lambda: newest(case)["state"] == "completed", "the download")
 
 
 @test
