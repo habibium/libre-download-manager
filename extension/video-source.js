@@ -124,13 +124,16 @@ globalThis.ldmVideoSource ??= (() => {
   // Without the number of unread messages in front.
   const pageTitle = () => shorten(document.title.replace(/^\(\d+\+?\)\s*/, "")) || location.hostname;
 
-  /** A frame that was written by its page has no address of its own. */
-  const pageAddress = () => (/^https?:/.test(location.href) ? location.href : document.baseURI);
+  /** A frame that was written by its page has no address of its own, and its <base> may name any site. */
+  function pageAddress() {
+    if (/^https?:/.test(location.href)) return location.href;
+    return new URL(document.baseURI).origin === origin ? document.baseURI : origin;
+  }
 
   function addressOf(post, { attribute = [], find, link, keep, query = [] }) {
     const named = attribute.map((name) => post.getAttribute(name)).find(Boolean) ?? find?.(post);
     const target = named || (link && post.querySelector(link)?.getAttribute("href"));
-    if (!target) return undefined;
+    if (!target || !URL.canParse(target, document.baseURI)) return undefined;
     const url = new URL(target, document.baseURI);
     if (url.origin !== location.origin) return undefined;
     const kept = keep ? url.pathname.match(keep)?.[0] : url.pathname;
