@@ -4,9 +4,26 @@ _ldm_known() {
     ldm complete "$1" 2> /dev/null | cut -f 1
 }
 
+# Offers the words that begin with what was typed. Neither they nor the names of files are ever expanded: strangers name
+# servers and files, and `$(…)` in a name must not run, now or when the line is entered.
+_ldm_offer() {
+    local typed=$1 word quoted
+    local -a offered
+    IFS=$' \t\n' read -r -d '' -a offered <<< "$2"
+    for word in "${offered[@]}"; do
+        printf -v quoted %q "$word"
+        [[ $word == "$typed"* || $quoted == "$typed"* ]] && COMPREPLY+=("$quoted")
+    done
+}
+
+_ldm_files() {
+    local name
+    while IFS= read -r name; do COMPREPLY+=("$name"); done < <(compgen "$@")
+}
+
 _ldm() {
     local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD - 1]} command=${COMP_WORDS[1]}
-    local words= kind= IFS=$' \t\n'
+    local words= kind=
     local place='--dir --folder --category --priority --limit --at --now --paused --again --follow --json'
     COMPREPLY=()
 
@@ -104,15 +121,15 @@ _ldm() {
     fi
 
     if [[ -n $kind ]]; then
+        # Bash quotes these itself.
         compopt -o filenames 2> /dev/null
-        IFS=$'\n'
         case $kind in
-            directory) COMPREPLY=($(compgen -d -- "$cur")) ;;
-            file) COMPREPLY=($(compgen -f -- "$cur")) ;;
-            torrent) COMPREPLY=($(compgen -d -- "$cur") $(compgen -f -X '!*.torrent' -- "$cur")) ;;
+            directory) _ldm_files -d -- "$cur" ;;
+            file) _ldm_files -f -- "$cur" ;;
+            torrent) _ldm_files -d -- "$cur"; _ldm_files -f -X '!*.torrent' -- "$cur" ;;
         esac
     else
-        COMPREPLY=($(compgen -W "$words" -- "$cur"))
+        _ldm_offer "$cur" "$words"
     fi
 }
 

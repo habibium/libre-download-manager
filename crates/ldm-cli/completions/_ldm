@@ -122,7 +122,7 @@ _ldm() {
         '--at[do not start before this time]:time such as 02\:00 or +2h'
         '--now[start at once, also outside of the hours for downloads]'
         '--paused[add without starting]'
-        '--again[also add what is in the list already]'
+        '--again[add it even while it is still being loaded]'
         {-f,--follow}'[show progress until the downloads finish]'
     )
     unpack=(
