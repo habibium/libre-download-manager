@@ -5,6 +5,25 @@ const TIMEOUT_MS = 12_000;
 /** A little more than the host allows for looking at a page or adding many links. */
 const SLOW_TIMEOUT_MS = 80_000;
 
+/** The host takes 1 MiB, and there is a little more in a request than its links. */
+const MOST_BYTES = 1_000_000;
+
+/** As many links as fit into one request, because each has all cookies of its site with it. */
+export function* inRequests(links) {
+  const encoder = new TextEncoder();
+  let [part, size] = [[], 0];
+  for (const link of links) {
+    const length = encoder.encode(JSON.stringify(link)).length + 1;
+    if (part.length > 0 && size + length > MOST_BYTES) {
+      yield part;
+      [part, size] = [[], 0];
+    }
+    part.push(link);
+    size += length;
+  }
+  if (part.length > 0) yield part;
+}
+
 /** The message can be shown to the user, and `code` tells what might help. */
 export class HostError extends Error {
   constructor(message, code) {

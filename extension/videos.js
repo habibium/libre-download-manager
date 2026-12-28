@@ -2,7 +2,7 @@
 // says about itself is checked, because a page could have taken over its own process.
 import { showAccepted } from "./badge.js";
 import { cookieRecordsFor, cookiesFor, referrerFor } from "./cookies.js";
-import { addDownload, callHost, callSlowHost, HostError } from "./host.js";
+import { addDownload, callHost, callSlowHost, HostError, inRequests } from "./host.js";
 import { isListed, loadSettings, saveSettings, siteOf } from "./settings.js";
 import { streamsOf } from "./streams.js";
 
@@ -11,7 +11,7 @@ const FOUND_MS = 5 * 60_000;
 const MOST_FOUND = 20;
 const MOST_STREAMS = 3;
 const TOOLS_MS = 1_000;
-/** Of one request, so that it stays below the limit of the browsers for messages. */
+/** The host has a minute for each request. */
 const MOST_ENTRIES = 100;
 
 /** What was looked up lately, so that opening the panel again shows it at once. */
@@ -327,9 +327,11 @@ async function addEntries({ entries, title }, choice, target) {
       referrer: referrerFor(target.page, url),
       video: siteOf(url) === siteOf(part[0].url) ? cookies : [],
     }));
-    const answer = await callSlowHost({ type: "add-links", links, folder: title, ...choice });
-    for (const count of Object.keys(counts)) counts[count] += answer[count];
-    if (answer.failed > 0 && counts.added === 0) throw new HostError(answer.error, answer.code);
+    for (const some of inRequests(links)) {
+      const answer = await callSlowHost({ type: "add-links", links: some, folder: title, ...choice });
+      for (const count of Object.keys(counts)) counts[count] += answer[count];
+      if (answer.failed > 0 && counts.added === 0) throw new HostError(answer.error, answer.code);
+    }
   }
   return counts;
 }
