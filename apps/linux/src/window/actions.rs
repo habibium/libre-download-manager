@@ -6,18 +6,20 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{gio, glib};
 use ldm_ipc::protocol::{
-    Empty, Id, Pause, PauseAll, Resume, ResumeAll, SetSpeedLimit, SpeedLimit as SpeedLimitParams,
+    Empty, Id, Pause, PauseAll, ReadLinks, Resume, ResumeAll, SetSpeedLimit, SpeedLimit as SpeedLimitParams,
+    Text,
 };
-use ldm_ipc::types::{DownloadId, DownloadInfo, Priority};
+use ldm_ipc::types::{DownloadId, DownloadInfo, Login, Priority, QueueMove};
 
 use super::Window;
 use super::messages::Connection;
 use super::selection::{higher, lower};
 use crate::add::AddDialog;
 use crate::links::{self, Offer};
+use crate::page_links::PageLinksDialog;
 use crate::preferences::PreferencesDialog;
 use crate::speed::SpeedLimit;
-use crate::{help, menus};
+use crate::{help, login, menus};
 
 impl Window {
     pub(super) fn set_up_actions(&self) {
@@ -36,6 +38,7 @@ impl Window {
             simple("pause-all", |window| window.send::<PauseAll>(Empty {})),
             simple("resume-all", |window| window.send::<ResumeAll>(Empty {})),
             simple("clear-finished", Self::clear_finished),
+            simple("page-links", Self::open_page_links),
             simple("preferences", Self::open_preferences),
             simple("shortcuts", |window| help::shortcuts_dialog().present(Some(window))),
             simple("about", |window| help::about_dialog().present(Some(window))),
@@ -57,6 +60,19 @@ impl Window {
             simple("remove-current", |window| window.remove(&window.current())),
             simple("raise-priority", |window| window.set_priority_of_current(higher)),
             simple("lower-priority", |window| window.set_priority_of_current(lower)),
+            simple("rename-current", |window| {
+                if let [info] = &*window.current()
+                    && menus::can_move(info)
+                {
+                    window.rename(info);
+                }
+            }),
+            simple("move-current", |window| {
+                let infos = window.current();
+                window.move_to_folder(&infos.into_iter().filter(|info| menus::can_move(info)).collect::<Vec<_>>());
+            }),
+            simple("move-current-up", |window| window.move_current_in_queue(QueueMove::Earlier)),
+            simple("move-current-down", |window| window.move_current_in_queue(QueueMove::Later)),
             simple("open-current", |window| {
                 if let [info] = &*window.current()
                     && info.state.has_file()
@@ -100,7 +116,19 @@ impl Window {
             on_download("open", |window, info| window.open_file(info)),
             on_download("show-in-folder", |window, info| window.show_in_folder(info)),
             on_download("open-folder", |window, info| window.open_folder(info)),
-            on_download("choose-folder", |window, info| window.choose_folder(info)),
+            on_download("open-unpacked", |window, info| window.open_unpacked(info)),
+            on_download("unpack", |window, info| window.unpack(info)),
+            on_download("choose-folder", |window, info| window.move_to_folder(std::slice::from_ref(info))),
+            on_download("move", |window, info| window.move_to_folder(std::slice::from_ref(info))),
+            on_download("rename", |window, info| window.rename(info)),
+            on_download("get-new-link", |window, info| window.get_new_link(info)),
+            on_download("enter-new-link", |window, info| window.enter_new_link(info)),
+            on_download("stop-waiting", |window, info| window.stop_waiting_for_link(info)),
+            on_download("look-for-video", |window, info| window.look_for_video(info)),
+            on_download("start-later", |window, info| window.choose_start(info)),
+            on_download("save-login", |window, info| window.save_login(info)),
+            on_download("proxy-settings", |window, _| window.open_preferences_at("network")),
+            on_download("video-settings", |window, _| window.open_preferences_at("videos")),
             on_download("free-space", |window, _| window.free_up_space()),
             on_download("open-page", |window, info| window.open_page(info)),
             on_download("limit-speed", |window, info| window.limit_speed(info)),
@@ -122,6 +150,16 @@ impl Window {
                 .parameter_type(text)
                 .activate(|window: &Self, _, name| window.change_selected_priority(name))
                 .build(),
+            gio::ActionEntry::builder("move-in-queue")
+                .parameter_type(Some(&<(DownloadId, String)>::static_variant_type()))
+                .activate(|window: &Self, _, target| {
+                    if let Some((id, to)) = target.and_then(menus::read_queue_move)
+                        && let Some(info) = window.imp().downloads.get(id)
+                    {
+                        window.move_in_queue(&info, to);
+                    }
+                })
+                .build(),
             gio::ActionEntry::builder("priority")
                 .parameter_type(Some(&<(DownloadId, String)>::static_variant_type()))
                 .state(menus::priority_target(0, Priority::Normal))
@@ -132,6 +170,7 @@ impl Window {
                 })
                 .build(),
         ]);
+        self.plan_actions();
     }
 
     pub fn open_add_dialog(&self, offer: Offer) {
@@ -145,6 +184,8 @@ impl Window {
             imp.waiting.replace(Some(offer));
             return;
         };
+        imp.copied.take();
+        imp.clipboard_bar.get().unwrap().set_visible(false);
         let dialog = AddDialog::new(self, self.engine(), &settings, offer);
         imp.add_dialog.set(Some(&dialog));
         dialog.present(Some(self));
@@ -159,7 +200,14 @@ impl Window {
             self,
             async move {
                 let text = window.clipboard().read_text_future().await.ok().flatten().unwrap_or_default();
-                window.offer(links::find(&text).into(), "There is no link in the clipboard");
+                let mut links = links::find(&text);
+                if links.is_empty() {
+                    // The engine also finds those that are not written like links.
+                    let engine = window.engine().clone();
+                    let found = engine.ask::<ReadLinks>(Text { text: text.into() }).await;
+                    links = found.unwrap_or_default().into_iter().map(|link| link.url).collect();
+                }
+                window.offer(links.into(), "There is no link in the clipboard");
             }
         ));
     }
@@ -187,11 +235,40 @@ impl Window {
     }
 
     fn open_preferences(&self) {
+        self.open_preferences_at("general");
+    }
+
+    pub(super) fn open_preferences_at(&self, group: &str) {
         let imp = self.imp();
+        if let Some(dialog) = imp.preferences.upgrade().filter(|dialog| dialog.parent().is_some()) {
+            return dialog.open(group);
+        }
         let Some(settings) = imp.settings.borrow().clone() else { return };
-        let dialog = PreferencesDialog::new(self.engine(), &settings);
+        let dialog = PreferencesDialog::new(self.engine(), self.memory(), &settings);
         imp.preferences.set(Some(&dialog));
+        dialog.open(group);
         dialog.present(Some(self));
+    }
+
+    fn open_page_links(&self) {
+        let Some(settings) = self.imp().settings.borrow().clone() else { return };
+        PageLinksDialog::new(self, self.engine(), &settings).present(Some(self));
+    }
+
+    /// For a server that has refused without one. The download goes on with it.
+    fn save_login(&self, info: &DownloadInfo) {
+        let host = links::host(&info.url).unwrap_or_default();
+        let (id, known) = (info.id, Login { host, username: String::new() });
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let engine = window.engine().clone();
+                if login::ask(&window, &engine, &known).await.is_some() {
+                    window.send::<Resume>(Id { id });
+                }
+            }
+        ));
     }
 
     fn stop_engine(&self) {

@@ -7,7 +7,7 @@ use gtk::{gdk, glib};
 use super::Window;
 use crate::menus;
 use crate::ticker::every_second;
-use crate::widgets::shortcuts;
+use crate::widgets::{shortcuts, without_hyphens};
 
 const NARROW: &str = "max-width: 500sp";
 /// Too narrow for the list and the details side by side.
@@ -41,6 +41,8 @@ impl Window {
             move |_| window.free_up_space()
         ));
 
+        let plan_banner = self.build_plan_banner();
+
         let total = adw::Clamp::builder()
             .child(&imp.total.root)
             .maximum_size(836)
@@ -55,19 +57,24 @@ impl Window {
             imp.header.upcast_ref::<gtk::Widget>(),
             imp.selection_header.upcast_ref(),
             banner.upcast_ref(),
+            plan_banner.upcast_ref(),
             space_banner.upcast_ref(),
             imp.search_bar.upcast_ref(),
             imp.total_revealer.upcast_ref(),
-            imp.filter_toggles.upcast_ref(),
+            imp.filter_bar.upcast_ref(),
         ] {
             imp.view.add_top_bar(bar);
         }
         imp.view.add_bottom_bar(&imp.selection_bar);
         imp.view.set_reveal_bottom_bars(false);
-        imp.view.set_content(Some(&imp.pages));
         let _ = imp.banner.set(banner);
+        let _ = imp.plan_banner.set(plan_banner);
         let _ = imp.space_banner.set(space_banner);
         self.build_pages();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&imp.pages);
+        content.append(imp.clipboard_bar.get().unwrap());
+        imp.view.set_content(Some(&content));
 
         let downloads = adw::NavigationPage::builder().title("Downloads").child(&imp.view).build();
         imp.split.set_sidebar(Some(&downloads));
@@ -113,10 +120,17 @@ impl Window {
                 ("Delete", "win.remove-current"),
                 ("KP_Delete", "win.remove-current"),
                 ("Escape", "win.escape"),
+                ("F2", "win.rename-current"),
+                ("<Alt>Up", "win.move-current-up"),
+                ("<Alt>Down", "win.move-current-down"),
             ],
         ));
         self.connect_suspended_notify(|window| window.draw_progress());
-        every_second(self, Self::ask_for_stats);
+        self.connect_is_active_notify(Self::look_at_clipboard);
+        every_second(self, |window: &Self| {
+            window.count_down();
+            window.ask_for_stats();
+        });
     }
 
     fn build_header(&self) {
@@ -138,7 +152,8 @@ impl Window {
         imp.select_button.set_icon_name("selection-mode-symbolic");
         imp.select_button.set_tooltip_text(Some("Select Several"));
         imp.select_button.set_action_name(Some("win.select"));
-        imp.header.set_title_widget(Some(&adw::WindowTitle::new("Downloads", "")));
+        imp.title.set_title("Downloads");
+        imp.header.set_title_widget(Some(&imp.title));
         imp.header.pack_start(&add_button);
         imp.header.pack_end(&imp.menu_button);
         imp.header.pack_end(&imp.statistics_button);
@@ -150,9 +165,13 @@ impl Window {
             toggles.add(adw::Toggle::builder().name(name).label(label).build());
         }
         toggles.set_active_name(Some("all"));
-        toggles.set_halign(gtk::Align::Center);
-        toggles.set_margin_top(6);
-        toggles.set_margin_bottom(6);
+        self.build_category_button();
+        imp.filter_bar.set_spacing(6);
+        imp.filter_bar.set_halign(gtk::Align::Center);
+        imp.filter_bar.set_margin_top(6);
+        imp.filter_bar.set_margin_bottom(6);
+        imp.filter_bar.append(toggles);
+        imp.filter_bar.append(&imp.category_button);
         toggles.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Show")]);
         toggles.connect_active_name_notify(glib::clone!(
             #[weak(rename_to = window)]
@@ -221,6 +240,10 @@ impl Window {
         imp.pages.add_named(&self.empty_page(), Some("empty"));
         imp.pages.add_named(&imp.no_match_page, Some("no-match"));
         imp.pages.add_named(&list_and_hint, Some("list"));
+        imp.pages.set_vexpand(true);
+        let clipboard_bar = self.build_clipboard_bar();
+        clipboard_bar.set_visible(false);
+        let _ = imp.clipboard_bar.set(clipboard_bar);
     }
 
     fn empty_page(&self) -> adw::StatusPage {
@@ -252,34 +275,42 @@ impl Window {
     }
 
     fn browser_hint_bar(&self) -> gtk::Widget {
-        let text = gtk::Label::builder()
-            .label("Take over downloads from your browser")
-            .xalign(0.0)
-            .hexpand(true)
-            .wrap(true)
-            .build();
-        let icon = gtk::Image::builder()
-            .icon_name("browser-extension-symbolic")
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .build();
-        let show = gtk::Button::builder()
-            .label("Show How")
-            .action_name("win.browser-help")
-            .valign(gtk::Align::Center)
-            .build();
+        let text = gtk::Label::new(Some("Take over downloads from your browser"));
+        let show = gtk::Button::builder().label("Show How").action_name("win.browser-help").build();
         let close = gtk::Button::builder()
             .icon_name("window-close-symbolic")
             .tooltip_text("Do Not Show Again")
             .action_name("win.forget-browser-hint")
-            .valign(gtk::Align::Center)
-            .css_classes(["flat", "circular"])
             .build();
+        self.hint_bar("browser-extension-symbolic", &text, &show, &close)
+    }
+
+    /// A quiet line below the list with something to do about it.
+    pub(super) fn hint_bar(
+        &self,
+        icon: &str,
+        text: &gtk::Label,
+        action: &gtk::Button,
+        close: &gtk::Button,
+    ) -> gtk::Widget {
+        text.set_xalign(0.0);
+        text.set_hexpand(true);
+        text.set_wrap(true);
+        text.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        without_hyphens(text);
+        let icon = gtk::Image::builder()
+            .icon_name(icon)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        action.set_valign(gtk::Align::Center);
+        close.set_valign(gtk::Align::Center);
+        close.set_css_classes(&["flat", "circular"]);
         let message = gtk::Box::builder().spacing(12).hexpand(true).build();
         message.append(&icon);
-        message.append(&text);
+        message.append(text);
         let buttons = gtk::Box::builder().spacing(6).build();
-        buttons.append(&show);
-        buttons.append(&close);
+        buttons.append(action);
+        buttons.append(close);
         let content = adw::WrapBox::builder()
             .child_spacing(12)
             .line_spacing(6)
@@ -338,6 +369,7 @@ impl Window {
             let label = if is_list_wide { content.tooltip_text() } else { None };
             content.set_label(&label.unwrap_or_default());
         }
+        imp.category_label.set_visible(is_list_wide);
     }
 
     fn accept_drops(&self) {

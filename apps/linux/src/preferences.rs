@@ -12,6 +12,7 @@ use ldm_ipc::types::{Settings, SettingsPatch};
 use crate::engine::Engine;
 use crate::folder;
 use crate::links::is_web_link;
+use crate::memory::Memory;
 use crate::speed::SpeedLimit;
 use crate::widgets::{spin_row, with_text};
 
@@ -75,13 +76,15 @@ glib::wrapper! {
 }
 
 impl PreferencesDialog {
-    pub fn new(engine: &Rc<Engine>, settings: &Settings) -> Self {
+    pub fn new(engine: &Rc<Engine>, _memory: &Memory, settings: &Settings) -> Self {
         let dialog: Self = glib::Object::new();
         let _ = dialog.imp().engine.set(engine.clone());
         dialog.build();
         dialog.settings_changed(settings);
         dialog
     }
+
+    pub fn open(&self, _group: &str) {}
 
     fn build(&self) {
         self.set_search_enabled(true);

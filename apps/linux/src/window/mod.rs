@@ -2,11 +2,15 @@
 //! the statistics.
 
 mod actions;
+mod categories;
+mod changes;
+mod clipboard;
 mod files;
 mod layout;
 mod list;
 mod messages;
 mod pane;
+mod plans;
 mod removal;
 mod selection;
 mod space;
@@ -20,7 +24,7 @@ use adw::subclass::prelude::*;
 use async_channel::Receiver;
 use gtk::{gio, glib};
 use ldm_ipc::protocol::Method;
-use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState, Settings, Stats};
+use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState, EngineStatus, Settings, Stats};
 
 use crate::APP_ID;
 use crate::add::AddDialog;
@@ -36,6 +40,7 @@ use layout::Room;
 use list::Filter;
 use messages::Connection;
 use pane::Pane;
+pub use plans::WHEN_DONE;
 use removal::Removal;
 
 const DEFAULT_SIZE: WindowSize = WindowSize { width: 1000, height: 680, is_maximized: false };
@@ -54,6 +59,7 @@ mod imp {
         pub memory: OnceCell<Memory>,
         pub downloads: Downloads,
         pub settings: RefCell<Option<Settings>>,
+        pub status: RefCell<EngineStatus>,
         pub connection: Cell<Connection>,
         pub slow_start: Cell<bool>,
         /// Newest progress per download that is not drawn yet.
@@ -67,6 +73,8 @@ mod imp {
         pub preferences: glib::WeakRef<PreferencesDialog>,
 
         pub filter_choice: Cell<Filter>,
+        /// Only this kind of file.
+        pub category: RefCell<Option<String>>,
         pub search: RefCell<String>,
         pub filter: OnceCell<gtk::CustomFilter>,
         pub selection: OnceCell<gtk::MultiSelection>,
@@ -88,6 +96,7 @@ mod imp {
         pub split: adw::NavigationSplitView,
         pub view: adw::ToolbarView,
         pub header: adw::HeaderBar,
+        pub title: adw::WindowTitle,
         pub select_button: gtk::Button,
         pub search_button: gtk::ToggleButton,
         pub statistics_button: gtk::Button,
@@ -96,10 +105,16 @@ mod imp {
         pub selection_title: adw::WindowTitle,
         pub selection_bar: gtk::ActionBar,
         pub selection_labels: RefCell<Vec<adw::ButtonContent>>,
+        pub filter_bar: gtk::Box,
         pub filter_toggles: adw::ToggleGroup,
+        pub category_button: gtk::MenuButton,
+        pub category_icon: gtk::Image,
+        pub category_label: gtk::Label,
+        pub category_list: gtk::ListBox,
         pub search_bar: gtk::SearchBar,
         pub search_entry: gtk::SearchEntry,
         pub banner: OnceCell<adw::Banner>,
+        pub plan_banner: OnceCell<adw::Banner>,
         pub space_banner: OnceCell<adw::Banner>,
         pub total: TotalSpeed,
         pub total_revealer: gtk::Revealer,
@@ -108,6 +123,12 @@ mod imp {
         pub failed_page: adw::StatusPage,
         pub retry_button: gtk::Button,
         pub no_match_page: adw::StatusPage,
+        /// Links from the clipboard that are being offered.
+        pub copied: RefCell<Vec<String>>,
+        pub clipboard_bar: OnceCell<gtk::Widget>,
+        pub clipboard_text: gtk::Label,
+        /// Several downloads that appear at once are filtered together.
+        pub refilter_scheduled: Cell<bool>,
         pub browser_hint: OnceCell<gtk::Widget>,
         pub browser_hint_on_empty_page: OnceCell<gtk::Widget>,
     }
@@ -236,13 +257,18 @@ impl Window {
             self.set_selecting(false);
         }
         imp.search_button.set_visible(!empty);
-        imp.filter_toggles.set_visible(!empty);
+        imp.filter_bar.set_visible(!empty);
+        self.show_category();
         self.place_buttons();
+        self.show_plans();
         self.show_browser_hint(!empty);
 
         let connected = connection == Connection::Connected;
         self.enable("add", connected);
         self.enable("add-torrent", connected);
+        self.enable("page-links", connected);
+        self.enable("slow-mode", connected);
+        self.enable("when-done", connected);
         self.enable("search", !empty);
         self.enable("select", !empty);
         self.enable("select-all", !empty);
@@ -264,17 +290,21 @@ impl Window {
 
     fn queue(&self) -> Queue {
         let infos = self.visible_infos();
-        let speed_limit = self.imp().settings.borrow().as_ref().map_or(0, |settings| settings.speed_limit);
+        let speed_limit = self.limit_of_all();
         Queue { speed_limit, ..Queue::of(infos.iter().map(Rc::as_ref)) }
+    }
+
+    /// Bytes per second for everything together, or `0`.
+    fn limit_of_all(&self) -> u64 {
+        let is_slow = self.imp().status.borrow().is_slow;
+        let limit = |settings: &Settings| if is_slow { settings.slow_limit } else { settings.speed_limit };
+        self.imp().settings.borrow().as_ref().map_or(0, limit)
     }
 
     fn enable(&self, action: &str, enabled: bool) {
         let action = self.lookup_action(action).and_downcast::<gio::SimpleAction>();
         action.expect("registered in set_up_actions()").set_enabled(enabled);
     }
-
-    /// This text from the clipboard need not be offered any more.
-    pub fn has_offered(&self, _text: &str) {}
 
     pub fn show_message(&self, message: &str) {
         self.imp().toasts.add_toast(adw::Toast::builder().title(message).use_markup(false).build());

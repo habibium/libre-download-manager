@@ -54,6 +54,7 @@ impl Window {
         bar.pack_start(&button("media-playback-pause-symbolic", "Pause", "win.pause-selected"));
         bar.pack_start(&priority);
         bar.pack_end(&button("user-trash-symbolic", "Remove", "win.remove-current"));
+        bar.pack_end(&button("folder-symbolic", "Move", "win.move-current"));
     }
 
     fn selected_ids(&self) -> Vec<DownloadId> {
@@ -147,6 +148,7 @@ impl Window {
         self.enable("resume-selected", any(|info| info.state.can_resume()));
         self.enable("selected-priority", any(can_have_priority));
         self.enable("remove-current", !self.selecting() || !infos.is_empty());
+        self.enable("move-current", any(menus::can_move));
     }
 
     pub(super) fn pause_current(&self) {
