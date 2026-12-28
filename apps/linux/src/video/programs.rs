@@ -138,7 +138,7 @@ impl ProgramsCard {
             changed(standing(tools, &missing_before));
         });
         get.connect_clicked(glib::clone!(
-            #[strong]
+            #[weak]
             programs,
             move |_| programs.install()
         ));

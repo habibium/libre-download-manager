@@ -12,6 +12,7 @@ mod speed;
 mod torrents;
 mod videos;
 
+use std::any::Any;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -108,6 +109,9 @@ mod imp {
         pub loaders: RefCell<Vec<Loader>>,
         /// Each accepts text that was typed but not confirmed.
         pub commits: RefCell<Vec<Box<dyn Fn()>>>,
+
+        /// Parts of the pages whose widgets must not keep them, or none of them would ever go away.
+        pub kept: RefCell<Vec<Rc<dyn Any>>>,
 
         pub toasts: adw::ToastOverlay,
         pub split: adw::NavigationSplitView,
@@ -236,6 +240,10 @@ impl PreferencesDialog {
     /// `show` is called with the settings at first and after every change.
     fn on_load(&self, show: impl Fn(&Settings) + 'static) {
         self.imp().loaders.borrow_mut().push(Box::new(show));
+    }
+
+    fn keep(&self, part: Rc<impl Any>) {
+        self.imp().kept.borrow_mut().push(part);
     }
 
     fn on_close(&self, commit: impl Fn() + 'static) {

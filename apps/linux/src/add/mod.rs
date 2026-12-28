@@ -482,7 +482,10 @@ impl AddDialog {
     fn folder_picked(&self, folder: Result<PathBuf, &str>) {
         match folder {
             Ok(folder) => {
-                self.imp().folder_row.get().unwrap().set_subtitle(&folder::display(&folder));
+                let row = self.imp().folder_row.get().unwrap();
+                row.set_subtitle(&folder::display(&folder));
+                // All of them go there now.
+                row.set_title("Folder");
                 self.imp().folder.replace(Some(folder));
                 self.refresh();
             }

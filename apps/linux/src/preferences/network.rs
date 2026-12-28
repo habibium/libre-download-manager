@@ -218,7 +218,7 @@ impl Logins {
         root.add(&add);
         let logins = Rc::new(Self { root, rows: RefCell::default(), add, dialog: dialog.downgrade() });
         logins.add.connect_activated(glib::clone!(
-            #[strong]
+            #[weak]
             logins,
             move |_| logins.edit(&Login::default())
         ));
@@ -235,6 +235,7 @@ impl Logins {
                 });
             }
         ));
+        dialog.keep(logins.clone());
         logins
     }
 

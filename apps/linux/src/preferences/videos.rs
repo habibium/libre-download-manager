@@ -162,16 +162,21 @@ fn programs_group(dialog: &PreferencesDialog, update: &adw::SwitchRow) -> adw::P
         }
     });
     get.connect_activated(glib::clone!(
-        #[strong]
+        #[weak]
         programs,
         move |_| programs.install()
     ));
     remove.connect_activated(glib::clone!(
-        #[strong]
+        #[weak]
         programs,
         move |_| programs.remove()
     ));
-    root.connect_map(move |_| programs.look());
+    root.connect_map(glib::clone!(
+        #[weak]
+        programs,
+        move |_| programs.look()
+    ));
+    dialog.keep(programs);
     root
 }
 

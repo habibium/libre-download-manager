@@ -730,6 +730,43 @@ def downloads_can_wait_for_their_time(case):
 
 
 @test
+def the_queue_can_be_put_in_order(case):
+    case.real_engine(max_concurrent=1)
+    view = case.view
+    for path in ("/slow.bin", "/changing.bin", "/limited.bin"):
+        case.add(path, speed_limit=50_000)
+    wait_for(lambda: case.engine.state("slow.bin") == "downloading", "the start")
+    view.click("limited.bin", "list item")
+    view.key("Escape", "alt+Up")
+    view.find("“limited.bin” starts earlier now")
+    case.engine.call("download.pause", id=case.engine.downloads()["slow.bin"]["id"])
+    wait_for(lambda: case.engine.state("limited.bin") == "downloading", "the start of the next one")
+    assert case.engine.state("changing.bin") == "queued"
+
+
+@test
+def several_are_moved_together(case):
+    case.real_engine()
+    view = case.view
+    names = ("small.bin", "plain.bin")
+    for name in names:
+        case.add("/" + name)
+    wait_for(lambda: all(case.engine.state(name) == "completed" for name in names), "the downloads")
+    other = case.session.home / "other"
+    other.mkdir()
+    case.row("plain.bin")
+    view.key("ctrl+a")
+    view.find("2 Selected")
+    view.click("Move", "button")
+    view.find("Move to a Folder")
+    time.sleep(0.5)
+    view.type(str(other) + "/")
+    time.sleep(0.5)
+    view.click("Move Here", "button")
+    wait_for(lambda: all((other / name).exists() for name in names), "both files in the other folder")
+
+
+@test
 def plans_are_seen_and_can_be_called_off(case):
     case.fake_engine("everyday")
     view = case.view
@@ -969,6 +1006,8 @@ def large_text_in_a_narrow_window(case):
     view.key("Return")
     view.click("None of 60 links chosen", "check box")
     view.find("Download 60", "button")
+    view.key("Escape", "ctrl+a")
+    view.find("Move", "button")
 
 
 @test

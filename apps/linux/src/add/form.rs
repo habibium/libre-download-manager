@@ -174,11 +174,10 @@ impl AddDialog {
                 move |folder| dialog.folder_picked(folder)
             ),
         );
-        let folder = folder::display(&settings.download_dir);
-        folder_row.set_subtitle(&match settings.sort_into_folders {
-            true => format!("{folder}, sorted by category"),
-            false => folder,
-        });
+        folder_row.set_subtitle(&folder::display(&settings.download_dir));
+        if settings.sort_into_folders {
+            folder_row.set_title("Folder, Sorted by Category");
+        }
         imp.priority.set_title("Priority");
         imp.priority.set_subtitle("High ones start first and get most of a limited speed");
         imp.priority.set_model(Some(&gtk::StringList::new(&PRIORITIES.map(priority_label))));
