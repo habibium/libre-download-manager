@@ -3,6 +3,7 @@ namespace LibreDownloadManager.Core.Tests;
 public class AdviceTests
 {
     [Theory]
+    [InlineData("the server answered 401 Unauthorized", DownloadCommand.EnterLogin)]
     [InlineData("the server answered 403 Forbidden", DownloadCommand.OpenPage)]
     [InlineData("the server answered 404 Not Found", DownloadCommand.OpenPage)]
     [InlineData("the server answered 503 Service Unavailable", DownloadCommand.Resume)]
