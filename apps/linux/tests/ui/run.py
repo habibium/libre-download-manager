@@ -1006,7 +1006,9 @@ def large_text_in_a_narrow_window(case):
     view.key("Return")
     view.click("None of 60 links chosen", "check box")
     view.find("Download 60", "button")
-    view.key("Escape", "ctrl+a")
+    view.key("Escape")
+    view.is_gone("Links on a Page", "dialog")
+    view.key("ctrl+a")
     view.find("Move", "button")
 
 
