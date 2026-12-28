@@ -208,13 +208,20 @@ async function targetOf(message, sender) {
   }
   const { page, src, title } = message;
   const about = { title: String(title ?? "").slice(0, 300), src: /^https?:/.test(src) ? src : undefined };
-  if (sender.url?.startsWith(chrome.runtime.getURL("popup.html"))) {
-    return { ...about, page, ...placeOf(await chrome.tabs.get(message.tabId), message.frameId) };
-  }
+  const isPopup = sender.url?.startsWith(chrome.runtime.getURL("popup.html"));
+  const { tab, frameId } = isPopup ? { tab: await chrome.tabs.get(message.tabId), frameId: message.frameId } : sender;
+  const addresses = isPopup ? await addressesOf(tab.id, frameId) : [sender.url, sender.origin];
   // A frame may be written by its page, or have no origin at all.
-  const own = [sender.url, sender.origin, sender.tab.url].find((address) => siteOf(address));
+  const own = [...addresses, tab.url].find((address) => siteOf(address));
   const isOwn = URL.canParse(page) && new URL(page).origin === new URL(own).origin;
-  return { ...about, page: isOwn ? page : own, ...placeOf(sender.tab, sender.frameId) };
+  return { ...about, page: isOwn ? page : own, ...placeOf(tab, frameId) };
+}
+
+/** What a content script would have as its sender. */
+async function addressesOf(tabId, frameId) {
+  const func = () => [location.href, origin];
+  const frames = await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func }).catch(() => []);
+  return frames[0]?.result ?? [];
 }
 
 function placeOf(tab, frameId) {
