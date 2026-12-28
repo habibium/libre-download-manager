@@ -972,7 +972,9 @@ def everything_has_a_name(case):
     view.key("Return")
     view.find("None of 60 links chosen")
     check("links on a page")
-    view.key("Escape", "ctrl+n")
+    view.key("Escape")
+    view.is_gone("Links on a Page", "dialog")
+    view.key("ctrl+n")
     view.type("https://www.youtube.com/watch?v=1&list=demo")
     view.find("24 videos chosen")
     check("adding a playlist")
@@ -1009,7 +1011,9 @@ def large_text_in_a_narrow_window(case):
     view.key("Escape")
     view.is_gone("Links on a Page", "dialog")
     view.key("ctrl+a")
-    view.find("Move", "button")
+    # Their labels are hidden here.
+    for name in ("Resume", "Pause", "Priority", "Move", "Remove"):
+        view.find(name, "button")
 
 
 @test
@@ -1094,9 +1098,11 @@ def run_one(name):
 def run_all(names, jobs):
     def run(name):
         started = time.monotonic()
-        result = subprocess.run(
-            [sys.executable, __file__, "--one", name], capture_output=True, text=True, timeout=120
-        )
+        command = [sys.executable, __file__, "--one", name]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(command, 1, "", "It did not end within 120 s.")
         return name, result, time.monotonic() - started
 
     failed = 0

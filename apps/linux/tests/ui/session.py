@@ -29,13 +29,15 @@ ACCESSIBILITY_BUS = "/usr/share/defaults/at-spi2/accessibility.conf"
 
 
 def wait_for(check, what, seconds=10):
+    # Others may be busy on this computer as well.
+    seconds *= max(1, os.getloadavg()[0] / os.cpu_count())
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         result = check()
         if result:
             return result
         time.sleep(0.05)
-    raise AssertionError(f"{what} did not happen within {seconds} s")
+    raise AssertionError(f"{what} did not happen within {seconds:.0f} s")
 
 
 class Engine:

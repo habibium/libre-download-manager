@@ -104,7 +104,7 @@ mod imp {
         pub selection_header: adw::HeaderBar,
         pub selection_title: adw::WindowTitle,
         pub selection_bar: gtk::ActionBar,
-        pub selection_labels: RefCell<Vec<adw::ButtonContent>>,
+        pub selection_labels: RefCell<Vec<gtk::Label>>,
         pub filter_bar: gtk::Box,
         pub filter_toggles: adw::ToggleGroup,
         pub category_button: gtk::MenuButton,

@@ -365,9 +365,8 @@ impl Window {
         // Always in the menu, too.
         imp.select_button.set_visible(is_list_wide && imp.search_button.is_visible());
         imp.statistics_button.set_visible(imp.room.get() != Room::Narrow);
-        for content in &*imp.selection_labels.borrow() {
-            let label = if is_list_wide { content.tooltip_text() } else { None };
-            content.set_label(&label.unwrap_or_default());
+        for label in &*imp.selection_labels.borrow() {
+            label.set_visible(is_list_wide);
         }
         imp.category_label.set_visible(is_list_wide);
     }

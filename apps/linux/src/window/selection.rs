@@ -2,7 +2,7 @@
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
-use gtk::glib;
+use gtk::{glib, pango};
 use ldm_ipc::protocol::{Id, Pause, Resume, SetPriority, SetPriorityParams};
 use ldm_ipc::types::{DownloadId, DownloadInfo, DownloadState, Priority};
 
@@ -29,9 +29,12 @@ impl Window {
         imp.selection_header.set_visible(false);
 
         let content = |icon: &str, label: &str| {
-            let content =
-                adw::ButtonContent::builder().icon_name(icon).tooltip_text(label).can_shrink(true).build();
-            imp.selection_labels.borrow_mut().push(content.clone());
+            // Not an `AdwButtonContent`: its label names the button, also when it is empty.
+            let text = gtk::Label::builder().label(label).ellipsize(pango::EllipsizeMode::End).build();
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            content.append(&gtk::Image::from_icon_name(icon));
+            content.append(&text);
+            imp.selection_labels.borrow_mut().push(text);
             content
         };
         let button = |icon: &str, label: &str, action: &str| {

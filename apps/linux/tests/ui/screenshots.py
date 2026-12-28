@@ -294,9 +294,13 @@ def take(folder, jobs=4):
     folder.mkdir(parents=True, exist_ok=True)
 
     def run(name):
-        result = subprocess.run(
-            [sys.executable, __file__, name, folder], capture_output=True, text=True, timeout=60
-        )
+        try:
+            result = subprocess.run(
+                [sys.executable, __file__, name, folder], capture_output=True, text=True, timeout=90
+            )
+        except subprocess.TimeoutExpired:
+            print(f"FAILED {name}: not ready after 90 s", flush=True)
+            return False
         print(f"{'ok    ' if result.returncode == 0 else 'FAILED'} {name}", flush=True)
         if result.returncode:
             print(result.stderr[-800:])
