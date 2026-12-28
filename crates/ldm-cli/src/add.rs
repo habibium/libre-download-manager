@@ -199,7 +199,9 @@ impl<'a> Adding<'a> {
             });
         }
         if info.state == DownloadState::Paused && !self.placement.paused {
-            eprintln!("ldm: {link}: in the list already, as {id}, and paused. 'ldm resume {id}' goes on with it");
+            eprintln!(
+                "ldm: {link}: in the list already, as {id}, and paused. 'ldm resume {id}' goes on with it"
+            );
         } else {
             eprintln!("ldm: {link}: in the list already, as {id}. '--again' downloads it a second time");
         }
