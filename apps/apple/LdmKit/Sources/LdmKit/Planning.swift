@@ -142,7 +142,7 @@ public enum ProxyMode: String, Codable, Sendable, CaseIterable {
 
 public struct ProxySettings: Codable, Sendable, Equatable {
     /// Among `bypass`: the network around this device.
-    static let local = "<local>"
+    public static let local = "<local>"
 
     public var mode: ProxyMode
     /// With a name and password if it wants them.
