@@ -169,7 +169,7 @@ MediaPrograms(
     ytDlp = listOf("$libraries/libpython.so", "{yt-dlp}"),
     ytDlpFile = "$libraries/libytdlp.so",
     updateDir = "$filesDir/yt-dlp",
-    environment = mapOf("LD_LIBRARY_PATH" to libraries, "SSL_CERT_FILE" to "$filesDir/certificates.pem"),
+    environment = mapOf("SSL_CERT_FILE" to "$filesDir/certificates.pem"),
     ffmpeg = "$libraries/libffmpeg.so",
     jsRuntime = "quickjs:$libraries/libqjs.so",
 )

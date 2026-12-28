@@ -29,8 +29,8 @@ class VideosTest {
     private fun wish(format: MediaFormat = MediaFormat.BEST, height: Int? = null, vararg subtitles: String) =
         MediaRequest(format, height?.toUInt(), subtitles.toList(), emptyList())
 
-    private suspend fun form(text: String, fetchesVideos: Boolean = true, arePages: Boolean = false, settings: MediaSettings = settings()): AddForm {
-        val offer = Offer(text.lines(), arePages = arePages)
+    private suspend fun form(text: String, fetchesVideos: Boolean = true, look: Look = Look.Nowhere, settings: MediaSettings = settings()): AddForm {
+        val offer = Offer(text.lines(), look = look)
         val state = MutableStateFlow(sampleSettings.copy(media = settings))
         val form = AddForm({ engine }, engine::addNew, state, TextFieldState(text), offer) { fetchesVideos }
         form.guess()
@@ -139,12 +139,20 @@ class VideosTest {
         assertFalse(typed.canLookForVideo)
         typed.submitFreely()
         assertNull("the page itself can still be saved", engine.added.single().media)
-        assertTrue("shared pages are looked at", form("https://a.test/page", arePages = true).video!!.hasNone)
+        assertTrue("shared pages are looked at", form("https://a.test/page", look = Look.OnPages).video!!.hasNone)
+    }
+
+    @Test
+    fun aSharedFileIsNoPage() = runTest {
+        val shared = form("https://a.test/x.zip", look = Look.OnPages)
+        assertNull(shared.video)
+        assertTrue(shared.canSubmit)
+        assertEquals("asked for by hand", clip, form("https://a.test/x.zip", look = Look.Everywhere).video?.preview)
     }
 
     @Test
     fun whereAPageHasAVideoItIsAdded() = runTest {
-        val form = form("https://a.test/page", arePages = true)
+        val form = form("https://a.test/page", look = Look.OnPages)
         form.submitFreely()
         assertEquals(wish(), engine.added.single().media)
         assertEquals(clip.url, engine.added.single().url)
@@ -152,7 +160,7 @@ class VideosTest {
 
     @Test
     fun whetherAPageHasAVideoIsAwaited() = runTest {
-        val offer = Offer(listOf("https://a.test/page"), arePages = true)
+        val offer = Offer(listOf("https://a.test/page"), look = Look.OnPages)
         val form = AddForm({ engine }, engine::addNew, MutableStateFlow(sampleSettings), TextFieldState("https://a.test/page"), offer) { true }
         form.guess()
         form.read()
@@ -173,7 +181,7 @@ class VideosTest {
 
     @Test
     fun withoutProgramsAPageIsAPage() = runTest {
-        val form = form("https://video.test/1", fetchesVideos = false, arePages = true)
+        val form = form("https://video.test/1", fetchesVideos = false, look = Look.OnPages)
         assertNull(form.video)
         assertTrue(form.isSingleFile)
         form.submitFreely()

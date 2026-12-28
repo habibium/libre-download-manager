@@ -96,6 +96,7 @@ import io.github.habibium.libredownloadmanager.ClipboardOffer
 import io.github.habibium.libredownloadmanager.DownloadItem
 import io.github.habibium.libredownloadmanager.Filter
 import io.github.habibium.libredownloadmanager.Format
+import io.github.habibium.libredownloadmanager.Look
 import io.github.habibium.libredownloadmanager.Moments
 import io.github.habibium.libredownloadmanager.Offer
 import io.github.habibium.libredownloadmanager.PlanBanner
@@ -290,7 +291,7 @@ fun ListScreen(
     if (adding) {
         AddSheet(
             app,
-            offer = Offer(offered, arePages = offersPage),
+            offer = Offer(offered, look = if (offersPage) Look.Everywhere else Look.Nowhere),
             onDone = { count, id ->
                 adding = false
                 offered = emptyList()

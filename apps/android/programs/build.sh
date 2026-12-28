@@ -55,6 +55,13 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
+# Links programs that find their libraries next to them, whatever the environment says.
+cat > near << END
+#!/bin/sh
+exec $cc "\$@" -Wl,--enable-new-dtags -Wl,-rpath,'\$ORIGIN'
+END
+chmod +x near
+PATH=$work:$PATH
 
 # Python
 
@@ -77,7 +84,9 @@ else
     modules=stdlib/lib-dynload
 fi
 cp $libraries/libpython$version.so $libraries/libssl_python.so $libraries/libcrypto_python.so "$out"
-$cc $flags $link -I$include/python$version "$here/python.c" -L$libraries -lpython$version -o "$out/libpython.so"
+# With OpenSSL, because the module for it does not know where to look.
+near $flags $link -I$include/python$version "$here/python.c" -L$libraries -Wl,--no-as-needed -lpython$version \
+    -lssl_python -lcrypto_python -Wl,--as-needed -o "$out/libpython.so"
 
 for module in $modules/*.so; do
     name=${module##*/}
@@ -151,7 +160,7 @@ containers=mov,matroska,webm_dash_manifest,mpegts,mpegps,flv,live_flv,hls,aac,ac
     cd ffmpeg-$ffmpeg
     # Not found by itself, because the libraries have another name.
     sed -i.old 's/-lssl -lcrypto/-lssl_python -lcrypto_python/' configure
-    ./configure --target-os=android --arch=$arch --enable-cross-compile --cross-prefix=llvm- --cc=$cc --ld=$cc \
+    ./configure --target-os=android --arch=$arch --enable-cross-compile --cross-prefix=llvm- --cc=$cc --ld=near \
         --host-cc="${HOST_CC:-cc}" --pkg-config=false --prefix=/usr --extra-version=ldm \
         --extra-cflags="$flags -I../tls -I../lame/include" --extra-ldflags="$link -L../tls -L../lame/lib" \
         ${more:-} --enable-pic --enable-small --disable-debug --disable-doc --disable-autodetect --disable-everything \

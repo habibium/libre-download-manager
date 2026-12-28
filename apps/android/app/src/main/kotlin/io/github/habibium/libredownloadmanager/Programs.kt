@@ -31,7 +31,6 @@ object Programs {
             ytDlpFile = "$folder/libytdlp.so",
             updateDir = "$own/yt-dlp",
             environment = mapOf(
-                "LD_LIBRARY_PATH" to folder,
                 "LDM_COMPILED" to compiled.path,
                 "SSL_CERT_FILE" to certificates.path,
                 "HOME" to home.path,

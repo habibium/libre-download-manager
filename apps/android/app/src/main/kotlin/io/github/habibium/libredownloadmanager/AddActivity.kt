@@ -51,7 +51,7 @@ class AddActivity : ComponentActivity() {
             }
         }
         val saved = savedInstanceState?.getStringArrayList(LINKS)
-        if (saved.isNullOrEmpty()) receive(intent) else offer = Offer(saved, arePages = intent.action == Intent.ACTION_SEND)
+        if (saved.isNullOrEmpty()) receive(intent) else offer = Offer(saved, look = lookFor(intent))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -61,8 +61,7 @@ class AddActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         val file = torrentIn(intent)
-        // Whoever shares a page wants what is on it.
-        if (file == null) return take(Offer(linksIn(intent), arePages = intent.action == Intent.ACTION_SEND))
+        if (file == null) return take(Offer(linksIn(intent), look = lookFor(intent)))
         lifecycleScope.launch {
             // The right to read it ends with this activity.
             take(
@@ -109,6 +108,9 @@ class AddActivity : ComponentActivity() {
             finish()
         }
     }
+
+    /** Whoever shares a page wants what is on it. */
+    private fun lookFor(intent: Intent) = if (intent.action == Intent.ACTION_SEND) Look.OnPages else Look.Nowhere
 
     private fun linksIn(intent: Intent): List<String> = when (intent.action) {
         Intent.ACTION_SEND -> Links.find(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())

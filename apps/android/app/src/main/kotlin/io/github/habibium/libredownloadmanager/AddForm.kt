@@ -21,16 +21,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
+/** Where to look for a video without being asked again, apart from sites that are known for them. */
+enum class Look { Nowhere, OnPages, Everywhere }
+
 /** What another app or part of this one has handed over, or nothing. */
 class Offer(
     val links: List<String> = emptyList(),
     val torrents: List<TorrentSource.File> = emptyList(),
-    /** The user wants what is on the pages, and not the pages. */
-    val arePages: Boolean = false,
+    val look: Look = Look.Nowhere,
 ) {
     val isEmpty get() = links.isEmpty() && torrents.isEmpty()
 
-    operator fun plus(other: Offer) = Offer((links + other.links).distinct(), torrents + other.torrents, arePages || other.arePages)
+    operator fun plus(other: Offer) = Offer((links + other.links).distinct(), torrents + other.torrents, maxOf(look, other.look))
 }
 
 /** A torrent in the form, and what is known about it. */
@@ -68,7 +70,7 @@ class AddForm(
     add: suspend (AddRequest) -> ULong,
     private val settings: StateFlow<Settings?>,
     val text: TextFieldState,
-    offer: Offer = Offer(),
+    private val offer: Offer = Offer(),
     /** Without the programs for that, a page with a video is a page like all others. Known once the engine is open. */
     private val fetchesVideos: () -> Boolean = { false },
 ) {
@@ -93,8 +95,11 @@ class AddForm(
     var video by mutableStateOf<VideoDraft?>(null)
         private set
 
-    /** Pages on which to look for a video, although they do not look as if they had one. */
-    private val pages = if (offer.arePages) offer.links.toMutableSet() else mutableSetOf()
+    /** The user has pressed the button for it. */
+    private val searched = mutableSetOf<String>()
+
+    private fun mayHaveVideo(link: Link) = link.kind == LinkKind.MEDIA || link.url in searched || link.url in offer.links &&
+        (offer.look == Look.Everywhere || offer.look == Look.OnPages && link.kind == LinkKind.PAGE)
 
     /** Null leaves the choice to the settings. */
     var directory by mutableStateOf<String?>(null)
@@ -203,7 +208,7 @@ class AddForm(
         unreadableLines = if (answer.isEmpty()) 0 else lines.count { line -> Links.find(line).isEmpty() }
         isRead = true
         if (video?.link != single?.url) video = null
-        single?.let { if (it.kind == LinkKind.MEDIA || it.url in pages) lookAt(it) }
+        single?.takeIf(::mayHaveVideo)?.let(::lookAt)
     }
 
     // Videos
@@ -213,7 +218,7 @@ class AddForm(
 
     fun lookForVideo() {
         single?.let {
-            pages += it.url
+            searched += it.url
             lookAt(it)
         }
     }
