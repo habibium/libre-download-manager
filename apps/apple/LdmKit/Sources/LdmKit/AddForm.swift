@@ -218,7 +218,7 @@ public final class AddForm: Identifiable {
         guard fetchesVideos, video?.link != link.url else { return }
         let draft = VideoDraft(link: link.url, engine: engine, settings: defaults.media)
         video = draft
-        Task { await draft.look() }
+        draft.startLooking()
     }
 
     // MARK: Adding
@@ -240,6 +240,14 @@ public final class AddForm: Identifiable {
         if !isRead {
             reading?.cancel()
             await read()
+        }
+        if let video, video.progress == .looking {
+            await video.settled()
+            // It may be a list, or nothing at all, which nobody knew when they decided.
+            if video.progress != .ready || video.isList {
+                if !asks, video.isList { error = "There are several videos on this page. Choose the ones that you want" }
+                return (false, [])
+            }
         }
         let items: [Adder.Item]
         do throws(EngineError) {

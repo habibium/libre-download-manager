@@ -72,6 +72,26 @@ struct VideoTests {
         #expect(engine.requests.allSatisfy { $0.folder == "Course" && $0.media == MediaRequest() })
     }
 
+    @Test func whoeverDoesNotWaitIsAskedIfThereAreSeveral() async {
+        let entries = (1...3).map { MediaEntry(url: "https://video.test/\($0)", title: "Part \($0)") }
+        engine.media = .success(MediaPreview(url: "https://video.test/list", title: "Course", entries: entries))
+        engine.delay = .milliseconds(50)
+        let form = AddForm(
+            engine: engine, settings: engine.settings, offer: Offer(links: ["https://video.test/list"]))
+        #expect(await form.submit() == (false, []))
+        #expect(engine.requests.isEmpty)
+        #expect(form.video?.isList == true && form.canSubmit)
+        #expect(await form.submit().added.count == 3)
+    }
+
+    @Test func whoeverDoesNotWaitGetsASingleVideo() async {
+        engine.delay = .milliseconds(50)
+        let form = AddForm(engine: engine, settings: engine.settings, offer: Offer(links: ["https://video.test/1"]))
+        #expect(await form.submit().isDone)
+        #expect(engine.requests.count == 1)
+        #expect(engine.requests.first?.media != nil)
+    }
+
     @Test func aSingleVideoIsLookedUpAtOnce() async {
         let form = AddForm(engine: engine, settings: engine.settings, offer: Offer(links: ["https://video.test/1"]))
         #expect(await eventually { form.video?.progress == .ready })
