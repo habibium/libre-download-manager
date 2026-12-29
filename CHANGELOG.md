@@ -1,6 +1,20 @@
 # Changelog
 
 <!-- git-cliff: end of header -->
+## 0.2.0-beta.2 (2026-12-29)
+
+The first version in public. This program downloads files, torrents and videos: over several connections at once, with
+pause and resume, from the browser, on Linux, Windows, Mac and Android. The README shows what it can do. It is a beta: it
+passes its tests, but few people have used it yet, and version 0.2 of the Windows app has only been tested in part,
+without a Windows computer. Please [report](https://github.com/habibium/libre-download-manager/issues/new/choose) what goes wrong.
+
+It works like 0.2.0-beta.1. What is new:
+
+- Every package brings the licenses of the libraries that it contains. The Android app shows them under **Settings ›
+  About**.
+- [CONTRIBUTING.md](https://github.com/habibium/libre-download-manager/blob/main/CONTRIBUTING.md) tells how to take
+  part, and [SECURITY.md](https://github.com/habibium/libre-download-manager/blob/main/SECURITY.md) how to report a
+  security problem.
 
 ## 0.2.0-beta.1 (2026-12-29)
 
