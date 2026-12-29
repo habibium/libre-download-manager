@@ -12,6 +12,7 @@ DATA := apps/linux/data
 PROGRAMS := ldm ldmd ldm-gtk ldm-native-host
 ICONS := scalable/apps/$(APP_ID).svg symbolic/apps/$(APP_ID)-symbolic.svg
 EXTENSION := $(patsubst extension/%,%,$(wildcard extension/*.* extension/icons/*.png))
+LICENSES := LICENSE LICENSE-EXCEPTION licenses/rust-libraries.txt
 VERSION := $(shell sed -n 's/^  "version": "\(.*\)",$$/\1/p' extension/manifest.json)
 XPI := target/libre-download-manager-$(VERSION).xpi
 
@@ -36,7 +37,8 @@ INSTALLED := \
 	$(DATADIR)/metainfo/$(APP_ID).metainfo.xml \
 	$(BASH_COMPLETION) $(ZSH_COMPLETION) $(FISH_COMPLETION) \
 	$(APPDIR)/register-browsers.sh \
-	$(EXTENSION:%=$(APPDIR)/extension/%)
+	$(EXTENSION:%=$(APPDIR)/extension/%) \
+	$(addprefix $(APPDIR)/licenses/,$(notdir $(LICENSES)))
 
 # Only caches that exist: without one, desktops read the directories themselves.
 define refresh_caches
@@ -56,10 +58,11 @@ build:
 # The extension as one file for Firefox. Unsigned, so only some editions keep it; see README.md.
 xpi: $(XPI)
 
-$(XPI): $(addprefix extension/,$(EXTENSION))
+$(XPI): $(addprefix extension/,$(EXTENSION)) LICENSE
 	mkdir -p target
 	rm -f "$@"
 	cd extension && zip -qX "../$@" $(EXTENSION)
+	zip -qX "$@" LICENSE
 	@echo "Built $@"
 
 # What a release offers for Linux and browsers.
@@ -73,10 +76,11 @@ dist: build xpi
 	rm -rf target/stage
 	$(MAKE) --no-print-directory install DESTDIR="$(CURDIR)/target/stage/$(LINUX_PACKAGE)" PREFIX= > /dev/null
 	install -m755 packaging/linux/install.sh "target/stage/$(LINUX_PACKAGE)"
-	install -m644 LICENSE "target/stage/$(LINUX_PACKAGE)"
+	install -m644 LICENSE LICENSE-EXCEPTION "target/stage/$(LINUX_PACKAGE)"
 	mkdir -p $(DIST) target/stage/$(PACKAGE)-extension
 	tar -C target/stage --sort=name --owner=0 --group=0 --numeric-owner -czf $(DIST)/$(LINUX_PACKAGE).tar.gz $(LINUX_PACKAGE)
 	cp -r "target/stage/$(LINUX_PACKAGE)/share/libre-download-manager/extension/." target/stage/$(PACKAGE)-extension
+	cp LICENSE target/stage/$(PACKAGE)-extension
 	rm -f $(DIST)/$(PACKAGE)-chromium.zip
 	cd target/stage && zip -qrX "$(CURDIR)/$(DIST)/$(PACKAGE)-chromium.zip" $(PACKAGE)-extension
 	cp $(XPI) $(DIST)/$(PACKAGE)-firefox.xpi
@@ -117,6 +121,7 @@ install: build
 		install -Dm644 "extension/$$file" "$(DESTDIR)$(APPDIR)/extension/$$file" || exit 1; \
 	done
 	install -Dm755 -t "$(DESTDIR)$(APPDIR)" scripts/register-browsers.sh
+	install -Dm644 -t "$(DESTDIR)$(APPDIR)/licenses" $(LICENSES)
 	install -Dm644 crates/ldm-cli/completions/ldm.bash "$(DESTDIR)$(BASH_COMPLETION)"
 	install -Dm644 crates/ldm-cli/completions/_ldm "$(DESTDIR)$(ZSH_COMPLETION)"
 	install -Dm644 crates/ldm-cli/completions/ldm.fish "$(DESTDIR)$(FISH_COMPLETION)"
@@ -144,7 +149,8 @@ ifeq ($(DESTDIR),)
 	@rm -f "$${XDG_CONFIG_HOME:-$$HOME/.config}/autostart/$(APP_ID).Engine.desktop"
 endif
 	rm -f $(foreach file,$(INSTALLED),"$(DESTDIR)$(file)")
-	-@rmdir "$(DESTDIR)$(APPDIR)/extension/icons" "$(DESTDIR)$(APPDIR)/extension" "$(DESTDIR)$(APPDIR)" 2> /dev/null || true
+	-@rmdir "$(DESTDIR)$(APPDIR)/extension/icons" "$(DESTDIR)$(APPDIR)/extension" \
+		"$(DESTDIR)$(APPDIR)/licenses" "$(DESTDIR)$(APPDIR)" 2> /dev/null || true
 ifeq ($(DESTDIR),)
 	@$(refresh_caches)
 	@echo

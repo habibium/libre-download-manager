@@ -56,6 +56,9 @@ grep -q "^Exec=$HOME/.local/bin/ldm-gtk" "$HOME"/.local/share/applications/*.des
 for file in bash-completion/completions/ldm zsh/site-functions/_ldm fish/vendor_completions.d/ldm.fish; do
     [ -f "$HOME/.local/share/$file" ] || fail "$file is missing"
 done
+for file in LICENSE LICENSE-EXCEPTION rust-libraries.txt; do
+    [ -s "$HOME/.local/share/libre-download-manager/licenses/$file" ] || fail "$file is missing"
+done
 [ -z "$(engine_pid)" ] || fail "installing started an engine"
 echo "ok    installs"
 
