@@ -142,8 +142,12 @@ impl Kind {
     fn version_in(self, answer: &str) -> Option<Version> {
         let line =
             answer.lines().map(str::trim).find(|line| line.starts_with(self.mark()) && !line.is_empty())?;
-        let version = line[self.mark().len()..].split_whitespace().next()?;
-        version.contains(|c: char| c.is_ascii_digit()).then(|| Version::new(version.trim_start_matches('v')))
+        let version = line[self.mark().len()..].split_whitespace().next()?.trim_start_matches('v');
+        let is_number = |c: char| c.is_ascii_digit();
+        // Without a word before it, this may be a complaint that begins with the path of the program.
+        let is_version =
+            if self.mark().is_empty() { version.starts_with(is_number) } else { version.contains(is_number) };
+        is_version.then(|| Version::new(version))
     }
 }
 
@@ -455,6 +459,8 @@ mod tests {
         assert_eq!(version(Kind::QuickJs, "QuickJS version 2025-09-13\nusage: qjs"), None);
         assert_eq!(version(Kind::YtDlp, "Traceback (most recent call last):"), None);
         assert_eq!(version(Kind::YtDlp, ""), None);
+        let complaint = "/tools/yt-dlp-2026.12.12/yt-dlp: /lib/libc.so.6: version `GLIBC_2.38' not found";
+        assert_eq!(version(Kind::YtDlp, complaint), None);
     }
 
     #[test]
