@@ -175,6 +175,8 @@ function Show-Window {
 
 function Send-Keys([string] $Keys) {
     Show-Window
+    # The app takes no shortcuts while a dialog is on its way out.
+    Start-Sleep -Milliseconds 700
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
 }
 
@@ -324,7 +326,8 @@ function Save-Tree {
     $lines = foreach ($window in Get-Windows) {
         foreach ($element in @($window) + @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $Everything))) {
             $current = $element.Current
-            '{0} id="{1}" name="{2}" enabled={3} {4}' -f $current.ControlType.ProgrammaticName, $current.AutomationId,
+            $kind = if ($current.ControlType) { $current.ControlType.ProgrammaticName } else { 'unknown' }
+            '{0} id="{1}" name="{2}" enabled={3} {4}' -f $kind, $current.AutomationId,
                 $current.Name, $current.IsEnabled, $current.BoundingRectangle
         }
     }
