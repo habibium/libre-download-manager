@@ -44,7 +44,7 @@
                     Text="{x:Bind ViewModel.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                     TextWrapping="Wrap">
                     <TextBox.Description>
-                        <TextBlock Text="Web, FTP or magnet links, each on its own line. [001-120] in a link makes many of it" TextWrapping="Wrap" />
+                        <TextBlock Text="Web, FTP or magnet links, each on its own line. [001-120] makes a whole series" TextWrapping="Wrap" />
                     </TextBox.Description>
                 </TextBox>
 
