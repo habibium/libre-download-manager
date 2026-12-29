@@ -51,7 +51,12 @@ fn cancel_while_paused_or_failed() {
 fn remove_forgets_everything_about_an_unfinished_download() {
     run(async {
         let mut t = Fixture::new().await;
-        let clean = tree(&t.state_dir());
+        // Written once in a while, whatever happens.
+        let state = |t: &Fixture| {
+            let files = tree(&t.state_dir()).into_iter();
+            files.filter(|path| !path.ends_with("statistics.json")).collect::<Vec<_>>()
+        };
+        let clean = state(&t);
         let file = slow_file(&t);
         for pause in [false, true] {
             let id = t.add(file.url()).await;
@@ -62,7 +67,7 @@ fn remove_forgets_everything_about_an_unfinished_download() {
             t.engine.remove(id, false).await.unwrap();
             assert!(matches!(t.engine.get(id), Err(Error::NotFound(unknown)) if unknown == id));
             assert!(t.files().is_empty(), "{:?}", t.files());
-            assert_eq!(tree(&t.state_dir()), clean);
+            assert_eq!(state(&t), clean);
             eventually("closed connections", || file.active() == 0).await;
         }
         t.restart().await;

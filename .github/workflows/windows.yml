@@ -57,6 +57,10 @@ jobs:
       - run: cargo clippy --workspace --exclude ldm-gtk --all-targets --locked -- --deny warnings
       - run: cargo test --workspace --exclude ldm-gtk --locked --no-fail-fast
         if: ${{ !cancelled() }}
+        env:
+          # On the drive of the project, which is much faster than the one of the system.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
   app:
     runs-on: windows-2025
