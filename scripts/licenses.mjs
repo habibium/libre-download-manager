@@ -69,7 +69,7 @@ async function write(shipped) {
     texts.push({ id, text: complete.trim().replaceAll("\r\n", "\n"), names: [...new Set(names)].sort() });
   }
   const missing = [...shipped].filter((name) => !chosen.has(name));
-  if (missing.length > 0) fail(`found no licence for ${missing.join(", ")}`);
+  if (missing.length > 0) fail(`found no license for ${missing.join(", ")}`);
 
   const sources = new Map(
     about.crates.map(({ package: { name, version, repository } }) => [
@@ -81,7 +81,7 @@ async function write(shipped) {
   texts.sort((a, b) => a.id.localeCompare(b.id) || a.names[0].localeCompare(b.names[0]));
   const parts = [
     "Libre Download Manager is built with these libraries of other projects, written in Rust. Not every package\n" +
-      "contains all of them. Below the list are the texts of their licences.\n\n" +
+      "contains all of them. Below the list are the texts of their licenses.\n\n" +
       "It also contains the standard library of Rust, https://github.com/rust-lang/rust, by the Rust project and its\n" +
       "contributors, under the MIT license or the Apache License 2.0.\n\n" +
       list.join("\n"),

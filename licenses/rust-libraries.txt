@@ -1,5 +1,5 @@
 Libre Download Manager is built with these libraries of other projects, written in Rust. Not every package
-contains all of them. Below the list are the texts of their licences.
+contains all of them. Below the list are the texts of their licenses.
 
 It also contains the standard library of Rust, https://github.com/rust-lang/rust, by the Rust project and its
 contributors, under the MIT license or the Apache License 2.0.
