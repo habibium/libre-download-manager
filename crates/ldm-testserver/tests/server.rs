@@ -459,6 +459,8 @@ async fn stops_when_dropped() {
     }
 }
 
+/// Windows lets two servers have the same one.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_port_that_is_taken() {
     let first = TestServer::start().await;

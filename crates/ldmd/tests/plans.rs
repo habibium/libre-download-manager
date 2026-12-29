@@ -141,8 +141,15 @@ mod run_after {
         files.lines().filter_map(|line| Some(line.split_once(" -> ")?.1.to_owned())).collect()
     }
 
+    /// What whoever started this test has left open, which everything that it starts gets as well.
+    fn inherited() -> Vec<String> {
+        let files = fs::read_dir("/proc/self/fd").into_iter().flatten().flatten();
+        files.filter_map(|file| Some(fs::read_link(file.path()).ok()?.to_str()?.to_owned())).collect()
+    }
+
     #[test]
     fn once_for_each_finished_download() {
+        let inherited = inherited();
         let (home, server) = (Home::new(), TestServer::start_blocking());
         let mut daemon = home.start();
         let mut client = daemon.client();
@@ -166,7 +173,7 @@ mod run_after {
         });
         for file in open_files(&home) {
             let is_own = file == "/dev/null" || file.ends_with("my recorder") || file.ends_with("/files");
-            assert!(is_own, "it was left with {file}");
+            assert!(is_own || inherited.contains(&file), "it was left with {file}");
         }
 
         // Many at the same time, a failure, and one that is cancelled.
