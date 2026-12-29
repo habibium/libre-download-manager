@@ -52,6 +52,7 @@ target/installer/<arch>/
     ldm.exe
     ldm-native-host.exe
     extension/
+    licenses/                   ours, and those of the libraries
   prerequisites/                optional
 ```
 

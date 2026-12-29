@@ -27,6 +27,9 @@ const USAGE = `Usage: node scripts/windows/package.mjs [options]
 
 const APP = "LibreDownloadManager.exe";
 const PROGRAMS = ["ldm.exe", "ldmd.exe", "ldm-native-host.exe"];
+/** Of what a published app contains. */
+const APP_LICENSES = ["dotnet.txt", "windows-app-sdk.txt", "webview2.txt"].map((name) => `licenses/${name}`);
+const LICENSES = { "LICENSE.txt": "LICENSE", "LICENSE-EXCEPTION.txt": "LICENSE-EXCEPTION", "rust-libraries.txt": "licenses/rust-libraries.txt" };
 const TARGETS = { x64: "x86_64-pc-windows-msvc", arm64: "aarch64-pc-windows-msvc" };
 /** The machine that a program is for, from its header. */
 const MACHINES = { x64: 0x8664, arm64: 0xaa64 };
@@ -88,13 +91,21 @@ function fillStage(stage, args) {
     copy(join(programs, program), join(target, program));
   }
   copy(join(root, "extension"), join(target, "extension"), { recursive: true });
+  for (const [name, source] of Object.entries(LICENSES)) {
+    copy(join(root, source), join(target, "licenses", name));
+  }
   if (args.prerequisites) {
     copy(args.prerequisites, join(stage, "prerequisites"), { recursive: true });
   }
 }
 
 function checkStage(stage, args) {
-  const needed = [...PROGRAMS, "extension/manifest.json", ...(args["without-app"] ? [] : [APP])];
+  const needed = [
+    ...PROGRAMS,
+    "extension/manifest.json",
+    ...Object.keys(LICENSES).map((name) => `licenses/${name}`),
+    ...(args["without-app"] ? [] : [APP, ...APP_LICENSES]),
+  ];
   for (const file of needed) {
     const path = join(stage, "app", file);
     if (!existsSync(path)) {
