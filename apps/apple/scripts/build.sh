@@ -71,7 +71,7 @@ build_mac() {
         done
     done
     # XcodeGen leaves the icon out without a word if it does not find its presets.
-    for resource in extension/manifest.json AppIcon.icns Assets.car; do
+    for resource in extension/manifest.json AppIcon.icns Assets.car LICENSE rust-libraries.txt; do
         if [ ! -s "$dist/$app/Contents/Resources/$resource" ]; then
             echo "The app lacks $resource" >&2
             exit 1

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.App
 import io.github.habibium.libredownloadmanager.Downloads
 import io.github.habibium.libredownloadmanager.Format
+import io.github.habibium.libredownloadmanager.Licenses
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.engine.SettingsChange
 import kotlin.math.roundToInt
@@ -89,8 +90,9 @@ fun SettingsScreen(app: App, actions: Actions, notificationsOn: Boolean, open: S
     } else if (open == null) {
         pages.SaveableStateProvider("groups") { Groups(actions, null, onOpen, beside = false) }
     } else {
-        page(open) { onOpen(null) }
+        // Before those of the page, which come first then.
         BackHandler { onOpen(null) }
+        page(open) { onOpen(null) }
     }
 }
 
@@ -167,8 +169,17 @@ private fun GroupPage(app: App, actions: Actions, group: SettingsGroup, notifica
     } else {
         WindowInsets.safeDrawing
     }
+    var reading by rememberSaveable { mutableStateOf<Licenses?>(null) }
+    reading?.let {
+        BackHandler { reading = null }
+        return LicenseScreen(it, insets) { reading = null }
+    }
     SettingsPage(group.title, actions, insets, onBack) {
-        if (group == SettingsGroup.About) return@SettingsPage Section { About(app) }
+        if (group == SettingsGroup.About) {
+            Section { About() }
+            Section(R.string.licenses) { LicenseList(app) { reading = it } }
+            return@SettingsPage
+        }
         val settings = current ?: return@SettingsPage
         when (group) {
             SettingsGroup.General -> GeneralSettings(app, settings, notificationsOn, ::change)

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes a new version into all files that name it, and what has changed into CHANGELOG.md.
-# Usage: prepare-release.sh 1.2.3 | 1.2.3-beta.4        Needs git-cliff. docs/releasing.md has the next steps.
+# Usage: prepare-release.sh 1.2.3 | 1.2.3-beta.4        Needs git-cliff and Node.js. docs/releasing.md has the next steps.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -13,6 +13,9 @@ if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
     echo "$0: v$version exists already" >&2
     exit 1
 fi
+
+# Every package has to bring the licenses of its libraries along.
+node scripts/licenses.mjs --check
 
 sed -i "/^\[workspace.package\]/,/^\[/s/^version = .*/version = \"$version\"/" Cargo.toml
 for manifest in Cargo.toml crates/ldm-torrent/interop/Cargo.toml crates/ldm-torrent/fuzz/Cargo.toml; do

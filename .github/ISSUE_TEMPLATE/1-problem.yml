@@ -1,0 +1,63 @@
+name: Something does not work
+description: A download fails, the app crashes, something looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove passwords, cookies and private addresses from everything that you paste. Everybody can read this.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens?
+      description: And what did you expect instead? A picture often helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Add this link …
+        2. Pause it
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Linux app
+        - Windows app
+        - Mac app
+        - Android app
+        - iPhone or iPad app
+        - ldm in the terminal
+        - Browser extension
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the program
+      description: "On a computer, `ldm --version` prints it. On a phone, it is in the settings under About."
+      placeholder: 0.2.0-beta.1
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Version of the system, and of the browser if it is about the extension
+      placeholder: Windows 11 25H2 on ARM, Firefox 146
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        If a download fails: the last lines of `engine.log`, which is in
+        `~/.local/state/libre-download-manager` on Linux, `%LOCALAPPDATA%\libre-download-manager` on Windows and
+        `~/Library/Application Support/libre-download-manager` on a Mac.
+      render: text

@@ -43,6 +43,12 @@ targets:
       - path: ../../extension
         type: folder
         buildPhase: resources
+      - path: ../../LICENSE
+        group: Licenses
+        buildPhase: resources
+      - path: ../../licenses/rust-libraries.txt
+        group: Licenses
+        buildPhase: resources
       - path: build/programs/ldmd
         group: Programs
         attributes: [CodeSignOnCopy]

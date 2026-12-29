@@ -11,3 +11,7 @@
 | Firefox | `…-firefox.xpi` | The same. Not signed by Mozilla, so only some editions keep it |
 
 `SHA256SUMS` lets you check a file: `sha256sum --check --ignore-missing SHA256SUMS`. The README explains the rest.
+
+The source code of everything is in this repository at the tag of the release. The Android app also contains FFmpeg, LAME
+and other programs: [this script](https://github.com/habibium/libre-download-manager/blob/main/apps/android/programs/build.sh)
+names where their source code is and builds them.

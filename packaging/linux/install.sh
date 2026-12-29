@@ -64,7 +64,7 @@ case ${1:-install} in
         if [ -x "$ldm" ]; then "$ldm" stop; fi
         share/libre-download-manager/register-browsers.sh unregister "$prefix/bin/ldm-native-host"
         find bin share -type f | while read -r file; do rm -f "$prefix/$file"; done
-        rmdir "$own/extension/icons" "$own/extension" "$own" 2>/dev/null || true
+        rmdir "$own/extension/icons" "$own/extension" "$own/licenses" "$own" 2>/dev/null || true
         # Written by the engine when the user wants it to start at login.
         rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/io.github.habibium.LibreDownloadManager.Engine.desktop"
         refresh_caches

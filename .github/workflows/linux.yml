@@ -41,6 +41,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Check that the licenses of all libraries are there
+        run: node scripts/licenses.mjs --check
       - name: Test the extension in Chromium
         run: |
           # Chromium's sandbox needs user namespaces, which Ubuntu restricts.

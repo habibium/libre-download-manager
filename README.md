@@ -609,6 +609,14 @@ Their logic is in two Swift packages that also build and run their tests on Linu
 [docs/releasing.md](docs/releasing.md) how to make a release. The
 [Linux app](apps/linux/README.md) and the [Windows app](apps/windows/README.md) have a README of their own.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) tells how to take part, and [SECURITY.md](SECURITY.md) how to report a security
+problem.
+
 ## License
 
-[GPL-3.0-or-later](LICENSE)
+Free software under the GNU General Public License, [version 3](LICENSE) or later, with an
+[additional permission](LICENSE-EXCEPTION) for the parts of Windows that the Windows app brings along.
+
+The packages contain libraries of other projects. Their licenses are in [licenses](licenses), and in every package: in
+`~/.local/share/libre-download-manager/licenses` on Linux, in the folder `licenses` of the program on Windows, in
+`Contents/Resources` of the Mac app, and under **Settings › About** on Android.

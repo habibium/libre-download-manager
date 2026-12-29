@@ -268,6 +268,28 @@ abstract class BuildPrograms : DefaultTask() {
     }
 }
 
+/** The app shows them, see Licenses.kt. */
+@CacheableTask
+abstract class CollectLicenses : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val texts: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun collect() {
+        files.sync {
+            from(texts)
+            into(output)
+        }
+    }
+}
+
 fun CargoTask.useWorkspace() {
     group = "build"
     workspace = rootProject.layout.projectDirectory.dir("../..")
@@ -305,7 +327,13 @@ val buildPrograms = tasks.register<BuildPrograms>("buildPrograms") {
     downloads = File(gradle.gradleUserHomeDir, "caches/ldm-programs")
 }
 
+val collectLicenses = tasks.register<CollectLicenses>("collectLicenses") {
+    description = "Collects the license of the app and those of its libraries."
+    texts.from(listOf("LICENSE", "licenses/rust-libraries.txt", "licenses/android-libraries.txt").map(workspace::file))
+}
+
 androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(collectLicenses, CollectLicenses::output)
     if (bringsPrograms) variant.sources.jniLibs?.addGeneratedSourceDirectory(buildPrograms, BuildPrograms::output)
     variant.sources.jniLibs?.addGeneratedSourceDirectory(buildEngine, BuildEngine::output)
     variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::output)

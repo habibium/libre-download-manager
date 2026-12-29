@@ -364,6 +364,28 @@ class FeatureTest {
     }
 
     @Test
+    fun licensesCanBeRead() = runBlocking<Unit> {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onAllNodesWithText("Settings").onFirst().performClick()
+            compose.onNodeWithText("About").performScrollTo().performClick()
+            for ((project, line) in listOf(
+                "Libre Download Manager" to "GNU GENERAL PUBLIC LICENSE",
+                "Libraries of the engine" to "written in Rust",
+                "Libraries and symbols of the app" to "Material Symbols",
+                "FFmpeg" to "GNU LESSER GENERAL PUBLIC LICENSE",
+                "QuickJS‑ng" to "Permission is hereby granted",
+            )) {
+                compose.onNodeWithText(project).performScrollTo().performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(line, substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithContentDescription("Back").performClick()
+            }
+            for (licenses in Licenses.entries) assertTrue(licenses.name, licenses.read(app).joinToString().length > 500)
+        }
+    }
+
+    @Test
     fun allSettingsOpen() = runBlocking<Unit> {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onAllNodesWithText("Settings").onFirst().performClick()

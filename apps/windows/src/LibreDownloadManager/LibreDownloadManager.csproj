@@ -28,6 +28,8 @@
     <CsWinRTAotWarningLevel>3</CsWinRTAotWarningLevel>
     <SelfContained>true</SelfContained>
     <OptimizationPreference>Size</OptimizationPreference>
+    <!-- Fills PackageDefinitions, for PublishLicenses. -->
+    <EmitLegacyAssetsFileItems>true</EmitLegacyAssetsFileItems>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,4 +38,20 @@
     <ProjectReference Include="../LibreDownloadManager.Core/LibreDownloadManager.Core.csproj" />
     <Content Update="Assets/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Their licenses ask for these texts to come along. -->
+  <Target Name="PublishLicenses" AfterTargets="Publish" DependsOnTargets="RunResolvePackageDependencies">
+    <ItemGroup>
+      <_DotNet Include="@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App')->'%(PackageDirectory)')" />
+      <_AppSdk Include="@(PackageDefinitions->WithMetadataValue('Name', 'Microsoft.WindowsAppSDK.Base')->'%(ResolvedPath)')" />
+      <_WebView Include="@(PackageDefinitions->WithMetadataValue('Name', 'Microsoft.Web.WebView2')->'%(ResolvedPath)')" />
+      <_License Include="@(_DotNet->'%(Identity)/LICENSE.TXT')" To="dotnet.txt" />
+      <_License Include="@(_DotNet->'%(Identity)/THIRD-PARTY-NOTICES.TXT')" To="dotnet-libraries.txt" />
+      <_License Include="@(_AppSdk->'%(Identity)/license.txt')" To="windows-app-sdk.txt" />
+      <_License Include="@(_AppSdk->'%(Identity)/NOTICE.txt')" To="windows-app-sdk-libraries.txt" />
+      <_License Include="@(_WebView->'%(Identity)/LICENSE.txt')" To="webview2.txt" />
+      <_License Include="@(_WebView->'%(Identity)/NOTICE.txt')" To="webview2-libraries.txt" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_License)" DestinationFiles="@(_License->'$(PublishDir)licenses/%(To)')" />
+  </Target>
 </Project>
