@@ -14,6 +14,9 @@ marked as a pre-release on GitHub. The tag is the version with a `v` in front.
 
    This writes the version into all files that name it, and lets [git-cliff](https://git-cliff.org) put the new
    features and fixes at the top of `CHANGELOG.md`.
+   It stops if a library is missing in `licenses/rust-libraries.txt`. `node scripts/licenses.mjs` writes that file
+   again, with [cargo-about](https://github.com/EmbarkStudios/cargo-about). The libraries of the Android app are in
+   `licenses/android-libraries.txt`, by hand. The Windows app takes the texts of Microsoft from its packages.
 3. Edit that part of `CHANGELOG.md`. It becomes the text of the release, so start with what matters to users.
    Nothing overwrites it later.
 4. Commit it as `chore(release): 1.2.3-beta.4` and merge the branch without squashing.
