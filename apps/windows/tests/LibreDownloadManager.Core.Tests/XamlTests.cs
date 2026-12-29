@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
@@ -34,27 +35,52 @@ public partial class XamlTests
     private static HashSet<string> KeysOf(string file) =>
         [.. XDocument.Load(file).Descendants().Select(element => (string?)element.Attribute(X + "Key")).OfType<string>()];
 
-    /// <summary>The resources of WinUI itself, or null where its package was never restored.</summary>
-    private static HashSet<string>? Known()
+    private static readonly Lazy<HashSet<string>?> OfWinUI = new(FindInWinUI);
+
+    /// <summary>
+    /// The resources of WinUI that an app can use, or null where its package was never restored. The readable file also
+    /// has styles that only the controls themselves find, and a page that names one of those does not open.
+    /// </summary>
+    private static HashSet<string>? FindInWinUI()
     {
         var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
         var folder = Path.Combine(packages, "microsoft.windowsappsdk.winui");
-        return Directory.Exists(folder)
-            && Directory.GetFiles(folder, "generic.xaml", SearchOption.AllDirectories).FirstOrDefault() is { } themes
-            ? KeysOf(themes)
-            : null;
+        if (!Directory.Exists(folder)
+            || Directory.GetFiles(folder, "generic.xaml", SearchOption.AllDirectories).FirstOrDefault() is not { } themes
+            || Directory.GetFiles(folder, "Microsoft.UI.Xaml.Controls.pri", SearchOption.AllDirectories).FirstOrDefault() is not { } compiled)
+        {
+            return null;
+        }
+        var parts = PartsOf(File.ReadAllBytes(compiled)).Where(part => Has(part, "AccentButtonStyle")).ToList();
+        Assert.NotEmpty(parts);
+        return [.. KeysOf(themes).Where(key => parts.TrueForAll(part => Has(part, key)))];
+
+        static bool Has(ReadOnlyMemory<byte> part, string name) => part.Span.IndexOf(Encoding.Unicode.GetBytes(name + "\0")) >= 0;
+    }
+
+    /// <summary>The compiled dictionaries in a resource index.</summary>
+    private static IEnumerable<ReadOnlyMemory<byte>> PartsOf(byte[] index)
+    {
+        var start = index.AsSpan().IndexOf("XBF\0"u8);
+        while (start >= 0)
+        {
+            var length = index.AsSpan(start + 4).IndexOf("XBF\0"u8);
+            yield return index.AsMemory(start, length < 0 ? index.Length - start : length + 4);
+            start = length < 0 ? -1 : start + 4 + length;
+        }
     }
 
     [Theory]
     [MemberData(nameof(Files))]
     public void Every_resource_exists(string file)
     {
-        if (Known() is not { } known)
+        if (OfWinUI.Value is not { } theirs)
         {
             Assert.Skip("WinUI is not restored here");
             return;
         }
+        var known = new HashSet<string>(theirs);
         known.UnionWith(KeysOf(Path.Combine(Views, "App.xaml")));
         known.UnionWith(KeysOf(Path.Combine(Views, file)));
         var text = File.ReadAllText(Path.Combine(Views, file));
