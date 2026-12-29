@@ -12,6 +12,7 @@ namespace LibreDownloadManager;
 internal static class Program
 {
     private static int hasReported;
+    private static EnginePaths? own;
 
     [STAThread]
     private static int Main(string[] arguments)
@@ -27,6 +28,7 @@ internal static class Program
             return 2;
         }
 
+        own = paths;
         WinRT.ComWrappersSupport.InitializeComWrappers();
         // One window per engine, so that a test does not end up in the regular app.
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(paths.Pipe)));
@@ -57,6 +59,13 @@ internal static class Program
             }
         });
         return 0;
+    }
+
+    /// <summary>Ends the app like an error that nobody has caught.</summary>
+    public static void Fail(Exception error)
+    {
+        Report(own!, "", error);
+        Environment.Exit(1);
     }
 
     /// <summary>Several places can hear of the same error, but the first one knows the most.</summary>
