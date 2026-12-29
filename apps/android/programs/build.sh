@@ -27,10 +27,11 @@ esac
 # hash address [name]: prints where the file is.
 fetch() {
     file=$cache/${3:-${2##*/}}
-    if ! echo "$1  $file" | sha256sum -c --status 2>/dev/null; then
+    # Some versions report a missing file on standard output, although they should not.
+    if ! echo "$1  $file" | sha256sum -c --status > /dev/null 2>&1; then
         mkdir -p "$cache"
         curl --fail --silent --show-error --location --retry 3 --output "$file.$$" "$2" >&2
-        echo "$1  $file.$$" | sha256sum -c --status || { echo "$2 is not the file it was" >&2; rm "$file.$$"; exit 1; }
+        echo "$1  $file.$$" | sha256sum -c --status > /dev/null || { echo "$2 is not the file it was" >&2; rm "$file.$$"; exit 1; }
         mv "$file.$$" "$file"
     fi
     echo "$file"
