@@ -1055,8 +1055,8 @@ fn categories_of_torrents() {
         *b.fake.behind.lock().unwrap() = Some("torrent Songs.zip 100 100".into());
         let songs = b.engine.add(AddRequest::new("magnet:?Songs.zip")).await.unwrap().id;
         b.run(4).await;
-        let info = wait_on(&b.engine, songs, "the real name", |info| info.category.is_none()).await;
-        assert_eq!(info.directory, b.downloads());
+        let is_moved = |info: &DownloadInfo| info.category.is_none() && info.directory == b.downloads();
+        wait_on(&b.engine, songs, "the folder of the real name", is_moved).await;
     });
 }
 
