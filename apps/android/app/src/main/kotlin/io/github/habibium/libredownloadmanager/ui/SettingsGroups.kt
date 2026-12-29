@@ -40,6 +40,7 @@ import io.github.habibium.libredownloadmanager.App
 import io.github.habibium.libredownloadmanager.BuildConfig
 import io.github.habibium.libredownloadmanager.CategoryFields
 import io.github.habibium.libredownloadmanager.Language
+import io.github.habibium.libredownloadmanager.Licenses
 import io.github.habibium.libredownloadmanager.Moments
 import io.github.habibium.libredownloadmanager.ProxyFields
 import io.github.habibium.libredownloadmanager.R
@@ -536,17 +537,21 @@ private fun NotificationSettings(on: Boolean) {
 }
 
 @Composable
-fun About(app: App) {
+fun About() {
     val context = LocalContext.current
     fun open(link: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri())) }
     TextRow(stringResource(R.string.version), BuildConfig.VERSION_NAME)
     TextRow(stringResource(R.string.source_code), WEBSITE.removePrefix("https://"), Modifier.clickable { open(WEBSITE) }) {
         Symbol(R.drawable.ic_open_in_new)
     }
-    TextRow(
-        stringResource(R.string.license),
-        "GPL-3.0-or-later",
-        Modifier.clickable { open("https://www.gnu.org/licenses/gpl-3.0.html") },
-    ) { Symbol(R.drawable.ic_open_in_new) }
-    if (app.downloads.fetchesVideos) TextRow(stringResource(R.string.others_parts), stringResource(R.string.others_licenses))
+}
+
+@Composable
+fun LicenseList(app: App, onOpen: (Licenses) -> Unit) {
+    for (licenses in Licenses.entries) {
+        if (licenses.ofProgram && !app.downloads.fetchesVideos) continue
+        TextRow(stringResource(licenses.project), stringResource(licenses.license), Modifier.clickable { onOpen(licenses) }) {
+            Symbol(R.drawable.ic_chevron_right)
+        }
+    }
 }

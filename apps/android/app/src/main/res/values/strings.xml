@@ -519,9 +519,23 @@
     <string name="notifications_off">Switched off</string>
     <string name="version">Version</string>
     <string name="source_code">Source code</string>
-    <string name="license">License</string>
-    <string name="others_parts">Programs for videos</string>
-    <string name="others_licenses">yt‑dlp (Unlicense), Python (PSF), FFmpeg (LGPL 3), LAME (LGPL 2), QuickJS‑ng (MIT), OpenSSL (Apache 2.0)</string>
+    <string name="licenses">Licenses</string>
+    <string name="rust_libraries">Libraries of the engine</string>
+    <string name="android_libraries">Libraries and symbols of the app</string>
+    <string name="yt_dlp" translatable="false">yt‑dlp</string>
+    <string name="python" translatable="false">Python</string>
+    <string name="openssl" translatable="false">OpenSSL</string>
+    <string name="ffmpeg" translatable="false">FFmpeg</string>
+    <string name="lame" translatable="false">LAME</string>
+    <string name="quickjs" translatable="false">QuickJS‑ng</string>
+    <string name="gpl_3_or_later">GPL 3 or later</string>
+    <string name="mit_and_others">MIT and others</string>
+    <string name="apache_2" translatable="false">Apache 2.0</string>
+    <string name="unlicense" translatable="false">Unlicense</string>
+    <string name="psf" translatable="false">PSF</string>
+    <string name="lgpl_3" translatable="false">LGPL 3</string>
+    <string name="lgpl_2" translatable="false">LGPL 2</string>
+    <string name="mit" translatable="false">MIT</string>
 
     <!-- Notifications -->
     <string name="channel_progress">Running downloads</string>

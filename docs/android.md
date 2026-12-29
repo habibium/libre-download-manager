@@ -189,7 +189,7 @@ only files called `lib*.so` into it. So `apps/android/programs/build.sh` makes s
 
 The script fetches each file once, into `caches/ldm-programs` of Gradle, and stops if its SHA-256 is not the one that it names. The
 signature of FFmpeg and the hashes that python.org has signed were compared when these versions were chosen. All of these licences
-go together with the GPL 3.
+go together with the GPL 3. Their texts are in `libstdlib.so`, and the app shows them under **Settings › About**.
 
 What they add to the download of the app for `arm64-v8a`, which has 6.2 MB without them and 19.5 MB with them:
 
