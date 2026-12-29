@@ -14,13 +14,17 @@ struct Notice<Actions: View>: View {
             HStack(spacing: 10) {
                 message.lineLimit(1)
                 Spacer(minLength: 0)
-                buttons
+                actions.controlSize(.regular)
+                close
             }
             VStack(alignment: .leading, spacing: 8) {
-                message
-                HStack { buttons }
+                HStack(alignment: .firstTextBaseline) {
+                    message.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    close
+                }
+                HStack { actions.controlSize(.regular) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -30,8 +34,7 @@ struct Notice<Actions: View>: View {
         Label(text, systemImage: symbol)
     }
 
-    @ViewBuilder private var buttons: some View {
-        actions.controlSize(.regular)
+    @ViewBuilder private var close: some View {
         if let dismiss {
             Button("Close", systemImage: "xmark", action: dismiss)
                 .labelStyle(.iconOnly)
@@ -50,7 +53,10 @@ struct ListHeader: View {
     private var downloads: DownloadsModel { host.downloads }
 
     var body: some View {
-        if !downloads.list.isEmpty {
+        if downloads.list.isEmpty {
+            // What happens after the last download also has to be seen once the list is cleared.
+            VStack(spacing: 0) { PlanBanners(downloads: downloads) }
+        } else {
             VStack(spacing: 0) {
                 if case .lost(_, let details, let action) = downloads.connection {
                     Notice(text: details, symbol: "exclamationmark.triangle") {
@@ -64,6 +70,7 @@ struct ListHeader: View {
                     }
                     Divider()
                 }
+                PlanBanners(downloads: downloads)
                 if downloads.list.isBusy, downloads.connection == .connected {
                     Button(action: showStatistics) {
                         TotalSpeed(downloads: downloads)
@@ -73,12 +80,26 @@ struct ListHeader: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
-                FilterPicker(list: downloads.list)
+                FilterPicker(list: downloads.list, categories: downloads.settings?.categories ?? [])
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 if #unavailable(macOS 26, iOS 26) { Divider() }
             }
         }
+    }
+}
+
+/// Beside each other, or one below the other rather than with broken names.
+struct ButtonRow<Buttons: View>: View {
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { buttons }.lineLimit(1)
+            VStack(alignment: .leading) { buttons }
+        }
+        // The one that forms use stretches, so everything would seem to fit.
+        .labelStyle(.titleAndIcon)
     }
 }
 

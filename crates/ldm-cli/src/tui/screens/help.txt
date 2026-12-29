@@ -1,24 +1,24 @@
   ╭─ Keys ───────────────────────────────────────────────────────────────────╮█
   │ Downloads                                                              ┃ │
-  │ a            Add links or torrents. Pasting a link works, too          ┃ │
+  │ m            Menu with everything that is possible here                ┃ │
+  │ a            Add links, videos or torrents. Pasting a link works, too  ┃ │
+▌ │ p            Choose from all links on a web page                       ┃ │
   │ Space        Pause or resume, or try a failed one again                ┃ │
-▌ │ d            Remove from the list                                      ┃ │
+  │ d            Remove from the list                                      ┃ │
   │ x            Cancel, which deletes the partial data                    ┃ │
-  │ +  -         Higher or lower priority                                  ┃ │
-  │ l            Limit the speed                                           ┃ │
+  │ n  M         Rename, or move to another folder                         ┃ │
   │ o  O         Open the file, or its folder                              ┃ │
-  │ y            Copy the link                                             ┃ │
-  │ P  R         Pause or resume all                                       ┃ │
-  │ c            Clear the finished ones from the list                     ┃ │
-  │                                                                        ┃ │
-  │ Moving around                                                          ┃ │
-  │ ↑ ↓  j k     Move. Page Up, Page Down, Home and End work, too          ┃ │
-  │ Enter  Tab   Go to the details, Esc goes back                          ┃ │
-  │ ← →          Overview, files and peers of a torrent                    ┃ │
-  │ /            Search by name                                            │ │
-  │ f            Show all, active or finished ones                         │ │
-  │ s            Statistics                                                │ │
+  │ u            Unpack an archive, or open what was unpacked              ┃ │
+  │ v            Look for a video, if a web page was downloaded            ┃ │
+  │ b  L         When a link has expired: get a new one in the browser, or │ │
+  │              enter it                                                  │ │
+  │ y            Copy the link                                             │ │
+  │ c            Clear the finished ones from the list                     │ │
   │                                                                        │ │
-  │ Program                                                                │ │
+  │ Order and speed                                                        │ │
+  │ +  -         Higher or lower priority                                  │ │
+  │ <  >         Earlier or later among those that wait                    │ │
+  │ @  !         Start at a certain time, or now                           │ │
+  │ l            Limit the speed                                           │ │
   ╰──────────────────────────────────────────────────────────────────────────╯
  Esc Close

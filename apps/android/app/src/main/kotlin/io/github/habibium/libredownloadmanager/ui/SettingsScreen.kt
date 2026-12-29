@@ -1,19 +1,24 @@
 package io.github.habibium.libredownloadmanager.ui
 
-import android.content.Intent
-import android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
-import android.provider.Settings.EXTRA_APP_PACKAGE
+import android.net.Network
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -33,127 +38,157 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import io.github.habibium.libredownloadmanager.App
-import io.github.habibium.libredownloadmanager.BuildConfig
+import io.github.habibium.libredownloadmanager.Downloads
 import io.github.habibium.libredownloadmanager.Format
 import io.github.habibium.libredownloadmanager.R
-import io.github.habibium.libredownloadmanager.engine.Settings
 import io.github.habibium.libredownloadmanager.engine.SettingsChange
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 const val MAX_CONNECTIONS = 32
-private const val MAX_CONCURRENT = 20
-private const val MAX_RETRIES = 100
-private const val WEBSITE = "https://github.com/habibium/libre-download-manager"
+
+enum class SettingsGroup(@param:DrawableRes val icon: Int, @param:StringRes val title: Int, @param:StringRes val text: Int) {
+    General(R.drawable.ic_folder, R.string.group_general, R.string.group_general_text),
+    Downloads(R.drawable.ic_download, R.string.group_downloads, R.string.group_downloads_text),
+    Speed(R.drawable.ic_speed, R.string.group_speed, R.string.group_speed_text),
+    Videos(R.drawable.ic_movie, R.string.group_videos, R.string.group_videos_text),
+    Network(R.drawable.ic_lan, R.string.group_network, R.string.group_network_text),
+    Torrents(R.drawable.ic_hub, R.string.group_torrents, R.string.group_torrents_text),
+    About(R.drawable.ic_description, R.string.group_about, R.string.group_about_text),
+}
+
+/** The groups, and the one that is [open] in their place or, on a wide screen, beside them. */
+@Composable
+fun SettingsScreen(app: App, actions: Actions, notificationsOn: Boolean, open: SettingsGroup?, onOpen: (SettingsGroup?) -> Unit) {
+    val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val pages = rememberSaveableStateHolder()
+    val page = @Composable { group: SettingsGroup, onBack: (() -> Unit)? ->
+        pages.SaveableStateProvider(group) { GroupPage(app, actions, group, notificationsOn, onBack) }
+    }
+    if (width >= 840.dp) {
+        val shown = open ?: SettingsGroup.General
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.width(320.dp)) { Groups(actions, shown, onOpen, beside = true) }
+            Box(Modifier.weight(1f)) { page(shown, null) }
+        }
+    } else if (open == null) {
+        pages.SaveableStateProvider("groups") { Groups(actions, null, onOpen, beside = false) }
+    } else {
+        page(open) { onOpen(null) }
+        BackHandler { onOpen(null) }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(app: App, actions: Actions, notificationsOn: Boolean) {
-    val current by app.downloads.settings.collectAsState()
-    val unmeteredOnly by app.preferences.unmeteredOnly.collectAsState()
+private fun SettingsPage(
+    title: Int,
+    actions: Actions,
+    insets: WindowInsets,
+    onBack: (() -> Unit)?,
+    showMessages: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val scrolling = TopAppBarDefaults.pinnedScrollBehavior()
-    fun change(change: SettingsChange) = app.downloads.launch { updateSettings(change) }
     Scaffold(
         modifier = Modifier.nestedScroll(scrolling.nestedScrollConnection),
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings)) },
+                title = { Text(stringResource(title)) },
+                navigationIcon = { if (onBack != null) SymbolButton(R.drawable.ic_arrow_back, R.string.back, onBack) },
+                windowInsets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
                 colors = pageBarColors(),
                 scrollBehavior = scrolling,
             )
         },
-        snackbarHost = { SnackbarHost(actions.snackbars) },
+        snackbarHost = { if (showMessages) SnackbarHost(actions.snackbars) },
         containerColor = pageColor,
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = insets,
     ) { padding ->
-        val settings = current ?: return@Scaffold
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(horizontal = 16.dp),
             Arrangement.spacedBy(8.dp),
             Alignment.CenterHorizontally,
         ) {
-            DownloadSettings(settings, notificationsOn, ::change)
-            Section(R.string.section_network) {
-                SwitchRow(
-                    stringResource(R.string.wifi_only),
-                    stringResource(R.string.wifi_only_text),
-                    unmeteredOnly,
-                    app.preferences::setUnmeteredOnly,
-                )
-                LimitRow(
-                    R.string.speed_limit,
-                    R.string.limit_speed_text,
-                    settings.speedLimit,
-                ) { change(SettingsChange(speedLimit = it)) }
-            }
-            MirrorSettings(settings, ::change)
-            TorrentSettings(settings, ::change)
-            Section(R.string.section_about) { About() }
+            content()
             Spacer(Modifier.height(16.dp))
         }
     }
 }
 
 @Composable
-private fun Section(title: Int, content: @Composable () -> Unit) {
-    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
-        Heading(stringResource(title), Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
-        Surface(shape = MaterialTheme.shapes.extraLarge, color = cardColor) {
-            Column(Modifier.padding(vertical = 8.dp)) { content() }
+private fun Groups(actions: Actions, shown: SettingsGroup?, onOpen: (SettingsGroup) -> Unit, beside: Boolean) = SettingsPage(
+    R.string.settings,
+    actions,
+    if (beside) WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start) else WindowInsets.safeDrawing,
+    onBack = null,
+    showMessages = !beside,
+) {
+    Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = cardColor) {
+        Column {
+            for (group in SettingsGroup.entries) {
+                if (group == SettingsGroup.Videos && !actions.fetchesVideos) continue
+                Surface(color = if (group == shown) MaterialTheme.colorScheme.secondaryContainer else cardColor) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpen(group) }.semantics { if (beside) selected = group == shown }
+                            .padding(start = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RoundIcon(group.icon, 40.dp)
+                        TextRow(stringResource(group.title), stringResource(group.text))
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun DownloadSettings(settings: Settings, notificationsOn: Boolean, change: (SettingsChange) -> Unit) {
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    Section(R.string.section_downloads) {
-        TextRow(
-            stringResource(R.string.download_folder),
-            folderName(settings.downloadDir),
-            Modifier.clickable { choosing = true },
-        ) { Symbol(R.drawable.ic_folder) }
-        NumberRow(
-            stringResource(R.string.simultaneous),
-            stringResource(R.string.simultaneous_text),
-            settings.maxConcurrent.toInt(),
-            1..MAX_CONCURRENT,
-        ) { change(SettingsChange(maxConcurrent = it.toUInt())) }
-        NumberRow(
-            stringResource(R.string.connections_per_download),
-            stringResource(R.string.connections_text),
-            settings.connections.toInt(),
-            1..MAX_CONNECTIONS,
-        ) { change(SettingsChange(connections = it.toUInt())) }
-        NumberRow(
-            stringResource(R.string.retries),
-            stringResource(R.string.retries_text),
-            settings.maxRetries.toInt(),
-            0..MAX_RETRIES,
-        ) { change(SettingsChange(maxRetries = it.toUInt())) }
-        NotificationSettings(notificationsOn)
+private fun GroupPage(app: App, actions: Actions, group: SettingsGroup, notificationsOn: Boolean, onBack: (() -> Unit)?) {
+    val current by app.downloads.settings.collectAsState()
+    fun change(change: SettingsChange) = app.downloads.launch { updateSettings(change) }
+    val insets = if (onBack == null) {
+        WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+    } else {
+        WindowInsets.safeDrawing
     }
-    if (choosing) {
-        FolderDialog(
-            settings.downloadDir,
-            onConfirm = {
-                choosing = false
-                change(SettingsChange(downloadDir = it))
-            },
-            onDismiss = { choosing = false },
-        )
+    SettingsPage(group.title, actions, insets, onBack) {
+        if (group == SettingsGroup.About) return@SettingsPage Section { About(app) }
+        val settings = current ?: return@SettingsPage
+        when (group) {
+            SettingsGroup.General -> GeneralSettings(app, settings, notificationsOn, ::change)
+            SettingsGroup.Downloads -> DownloadSettings(settings, ::change)
+            SettingsGroup.Speed -> SpeedSettings(settings, ::change)
+            SettingsGroup.Videos -> VideoSettings(app, settings.media) { change(SettingsChange(media = it)) }
+            SettingsGroup.Network -> NetworkSettings(app, settings, ::change)
+            SettingsGroup.Torrents -> TorrentSettings(settings, ::change)
+            SettingsGroup.About -> {}
+        }
+    }
+}
+
+@Composable
+fun Section(@StringRes title: Int? = null, content: @Composable () -> Unit) {
+    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+        if (title != null) Heading(stringResource(title), Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = cardColor) {
+            Column(Modifier.padding(vertical = 8.dp)) { content() }
+        }
     }
 }
 
@@ -190,7 +225,7 @@ fun NumberRow(title: String, text: String?, value: Int, range: IntRange, onChang
 }
 
 @Composable
-private fun LimitRow(title: Int, text: Int, limit: ULong, onChange: (ULong) -> Unit) {
+fun LimitRow(title: Int, text: Int, limit: ULong, canBeOff: Boolean = true, onChange: (ULong) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
     val value = if (limit > 0uL) Format.speed(limit) else stringResource(R.string.unlimited)
     TextRow(
@@ -203,6 +238,7 @@ private fun LimitRow(title: Int, text: Int, limit: ULong, onChange: (ULong) -> U
             title = stringResource(title),
             name = null,
             limit = limit,
+            canBeOff = canBeOff,
             onConfirm = {
                 editing = false
                 onChange(it)
@@ -210,120 +246,4 @@ private fun LimitRow(title: Int, text: Int, limit: ULong, onChange: (ULong) -> U
             onDismiss = { editing = false },
         )
     }
-}
-
-@Composable
-private fun MirrorSettings(settings: Settings, change: (SettingsChange) -> Unit) = Section(R.string.section_mirrors) {
-    var editing by rememberSaveable { mutableStateOf(false) }
-    SwitchRow(
-        stringResource(R.string.use_mirrors),
-        stringResource(R.string.use_mirrors_text),
-        settings.useMirrors,
-        { change(SettingsChange(useMirrors = it)) },
-    )
-    val proxies = settings.githubProxies
-    TextRow(
-        stringResource(R.string.github_proxies),
-        listOf(
-            if (proxies.isEmpty()) stringResource(R.string.none) else proxies.joinToString { it.substringAfter("://") },
-            stringResource(R.string.github_proxies_text),
-        ).joinToString("\n"),
-        if (settings.useMirrors) Modifier.clickable { editing = true } else Modifier.alpha(0.5f),
-    )
-    if (editing) {
-        AddressesDialog(
-            proxies,
-            onConfirm = {
-                editing = false
-                change(SettingsChange(githubProxies = it))
-            },
-            onDismiss = { editing = false },
-        )
-    }
-}
-
-@Composable
-private fun TorrentSettings(settings: Settings, change: (SettingsChange) -> Unit) = Section(R.string.section_torrents) {
-    var seeding by rememberSaveable { mutableStateOf(false) }
-    var port by rememberSaveable { mutableStateOf(false) }
-    LimitRow(R.string.upload_limit, R.string.upload_limit_text, settings.uploadLimit) { change(SettingsChange(uploadLimit = it)) }
-    TextRow(
-        stringResource(R.string.seeding_title),
-        listOf(seedingText(settings.seedRatio.toInt()), stringResource(R.string.seeding_text)).joinToString("\n"),
-        Modifier.clickable { seeding = true },
-    )
-    TextRow(
-        stringResource(R.string.torrent_port),
-        listOf(
-            if (settings.torrentPort.toInt() == 0) stringResource(R.string.automatic) else settings.torrentPort.toString(),
-            stringResource(R.string.torrent_port_text),
-        ).joinToString("\n"),
-        Modifier.clickable { port = true },
-    )
-    SwitchRow(
-        stringResource(R.string.torrent_upnp),
-        stringResource(R.string.torrent_upnp_text),
-        settings.torrentUpnp,
-        { change(SettingsChange(torrentUpnp = it)) },
-    )
-    if (seeding) {
-        val current = settings.seedRatio.toInt()
-        ChoiceDialog(
-            stringResource(R.string.seeding_title),
-            // A value set elsewhere stays among the choices.
-            (listOf(0, 100, 200, 500) + current).distinct().sorted().map { it to seedingText(it) },
-            current,
-            onConfirm = {
-                seeding = false
-                change(SettingsChange(seedRatio = it.toUInt()))
-            },
-            onDismiss = { seeding = false },
-        )
-    }
-    if (port) {
-        PortDialog(
-            settings.torrentPort.toInt(),
-            onConfirm = {
-                port = false
-                change(SettingsChange(torrentPort = it.toUShort()))
-            },
-            onDismiss = { port = false },
-        )
-    }
-}
-
-@Composable
-private fun seedingText(percent: Int) = when {
-    percent == 0 -> stringResource(R.string.seed_never)
-    percent == 100 -> stringResource(R.string.seed_once)
-    percent % 100 == 0 -> stringResource(R.string.seed_times, percent / 100)
-    else -> stringResource(R.string.seed_percent, percent)
-}
-
-@Composable
-private fun NotificationSettings(on: Boolean) {
-    val context = LocalContext.current
-    TextRow(
-        stringResource(R.string.notifications),
-        stringResource(if (on) R.string.notifications_on else R.string.notifications_off),
-        Modifier.clickable {
-            val intent = Intent(ACTION_APP_NOTIFICATION_SETTINGS).putExtra(EXTRA_APP_PACKAGE, context.packageName)
-            context.startActivity(intent)
-        },
-    ) { Symbol(R.drawable.ic_open_in_new) }
-}
-
-@Composable
-private fun About() {
-    val context = LocalContext.current
-    fun open(link: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri())) }
-    TextRow(stringResource(R.string.version), BuildConfig.VERSION_NAME)
-    TextRow(stringResource(R.string.source_code), WEBSITE.removePrefix("https://"), Modifier.clickable { open(WEBSITE) }) {
-        Symbol(R.drawable.ic_open_in_new)
-    }
-    TextRow(
-        stringResource(R.string.license),
-        "GPL-3.0-or-later",
-        Modifier.clickable { open("https://www.gnu.org/licenses/gpl-3.0.html") },
-    ) { Symbol(R.drawable.ic_open_in_new) }
 }

@@ -64,10 +64,12 @@ import io.github.habibium.libredownloadmanager.DownloadItem
 import io.github.habibium.libredownloadmanager.FileTree
 import io.github.habibium.libredownloadmanager.Format
 import io.github.habibium.libredownloadmanager.Help
+import io.github.habibium.libredownloadmanager.Links
 import io.github.habibium.libredownloadmanager.LocalNetwork
 import io.github.habibium.libredownloadmanager.Moments
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.Waiting
+import io.github.habibium.libredownloadmanager.any
 import io.github.habibium.libredownloadmanager.asLong
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadDetails
@@ -80,13 +82,17 @@ import io.github.habibium.libredownloadmanager.engine.SourceRole
 import io.github.habibium.libredownloadmanager.engine.SourceState
 import io.github.habibium.libredownloadmanager.engine.TorrentDetails
 import io.github.habibium.libredownloadmanager.isFinished
+import kotlinx.coroutines.launch
 
 /** Everything about one download. [beside] the list or as a page of its own. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailsScreen(app: App, item: DownloadItem, actions: Actions, beside: Boolean, onClose: () -> Unit) {
     val info = item.info
-    val waiting by app.waiting.collectAsState()
+    val status by app.downloads.status.collectAsState()
+    val network by app.waiting.collectAsState()
+    // Its time comes first.
+    val waiting = network.takeIf { info.startAt == null && status.waitsUntil == null }
     val moving = info.state.isRunning || info.state == DownloadState.SEEDING
     val details by rememberPolled(item.id, active = moving) { app.downloads.details(item.id) }
     val list = rememberLazyListState()
@@ -137,7 +143,8 @@ fun DetailsScreen(app: App, item: DownloadItem, actions: Actions, beside: Boolea
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             section("head") { Head(info, waiting, actions) }
-            if (info.state == DownloadState.FAILED) section("help") { HelpCard(info, actions) }
+            if (info.state == DownloadState.FAILED) section("help") { HelpCard(app, info, actions) }
+            if (info.hasFile && info.error != null) section("note") { Note(Help.plain(info.error.orEmpty())) }
             val known = details ?: return@LazyColumn
             if (moving && known.speedHistory.isNotEmpty() || known.peakSpeed > 0uL) {
                 section("speed") { SpeedCard(info, known, moving) }
@@ -223,7 +230,19 @@ private fun Head(info: Download, waiting: Waiting?, actions: Actions) {
             if (info.state != DownloadState.FAILED) {
                 Button({ main.run(actions, info) }) { ButtonContent(main.icon, main.label) }
             }
-            if (info.hasFile && info.kind == Kind.HTTP) {
+            if (info.canStartLater && info.startAt != null) {
+                FilledTonalButton({ actions.startNow(listOf(info)) }) { ButtonContent(R.drawable.ic_play_arrow, R.string.start_now) }
+                FilledTonalButton({ actions.question = Question.Start(info) }) { ButtonContent(R.drawable.ic_schedule, R.string.change_time) }
+            }
+            if (info.isPage && info.hasFile && actions.fetchesVideos) {
+                FilledTonalButton({ actions.videoPage = info.url }) { ButtonContent(R.drawable.ic_movie, R.string.look_for_video) }
+            }
+            if (info.unpacked != null) {
+                FilledTonalButton({ actions.openUnpacked(info) }) { ButtonContent(R.drawable.ic_unarchive, R.string.open_unpacked) }
+            } else if (info.canBeUnpacked) {
+                FilledTonalButton({ actions.unpack(info) }) { ButtonContent(R.drawable.ic_unarchive, R.string.unpack) }
+            }
+            if (info.hasFile && info.kind != Kind.TORRENT) {
                 FilledTonalButton({ actions.share(info) }) { ButtonContent(R.drawable.ic_share, R.string.share) }
             }
             if (info.hasFile) {
@@ -262,13 +281,14 @@ private fun ButtonContent(icon: Int, @StringRes label: Int) {
 }
 
 @Composable
-private fun HelpCard(info: Download, actions: Actions) {
+private fun HelpCard(app: App, info: Download, actions: Actions) {
     val context = LocalContext.current
+    val awaited by app.downloads.awaited.collectAsState()
     val blocked by produceState(false, info.url) {
         value = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
             LocalNetwork.blocked(context, listOf(info.url)).isNotEmpty()
     }
-    val help = remember(info.error, blocked) { Help.of(info, blocked) }
+    val help = remember(info.error, info.needsNewLink, blocked, awaited) { Help.of(info, blocked, isAwaited = awaited == info.id) }
     Surface(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -537,7 +557,9 @@ private fun PeerRow(peer: Peer, index: Int, count: Int) = Item(index, count) {
     }
 }
 
-private class Fact(@param:StringRes val name: Int, val value: String, val copies: Boolean = false)
+private class Fact(@param:StringRes val name: Int, val value: String, val copies: Boolean = false) {
+    val shown get() = if (copies) Links.withoutPassword(value) else value.keepUnits()
+}
 
 private fun LazyListScope.about(info: Download, details: DownloadDetails, actions: Actions) {
     heading("about", R.string.about_title) { null }
@@ -560,7 +582,7 @@ private fun LazyListScope.about(info: Download, details: DownloadDetails, action
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(fact.value.let { if (fact.copies) it else it.keepUnits() }, style = MaterialTheme.typography.bodyLarge)
+                        Text(fact.shown, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
@@ -571,8 +593,18 @@ private fun LazyListScope.about(info: Download, details: DownloadDetails, action
 @Composable
 private fun facts(info: Download, details: DownloadDetails): List<Fact> = buildList {
     val context = LocalContext.current
+    details.media?.let { media ->
+        if (media.title.isNotEmpty()) add(Fact(R.string.video_title, media.title))
+        val origin = listOf(media.author, media.site).filter(String::isNotEmpty).joinToString(" · ")
+        if (origin.isNotEmpty()) add(Fact(R.string.video_origin, origin))
+        media.duration?.let { add(Fact(R.string.video_length, Format.playingTime(it.toLong()))) }
+        if (media.quality.isNotEmpty()) add(Fact(R.string.quality, media.quality))
+    }
     if (info.url.isNotEmpty()) add(Fact(R.string.link, info.url, copies = true))
+    info.page?.let { add(Fact(R.string.found_on, it, copies = true)) }
     add(Fact(R.string.folder, folderName(info.directory)))
+    info.unpacked?.let { add(Fact(R.string.unpacked_to, folderName(it))) }
+    info.startAt?.let { add(Fact(R.string.starts_at, Moments.of(context, it.toLong()))) }
     if (info.speedLimit > 0uL && !info.hasFile) add(Fact(R.string.speed_limit, Format.speed(info.speedLimit)))
     if (info.createdAt > 0uL) add(Fact(R.string.added_at, Moments.of(context, info.createdAt.toLong())))
     info.finishedAt?.takeIf { info.hasFile }?.let { add(Fact(R.string.finished_at, Moments.of(context, it.toLong()))) }

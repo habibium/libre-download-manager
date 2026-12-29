@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,8 +18,10 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -71,32 +74,44 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.habibium.libredownloadmanager.App
+import io.github.habibium.libredownloadmanager.ClipboardOffer
 import io.github.habibium.libredownloadmanager.DownloadItem
 import io.github.habibium.libredownloadmanager.Filter
 import io.github.habibium.libredownloadmanager.Format
+import io.github.habibium.libredownloadmanager.Look
+import io.github.habibium.libredownloadmanager.Moments
+import io.github.habibium.libredownloadmanager.Offer
+import io.github.habibium.libredownloadmanager.PlanBanner
 import io.github.habibium.libredownloadmanager.R
 import io.github.habibium.libredownloadmanager.Space
 import io.github.habibium.libredownloadmanager.any
 import io.github.habibium.libredownloadmanager.asLong
+import io.github.habibium.libredownloadmanager.engine.Category
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadState
+import io.github.habibium.libredownloadmanager.engine.SettingsChange
 import io.github.habibium.libredownloadmanager.infos
 import io.github.habibium.libredownloadmanager.isFinished
 import io.github.habibium.libredownloadmanager.matching
+import io.github.habibium.libredownloadmanager.usedBy
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -112,24 +127,45 @@ fun ListScreen(
     covered: Boolean,
     onShow: (ULong) -> Unit,
     onStatistics: () -> Unit,
+    onPageLinks: () -> Unit,
     onSelecting: (Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val downloads = app.downloads
     val items by downloads.items.collectAsState()
     val settings by downloads.settings.collectAsState()
     val problem by downloads.problem.collectAsState()
     val waiting by app.waiting.collectAsState()
+    val status by downloads.status.collectAsState()
 
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(Filter.All) }
     var searching by rememberSaveable { mutableStateOf(false) }
     val query = rememberTextFieldState()
     var adding by rememberSaveable { mutableStateOf(false) }
+    // From the clipboard, for the form.
+    var offered by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var offersPage by rememberSaveable { mutableStateOf(false) }
+    val page = actions.videoPage
+    if (page != null) {
+        LaunchedEffect(page) {
+            offered = listOf(page)
+            offersPage = true
+            adding = true
+            actions.videoPage = null
+        }
+    }
+    val clipboard = remember { ClipboardOffer(context, app.preferences) }
+    val hasFocus = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(hasFocus) { if (hasFocus) clipboard.look() }
     // Null unless something is being selected.
     var selection by remember { mutableStateOf<Set<ULong>?>(null) }
     val selected = selection?.intersect(items.mapTo(HashSet()) { it.id })
     val grid = rememberLazyGridState()
-    val visible = remember(items, filter, query.text) { items.matching(filter, query.text.trim().toString()) }
+    val categories = remember(items, settings?.categories) { settings?.categories.orEmpty().usedBy(items) }
+    if (category != null && categories.none { it.id == category }) category = null
+    val visible = remember(items, filter, query.text, category) { items.matching(filter, query.text.trim().toString(), category) }
     val empty = items.isEmpty()
 
     if (empty) {
@@ -163,10 +199,8 @@ fun ListScreen(
                 else -> TopAppBar(
                     title = { Text(stringResource(if (empty) R.string.app_name else R.string.app_name_short)) },
                     actions = {
-                        if (!empty) {
-                            SymbolButton(R.drawable.ic_search, R.string.search, onClick = { searching = true })
-                            MainMenu(items, actions, onSelect = { selection = emptySet() }, app)
-                        }
+                        if (!empty) SymbolButton(R.drawable.ic_search, R.string.search, onClick = { searching = true })
+                        MainMenu(items, actions, onSelect = { selection = emptySet() }, onPageLinks, app)
                     },
                     colors = pageBarColors(),
                     scrollBehavior = scrolling,
@@ -197,10 +231,13 @@ fun ListScreen(
             }
             // The engine is opening, which takes only a moment.
             settings == null -> {}
-            empty -> Welcome(padding, onAdd = { adding = true })
+            empty -> Column(Modifier.padding(padding)) {
+                Column(Modifier.padding(horizontal = 16.dp)) { ClipboardNotice(clipboard, actions) { offered = it; adding = true } }
+                Welcome(PaddingValues(), onAdd = { adding = true })
+            }
             else -> Box(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-                    if (!searching) Filters(items, filter, { filter = it })
+                    if (!searching) Filters(items, filter, { filter = it }, categories, category, { category = it })
                     val direction = LocalLayoutDirection.current
                     val inner = PaddingValues(
                         start = padding.calculateStartPadding(direction) + 16.dp,
@@ -215,13 +252,17 @@ fun ListScreen(
                         DownloadGrid(grid, inner) {
                             if (!searching && selected == null) {
                                 item(key = "overview", span = { GridItemSpan(maxLineSpan) }) {
-                                    Overview(app, items, active = !covered, actions, onStatistics)
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        ClipboardNotice(clipboard, actions) { offered = it; adding = true }
+                                        PlanNotices(app, items, actions)
+                                        Overview(app, items, active = !covered, actions, onStatistics)
+                                    }
                                 }
                             }
                             items(visible, key = { it.id.toLong() }) { item ->
                                 DownloadRow(
                                     item,
-                                    waiting,
+                                    waiting.takeIf { status.waitsUntil == null },
                                     actions,
                                     selected = selected?.contains(item.id),
                                     shown = selected == null && item.id == shown,
@@ -250,15 +291,27 @@ fun ListScreen(
     if (adding) {
         AddSheet(
             app,
-            offer = Offer(),
-            onAdded = { _, _ ->
+            offer = Offer(offered, look = if (offersPage) Look.Everywhere else Look.Nowhere),
+            onDone = { count, id ->
                 adding = false
+                offered = emptyList()
+                offersPage = false
                 closeSearch()
+                category = null
+                if (count == 0) {
+                    // It is in the list already, and stays as it is.
+                    if (id != null) onShow(id)
+                    return@AddSheet
+                }
                 if (filter == Filter.Finished) filter = Filter.All
                 // The newest download comes first.
                 scope.launch { grid.scrollToItem(0) }
             },
-            onDismiss = { adding = false },
+            onDismiss = {
+                adding = false
+                offered = emptyList()
+                offersPage = false
+            },
         )
     }
 }
@@ -343,7 +396,7 @@ private fun Overview(app: App, items: List<DownloadItem>, active: Boolean, actio
 
 val DownloadState.isRunning
     get() = this == DownloadState.CONNECTING || this == DownloadState.DOWNLOADING ||
-        this == DownloadState.RETRYING || this == DownloadState.CHECKING
+        this == DownloadState.RETRYING || this == DownloadState.CHECKING || this == DownloadState.PROCESSING
 
 fun List<ULong>.toSamples() = LongArray(size) { this[it].asLong() }
 
@@ -396,8 +449,79 @@ private fun FreeSpaceButton(actions: Actions, modifier: Modifier) = TextButton(
     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
 ) { Text(stringResource(R.string.free_space_action)) }
 
+/** A line that tells something and offers what helps. */
 @Composable
-private fun Filters(items: List<DownloadItem>, selected: Filter, onSelect: (Filter) -> Unit) {
+fun Notice(icon: Int, text: String, button: String?, onClick: () -> Unit, onDismiss: (() -> Unit)? = null) = Surface(
+    shape = MaterialTheme.shapes.large,
+    color = MaterialTheme.colorScheme.secondaryContainer,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 4.dp).heightIn(min = 48.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Symbol(icon)
+        FlowRow(
+            Modifier.weight(1f),
+            Arrangement.spacedBy(8.dp, Alignment.Start),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text.keepUnits(), Modifier.weight(1f).widthIn(min = 160.dp).padding(vertical = 4.dp).spoken(text), style = MaterialTheme.typography.bodyMedium)
+            if (button != null) {
+                TextButton(onClick, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
+                    Text(button)
+                }
+            }
+        }
+        if (onDismiss != null) SymbolButton(R.drawable.ic_close, R.string.close, onDismiss)
+    }
+}
+
+@Composable
+private fun ClipboardNotice(offer: ClipboardOffer, actions: Actions, onTake: (List<String>) -> Unit) {
+    if (!offer.isThere) return
+    val nothing = stringResource(R.string.nothing_to_paste)
+    Notice(R.drawable.ic_content_paste, stringResource(R.string.link_in_clipboard), stringResource(R.string.add), onClick = {
+        val links = offer.take()
+        if (links.isEmpty()) actions.tell(nothing) else onTake(links)
+    }, onDismiss = offer::dismiss)
+}
+
+/** Why nothing runs, or why it is slow. */
+@Composable
+private fun PlanNotices(app: App, items: List<DownloadItem>, actions: Actions) {
+    val status by app.downloads.status.collectAsState()
+    val settings by app.downloads.settings.collectAsState()
+    val waiting = remember(items) { items.infos().filter { it.state == DownloadState.QUEUED && it.startAt == null } }
+    val runs = remember(items) { items.infos().any { it.state.isRunning } }
+    for (banner in PlanBanner.of(status, settings ?: return, waiting.isNotEmpty(), runs)) {
+        when (banner) {
+            is PlanBanner.Waiting -> Notice(
+                R.drawable.ic_schedule,
+                stringResource(R.string.waits_until, Moments.soon(LocalContext.current, banner.until.toLong())),
+                stringResource(R.string.start_now),
+                onClick = { actions.startNow(waiting) },
+            )
+            is PlanBanner.Slow -> Notice(
+                R.drawable.ic_speed,
+                stringResource(R.string.is_slow, Format.speed(banner.limit)),
+                stringResource(R.string.turn_off).takeIf { banner.canTurnOff },
+                onClick = { app.downloads.launch { updateSettings(SettingsChange(slowNow = false)) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Filters(
+    items: List<DownloadItem>,
+    selected: Filter,
+    onSelect: (Filter) -> Unit,
+    /** Only those that have downloads. */
+    categories: List<Category>,
+    category: String?,
+    onCategory: (String?) -> Unit,
+) {
     val states = remember(items) { items.infos().map { it.state } }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -417,6 +541,16 @@ private fun Filters(items: List<DownloadItem>, selected: Filter, onSelect: (Filt
                 } else {
                     null
                 },
+            )
+        }
+        // With a single one there is nothing to choose.
+        if (categories.size < 2 && category == null) return@Row
+        for (item in categories) {
+            FilterChip(
+                selected = item.id == category,
+                onClick = { onCategory(item.id.takeIf { it != category }) },
+                label = { Text(item.name) },
+                leadingIcon = { Symbol(if (item.id == category) R.drawable.ic_check else iconForCategory(item.id), Modifier.size(18.dp)) },
             )
         }
     }
@@ -503,8 +637,10 @@ private fun SearchBar(query: TextFieldState, scrolling: TopAppBarScrollBehavior,
 }
 
 @Composable
-private fun MainMenu(items: List<DownloadItem>, actions: Actions, onSelect: () -> Unit, app: App) {
+private fun MainMenu(items: List<DownloadItem>, actions: Actions, onSelect: () -> Unit, onPageLinks: () -> Unit, app: App) {
     var open by remember { mutableStateOf(false) }
+    val settings by app.downloads.settings.collectAsState()
+    val slow = settings?.slowNow == true
     @Composable
     fun entry(@StringRes label: Int, enabled: Boolean, action: () -> Unit) = DropdownMenuItem(
         text = { Text(stringResource(label)) },
@@ -517,7 +653,18 @@ private fun MainMenu(items: List<DownloadItem>, actions: Actions, onSelect: () -
     Box {
         SymbolButton(R.drawable.ic_more_vert, R.string.more_options, onClick = { open = true })
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            entry(R.string.select_menu, true, onSelect)
+            entry(R.string.page_links_menu, settings != null, onPageLinks)
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.slow_mode)) },
+                modifier = Modifier.semantics { toggleableState = ToggleableState(slow) },
+                enabled = settings != null,
+                trailingIcon = if (slow) ({ Symbol(R.drawable.ic_check, Modifier.size(20.dp)) }) else null,
+                onClick = {
+                    open = false
+                    app.downloads.launch { updateSettings(SettingsChange(slowNow = !slow)) }
+                },
+            )
+            entry(R.string.select_menu, items.isNotEmpty(), onSelect)
             entry(R.string.pause_all, items.any { it.canPause }) { app.downloads.launch { pauseAll() } }
             entry(R.string.resume_all, items.any { it.state == DownloadState.PAUSED }) { app.downloads.launch { resumeAll() } }
             entry(R.string.clear_finished, items.any { it.state.isFinished }, actions::clearFinished)

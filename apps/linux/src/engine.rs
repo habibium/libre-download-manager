@@ -7,16 +7,13 @@ use std::cell::OnceCell;
 use std::io::ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset, NotFound, WouldBlock};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use ldm_ipc::protocol::{
-    Add, Empty, EngineInfo, Info, InspectParams, InspectTorrent, Method, PROTOCOL_VERSION, Shutdown,
-    error_code,
-};
-use ldm_ipc::types::{AddRequest, DownloadInfo, TorrentPreview};
+use ldm_ipc::protocol::{Add, Empty, EngineInfo, Info, Method, PROTOCOL_VERSION, Shutdown, error_code};
+use ldm_ipc::types::{AddRequest, DownloadId, DownloadInfo};
 use ldm_ipc::{Client, Error, Notification, Paths};
 
 use crate::widgets::capitalized;
@@ -37,6 +34,27 @@ pub enum Message {
     Lost(String),
     /// Stopped on purpose, for example by `ldm stop`. Only `retry_now` starts it again.
     Stopped,
+}
+
+/// Why the engine did not do something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// Fit for the user.
+    pub message: String,
+    /// One of [`error_code`], if the engine has answered at all.
+    pub code: Option<i64>,
+    /// The download that this is about.
+    pub id: Option<DownloadId>,
+}
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        let (code, id) = match &error {
+            Error::Rpc(error) => (Some(error.code), error.data.map(|data| data.id)),
+            _ => (None, None),
+        };
+        Self { message: describe(&error), code, id }
+    }
 }
 
 pub struct Engine {
@@ -114,15 +132,29 @@ impl Engine {
         worker.call::<M>(params).await.map_err(|error| describe(&error))
     }
 
-    pub async fn add(&self, request: AddRequest) -> Result<DownloadInfo, String> {
+    pub async fn add(&self, request: AddRequest) -> Result<DownloadInfo, Problem> {
         let worker = self.adds.get_or_init(|| Worker::spawn("engine-adds", &self.paths, None));
-        worker.call::<Add>(request).await.map_err(|error| describe(&error))
+        worker.call::<Add>(request).await.map_err(Problem::from)
     }
 
-    /// Takes as long as other people need to answer, so it has a connection of its own.
-    pub async fn inspect(&self, torrent: InspectParams) -> Result<TorrentPreview, String> {
-        let worker = Worker::spawn("engine-inspection", &self.paths, None);
-        worker.call::<InspectTorrent>(torrent).await.map_err(|error| describe(&error))
+    /// For what takes as long as others need: people with a torrent, a web page, a slow drive. It has a
+    /// connection of its own, which is closed when nobody waits for the answer any more.
+    pub async fn search<M: Method>(&self, params: M::Params) -> Result<M::Output, Problem>
+    where
+        M::Params: Send + 'static,
+        M::Output: Send + 'static,
+    {
+        let waiting = Waiting::default();
+        let (answer, result) = async_channel::bounded(1);
+        spawn("engine-search", {
+            let (paths, closer) = (self.paths.clone(), waiting.0.clone());
+            move || {
+                let _ = answer.send_blocking(search::<M>(&paths, params, &closer));
+            }
+        });
+        let result = result.recv().await.unwrap_or(Err(Error::Disconnected));
+        waiting.finish();
+        result.map_err(Problem::from)
     }
 
     /// Stops the engine and keeps it stopped.
@@ -143,6 +175,47 @@ impl Engine {
             worker.finish();
         }
     }
+}
+
+type Closer = Box<dyn FnOnce() + Send>;
+
+/// `Err` when nobody waits any more.
+type Search = Mutex<Result<Option<Closer>, ()>>;
+
+/// Ends the search when it is dropped.
+struct Waiting(Arc<Search>);
+
+impl Default for Waiting {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Ok(None))))
+    }
+}
+
+impl Waiting {
+    fn finish(self) {
+        if let Ok(closer) = &mut *self.0.lock().unwrap() {
+            closer.take();
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let state = std::mem::replace(&mut *self.0.lock().unwrap(), Err(()));
+        if let Ok(Some(close)) = state {
+            close();
+        }
+    }
+}
+
+fn search<M: Method>(paths: &Paths, params: M::Params, search: &Search) -> Result<M::Output, Error> {
+    let mut client = Client::connect(&paths.socket)?;
+    let closer = Box::new(client.closer()?);
+    match &mut *search.lock().unwrap() {
+        Ok(state) => *state = Some(closer),
+        Err(()) => return Err(Error::Disconnected),
+    }
+    client.call::<M>(params)
 }
 
 fn follow(paths: &Paths, messages: &Sender<Message>, wake: &mpsc::Receiver<()>, stop_requested: &AtomicBool) {
@@ -351,7 +424,8 @@ mod tests {
         let refused = Error::Io(std::io::ErrorKind::ConnectionRefused.into());
         assert_eq!(describe(&refused), "The download engine is not running");
         assert_eq!(describe(&Error::Disconnected), "The download engine closed the connection");
-        let unknown = RpcError { code: error_code::METHOD_NOT_FOUND, message: "unknown method".into() };
+        let unknown =
+            RpcError { code: error_code::METHOD_NOT_FOUND, message: "unknown method".into(), data: None };
         assert_eq!(describe(&Error::Rpc(unknown)), "This version of the download engine cannot do that yet");
     }
 
@@ -366,6 +440,36 @@ mod tests {
     fn a_slow_engine_is_not_gone() {
         assert!(is_gone(&Error::Io(BrokenPipe.into())));
         assert!(!is_gone(&Error::Io(WouldBlock.into())));
+    }
+
+    #[test]
+    fn a_problem_knows_which_download_it_is_about() {
+        let data = Some(ldm_ipc::protocol::ErrorData { id: 7 });
+        let known = RpcError { code: error_code::KNOWN, message: "in the list already".into(), data };
+        let problem = Problem::from(Error::Rpc(known));
+        assert_eq!((problem.code, problem.id), (Some(error_code::KNOWN), Some(7)));
+        assert_eq!(Problem::from(Error::Disconnected).code, None);
+    }
+
+    #[test]
+    fn a_search_ends_when_nobody_waits() {
+        use std::io::Read;
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths { socket: folder.path().join("engine"), state_dir: folder.path().into() };
+        let listener = std::os::unix::net::UnixListener::bind(&paths.socket).unwrap();
+        let waiting = Waiting::default();
+        let searching = thread::spawn({
+            let closer = waiting.0.clone();
+            move || search::<Info>(&paths, Empty {}, &closer).is_err()
+        });
+        let (mut engine, _) = listener.accept().unwrap();
+        while waiting.0.lock().unwrap().as_ref().is_ok_and(Option::is_none) {
+            thread::yield_now();
+        }
+        drop(waiting);
+        assert!(searching.join().unwrap());
+        // The engine hears of it as well.
+        engine.read_to_end(&mut Vec::new()).unwrap();
     }
 
     #[test]

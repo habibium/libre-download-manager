@@ -124,7 +124,7 @@ class EngineTest {
 
     @Test
     fun refusesOtherLinks() {
-        for (link in listOf("ftp://example.com/a", "file:///etc/hosts", "nonsense")) {
+        for (link in listOf("sftp://example.com/a", "file:///etc/hosts", "nonsense")) {
             assertThrows(link, EngineException.Invalid::class.java) { runBlocking { add(link) } }
         }
     }

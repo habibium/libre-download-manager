@@ -9,6 +9,15 @@ public struct Advice: Sendable, Equatable {
         case freeSpace
         /// The browser signs in or finds the new address.
         case openPage
+        /// Opens the page and waits until the download is clicked there again.
+        case newLink
+        case enterLink
+        case stopWaiting
+        /// For sites that ask for a name and a password.
+        case addLogin
+        /// Those for videos.
+        case getPrograms
+        case checkProxy
 
         public var title: String {
             switch self {
@@ -17,6 +26,12 @@ public struct Advice: Sendable, Equatable {
             case .chooseFolder: "Choose Another Folder…"
             case .freeSpace: "Free Up Space"
             case .openPage: "Open in Browser"
+            case .newLink: "Get New Link"
+            case .enterLink: "Enter New Link…"
+            case .stopWaiting: "Stop Waiting"
+            case .addLogin: "Add Login…"
+            case .getPrograms: "Programs for Videos…"
+            case .checkProxy: "Proxy Settings…"
             }
         }
 
@@ -26,6 +41,12 @@ public struct Advice: Sendable, Equatable {
             case .chooseFolder: "folder"
             case .freeSpace: "internaldrive"
             case .openPage: "safari"
+            case .newLink: "link.badge.plus"
+            case .enterLink: "link"
+            case .stopWaiting: "xmark"
+            case .addLogin: "key"
+            case .getPrograms: "film"
+            case .checkProxy: "network"
             }
         }
     }
@@ -41,6 +62,27 @@ public struct Advice: Sendable, Equatable {
 
     static let signIn = Advice(
         "The page may want you to sign in again. Do that in the browser and start the download there.",
+        .openPage, .retry)
+    static let password = Advice(
+        "The server wants a name and a password. A saved login is used for everything from there.",
+        .addLogin, .openPage, .retry)
+    static let expired = Advice(
+        "The link has expired. Click the download in the browser again, and it goes on here.",
+        .newLink, .enterLink, .retry)
+    static let expiredElsewhere = Advice(
+        "The link has expired. Copy a new one from its page and enter it here. The download then goes on.",
+        .enterLink, .openPage, .retry)
+    static let awaited = Advice(
+        "Click the download in the browser. It goes on here instead of starting again.", .stopWaiting, .enterLink)
+    static let insecure = Advice(
+        "A login is not sent where others could read it. Look for an address that begins with https.",
+        .enterLink, .openPage)
+    static let proxy = Advice("The proxy is in the settings, under Network.", .checkProxy, .retry)
+    static let noPrograms = Advice("The settings for videos get what is missing or old.", .getPrograms, .retry)
+    static let video = Advice("Look at the page in the browser to see whether it plays there.", .retry, .openPage)
+    static let noVideo = Advice("Look at the page in the browser. The video may have another one.", .openPage, .retry)
+    static let videoLogin = Advice(
+        "Log in to the site in the browser and start the download there, with the extension of this app.",
         .openPage, .retry)
     static let gone = Advice(
         "The file has moved or no longer exists. Its page may have a new link.", .openPage, .retry)
@@ -74,13 +116,27 @@ public struct Advice: Sendable, Equatable {
         let error = error.lowercased()
         func has(_ words: String...) -> Bool { words.contains { error.contains($0) } }
         switch status(error) {
-        case 401, 403, 407: return signIn
+        case 401: return password
+        case 403: return signIn
+        case 407: return proxy
         case 404, 410: return gone
         case 429, 500...599: return busy
         default: break
         }
         return if has("nobody who") {
             nobodyOnline
+        } else if has("the proxy") {
+            proxy
+        } else if has("only sent over a secure connection") {
+            insecure
+        } else if has("name or password", "name and a password") {
+            password
+        } else if has("programs for videos", "needs ffmpeg", "yt-dlp does not understand", "yt-dlp cannot be started") {
+            noPrograms
+        } else if has("no video") {
+            noVideo
+        } else if has("log in", "logged in", "want a login") {
+            videoLogin
         } else if has("torrent file is gone") {
             torrentGone
         } else if has("checksum", "does not match", "damaged") {
@@ -124,18 +180,45 @@ public struct Advice: Sendable, Equatable {
 
 extension Download {
     /// What to do about a failed download, as far as it is possible for this one.
-    public func advice(canChooseFolder: Bool) -> Advice {
+    public func advice(_ abilities: Abilities) -> Advice {
         var advice = Advice.on(error ?? "")
-        // The same torrent is never in the list twice, so it cannot be added again for another folder.
-        let canMove = canChooseFolder && kind == .http && !url.isEmpty
-        advice.steps.removeAll { $0 == .openPage && !Links.isWebLink(url) || $0 == .chooseFolder && !canMove }
+        if awaitsLink {
+            advice = .awaited
+        } else if needsNewLink {
+            let asksForPassword = advice == .password
+            advice = abilities.hearsFromBrowser ? .expired : .expiredElsewhere
+            // Nobody can tell from here which of the two it is.
+            if asksForPassword { advice.steps.insert(.addLogin, at: 0) }
+        } else if kind == .media, advice == .unknown {
+            advice = .video
+        }
+        let hasPage = Links.isWebLink(page ?? url)
+        advice.steps.removeAll { step in
+            switch step {
+            case .openPage: !hasPage
+            // Without a page nobody knows where to click.
+            case .newLink: !abilities.hearsFromBrowser || !(page.map { Links.isWebLink($0) } ?? false)
+            case .getPrograms, .checkProxy: !abilities.opensSettings
+            case .enterLink: kind != .http
+            case .chooseFolder: !abilities.choosesFolders
+            default: false
+            }
+        }
         if advice.steps.isEmpty { advice.steps = [.retry] }
         return advice
     }
 
+    /// The address of a file that turned out to be a web page.
+    var pageLink: String? { isPage && Links.isWebLink(url) ? url : nil }
+
+    /// Where the browser finds the download.
+    public var pageToOpen: String { page.flatMap { Links.isWebLink($0) ? $0 : nil } ?? url }
+
     /// The reason of a failure as a sentence.
     public var reason: String {
-        let reason = Advice.plain(error ?? "it is not known why")
-        return reason.prefix(1).uppercased() + reason.dropFirst()
+        Format.sentence(Advice.plain(error ?? "it is not known why"))
     }
+
+    /// What a row says instead of the usual, if the user has to do something.
+    public var request: String? { awaitsLink ? "Click the download in the browser" : nil }
 }

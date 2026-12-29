@@ -2,6 +2,8 @@
 
 mod details;
 pub mod format;
+mod media;
+mod planning;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -12,15 +14,26 @@ pub use details::{
     Connection, DownloadDetails, HISTORY_SECONDS, MAP_CELLS, Peer, Source, SourceRole, SourceState, Stats,
     TorrentDetails, TorrentFile, TorrentPreview, Traffic,
 };
+pub use media::{
+    Cookie, MediaDetails, MediaEntry, MediaFormat, MediaPreview, MediaQuality, MediaRequest, MediaSettings,
+    MediaTool, MediaTools, Subtitle, ToolOrigin,
+};
+pub use planning::{
+    Category, EngineStatus, Link, LinkKind, Login, PageLinks, ProxyMode, ProxySettings, QueueMove,
+    TimeWindow, WhenDone,
+};
 
 pub type DownloadId = u64;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    /// A file from a web or FTP server.
     #[default]
     Http,
     Torrent,
+    /// A video or sound from a web page.
+    Media,
 }
 
 /// Higher ones leave the queue first, may take the place of a lower one that can be resumed, and
@@ -34,10 +47,11 @@ pub enum Priority {
     High,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadState {
     /// Waiting for a free slot.
+    #[default]
     Queued,
     Connecting,
     Downloading,
@@ -46,6 +60,8 @@ pub enum DownloadState {
     /// Everything has arrived and is being compared with a checksum, or a torrent looks at what is
     /// already on disk.
     Checking,
+    /// Everything has arrived; picture and sound are being joined, or an archive unpacked.
+    Processing,
     Paused,
     /// A complete torrent that is still sent to others. Pausing ends that.
     Seeding,
@@ -58,7 +74,10 @@ pub enum DownloadState {
 impl DownloadState {
     /// Occupies one of the `max_concurrent` slots.
     pub fn is_active(self) -> bool {
-        matches!(self, Self::Connecting | Self::Downloading | Self::Retrying | Self::Checking)
+        matches!(
+            self,
+            Self::Connecting | Self::Downloading | Self::Retrying | Self::Checking | Self::Processing
+        )
     }
 
     pub fn is_finished(self) -> bool {
@@ -83,7 +102,7 @@ impl DownloadState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DownloadInfo {
     pub id: DownloadId,
     pub url: String,
@@ -123,6 +142,27 @@ pub struct DownloadInfo {
     /// The file was compared with a published checksum, or with that of a torrent.
     #[serde(default)]
     pub verified: bool,
+    /// [`Category::id`]
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Queued, but not before this time (Unix seconds).
+    #[serde(default)]
+    pub start_at: Option<u64>,
+    /// The page on which the link was, for getting a new one.
+    #[serde(default)]
+    pub page: Option<String>,
+    /// Failed because the address does not work any more. `download.renew` helps.
+    #[serde(default)]
+    pub needs_new_link: bool,
+    /// The next matching download from the browser gives it a new address.
+    #[serde(default)]
+    pub awaits_link: bool,
+    /// The finished file is a web page, although the address did not look like one.
+    #[serde(default)]
+    pub is_page: bool,
+    /// Folder with the content of the finished archive.
+    #[serde(default)]
+    pub unpacked: Option<PathBuf>,
     pub text: DisplayText,
 }
 
@@ -160,11 +200,22 @@ pub struct DisplayText {
     pub summary: String,
 }
 
+/// Whether to add what is in the list already.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IfKnown {
+    /// As a second download with another name.
+    #[default]
+    Add,
+    /// Refuse, so that the client can ask.
+    Refuse,
+}
+
 /// `Debug` hides cookies and header values; keep it that way.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddRequest {
-    /// `http`, `https` or `magnet`. May be empty if `torrent` is there.
+    /// `http`, `https`, `ftp`, `ftps` or `magnet`. May be empty if `torrent` is there.
     pub url: String,
     /// Defaults to `Settings::download_dir`.
     pub directory: Option<PathBuf>,
@@ -195,6 +246,17 @@ pub struct AddRequest {
     pub torrent: Option<String>,
     /// Which files of a torrent to fetch, by index. All if missing.
     pub files: Option<Vec<u32>>,
+    /// Look for a video or sound on the page at `url`. `cookies` and `headers` are not used then.
+    pub media: Option<MediaRequest>,
+    /// Untrusted name of a folder below the download folder, for what belongs together.
+    pub folder: Option<String>,
+    /// [`Category::id`], if not by the name of the file.
+    pub category: Option<String>,
+    /// Not before this time (Unix seconds).
+    pub start_at: Option<u64>,
+    /// Overrides `Settings::unpack`.
+    pub unpack: Option<bool>,
+    pub if_known: IfKnown,
 }
 
 impl AddRequest {
@@ -221,6 +283,9 @@ impl fmt::Debug for AddRequest {
             .field("checksum", &self.checksum)
             .field("mirrors", &self.mirrors)
             .field("files", &self.files)
+            .field("media", &self.media)
+            .field("folder", &self.folder)
+            .field("start_at", &self.start_at)
             .finish_non_exhaustive()
     }
 }
@@ -250,6 +315,33 @@ pub struct Settings {
     pub torrent_port: u16,
     /// Ask the router to let incoming torrent connections through.
     pub torrent_upnp: bool,
+    /// Also ask the trackers in `tracker_lists` about public torrents.
+    pub extra_trackers: bool,
+    /// Addresses of lists with one tracker per line, fetched once a day.
+    pub tracker_lists: Vec<String>,
+    pub proxy: ProxySettings,
+    pub categories: Vec<Category>,
+    /// Put files into the folder of their category, unless a request names another folder.
+    pub sort_into_folders: bool,
+    /// Unpack finished archives into a folder next to them.
+    pub unpack: bool,
+    pub delete_unpacked: bool,
+    /// Outside of these hours, downloads wait.
+    pub download_hours: TimeWindow,
+    /// In these hours, `slow_limit` takes the place of `speed_limit`.
+    pub slow_hours: TimeWindow,
+    /// The same right now, whatever the hour.
+    pub slow_now: bool,
+    /// Bytes per second.
+    pub slow_limit: u64,
+    /// Computers only: no sleep while something is running.
+    pub keep_awake: bool,
+    /// Computers only: start the engine when the user logs in, so that unfinished and planned downloads go on.
+    pub start_at_login: bool,
+    /// Computers only: program to start after each download, followed by its arguments. `{file}` in them
+    /// stands for the finished file. Empty for none.
+    pub run_after: Vec<String>,
+    pub media: MediaSettings,
 }
 
 impl Settings {
@@ -258,6 +350,8 @@ impl Settings {
     pub const MAX_RETRIES: u32 = 100;
     pub const MAX_SEED_RATIO: u32 = 10_000;
     pub const MAX_GITHUB_PROXIES: usize = 16;
+    pub const MAX_TRACKER_LISTS: usize = 16;
+    pub const MAX_CATEGORIES: usize = 50;
 }
 
 impl Default for Settings {
@@ -276,6 +370,23 @@ impl Default for Settings {
             seed_ratio: 100,
             torrent_port: 0,
             torrent_upnp: false,
+            extra_trackers: false,
+            tracker_lists: vec![
+                "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt".to_owned(),
+            ],
+            proxy: ProxySettings::default(),
+            categories: Category::defaults(),
+            sort_into_folders: false,
+            unpack: false,
+            delete_unpacked: false,
+            download_hours: TimeWindow::default(),
+            slow_hours: TimeWindow { from: 9 * 60, to: 17 * 60, ..TimeWindow::default() },
+            slow_now: false,
+            slow_limit: 1_000_000,
+            keep_awake: true,
+            start_at_login: false,
+            run_after: Vec::new(),
+            media: MediaSettings::default(),
         }
     }
 }
@@ -306,6 +417,36 @@ pub struct SettingsPatch {
     pub torrent_port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub torrent_upnp: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_trackers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracker_lists: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxySettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<Category>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_into_folders: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unpack: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_unpacked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_hours: Option<TimeWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slow_hours: Option<TimeWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slow_now: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slow_limit: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_at_login: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_after: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaSettings>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -316,13 +457,16 @@ pub enum EngineEvent {
     Updated(DownloadInfo),
     Removed(DownloadId),
     Settings(Settings),
+    Status(EngineStatus),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     /// Oldest first.
     pub downloads: Vec<DownloadInfo>,
     pub settings: Settings,
+    #[serde(default)]
+    pub status: EngineStatus,
 }
 
 #[cfg(test)]

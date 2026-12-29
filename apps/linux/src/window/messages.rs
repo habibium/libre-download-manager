@@ -84,16 +84,19 @@ impl Window {
     fn receive_notification(&self, notification: Notification) {
         let imp = self.imp();
         match notification {
-            Notification::Snapshot(Snapshot { downloads, settings }) => {
+            Notification::Snapshot(Snapshot { downloads, settings, status }) => {
                 imp.progress.borrow_mut().clear();
                 self.notice_newest(downloads.iter().map(|info| info.id).max());
                 imp.downloads.replace_all(downloads);
                 imp.connection.set(Connection::Connected);
                 self.settings_changed(settings);
+                self.status_changed(status);
                 self.refilter();
                 self.close_pane_of_removed();
                 if let Some(offer) = imp.waiting.take() {
                     self.open_add_dialog(offer);
+                } else {
+                    self.look_at_clipboard();
                 }
             }
             Notification::Event(event) => self.receive_event(event),
@@ -119,17 +122,36 @@ impl Window {
                 if is_new {
                     self.download_appeared(id);
                 }
-                self.refilter();
-                self.reveal_added();
+                self.refilter_soon();
             }
             EngineEvent::Removed(id) => {
                 imp.progress.borrow_mut().remove(&id);
                 imp.downloads.remove(id);
                 self.close_pane_of_removed();
-                self.refresh();
+                self.refilter_soon();
             }
             EngineEvent::Settings(settings) => self.settings_changed(settings),
+            EngineEvent::Status(status) => {
+                self.status_changed(status);
+                self.show_limit();
+            }
         }
+    }
+
+    /// Many downloads often change together, and each time everything is looked through.
+    fn refilter_soon(&self) {
+        if self.imp().refilter_scheduled.replace(true) {
+            return;
+        }
+        glib::idle_add_local_once(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                window.imp().refilter_scheduled.set(false);
+                window.refilter();
+                window.reveal_added();
+            }
+        ));
     }
 
     /// Has [`Self::draw_progress`] called soon, but not more often than necessary.
@@ -172,10 +194,17 @@ impl Window {
         if let Some(preferences) = imp.preferences.upgrade() {
             preferences.settings_changed(&settings);
         }
-        if let Some(details) = imp.details.get() {
-            details.set_limit_of_all(settings.speed_limit);
-        }
+        self.set_action_state("slow-mode", &settings.slow_now.to_variant());
         imp.settings.replace(Some(settings));
+        self.show_limit();
+        self.show_category();
+        self.show_plans();
+    }
+
+    fn show_limit(&self) {
+        if let Some(details) = self.imp().details.get() {
+            details.set_limit_of_all(self.limit_of_all());
+        }
     }
 
     // Statistics are not part of the events, so somebody has to ask.

@@ -19,6 +19,7 @@ public sealed record DownloadDetails
     /// <summary>What the file is compared with, such as <c>sha256:9f86d0…</c>.</summary>
     public string? Checksum { get; init; }
     public TorrentDetails? Torrent { get; init; }
+    public MediaDetails? Media { get; init; }
 }
 
 /// <summary>A connection that is receiving a part of the file.</summary>

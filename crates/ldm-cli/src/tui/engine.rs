@@ -7,23 +7,53 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ldm_ipc::protocol::*;
+use ldm_ipc::types::{DownloadInfo, Link};
 use ldm_ipc::{Client, Error, Notification, Paths};
 
 use super::Message;
-use super::app::{Answer, Command, Order};
+use super::app::{Answer, Command, Order, ToolsAsk};
 use crate::explain;
+use crate::output::clean;
 
 const FIRST_RETRY: Duration = Duration::from_millis(500);
 const LAST_RETRY: Duration = Duration::from_secs(30);
 /// A connection that lasted this long was healthy, so the backoff starts over.
 const HEALTHY: Duration = Duration::from_secs(10);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+/// Sites may want several answers before they tell anything.
+const LOOK_TIMEOUT: Duration = Duration::from_secs(180);
 /// How often to look whether somebody else has started the engine again.
 const RETURN_POLL: Duration = Duration::from_secs(3);
 const EXIT_GRACE: Duration = Duration::from_secs(1);
 
+/// Why the engine did not do something. The message is fit for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// `0` if it did not even answer.
+    pub code: i64,
+    pub message: String,
+}
+
+impl From<Error> for Refusal {
+    fn from(error: Error) -> Self {
+        let code = if let Error::Rpc(error) = &error { error.code } else { 0 };
+        Self { code, message: describe(&error) }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(message: &str) -> Self {
+        Self { code: 0, message: message.into() }
+    }
+}
+
 pub struct Engine {
+    paths: Paths,
+    messages: SyncSender<Message>,
     commands: Worker,
+    /// Those that wait for a server or for a file to be copied.
+    changes: Worker,
+    links: Worker,
     adds: Worker,
     inspections: Worker,
     views: Worker,
@@ -37,7 +67,11 @@ impl Engine {
         let (retry, wake) = mpsc::channel();
         let worker = |name, timeout| Worker::spawn(name, &paths, timeout, messages.clone());
         let engine = Self {
+            paths: paths.clone(),
+            messages: messages.clone(),
             commands: worker("commands", Some(COMMAND_TIMEOUT)),
+            changes: worker("changes", None),
+            links: worker("links", Some(COMMAND_TIMEOUT)),
             adds: worker("adds", None),
             inspections: worker("inspections", None),
             views: worker("views", Some(COMMAND_TIMEOUT)),
@@ -52,11 +86,40 @@ impl Engine {
     pub fn carry_out(&self, order: Order) -> Option<Order> {
         match order {
             Order::Call(command) => {
-                self.commands.run(move |connection| Some(Answer::Done(connection.command(command).err())));
+                let is_slow = matches!(command, Command::Relocate { .. } | Command::Renew(..));
+                let worker = if is_slow { &self.changes } else { &self.commands };
+                worker.run(move |connection| {
+                    Some(match connection.command(command) {
+                        Ok(None) => Answer::Done(None),
+                        Ok(Some(news)) => Answer::Told(news),
+                        Err(error) => Answer::Done(Some(error)),
+                    })
+                });
             }
+            Order::ReadLinks(lines) => self.links.run(move |connection| {
+                // What cannot be read is left to the engine as it is, which then explains it.
+                let read = |line: &String| connection.call::<ReadLinks>(Text { text: line.clone() });
+                let found: Vec<Vec<Link>> = lines.iter().map(read).map(Result::unwrap_or_default).collect();
+                Some(Answer::LinksRead(lines, found))
+            }),
+            Order::LookAtVideo(url) => self.look(move |connection| {
+                let params = PageParams { url: url.clone(), ..PageParams::default() };
+                Answer::Video(url, connection.try_call::<InspectMedia>(params).map(Box::new))
+            }),
+            Order::LookAtPage(url) => self.look(move |connection| {
+                let params = PageParams { url: url.clone(), ..PageParams::default() };
+                Answer::Page(url, connection.call::<InspectPage>(params))
+            }),
+            Order::Tools(ask) => self.views.run(move |connection| {
+                Some(Answer::Tools(match ask {
+                    ToolsAsk::Show => connection.call::<GetMediaTools>(Empty {}),
+                    ToolsAsk::Get => connection.call::<InstallMediaTools>(Empty {}),
+                    ToolsAsk::Remove => connection.call::<RemoveMediaTools>(Empty {}),
+                }))
+            }),
             Order::Add(request) => {
                 self.adds.run(move |connection| {
-                    Some(Answer::Added(connection.call::<Add>(*request).map(Box::new)))
+                    Some(Answer::Added(connection.try_call::<Add>(*request).map(Box::new)))
                 });
             }
             Order::Inspect(number, source) => self.inspections.run(move |connection| {
@@ -76,9 +139,20 @@ impl Engine {
         None
     }
 
+    /// On a thread of its own, so that a slow site does not hold up what the user asks for instead.
+    fn look(&self, job: impl FnOnce(&mut Connection) -> Answer + Send + 'static) {
+        let mut connection =
+            Connection { paths: self.paths.clone(), timeout: Some(LOOK_TIMEOUT), client: None };
+        let messages = self.messages.clone();
+        spawn("look", move || {
+            let _ = messages.send(Message::Answer(Box::new(job(&mut connection))));
+        });
+    }
+
     /// Gives what was asked for just before the end a moment to reach the engine.
     pub fn finish(self) {
         self.commands.finish();
+        self.changes.finish();
         self.adds.finish();
     }
 }
@@ -160,7 +234,9 @@ struct Connection {
 }
 
 impl Connection {
-    fn command(&mut self, command: Command) -> Result<(), String> {
+    /// Returns what is worth telling.
+    fn command(&mut self, command: Command) -> Result<Option<String>, String> {
+        let news = |what: &str, info: DownloadInfo| Ok(Some(format!("{what} {}", clean(&info.filename))));
         match command {
             Command::Pause(id) => self.call::<Pause>(Id { id }).map(drop),
             Command::Resume(id) => self.call::<Resume>(Id { id }).map(drop),
@@ -177,14 +253,45 @@ impl Connection {
             Command::SelectFiles(id, files) => {
                 self.call::<SelectFiles>(SelectFilesParams { id, files }).map(drop)
             }
+            Command::Queue(id, to) => self.call::<MoveInQueue>(MoveParams { id, to }).map(drop),
+            Command::StartAt(id, start_at) => {
+                self.call::<SetStartAt>(StartAtParams { id, start_at }).map(drop)
+            }
+            Command::Unpack(id) => self.call::<Unpack>(Id { id }).map(drop),
+            Command::AwaitLink(id, awaits) => {
+                self.call::<AwaitLink>(AwaitLinkParams { id, awaits }).map(drop)
+            }
+            Command::Renew(id, url) => {
+                let params = RenewParams { id, url, ..RenewParams::default() };
+                return self.call::<Renew>(params).and_then(|info| news("Goes on with", info));
+            }
+            Command::Relocate { id, filename, directory } => {
+                let is_move = directory.is_some();
+                let info = self.call::<Relocate>(RelocateParams { id, filename, directory })?;
+                // A name that is taken already gets a number.
+                return Ok(Some(match is_move {
+                    true => format!("Moved to {}", clean(&info.path().to_string_lossy())),
+                    false => format!("Renamed to {}", clean(&info.filename)),
+                }));
+            }
+            Command::Update(patch) => self.call::<UpdateSettings>(*patch).map(drop),
+            Command::WhenDone(action) => self.call::<SetWhenDone>(WhenDoneParams { action }).map(drop),
             Command::PauseAll => self.call::<PauseAll>(Empty {}).map(drop),
             Command::ResumeAll => self.call::<ResumeAll>(Empty {}).map(drop),
             Command::ClearFinished => self.call::<ClearFinished>(Empty {}).map(drop),
         }
+        .map(|()| None)
     }
 
     /// Errors are ready to be shown.
     fn call<M: Method>(&mut self, params: M::Params) -> Result<M::Output, String>
+    where
+        M::Params: Clone,
+    {
+        self.try_call::<M>(params).map_err(|refusal| refusal.message)
+    }
+
+    fn try_call<M: Method>(&mut self, params: M::Params) -> Result<M::Output, Refusal>
     where
         M::Params: Clone,
     {
@@ -193,10 +300,10 @@ impl Connection {
         if self.client.is_some() {
             match self.call_once::<M>(params.clone()) {
                 Err(error) if is_gone(&error) => {}
-                result => return result.map_err(|error| describe(&error)),
+                result => return result.map_err(Refusal::from),
             }
         }
-        self.call_once::<M>(params).map_err(|error| describe(&error))
+        self.call_once::<M>(params).map_err(Refusal::from)
     }
 
     fn call_once<M: Method>(&mut self, params: M::Params) -> Result<M::Output, Error> {
@@ -293,7 +400,8 @@ mod tests {
         let refused = Error::Io(ConnectionRefused.into());
         assert_eq!(describe(&refused), "The download engine is not running");
         assert_eq!(describe(&Error::Io(WouldBlock.into())), "The download engine does not answer");
-        let unknown = RpcError { code: error_code::METHOD_NOT_FOUND, message: "unknown method a".into() };
+        let unknown =
+            RpcError { code: error_code::METHOD_NOT_FOUND, message: "unknown method a".into(), data: None };
         assert!(describe(&Error::Rpc(unknown)).starts_with("The download engine cannot do this"));
     }
 

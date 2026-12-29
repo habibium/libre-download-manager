@@ -112,6 +112,7 @@ impl Window {
         let is_removed = imp.removal.borrow().as_ref().is_some_and(|removal| removal.contains(info.id));
         !is_removed
             && imp.filter_choice.get().accepts(info.state)
+            && imp.category.borrow().as_ref().is_none_or(|category| info.category.as_ref() == Some(category))
             && (search.is_empty() || info.filename.to_lowercase().contains(search.as_str()))
     }
 
@@ -153,6 +154,12 @@ impl Window {
                 "Finished and failed downloads are listed here until you clear them",
             ),
         };
+        let (icon, title, description) = match imp.category.borrow().is_some() {
+            true if imp.search.borrow().is_empty() => {
+                (icon, "Nothing of This Kind", "Show all kinds of files, or look at all downloads")
+            }
+            _ => (icon, title, description),
+        };
         imp.no_match_page.set_icon_name(Some(icon));
         imp.no_match_page.set_title(title);
         imp.no_match_page.set_description(Some(description));
@@ -165,6 +172,9 @@ impl Window {
         imp.search_bar.set_search_mode(false);
         if imp.filter_choice.get() == Filter::Finished {
             imp.filter_toggles.set_active_name(Some("all"));
+        }
+        if imp.category.take().is_some() {
+            self.refilter();
         }
         imp.to_reveal.set(Some(id));
         self.reveal_added();
@@ -197,6 +207,7 @@ mod tests {
             Downloading,
             Retrying,
             Checking,
+            Processing,
             Paused,
             Seeding,
             Completed,

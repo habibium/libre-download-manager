@@ -1,11 +1,14 @@
 //! Small pieces that several views are made of.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, glib, pango};
 
 use crate::chart::{Chart, KeyFigure};
+use crate::links::without_password;
 
 /// How long a button shows that it has copied something.
 const CONFIRMATION: Duration = Duration::from_millis(1500);
@@ -75,6 +78,8 @@ pub fn card(children: &[&gtk::Widget]) -> gtk::Box {
 #[derive(Clone)]
 pub struct Fact {
     pub row: adw::ActionRow,
+    /// What the button copies, if it is not what is shown.
+    hidden: Rc<RefCell<Option<String>>>,
 }
 
 impl Fact {
@@ -88,7 +93,7 @@ impl Fact {
         if let Some(subtitle) = find_label(row.upcast_ref(), "subtitle") {
             without_hyphens(&subtitle);
         }
-        Self { row }
+        Self { row, hidden: Rc::default() }
     }
 
     pub fn with_copy(name: &str) -> Self {
@@ -102,8 +107,11 @@ impl Fact {
         button.connect_clicked(glib::clone!(
             #[weak(rename_to = row)]
             fact.row,
+            #[strong(rename_to = hidden)]
+            fact.hidden,
             move |button| {
-                button.clipboard().set_text(&row.subtitle().unwrap_or_default());
+                let text = hidden.borrow().clone().or_else(|| row.subtitle().map(Into::into));
+                button.clipboard().set_text(&text.unwrap_or_default());
                 let copied = format!("{} copied", row.title());
                 button.announce(&copied, gtk::AccessibleAnnouncementPriority::Medium);
                 button.set_icon_name("object-select-symbolic");
@@ -127,6 +135,12 @@ impl Fact {
             self.row.set_subtitle(value);
         }
     }
+
+    /// Shows an address without the password in it, and copies all of it.
+    pub fn set_address(&self, address: Option<&str>) {
+        self.set(address.map(without_password).as_deref());
+        self.hidden.replace(address.map(str::to_owned));
+    }
 }
 
 /// libadwaita takes the whole row for decoration, which hides the number from screen readers.
@@ -142,6 +156,19 @@ pub fn spin_row(title: &str, adjustment: &gtk::Adjustment) -> adw::SpinRow {
         number.update_property(&[gtk::accessible::Property::Label(title)]);
     }
     row
+}
+
+/// Shows and reads a number together with its unit.
+pub fn with_text(row: &adw::SpinRow, show: fn(u32) -> String, read: fn(&str) -> Option<u32>) {
+    row.connect_input(move |row| Some(read(row.text().trim()).map(f64::from).ok_or(())));
+    row.set_text(&show(row.value() as u32));
+    row.connect_output(move |row| {
+        let text = show(row.value() as u32);
+        if row.text() != text {
+            row.set_text(&text);
+        }
+        true
+    });
 }
 
 fn find_label(widget: &gtk::Widget, class: &str) -> Option<gtk::Label> {
@@ -197,6 +224,63 @@ pub fn unbreakable(text: &str) -> String {
         result.push_str(word);
     }
     result
+}
+
+pub fn wrapped_label(text: &str) -> gtk::Label {
+    gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build()
+}
+
+/// What has gone wrong or is worth knowing, and what can be done about it.
+pub struct Notice {
+    pub root: gtk::Box,
+    icon: gtk::Image,
+    reason: gtk::Label,
+    hint: gtk::Label,
+    pub steps: adw::WrapBox,
+}
+
+impl Default for Notice {
+    fn default() -> Self {
+        let icon = gtk::Image::builder()
+            .valign(gtk::Align::Start)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        let reason = wrapped_label("");
+        reason.set_css_classes(&["heading"]);
+        reason.set_selectable(true);
+        reason.set_can_focus(false);
+        let hint = wrapped_label("");
+        let steps = adw::WrapBox::builder().child_spacing(6).line_spacing(6).margin_top(6).build();
+        let text =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).hexpand(true).build();
+        text.append(&reason);
+        text.append(&hint);
+        text.append(&steps);
+        let root = gtk::Box::builder().spacing(12).css_classes(["notice"]).build();
+        root.append(&icon);
+        root.append(&text);
+        Self { root, icon, reason, hint, steps }
+    }
+}
+
+impl Notice {
+    /// Without a hint, there is only the reason.
+    pub fn show(&self, icon: &str, reason: &str, hint: &str) {
+        self.icon.set_icon_name(Some(icon));
+        set_text(&self.reason, reason);
+        set_text(&self.hint, hint);
+        self.hint.set_visible(!hint.is_empty());
+    }
+
+    pub fn set_is_error(&self, is_error: bool) {
+        let classes: &[&str] = if is_error { &["error"] } else { &["warning"] };
+        self.icon.set_css_classes(classes);
+    }
+
+    pub fn announce(&self) {
+        let text = format!("{}. {}", self.reason.text(), self.hint.text());
+        self.root.announce(&text, gtk::AccessibleAnnouncementPriority::High);
+    }
 }
 
 /// Changes a label only if that changes anything, because GTK lays out again in any case.

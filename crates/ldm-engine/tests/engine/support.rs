@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ldm_engine::types::{AddRequest, DownloadId, DownloadInfo, DownloadState, SettingsPatch};
-use ldm_engine::{Engine, EngineConfig, HttpTransport, Timing, Transport};
+use ldm_engine::{Clock, Engine, EngineConfig, HttpTransport, PlanTiming, SystemClock, Timing, Transport};
 use ldm_testserver::{Content, Handle, TestServer};
 use tempfile::TempDir;
 use tokio::runtime::{Builder, Runtime};
@@ -66,13 +67,78 @@ pub fn config(root: &Path) -> EngineConfig {
         backoff_base: Duration::from_millis(50),
         backoff_max: Duration::from_millis(500),
         ending: Duration::from_secs(20),
+        trial: Duration::from_secs(2),
     };
+    config.plan_timing = PlanTiming { check: Duration::from_millis(20), countdown: Duration::from_secs(60) };
     config
+}
+
+/// Runs like any other, and can be set.
+#[derive(Debug)]
+pub struct Watch {
+    ahead: AtomicI64,
+    offset: AtomicI64,
+    /// From when on another offset holds.
+    changes: Mutex<Option<(u64, i64)>>,
+    stopped_at: AtomicU64,
+}
+
+/// Monday, 5 January 2026, 00:00 UTC.
+pub const MONDAY: u64 = 1_767_571_200;
+pub const MINUTE: u64 = 60;
+pub const HOUR: u64 = 60 * MINUTE;
+
+impl Watch {
+    pub fn at(time: u64) -> Arc<Self> {
+        let watch = Self {
+            ahead: AtomicI64::new(0),
+            offset: AtomicI64::new(0),
+            changes: Mutex::default(),
+            stopped_at: AtomicU64::new(0),
+        };
+        watch.set(time);
+        Arc::new(watch)
+    }
+
+    pub fn set(&self, time: u64) {
+        self.ahead.store(time as i64 - SystemClock.now() as i64, Ordering::Relaxed);
+        self.stopped_at.store(0, Ordering::Relaxed);
+    }
+
+    /// Stands still from now on.
+    pub fn stop_at(&self, time: u64) {
+        self.stopped_at.store(time, Ordering::Relaxed);
+    }
+
+    pub fn travel(&self, offset: i64) {
+        self.offset.store(offset, Ordering::Relaxed);
+    }
+
+    pub fn changes_at(&self, time: u64, offset: i64) {
+        *self.changes.lock().unwrap() = Some((time, offset));
+    }
+}
+
+impl Clock for Watch {
+    fn now(&self) -> u64 {
+        match self.stopped_at.load(Ordering::Relaxed) {
+            0 => (SystemClock.now() as i64 + self.ahead.load(Ordering::Relaxed)) as u64,
+            time => time,
+        }
+    }
+
+    fn offset(&self, at: u64) -> i64 {
+        match *self.changes.lock().unwrap() {
+            Some((from, offset)) if at >= from => offset,
+            _ => self.offset.load(Ordering::Relaxed),
+        }
+    }
 }
 
 pub struct Fixture {
     pub server: TestServer,
     pub engine: Engine,
+    clock: Arc<dyn Clock>,
     root: PathBuf,
     transport: Arc<dyn Transport>,
     /// Takes the place of `engine` between two runs.
@@ -89,12 +155,28 @@ impl Fixture {
     }
 
     pub async fn on(server: TestServer, transport: Arc<dyn Transport>, settings: SettingsPatch) -> Self {
+        Self::on_with(server, transport, settings, Arc::new(SystemClock)).await
+    }
+
+    /// With a watch that the test sets.
+    pub async fn at(watch: &Arc<Watch>, settings: SettingsPatch) -> Self {
+        Self::on_with(TestServer::start().await, Arc::new(HttpTransport::new()), settings, watch.clone())
+            .await
+    }
+
+    async fn on_with(
+        server: TestServer,
+        transport: Arc<dyn Transport>,
+        settings: SettingsPatch,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let root = new_root();
         fs::create_dir(root.join("downloads")).unwrap();
-        let engine = Engine::open_with_transport(config(&root), transport.clone()).await.unwrap();
+        let own = EngineConfig { clock: clock.clone(), ..config(&root) };
+        let engine = Engine::open_with_transport(own, transport.clone()).await.unwrap();
         engine.update_settings(settings).await.unwrap();
         let idle = Engine::open(config(&new_root())).await.unwrap();
-        Self { server, engine, root, transport, idle }
+        Self { server, engine, clock, root, transport, idle }
     }
 
     pub fn root(&self) -> &Path {
@@ -122,7 +204,8 @@ impl Fixture {
 
     pub async fn reopen(&mut self) {
         let transport = self.transport.clone();
-        self.engine = Engine::open_with_transport(config(self.root()), transport).await.unwrap();
+        let config = EngineConfig { clock: self.clock.clone(), ..config(self.root()) };
+        self.engine = Engine::open_with_transport(config, transport).await.unwrap();
     }
 
     pub async fn add(&self, url: impl Into<String>) -> DownloadId {
@@ -188,8 +271,12 @@ pub struct Crashable {
 
 impl Crashable {
     pub async fn open(root: &Path) -> Self {
+        Self::open_with(config(root)).await
+    }
+
+    pub async fn open_with(config: EngineConfig) -> Self {
         let runtime = new_runtime();
-        let engine = runtime.spawn(Engine::open(config(root))).await.unwrap().unwrap();
+        let engine = runtime.spawn(Engine::open(config)).await.unwrap().unwrap();
         Self { runtime, engine }
     }
 
@@ -280,4 +367,32 @@ pub fn request(url: impl Into<String>, change: impl FnOnce(&mut AddRequest)) -> 
     let mut request = AddRequest::new(url);
     change(&mut request);
     request
+}
+
+/// This thread and those that it starts from now on work as on a drive that cannot rename without replacing,
+/// such as NFS, or NTFS through ntfs-3g: `renameat2` with flags fails there.
+#[cfg(all(target_os = "linux", target_pointer_width = "64", target_endian = "little"))]
+pub fn use_simple_renaming_only() {
+    use libc::*;
+
+    let statement = |code: u32, k: u32| sock_filter { code: code as u16, jt: 0, jf: 0, k };
+    let unless = |k: u32, skipped: u8| sock_filter { jf: skipped, ..statement(BPF_JMP | BPF_JEQ | BPF_K, k) };
+    let load = |offset: usize| statement(BPF_LD | BPF_W | BPF_ABS, offset as u32);
+    let mut rules = [
+        load(std::mem::offset_of!(seccomp_data, nr)),
+        unless(SYS_renameat2 as u32, 3),
+        load(std::mem::offset_of!(seccomp_data, args) + 4 * 8),
+        sock_filter { jt: 1, ..unless(0, 0) },
+        statement(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EINVAL as u32),
+        statement(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    ];
+    let program = sock_fprog { len: rules.len() as u16, filter: rules.as_mut_ptr() };
+    // SAFETY: the rules outlive the call, and only concern this thread and its children.
+    unsafe {
+        assert_eq!(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+        assert_eq!(prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &raw const program), 0);
+        let nothing = c"/no/such/file".as_ptr();
+        assert_eq!(syscall(SYS_renameat2, AT_FDCWD, nothing, AT_FDCWD, nothing, RENAME_NOREPLACE), -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(EINVAL));
+    }
 }

@@ -1,4 +1,4 @@
-  Downloads   Statistics                                                                                                                         ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇█████████████████████████████
+  Downloads   Statistics   Settings                                                                                                              ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇█████████████████████████████
   All 8   Active 6   Finished 2
     Name                                               Size  Progress                    Speed    Time left  │ ubuntu-26.04-desktop-amd64.iso
   ○ notes.pdf                                                Queued                                          │ ↓ Downloading · 2.3 GB of 3.7 GB · 12.4 MB/s · 1 min 53 s left
@@ -47,4 +47,4 @@
                                                                                                              │
                                                                                                              │
                                                                                                              │
- Tab Details  Space Pause  a Add  d Remove  + Higher  - Lower priority  l Limit  / Search  f Filter  s Statistics  ? Help  q Quit
+ Tab Details  Space Pause  m Menu  a Add  d Remove  + Higher  - Lower priority  l Limit  / Search  f Filter  s Statistics  ? Help  q Quit

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LibreDownloadManager.VideoView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LibreDownloadManager"
+    IsTabStop="False">
+    <StackPanel Spacing="12">
+        <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.IsOffered, Mode=OneWay}">
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="This seems to be a web page. It may have a video."
+                TextWrapping="Wrap" />
+            <Button AutomationProperties.AutomationId="LookForVideo" Click="Look_Click" Content="Look for a video" />
+        </StackPanel>
+
+        <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.IsLooking, Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsLooking, Mode=OneWay}" />
+            <TextBlock
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                Text="Looking at the video. You can add it without waiting."
+                TextWrapping="Wrap" />
+        </Grid>
+
+        <Border Style="{StaticResource CardStyle}" Visibility="{x:Bind ViewModel.NeedsTools, Mode=OneWay}">
+            <local:MediaToolsView ViewModel="{x:Bind ViewModel.Tools, Mode=OneWay}" />
+        </Border>
+
+        <TextBlock
+            AutomationProperties.AutomationId="VideoProblem"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Text="{x:Bind ViewModel.Problem, Mode=OneWay}"
+            TextWrapping="Wrap"
+            Visibility="{x:Bind ViewModel.HasFailed, Mode=OneWay}" />
+
+        <Border Style="{StaticResource CardStyle}" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay}">
+            <StackPanel Spacing="16">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border
+                        x:Name="Frame"
+                        MaxWidth="144"
+                        MaxHeight="96"
+                        VerticalAlignment="Top"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Visibility="Collapsed">
+                        <Image x:Name="Picture" AutomationProperties.AccessibilityView="Raw" Stretch="Uniform" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock
+                            AutomationProperties.AutomationId="VideoTitle"
+                            MaxLines="4"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind ViewModel.Title, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryTextStyle}"
+                            Text="{x:Bind ViewModel.Byline, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryTextStyle}"
+                            Text="Still running, so the file grows until it ends"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.IsLive, Mode=OneWay}" />
+                    </StackPanel>
+                </Grid>
+
+                <local:MediaToolsView
+                    ViewModel="{x:Bind ViewModel.Tools, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.Tools.OffersMore, Mode=OneWay}" />
+
+                <ComboBox
+                    x:Name="QualityBox"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.AutomationId="Quality"
+                    Header="Quality"
+                    SelectionChanged="Quality_SelectionChanged" />
+                <ToggleSwitch
+                    AutomationProperties.AutomationId="PlaysEverywhere"
+                    Header="Plays everywhere (MP4)"
+                    IsOn="{x:Bind ViewModel.PlaysEverywhere, Mode=TwoWay}"
+                    Visibility="{x:Bind ViewModel.HasPicture, Mode=OneWay}" />
+
+                <Expander
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    AutomationProperties.AutomationId="Subtitles"
+                    Header="{x:Bind ViewModel.SubtitlesLabel, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.OffersSubtitles, Mode=OneWay}">
+                    <local:ChoicesView Choices="{x:Bind ViewModel.Subtitles, Mode=OneWay}" />
+                </Expander>
+
+                <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.IsList, Mode=OneWay}">
+                    <TextBlock Text="Which videos" />
+                    <local:ChoicesView AutomationProperties.AutomationId="Entries" Choices="{x:Bind ViewModel.Entries, Mode=OneWay}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

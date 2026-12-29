@@ -141,6 +141,9 @@ pub struct TorrentJob {
 pub struct TorrentNetwork {
     pub transport: Arc<dyn Transport>,
     pub settings: watch::Receiver<TorrentSettings>,
+    /// To be asked about public torrents, next to those that they name themselves. They come from
+    /// strangers.
+    pub trackers: watch::Receiver<Arc<[String]>>,
     /// Private folder for whatever makes the next start faster.
     pub cache: PathBuf,
 }

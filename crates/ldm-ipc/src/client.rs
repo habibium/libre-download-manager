@@ -102,6 +102,17 @@ impl Client {
         self.stream.get_ref().set_read_timeout(timeout)
     }
 
+    /// What ends a call from another thread. The call then fails with [`Error::Disconnected`], and the engine
+    /// gives up what nobody waits for any more.
+    #[cfg(unix)]
+    pub fn closer(&self) -> io::Result<impl FnOnce() + Send + use<>> {
+        let stream = self.stream.get_ref().try_clone()?;
+        Ok(move || {
+            // Fails only if it is closed already.
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        })
+    }
+
     pub fn call<M: Method>(&mut self, params: M::Params) -> Result<M::Output, Error> {
         let id = Value::from(self.next_id);
         self.next_id += 1;
@@ -134,7 +145,6 @@ impl Client {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::large_enum_variant, reason = "handled one at a time, never collected")]
 pub enum Notification {
     /// Replaces everything received before. Sent first, and again whenever this
     /// client read too slowly and missed events.

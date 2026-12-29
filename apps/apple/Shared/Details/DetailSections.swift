@@ -214,7 +214,7 @@ private struct FactRow: View {
                 }
                 Spacer(minLength: 8)
                 if fact.isCopyable {
-                    Button("Copy \(fact.title)", systemImage: "doc.on.doc") { copy(fact.value) }
+                    Button("Copy \(fact.title)", systemImage: "doc.on.doc") { copy(fact.copy) }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Copy")

@@ -3,6 +3,7 @@
 //!
 //! Everything in it is made up and moves the same way every time.
 
+mod extras;
 mod listener;
 
 use std::collections::BTreeMap;
@@ -20,13 +21,14 @@ use ldm_ipc::protocol::{
 };
 use ldm_ipc::types::format::{TextInput, display_text};
 use ldm_ipc::types::{
-    AddRequest, Connection, DownloadDetails, DownloadInfo, DownloadState, Kind, MAP_CELLS, Peer, Priority,
-    Settings, SettingsPatch, Source, SourceRole, SourceState, Stats, TorrentDetails, TorrentFile,
-    TorrentPreview, Traffic,
+    AddRequest, Category, Connection, DownloadDetails, DownloadInfo, DownloadState, IfKnown, Kind, MAP_CELLS,
+    Peer, Priority, Settings, SettingsPatch, Source, SourceRole, SourceState, Stats, TorrentDetails,
+    TorrentFile, TorrentPreview, Traffic,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use extras::Extras;
 use listener::Client;
 
 const TICKS_PER_SECOND: u64 = 4;
@@ -52,6 +54,7 @@ struct World {
     hours: Vec<Traffic>,
     random: Random,
     ticks: u64,
+    extras: Extras,
 }
 
 struct Random(u64);
@@ -119,7 +122,7 @@ fn serve(client: Box<dyn Client>, world: &Mutex<World>) {
                 let mut world = world.lock().unwrap();
                 world.listeners.push(sender);
                 let downloads: Vec<_> = world.items.values().map(|item| &item.info).collect();
-                json!({"downloads": downloads, "settings": world.settings})
+                json!({"downloads": downloads, "settings": world.settings, "status": world.extras.status})
             };
             say(json!({"jsonrpc": "2.0", "id": id, "result": {}}));
             say(json!({"jsonrpc": "2.0", "method": "snapshot", "params": snapshot}));
@@ -130,13 +133,18 @@ fn serve(client: Box<dyn Client>, world: &Mutex<World>) {
             }
             return;
         }
-        if request.method == "torrent.inspect" {
-            // Peers take their time.
+        if matches!(request.method.as_str(), "torrent.inspect" | "media.inspect" | "page.links") {
+            // Others take their time.
             thread::sleep(Duration::from_millis(1200));
         }
         let answer = world.lock().unwrap().answer(&request.method, request.params);
         let message = match answer {
             Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err((error_code::KNOWN, message)) => {
+                let data = json!({"id": world.lock().unwrap().extras.known});
+                let error = json!({"code": error_code::KNOWN, "message": message, "data": data});
+                json!({"jsonrpc": "2.0", "id": id, "error": error})
+            }
             Err((code, message)) => {
                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
             }
@@ -167,6 +175,7 @@ impl World {
             hours: Vec::new(),
             random: Random(0x2545_f491_4f6c_dd1d),
             ticks: 0,
+            extras: Extras::new(scene != "empty"),
         };
         match scene {
             "everyday" => everyday(&mut world),
@@ -239,6 +248,13 @@ impl World {
             uploaded: 0,
             upload_speed: 0,
             verified: false,
+            category: category_of(name),
+            start_at: None,
+            page: None,
+            needs_new_link: false,
+            awaits_link: false,
+            is_page: false,
+            unpacked: None,
             text: Default::default(),
         };
         describe(&mut info);
@@ -321,6 +337,12 @@ impl World {
             "download.list" => Ok(json!(self.items.values().map(|item| &item.info).collect::<Vec<_>>())),
             "download.add" => {
                 let request: AddRequest = read(params)?;
+                let twin = self.items.values().find(|item| item.info.url == request.url);
+                if let Some(twin) = twin.filter(|_| request.if_known == IfKnown::Refuse) {
+                    let message = format!("“{}” is in the list already", twin.info.filename);
+                    self.extras.known = Some(twin.info.id);
+                    return Err((error_code::KNOWN, message));
+                }
                 let name = request.filename.clone().unwrap_or_else(|| "new download.iso".into());
                 let is_torrent = request.torrent.is_some() || request.url.starts_with("magnet:");
                 let item = self.add(&name, DownloadState::Downloading, Some(700 * MB), 0);
@@ -336,6 +358,19 @@ impl World {
                             request.files.as_ref().is_none_or(|files| files.contains(&file.index));
                     }
                     item.make_torrent(files, 3);
+                }
+                if let Some(media) = request.media {
+                    let lines = media.max_height.unwrap_or(2160);
+                    let has_picture = media.format.has_picture();
+                    item.info.filename = "Big Buck Bunny.mp4".into();
+                    item.make_video(&if has_picture { format!("{lines}p60") } else { "Sound".into() });
+                }
+                if let Some(folder) = request.folder {
+                    item.info.directory.push(folder);
+                }
+                if request.start_at.is_some() {
+                    item.info.start_at = request.start_at;
+                    item.info.state = DownloadState::Queued;
                 }
                 if request.start_paused {
                     item.info.state = DownloadState::Paused;
@@ -376,6 +411,10 @@ impl World {
                     }
                 })
             }
+            "download.get" => match self.items.get(&id) {
+                Some(item) => Ok(json!(item.info)),
+                None => Err((error_code::NOT_FOUND, "there is no such download".into())),
+            },
             "download.details" => match self.items.get(&id) {
                 Some(item) => Ok(json!(item.details)),
                 None => Err((error_code::NOT_FOUND, "there is no such download".into())),
@@ -427,14 +466,27 @@ impl World {
                 }
                 self.settings = read(settings.clone())?;
                 self.tell(json!({"type": "settings", "data": settings}));
+                self.extras.status.is_slow = self.settings.slow_now || self.settings.slow_hours.is_on;
+                self.extras.status.waits_until = self.settings.download_hours.is_on.then(|| now() + 5400);
+                self.tell_status();
                 Ok(settings)
             }
-            _ => Err((error_code::METHOD_NOT_FOUND, "unknown method".into())),
+            _ => self.answer_extras(method, params),
         }
     }
 }
 
+fn category_of(name: &str) -> Option<String> {
+    Category::defaults().into_iter().find(|category| category.holds(name)).map(|category| category.id)
+}
+
 fn describe(info: &mut DownloadInfo) {
+    let note = match (info.state, info.start_at) {
+        (DownloadState::Queued, Some(_)) => Some("Starts at 02:00"),
+        (DownloadState::Processing, _) if info.kind == Kind::Media => Some("Joining picture and sound"),
+        (DownloadState::Processing, _) => Some("Unpacking"),
+        _ => None,
+    };
     info.text = display_text(&TextInput {
         state: info.state,
         total: info.total,
@@ -444,6 +496,7 @@ fn describe(info: &mut DownloadInfo) {
         error: info.error.as_deref(),
         uploaded: info.uploaded,
         upload_speed: info.upload_speed,
+        note,
     });
 }
 
@@ -520,6 +573,9 @@ impl Item {
 
     fn make_map(&mut self) {
         let Some(total) = self.info.total.filter(|&total| total > 0) else { return };
+        if self.info.kind == Kind::Media {
+            return;
+        }
         if self.info.kind == Kind::Torrent {
             // Its pieces come in any order.
             let there = self.info.fraction().unwrap_or(0.0) * 100.0;
@@ -663,6 +719,8 @@ fn everyday(world: &mut World) {
     world.add("lecture-07 recording.mp4", Cancelled, Some(1_200 * MB), 0);
     let item = world.add("Invoice archive.zip", DownloadState::Failed, Some(220 * MB), 41 * MB);
     item.info.error = Some("the server answered 403 Forbidden".into());
+    item.info.page = Some("https://accounts.example.org/invoices".into());
+    item.info.needs_new_link = true;
     describe(&mut item.info);
 
     let item = world.add("Cosmos Laundromat", Seeding, Some(1_100 * MB), 1_100 * MB);
@@ -674,6 +732,16 @@ fn everyday(world: &mut World) {
     item.details.speed_history = vec![0; 220];
 
     world.add("fedora-workstation-44.x86_64.iso", Paused, Some(2_300 * MB), 900 * MB);
+    let item = world.add("icon set.zip", Completed, Some(18 * MB), 18 * MB);
+    item.info.unpacked = Some(folder().join("icon set"));
+    let item = world.add("results", Completed, Some(61 * KB), 61 * KB);
+    item.info.is_page = true;
+    let item = world.add("nightly image.img.xz", Queued, Some(1_900 * MB), 0);
+    item.info.start_at = Some(now() + 6 * 3600);
+    describe(&mut item.info);
+    let item = world.add("Interview with the team.mkv", Processing, Some(260 * MB), 260 * MB);
+    item.make_video("1080p · VP9 · Opus");
+    describe(&mut item.info);
     let item = world.add("OpenStreetMap south-asia.osm.pbf", Queued, Some(4_800 * MB), 0);
     item.info.priority = Priority::Low;
 
@@ -698,6 +766,9 @@ fn everyday(world: &mut World) {
     item.details.connections.clear();
     sources(item, &[("data.example.edu", SourceRole::Origin, SourceState::Active, 1, 1.0, None)]);
 
+    let item = world.add("Big Buck Bunny 60fps 4K.mp4", Downloading, Some(310 * MB), 96 * MB);
+    item.run(4, 7 * MB, &mut random);
+    item.make_video("1080p60 · H.264 · AAC");
     let item = world.add("blender-5.1.0-linux-x64.tar.xz", Downloading, Some(412 * MB), 171 * MB);
     item.info.priority = Priority::High;
     item.run(8, 11 * MB, &mut random);

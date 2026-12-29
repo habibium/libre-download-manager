@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use ldm_engine::types::EngineEvent;
+use ldm_engine::types::{AddRequest, EngineEvent, MediaSettings};
 use ldm_engine::{Engine, Error};
 use ldm_ipc::protocol::*;
 use serde_json::{Value, json};
@@ -16,6 +16,8 @@ use tokio::time::timeout;
 
 use crate::platform::{Door, Reader, Writer};
 
+/// Calls that take long and are of no use to anybody else.
+const ASKS_OTHERS: [&str; 3] = [InspectTorrent::NAME, InspectMedia::NAME, InspectPage::NAME];
 const FAREWELL_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct Server {
@@ -143,7 +145,7 @@ impl<'a> Connection<'a> {
         if request.method == Add::NAME && request.params["verify"] == true {
             return self.add_verified(id.unwrap_or_default(), request).await;
         }
-        let result = if request.method == InspectTorrent::NAME {
+        let result = if ASKS_OTHERS.contains(&request.method.as_str()) {
             tokio::select! {
                 result = dispatch(self.server, request) => result,
                 // Nobody waits for the answer any more, and looking for it costs others something.
@@ -172,7 +174,8 @@ impl<'a> Connection<'a> {
     /// The browser goes on with its own copy unless it hears that the engine
     /// has accepted, so a download it did not hear about must not stay.
     async fn add_verified(&mut self, id: Value, request: Request) -> io::Result<()> {
-        let request = match parse::<Add>(request.params) {
+        let params = with_defaults(request.params, &self.server.engine.settings().media);
+        let request = match parse::<Add>(params) {
             Ok(request) => request,
             Err(error) => return self.respond(id, Err(error)).await,
         };
@@ -233,7 +236,10 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
             server.stop_engine().await;
             answer::<Shutdown>(Ok(Empty {}))
         }
-        Add::NAME => answer::<Add>(engine.add(parse::<Add>(params)?).await),
+        Add::NAME => {
+            let params = with_defaults(params, &engine.settings().media);
+            answer::<Add>(engine.add(parse::<Add>(params)?).await)
+        }
         List::NAME => answer::<List>(Ok(engine.list())),
         Get::NAME => answer::<Get>(engine.get(parse::<Get>(params)?.id)),
         Pause::NAME => answer::<Pause>(engine.pause(parse::<Pause>(params)?.id).await),
@@ -259,6 +265,51 @@ async fn dispatch(server: &Server, request: Request) -> Result<Value, RpcError> 
         InspectTorrent::NAME => {
             let InspectParams { url, torrent } = parse::<InspectTorrent>(params)?;
             answer::<InspectTorrent>(engine.inspect_torrent(url, torrent).await)
+        }
+        SetWhenDone::NAME => {
+            answer::<SetWhenDone>(Ok(engine.set_when_done(parse::<SetWhenDone>(params)?.action)))
+        }
+        MoveInQueue::NAME => {
+            let MoveParams { id, to } = parse::<MoveInQueue>(params)?;
+            answer::<MoveInQueue>(engine.move_in_queue(id, to).await)
+        }
+        SetStartAt::NAME => {
+            let StartAtParams { id, start_at } = parse::<SetStartAt>(params)?;
+            answer::<SetStartAt>(engine.set_start_at(id, start_at).await)
+        }
+        Relocate::NAME => {
+            let RelocateParams { id, filename, directory } = parse::<Relocate>(params)?;
+            answer::<Relocate>(engine.relocate(id, filename, directory).await)
+        }
+        Renew::NAME => {
+            let RenewParams { id, url, headers, cookies, referrer, user_agent } = parse::<Renew>(params)?;
+            let request = AddRequest { headers, cookies, referrer, user_agent, ..AddRequest::new(url) };
+            answer::<Renew>(engine.renew(id, request).await)
+        }
+        AwaitLink::NAME => {
+            let AwaitLinkParams { id, awaits } = parse::<AwaitLink>(params)?;
+            answer::<AwaitLink>(engine.await_link(id, awaits).await)
+        }
+        Unpack::NAME => answer::<Unpack>(engine.unpack(parse::<Unpack>(params)?.id).await),
+        ReadLinks::NAME => answer::<ReadLinks>(engine.read_links(&parse::<ReadLinks>(params)?.text)),
+        InspectPage::NAME => {
+            let PageParams { url, cookies } = parse::<InspectPage>(params)?;
+            answer::<InspectPage>(engine.page_links(&url, cookies).await)
+        }
+        InspectMedia::NAME => {
+            let PageParams { url, cookies } = parse::<InspectMedia>(params)?;
+            answer::<InspectMedia>(engine.inspect_media(&url, cookies).await)
+        }
+        GetMediaTools::NAME => answer::<GetMediaTools>(Ok(engine.media_tools().await)),
+        InstallMediaTools::NAME => answer::<InstallMediaTools>(engine.install_media_tools().await),
+        RemoveMediaTools::NAME => answer::<RemoveMediaTools>(engine.remove_media_tools().await),
+        ListLogins::NAME => answer::<ListLogins>(Ok(engine.logins())),
+        SetLogin::NAME => {
+            let LoginParams { host, username, password } = parse::<SetLogin>(params)?;
+            answer::<SetLogin>(engine.set_login(&host, username, password).await)
+        }
+        RemoveLogin::NAME => {
+            answer::<RemoveLogin>(engine.remove_login(&parse::<RemoveLogin>(params)?.host).await)
         }
         GetStats::NAME => answer::<GetStats>(Ok(engine.stats().await)),
         PauseAll::NAME => answer::<PauseAll>(engine.pause_all().await.map(|()| Empty {})),
@@ -316,6 +367,22 @@ async fn stopping(stopping: &mut Option<watch::Receiver<bool>>) {
     }
 }
 
+/// A request for a video says only what differs from the settings. Later, nobody could tell "the best" from
+/// nothing at all.
+fn with_defaults(mut params: Value, settings: &MediaSettings) -> Value {
+    if let Some(media) = params.get_mut("media").and_then(Value::as_object_mut) {
+        let defaults = [
+            ("format", json!(settings.format)),
+            ("max_height", json!(settings.max_height)),
+            ("subtitles", json!(settings.subtitles)),
+        ];
+        for (name, value) in defaults {
+            media.entry(name).or_insert(value);
+        }
+    }
+    params
+}
+
 fn parse<M: Method>(params: Value) -> Result<M::Params, RpcError> {
     // The details could quote a cookie, so they stay out of the message.
     serde_json::from_value(params)
@@ -333,13 +400,41 @@ fn answer<M: Method>(result: Result<M::Output, Error>) -> Result<Value, RpcError
                 Error::Invalid(_) => error_code::INVALID,
                 Error::Rejected(_) => error_code::REJECTED,
                 Error::WrongState(_) => error_code::WRONG_STATE,
+                Error::Known(_) => error_code::KNOWN,
+                Error::NeedsTools => error_code::NEEDS_TOOLS,
+                Error::NoMedia(_) => error_code::NO_MEDIA,
+                Error::NeedsLogin(_) => error_code::NEEDS_LOGIN,
                 Error::Io(_) => error_code::INTERNAL,
             };
-            Err(rpc_error(code, error.to_string()))
+            let data = match error {
+                Error::Known(id) => Some(ErrorData { id }),
+                _ => None,
+            };
+            Err(RpcError { data, ..rpc_error(code, error.to_string()) })
         }
     }
 }
 
 fn rpc_error(code: i64, message: impl Into<String>) -> RpcError {
-    RpcError { code, message: message.into() }
+    RpcError { code, message: message.into(), data: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn videos_as_the_settings_say() {
+        let settings =
+            MediaSettings { max_height: Some(720), subtitles: vec!["de".into()], ..Default::default() };
+        let media =
+            |media: Value| with_defaults(json!({ "url": "u", "media": media }), &settings)["media"].clone();
+        assert_eq!(media(json!({})), json!({ "format": "best", "max_height": 720, "subtitles": ["de"] }));
+        assert_eq!(
+            media(json!({ "format": "mp3", "max_height": null, "subtitles": [] })),
+            json!({ "format": "mp3", "max_height": null, "subtitles": [] })
+        );
+        assert_eq!(with_defaults(json!({ "url": "u" }), &settings), json!({ "url": "u" }));
+        assert_eq!(media(Value::Null), Value::Null);
+    }
 }

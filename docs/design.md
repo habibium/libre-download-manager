@@ -39,6 +39,58 @@ total since the start, and the free space next to what the queue still needs. Wa
 dialog. For a torrent, its files are listed with check boxes before it starts. Folder and priority are visible,
 the rest (name, connections, speed limit, checksum, mirrors, start paused) is behind "More options".
 
+**Add, for videos.** While somebody types, `links.read` tells what the links are. A single one of the kind `media` is
+looked up at once with `media.inspect`; for a `page` there is a button "Look for a Video". The form then shows the
+picture, title, channel and length, and asks for
+
+- **Quality**: "Best", each height with its size such as "1080p · 310 MB", "Sound only", "Sound only as MP3". The
+  choice starts with what the settings say. "Plays everywhere (MP4)" is a switch next to it.
+- **Subtitles**, if there are any, several at a time.
+- **Which videos**, for a playlist: a list with check boxes, all chosen. They go into a folder with its name.
+
+**Add, for many.** Links with a pattern count as what they stand for: "120 links", with a way to look at them. "More
+options" also holds the time to start and whether to unpack. If a link is in the list already, ask: "Already in
+the list. Download again?"
+
+**Programs for videos.** If they are missing, the place of the video says so instead: "Videos need yt-dlp and FFmpeg.
+Both are free and come from their projects on GitHub (72 MB)." with the button "Get Them", then the progress, then
+the video. Never fetch them without being asked.
+
+**Links on a page.** From the menu: an address, then a list with check boxes, a filter by category and a search. The
+chosen ones go into a folder with the name of the page.
+
+**Plans.** A banner above the list tells why nothing runs: "Downloads wait until 01:00", or that the slow mode is on
+while something runs. The menu has "Slow Mode" as a switch and "When Everything Is Done": nothing, sleep, shut down.
+In the last minute a banner counts down, "Shuts down in 43 seconds", with "Cancel" as its button.
+
+**What a download offers**, next to what it had:
+
+| When | Offer |
+|---|---|
+| `needs_new_link` | "Get New Link" opens the `page` in the browser and calls `download.await_link`; the row then says "Click the download in the browser". Without a page, or by hand: a field for the new link |
+| `is_page` | "Look for a Video" |
+| `start_at` | "Start Now", "Change Time" |
+| Queued | "Move Up", "Move Down", "To the Top", "To the End" |
+| Finished archive | "Unpack", or "Open Unpacked Folder" |
+| Always | "Rename", "Move to Folder" |
+
+**Categories** filter the list next to all, active and finished ones, with only those that have downloads. Their
+symbols are the ones of the file types.
+
+**Settings** in these groups, in this order:
+
+| Group | Holds |
+|---|---|
+| General | Folder, sort into folders and the categories, start at login, offer links from the clipboard |
+| Downloads | Simultaneous ones, connections, attempts, keep awake, unpack, delete unpacked archives, program to run after each |
+| Speed and times | Limit, slow mode with its limit and hours, hours for downloads |
+| Videos | Quality, format, subtitles, the programs with version, update and removal |
+| Network | Proxy, logins, mirrors, proxies for GitHub |
+| Torrents | What it had, and more trackers |
+
+**Clipboard.** When the window gets the focus and the clipboard holds a link of the kind `file`, `torrent` or `media`
+that was not offered before, a quiet bar offers it once. Never look at the clipboard in the background.
+
 ## Charts
 
 - Download has the accent colour of the system, upload a second one that differs in brightness, too.
@@ -61,6 +113,10 @@ the rest (name, connections, speed limit, checksum, mirrors, start paused) is be
 | Priority: High, Normal, Low | Urgent, 1 to 5 |
 | Verified | Integrity OK, checksum passed |
 | Seeding, "sent" | Uploading, leeching |
+| Video, sound | Media, stream, audio track |
+| Unpack | Extract, decompress |
+| Slow mode | Throttling, traffic mode |
+| Programs for videos | Dependencies, binaries, tools |
 
 Sentence case, or title case where the system does it that way. No exclamation marks, no small labels in
 capitals above headings, and no text that only repeats what is visible.

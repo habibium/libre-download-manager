@@ -3,13 +3,26 @@
     x:Class="LibreDownloadManager.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:LibreDownloadManager">
+    xmlns:local="using:LibreDownloadManager"
+    xmlns:protocol="using:LibreDownloadManager.Core.Protocol">
     <UserControl.Resources>
         <Style x:Key="GroupTitleStyle" BasedOn="{StaticResource BodyStrongTextBlockStyle}" TargetType="TextBlock">
             <Setter Property="Margin" Value="0,20,0,4" />
             <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
         </Style>
         <x:Double x:Key="FieldWidth">160</x:Double>
+        <x:Double x:Key="WideFieldWidth">260</x:Double>
+        <Style x:Key="CardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style x:Key="CardExpanderStyle" BasedOn="{StaticResource DefaultExpanderStyle}" TargetType="Expander">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
     </UserControl.Resources>
 
     <ScrollViewer AutomationProperties.Name="Settings">
@@ -24,7 +37,7 @@
                     Style="{StaticResource TitleTextBlockStyle}"
                     Text="Settings" />
 
-                <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Downloads" />
+                <TextBlock Style="{StaticResource GroupTitleStyle}" Text="General" />
                 <local:SettingCard
                     Description="{x:Bind ViewModel.DownloadFolder, Mode=OneWay}"
                     Header="Download folder"
@@ -34,6 +47,66 @@
                         Click="ChangeFolder_Click"
                         Content="Change…" />
                 </local:SettingCard>
+                <local:SettingCard Description="Each file goes into the folder of its category, unless you choose another one" Header="Sort into folders">
+                    <ToggleSwitch AutomationProperties.AutomationId="SortIntoFolders" IsOn="{x:Bind ViewModel.SortIntoFolders, Mode=TwoWay}" />
+                </local:SettingCard>
+                <Expander AutomationProperties.AutomationId="CategoryList" Header="Categories" Style="{StaticResource CardExpanderStyle}">
+                    <StackPanel Spacing="8">
+                        <ItemsControl x:Name="Categories" IsTabStop="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="protocol:Category">
+                                    <Grid Padding="0,4" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon
+                                            AutomationProperties.AccessibilityView="Raw"
+                                            FontSize="16"
+                                            Glyph="{x:Bind local:Glyphs.OfCategory(Id)}" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                MaxLines="2"
+                                                Style="{StaticResource SecondaryTextStyle}"
+                                                Text="{x:Bind Endings}"
+                                                TextTrimming="CharacterEllipsis"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                            <Button
+                                                AutomationProperties.Name="{x:Bind local:SettingsPage.EditLabel(Name)}"
+                                                Click="EditCategory_Click"
+                                                Style="{StaticResource IconButtonStyle}"
+                                                Tag="{x:Bind}"
+                                                ToolTipService.ToolTip="Edit">
+                                                <FontIcon FontSize="16" Glyph="&#xE70F;" />
+                                            </Button>
+                                            <Button
+                                                AutomationProperties.Name="{x:Bind local:SettingsPage.RemoveLabel(Name)}"
+                                                Click="RemoveCategory_Click"
+                                                Style="{StaticResource IconButtonStyle}"
+                                                Tag="{x:Bind}"
+                                                ToolTipService.ToolTip="Remove">
+                                                <FontIcon FontSize="16" Glyph="&#xE74D;" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button AutomationProperties.AutomationId="AddCategory" Click="AddCategory_Click" Content="Add category…" />
+                    </StackPanel>
+                </Expander>
+                <local:SettingCard Description="Unfinished and planned downloads go on without this window" Header="Start when you sign in">
+                    <ToggleSwitch AutomationProperties.AutomationId="StartAtLogin" IsOn="{x:Bind ViewModel.StartAtLogin, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard Description="When you come back to this window after copying one. The app never looks at the clipboard in the background" Header="Offer links from the clipboard">
+                    <ToggleSwitch AutomationProperties.AutomationId="OffersClipboard" IsOn="{x:Bind ViewModel.OffersClipboard, Mode=TwoWay}" />
+                </local:SettingCard>
+
+                <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Downloads" />
                 <local:SettingCard Description="Further downloads wait in the queue" Header="Simultaneous downloads">
                     <NumberBox
                         Width="{StaticResource FieldWidth}"
@@ -59,8 +132,33 @@
                         SpinButtonPlacementMode="Inline"
                         Value="{x:Bind ViewModel.MaxRetries, Mode=TwoWay}" />
                 </local:SettingCard>
+                <local:SettingCard Description="The computer does not go to sleep while something is loading" Header="Keep awake">
+                    <ToggleSwitch AutomationProperties.AutomationId="KeepAwake" IsOn="{x:Bind ViewModel.KeepAwake, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard Description="Into a folder next to the archive" Header="Unpack finished archives">
+                    <ToggleSwitch AutomationProperties.AutomationId="UnpackArchives" IsOn="{x:Bind ViewModel.Unpack, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="Only once everything in them is there"
+                    Header="Delete unpacked archives"
+                    Visibility="{x:Bind ViewModel.Unpack, Mode=OneWay}">
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.DeleteUnpacked, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard Description="Starts after each download, with {file} in place of the finished file" Header="Program to run">
+                    <StackPanel Spacing="8">
+                        <local:FieldBox
+                            x:Name="RunAfterBox"
+                            Width="{StaticResource WideFieldWidth}"
+                            AutomationProperties.AutomationId="RunAfter"
+                            AutomationProperties.Name="Program to run"
+                            FlowDirection="LeftToRight"
+                            PlaceholderText="None"
+                            Value="{x:Bind ViewModel.RunAfter, Mode=TwoWay}" />
+                        <Button AutomationProperties.Name="Choose a program to run" Click="PickProgram_Click" Content="Choose…" />
+                    </StackPanel>
+                </local:SettingCard>
 
-                <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Bandwidth" />
+                <TextBlock x:Name="PlansTitle" Style="{StaticResource GroupTitleStyle}" Text="Speed and times" />
                 <local:SettingCard Description="Applies to all downloads together" Header="Limit download speed">
                     <ToggleSwitch AutomationProperties.AutomationId="LimitDownloads" IsOn="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=TwoWay}" />
                 </local:SettingCard>
@@ -70,8 +168,152 @@
                     Visibility="{x:Bind ViewModel.SpeedLimit.IsLimited, Mode=OneWay}">
                     <local:SpeedBox Width="{StaticResource FieldWidth}" ViewModel="{x:Bind ViewModel.SpeedLimit}" />
                 </local:SettingCard>
+                <local:SettingCard Description="Leaves most of your connection to others. Also in the menu of the list" Header="Slow mode">
+                    <ToggleSwitch AutomationProperties.AutomationId="SlowNow" IsOn="{x:Bind ViewModel.SlowNow, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard Description="For all downloads together, right now or in the hours below" Header="Speed in slow mode">
+                    <local:SpeedBox
+                        Width="{StaticResource FieldWidth}"
+                        AutomationProperties.AutomationId="SlowLimit"
+                        ViewModel="{x:Bind ViewModel.SlowLimit}" />
+                </local:SettingCard>
+                <local:SettingCard Description="Switches the slow mode on and off by the clock" Header="Slow hours">
+                    <ToggleSwitch AutomationProperties.AutomationId="SlowHours" IsOn="{x:Bind ViewModel.SlowHours.IsOn, Mode=TwoWay}" />
+                </local:SettingCard>
+                <Border Style="{StaticResource CardStyle}" Visibility="{x:Bind ViewModel.SlowHours.IsOn, Mode=OneWay}">
+                    <local:HoursEditor ViewModel="{x:Bind ViewModel.SlowHours}" />
+                </Border>
+                <local:SettingCard Description="Outside of them, downloads wait. Those that you resume by hand run at any time" Header="Hours for downloads">
+                    <ToggleSwitch AutomationProperties.AutomationId="DownloadHours" IsOn="{x:Bind ViewModel.DownloadHours.IsOn, Mode=TwoWay}" />
+                </local:SettingCard>
+                <Border Style="{StaticResource CardStyle}" Visibility="{x:Bind ViewModel.DownloadHours.IsOn, Mode=OneWay}">
+                    <local:HoursEditor ViewModel="{x:Bind ViewModel.DownloadHours}" />
+                </Border>
 
-                <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Several servers at once" />
+                <TextBlock x:Name="VideosTitle" Style="{StaticResource GroupTitleStyle}" Text="Videos" />
+                <local:SettingCard Description="What a video has at most. You can choose for each one when you add it" Header="Quality">
+                    <ComboBox
+                        x:Name="QualityBox"
+                        Width="{StaticResource FieldWidth}"
+                        AutomationProperties.AutomationId="VideoQuality"
+                        SelectionChanged="Quality_SelectionChanged" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="MP4 also plays on televisions and old devices, but may look a little worse"
+                    Header="Plays everywhere (MP4)"
+                    Visibility="{x:Bind ViewModel.HasPicture, Mode=OneWay}">
+                    <ToggleSwitch AutomationProperties.AutomationId="VideoMp4" IsOn="{x:Bind ViewModel.PlaysEverywhere, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard Description="Languages in the order that you like, such as en, de. Empty for none" Header="Subtitles">
+                    <local:FieldBox
+                        x:Name="SubtitlesBox"
+                        Width="{StaticResource FieldWidth}"
+                        AutomationProperties.AutomationId="SubtitleLanguages"
+                        PlaceholderText="None"
+                        Value="{x:Bind ViewModel.SubtitleLanguages, Mode=TwoWay}" />
+                </local:SettingCard>
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Programs for videos" />
+                        <local:MediaToolsView ShowsAll="True" ViewModel="{x:Bind ViewModel.Tools}" />
+                    </StackPanel>
+                </Border>
+                <local:SettingCard Description="Only those that this app has fetched itself. Sites change often, and old ones soon fail" Header="Keep the programs up to date">
+                    <ToggleSwitch AutomationProperties.AutomationId="UpdateTools" IsOn="{x:Bind ViewModel.UpdateTools, Mode=TwoWay}" />
+                </local:SettingCard>
+
+                <TextBlock x:Name="NetworkTitle" Style="{StaticResource GroupTitleStyle}" Text="Network" />
+                <local:SettingCard Description="Passes everything on, for example in a company" Header="Proxy">
+                    <ComboBox
+                        Width="{StaticResource WideFieldWidth}"
+                        AutomationProperties.AutomationId="ProxyMode"
+                        SelectedIndex="{x:Bind ViewModel.ProxyIndex, Mode=TwoWay}">
+                        <x:String>As Windows says</x:String>
+                        <x:String>None</x:String>
+                        <x:String>Another one</x:String>
+                    </ComboBox>
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="Such as socks5://example.org:1080"
+                    Header="Address of the proxy"
+                    Visibility="{x:Bind ViewModel.HasOwnProxy, Mode=OneWay}">
+                    <local:FieldBox
+                        x:Name="ProxyBox"
+                        Width="{StaticResource WideFieldWidth}"
+                        AutomationProperties.AutomationId="ProxyAddress"
+                        FlowDirection="LeftToRight"
+                        PlaceholderText="http://"
+                        Value="{x:Bind ViewModel.ProxyAddress, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="Only if the proxy asks for one"
+                    Header="Name for the proxy"
+                    Visibility="{x:Bind ViewModel.HasOwnProxy, Mode=OneWay}">
+                    <local:FieldBox
+                        x:Name="ProxyNameBox"
+                        Width="{StaticResource WideFieldWidth}"
+                        AutomationProperties.AutomationId="ProxyName"
+                        Value="{x:Bind ViewModel.ProxyUsername, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="It belongs to the name"
+                    Header="Password for the proxy"
+                    Visibility="{x:Bind ViewModel.HasOwnProxy, Mode=OneWay}">
+                    <PasswordBox
+                        x:Name="ProxyPasswordBox"
+                        Width="{StaticResource WideFieldWidth}"
+                        AutomationProperties.AutomationId="ProxyPassword"
+                        Password="{x:Bind ViewModel.ProxyPassword, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="Names or addresses that are reached without the proxy, each on its own line. &lt;local&gt; is the network around this computer"
+                    Header="Without the proxy"
+                    Visibility="{x:Bind ViewModel.HasOwnProxy, Mode=OneWay}">
+                    <local:FieldBox
+                        x:Name="BypassBox"
+                        Width="{StaticResource WideFieldWidth}"
+                        AcceptsReturn="True"
+                        FlowDirection="LeftToRight"
+                        Value="{x:Bind ViewModel.ProxyBypass, Mode=TwoWay}" />
+                </local:SettingCard>
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Logins" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryTextStyle}"
+                            Text="Names and passwords for sites that ask for them. This window never shows a password again."
+                            TextWrapping="Wrap" />
+                        <ItemsControl x:Name="Logins" IsTabStop="False" Visibility="{x:Bind ViewModel.HasLogins, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="protocol:Login">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Host}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Style="{StaticResource SecondaryTextStyle}"
+                                                Text="{x:Bind Username}"
+                                                TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            AutomationProperties.Name="{x:Bind local:SettingsPage.RemoveLabel(Host)}"
+                                            Click="RemoveLogin_Click"
+                                            Style="{StaticResource IconButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="Remove">
+                                            <FontIcon FontSize="16" Glyph="&#xE74D;" />
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button AutomationProperties.AutomationId="AddLogin" Click="AddLogin_Click" Content="Add login…" />
+                    </StackPanel>
+                </Border>
                 <local:SettingCard Description="Fetches parts from mirrors as well, if a published checksum can prove the result" Header="Use mirrors">
                     <ToggleSwitch AutomationProperties.AutomationId="UseMirrors" IsOn="{x:Bind ViewModel.UseMirrors, Mode=TwoWay}" />
                 </local:SettingCard>
@@ -79,16 +321,14 @@
                     Description="Help out when files of public GitHub releases are slow. Each address on its own line"
                     Header="GitHub proxies"
                     Visibility="{x:Bind ViewModel.UseMirrors, Mode=OneWay}">
-                    <TextBox
+                    <local:FieldBox
                         x:Name="ProxiesBox"
-                        Width="260"
+                        Width="{StaticResource WideFieldWidth}"
                         AcceptsReturn="True"
                         AutomationProperties.AutomationId="GithubProxies"
                         FlowDirection="LeftToRight"
-                        IsSpellCheckEnabled="False"
-                        LostFocus="ProxiesBox_LostFocus"
                         PlaceholderText="https://"
-                        Text="{x:Bind ViewModel.GithubProxies, Mode=OneWay}" />
+                        Value="{x:Bind ViewModel.GithubProxies, Mode=TwoWay}" />
                 </local:SettingCard>
 
                 <TextBlock Style="{StaticResource GroupTitleStyle}" Text="Torrents" />
@@ -123,14 +363,25 @@
                 <local:SettingCard Description="More people can connect to you, which often makes torrents faster" Header="Ask the router to let others in">
                     <ToggleSwitch IsOn="{x:Bind ViewModel.TorrentUpnp, Mode=TwoWay}" />
                 </local:SettingCard>
+                <local:SettingCard Description="Asks more servers who has a public torrent. They learn which one you load" Header="More trackers">
+                    <ToggleSwitch AutomationProperties.AutomationId="ExtraTrackers" IsOn="{x:Bind ViewModel.ExtraTrackers, Mode=TwoWay}" />
+                </local:SettingCard>
+                <local:SettingCard
+                    Description="Addresses with one tracker per line, fetched once a day. Each address on its own line"
+                    Header="Lists of trackers"
+                    Visibility="{x:Bind ViewModel.ExtraTrackers, Mode=OneWay}">
+                    <local:FieldBox
+                        x:Name="TrackersBox"
+                        Width="{StaticResource WideFieldWidth}"
+                        AcceptsReturn="True"
+                        AutomationProperties.AutomationId="TrackerLists"
+                        FlowDirection="LeftToRight"
+                        PlaceholderText="https://"
+                        Value="{x:Bind ViewModel.TrackerLists, Mode=TwoWay}" />
+                </local:SettingCard>
 
                 <TextBlock x:Name="BrowserTitle" Style="{StaticResource GroupTitleStyle}" Text="Downloads from the browser" />
-                <Border
-                    Padding="16"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                <Border Style="{StaticResource CardStyle}">
                     <StackPanel Spacing="8">
                         <TextBlock Text="With the extension, downloads that you start in the browser come here by themselves." TextWrapping="Wrap" />
                         <TextBlock Margin="0,8,0,0" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Edge, Chrome, Brave, Vivaldi and Chromium" />

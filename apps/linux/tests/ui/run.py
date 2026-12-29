@@ -5,18 +5,23 @@
     run.py NAME…           only these
     run.py --screenshots DIRECTORY
 
-Needs sway, grim, xkbcli (libxkbcommon), at-spi2-core and python-gobject, and the programs in
-target/debug; `make test-linux-ui` builds them. Everything runs in a folder and a session of its own.
+Needs sway, grim, xkbcli (libxkbcommon), at-spi2-core and python-gobject, for some tests wl-copy, yt-dlp and
+FFmpeg, and the programs in target/debug; `make test-linux-ui` builds them. Everything runs in a folder and a session of its own.
 """
 
 import argparse
 import base64
+import functools
 import hashlib
+import http.server
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -218,6 +223,32 @@ def several_at_once(case):
 
 
 @test
+def undo_leaves_plans_as_they_were(case):
+    case.real_engine()
+    now = time.localtime()
+    minutes = now.tm_hour * 60 + now.tm_min
+    later = int(time.time()) + 6 * 3600
+    case.add("/slow.bin", start_at=later)
+    # These hours begin in two hours, so this one waits for them.
+    closed = {"is_on": True, "days": 0b1111111, "from": (minutes + 120) % 1440, "to": (minutes + 180) % 1440}
+    case.engine.call("settings.update", download_hours=closed)
+    case.add("/changing.bin")
+    view = case.view
+    case.row("changing.bin")
+    view.key("ctrl+a")
+    view.click("Remove", "button")
+    view.find("2 downloads removed")
+    states = lambda: {info["state"] for info in case.engine.downloads().values()}
+    wait_for(lambda: states() == {"paused"}, "the pause")
+    view.click("Undo", "button")
+    wait_for(lambda: states() == {"queued"}, "the place in the queue")
+    time.sleep(1)
+    downloads = case.engine.downloads()
+    assert states() == {"queued"} and downloads["slow.bin"]["start_at"] == later, downloads
+    assert downloads["changing.bin"]["start_at"] is None, downloads
+
+
+@test
 def removing_becomes_final(case):
     case.real_engine()
     case.add("/slow.bin", speed_limit=100_000)
@@ -275,11 +306,11 @@ def another_folder_helps_against_a_locked_one(case):
     wait_for(lambda: case.engine.state("small.bin") == "failed", "the error")
     view.click("small.bin", "list item")
     view.click("Choose Another Folder…", "button")
-    view.find("Choose a Folder")
+    view.find("Move to a Folder")
     time.sleep(0.5)
     view.type(str(other) + "/")
     time.sleep(0.5)
-    view.click("Select", "button")
+    view.click("Move Here", "button")
     wait_for((other / "small.bin").exists, "the file in the other folder")
     assert len(case.engine.call("download.list")) == 1
     assert case.engine.downloads()["small.bin"]["priority"] == "high"
@@ -335,6 +366,8 @@ def a_magnet_link_shows_its_files(case):
     view.input.click(*view.middle(box))
     view.find("4 of 7 files, 691.2 MB")
     view.click("Add", "button")
+    # The scene has this torrent already.
+    view.click("Download Again", "button")
     view.is_gone("Add Download", "dialog")
     added = max(case.engine.call("download.list"), key=lambda info: info["id"])
     assert added["kind"] == "torrent" and added["url"] == MAGNET
@@ -364,12 +397,29 @@ def torrent_files_come_from_the_command_line(case):
     )
     wait_for(lambda: "https://a.test/opened.iso" in text_of(view), "the opened link")
     wrong = subprocess.run(
-        [case.session.programs / "ldm-gtk", "ftp://a.test"],
+        [case.session.programs / "ldm-gtk", "gopher://a.test"],
         env=case.session.environment, timeout=10, capture_output=True, text=True,
     )
-    assert wrong.returncode == 2 and "Neither a web or magnet link" in wrong.stderr, wrong
+    assert wrong.returncode == 2 and "Neither a link nor a torrent file" in wrong.stderr, wrong
     view.click("Add", "button")
     wait_for(lambda: len(case.engine.downloads()) >= 1, "the download")
+
+
+@test
+def what_is_opened_while_the_engine_starts_comes_together(case):
+    slow = case.session.folder / "slow-ldmd"
+    slow.write_text(f'#!/bin/sh\nsleep 3\nexec "{case.session.programs}/ldmd" "$@"\n')
+    slow.chmod(0o755)
+    case.session.environment["LDM_DAEMON"] = str(slow)
+    for name in (b"a", b"b"):
+        (case.session.home / f"{name.decode()}.torrent").write_bytes(TORRENT.replace(b"1:a", b"1:" + name))
+    case.session.start_app("a.torrent")
+    subprocess.run([case.session.programs / "ldm-gtk", "b.torrent", "https://a.test/c.iso"],
+                   env=case.session.environment, cwd=case.session.home, timeout=10, check=True)
+    view = case.view
+    view.find("Files in the Torrents", seconds=15)
+    assert view.is_there("a", "label") and view.is_there("b", "label"), view.names("label")
+    assert "https://a.test/c.iso" in text_of(view)
 
 
 def text_of(view):
@@ -452,14 +502,544 @@ def settings_arrive_at_the_engine(case):
     case.real_engine()
     view = case.view
     view.key("ctrl+comma")
-    view.find("Simultaneous Downloads")
-    view.open_page("Torrents")
+    view.click("Torrents", "list item")
     view.click("Ask the Router to Let Others In", "label")
     wait_for(lambda: case.engine.call("settings.get")["torrent_upnp"], "the setting")
-    view.open_page("Mirrors")
+    view.click("Network", "list item")
     view.click("Use Mirrors", "label")
     wait_for(lambda: not case.engine.call("settings.get")["use_mirrors"], "the setting")
     assert "https://gh-proxy.com" in text_of(view), text_of(view)
+
+
+class Site:
+    """A web server with what the tests need and `ldm-testserver` does not have."""
+
+    def __init__(self, folder, handler=None):
+        handler = functools.partial(handler or QuietHandler, directory=str(folder))
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.address = f"http://127.0.0.1:{self.server.server_port}"
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+class LoginHandler(QuietHandler):
+    """Only for ada, whose password is secret."""
+
+    def do_GET(self):
+        if self.headers.get("Authorization") == "Basic " + base64.b64encode(b"ada:secret").decode():
+            return super().do_GET()
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="files"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def newest(case):
+    return max(case.engine.call("download.list"), key=lambda info: info["id"])
+
+
+@test
+def a_video_is_chosen_by_its_quality(case):
+    case.fake_engine("everyday")
+    view = case.view
+    case.session.resize(1000, 960)
+    view.key("ctrl+n")
+    view.type("https://www.youtube.com/watch?v=aqz-KE-bpKQ")
+    view.find("Big Buck Bunny 60fps 4K – official short film")
+    view.click("Quality", "combo box")
+    view.key("Down", "Down", "Return")
+    view.find("1080p60 · 310.0 MB")
+    view.click("Subtitles", "list item")
+    view.click("Bangla", "check box")
+    view.click("Add", "button")
+    # The scene has this video already.
+    view.click("Download Again", "button")
+    view.is_gone("Add Download", "dialog")
+    added = newest(case)
+    assert added["kind"] == "media", added
+    quality = case.engine.call("download.details", id=added["id"])["media"]["quality"]
+    assert quality == "1080p60", quality
+
+
+@test
+def the_browser_can_have_a_page_looked_at(case):
+    """As "More options in the app" in the extension does, for a site that nobody knows for videos."""
+    case.fake_engine("everyday", "https://talks.example.org/7/opening")
+    view = case.view
+    view.find("Best · 2160p60 HDR · 1.3 GB")
+    # Typed by hand, it takes a click.
+    view.key("Escape", "ctrl+n", "ctrl+a")
+    view.type("https://talks.example.org/8/closing")
+    view.click("Look for a Video")
+    view.find("Best · 2160p60 HDR · 1.3 GB")
+
+
+@test
+def some_videos_of_a_playlist(case):
+    case.fake_engine("everyday")
+    view = case.view
+    case.session.resize(1000, 960)
+    before = len(case.engine.call("download.list"))
+    view.key("ctrl+n")
+    view.type("https://www.youtube.com/watch?v=1&list=demo")
+    view.find("They go into the folder “Compilers, autumn 2026”")
+    view.click("24 videos chosen", "check box")
+    view.find("None of 24 videos chosen")
+    assert not is_enabled(view.find("Add", "button"))
+    view.click("Lecture 2: Optimisation", "list item")
+    view.click("Lecture 4: Types", "check box")
+    view.find("2 of 24 videos chosen")
+    view.click("Add", "button")
+    view.is_gone("Add Download", "dialog")
+    added = case.engine.call("download.list")[before:]
+    assert len(added) == 2, added
+    assert all(info["directory"].endswith("Compilers, autumn 2026") for info in added), added
+
+
+def is_enabled(node):
+    from view import Atspi
+
+    return node.get_state_set().contains(Atspi.StateType.SENSITIVE)
+
+
+@test
+def programs_for_videos_are_fetched_when_asked(case):
+    case.fake_engine("empty")
+    view = case.view
+    case.session.resize(1000, 900)
+    view.key("ctrl+n")
+    view.type("https://www.youtube.com/watch?v=aqz-KE-bpKQ")
+    view.find("Videos need yt-dlp, FFmpeg and QuickJS. All are free and come from their projects on GitHub")
+    assert not case.engine.call("media.tools")["is_ready"]
+    assert not is_enabled(view.find("Add", "button"))
+    view.click("Get Them", "button")
+    view.find("Getting the programs for videos", "progress bar")
+    view.find("Best · 2160p60 HDR · 1.3 GB", seconds=14)
+    view.click("Add", "button")
+    wait_for(lambda: case.engine.downloads(), "the new download")
+
+
+@test
+def a_real_video_from_this_computer(case):
+    """With yt-dlp and FFmpeg, if they are there."""
+    if not (shutil.which("yt-dlp") and shutil.which("ffmpeg")):
+        return
+    folder = case.session.folder / "site"
+    folder.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=640x360:rate=25",
+         "-f", "lavfi", "-i", "sine=duration=2", "-pix_fmt", "yuv420p", "-shortest", str(folder / "clip.mp4")],
+        check=True,
+    )
+    (folder / "talk.html").write_text("<title>A short talk</title><video src=clip.mp4 controls></video>")
+    case.real_engine()
+    view = case.view
+    case.session.resize(1000, 900)
+    view.key("ctrl+n")
+    view.type(Site(folder).address + "/talk.html")
+    view.click("Look for a Video")
+    view.find("A short talk", seconds=40)
+    view.click("Add", "button")
+    info = wait_for(lambda: next((it for it in case.engine.downloads().values() if it["state"] == "completed"), None),
+                    "the video", 40)
+    assert info["kind"] == "media" and info["filename"].endswith(".mp4"), info
+    assert Path(info["directory"], info["filename"]).stat().st_size > 10_000
+
+
+@test
+def one_pattern_stands_for_many_links(case):
+    case.real_engine()
+    view = case.view
+    case.session.resize(1000, 900)
+    view.key("ctrl+n")
+    view.type(case.server + "/[7-9]/{small,plain}.bin")
+    view.click("6 links", "list item")
+    view.click("small.bin", "list item")
+    view.find("5 of 6 links chosen")
+    view.click("Add", "button")
+    view.is_gone("Add Download", "dialog")
+    assert len(case.engine.call("download.list")) == 5
+
+
+@test
+def what_is_in_the_list_already_is_asked_about(case):
+    case.real_engine()
+    view = case.view
+    link = case.server + "/small.bin"
+
+    def add():
+        view.key("ctrl+n", "ctrl+a")
+        view.type(link)
+        view.key("Return")
+
+    add()
+    wait_for(lambda: case.engine.state("small.bin") == "completed", "the download")
+    view.is_gone("Add Download", "dialog")
+    add()
+    view.find("Already in the List")
+    view.click("Show in List", "button")
+    view.is_gone("Add Download", "dialog")
+    assert len(case.engine.call("download.list")) == 1
+    add()
+    view.click("Download Again", "button")
+    wait_for(lambda: len(case.engine.call("download.list")) == 2, "the second download")
+
+
+@test
+def links_of_a_page_go_into_a_folder(case):
+    folder = case.session.folder / "site"
+    folder.mkdir()
+    for name in ("handbook.pdf", "slides.pdf", "photos.zip"):
+        (folder / name).write_bytes(name.encode() * 100)
+    (folder / "index.html").write_text(
+        "<title>Course material</title><a href=handbook.pdf>Handbook</a> <a href=slides.pdf>Slides</a>"
+        "<a href=photos.zip>Photos</a><a href=about.html>About</a>"
+    )
+    case.real_engine()
+    view = case.view
+    view.key("F10")
+    view.click("Links on a Page…")
+    view.type(Site(folder).address + "/")
+    view.key("Return")
+    view.click("Documents 2")
+    view.is_gone("photos.zip", "list item")
+    view.click("None of 4 links chosen", "check box")
+    view.find("2 of 4 links chosen")
+    view.click("Download 2", "button")
+    place = case.session.downloads / "Course material"
+    wait_for(lambda: (place / "handbook.pdf").exists() and (place / "slides.pdf").exists(), "both files")
+
+
+@test
+def names_and_folders_can_be_changed(case):
+    case.real_engine()
+    case.add("/small.bin")
+    wait_for(lambda: case.engine.state("small.bin") == "completed", "the download")
+    view = case.view
+    view.click("small.bin", "list item")
+    view.key("Escape", "F2")
+    view.find("Rename", "button")
+    # The ending stays.
+    view.type("report")
+    view.key("Return")
+    wait_for((case.session.downloads / "report.bin").exists, "the new name")
+    other = case.session.home / "other"
+    other.mkdir()
+    view.click("report.bin", "list item", "right")
+    view.click("Move to Folder…")
+    view.find("Move to a Folder")
+    time.sleep(0.5)
+    view.type(str(other) + "/")
+    time.sleep(0.5)
+    view.click("Move Here", "button")
+    wait_for((other / "report.bin").exists, "the file in the other folder")
+
+
+@test
+def archives_are_unpacked_on_request(case):
+    folder = case.session.folder / "site"
+    folder.mkdir()
+    with zipfile.ZipFile(folder / "photos.zip", "w") as archive:
+        archive.writestr("forest.txt", "trees")
+    case.real_engine()
+    view = case.view
+    case.session.resize(1200, 800)
+    case.engine.call("download.add", url=Site(folder).address + "/photos.zip")
+    wait_for(lambda: case.engine.state("photos.zip") == "completed", "the download")
+    view.click("photos.zip", "list item")
+    view.click("Unpack", "button")
+    view.find("Open Unpacked Folder", "button")
+    assert (case.session.downloads / "photos/forest.txt").read_text() == "trees"
+
+
+@test
+def downloads_can_wait_for_their_time(case):
+    case.real_engine()
+    case.add("/slow.bin", speed_limit=100_000)
+    view = case.view
+    case.row("slow.bin")
+    view.click("slow.bin", "list item", "right")
+    view.click("Start Later…")
+    view.find("Tomorrow") if time.localtime().tm_hour >= 2 else view.find("Today")
+    view.click("Set Time", "button")
+    info = wait_for(lambda: (it := case.engine.downloads()["slow.bin"])["state"] == "queued" and it, "the wait")
+    assert time.localtime(info["start_at"])[3:5] == (2, 0), info["start_at"]
+    view.click("Start Now", "button")
+    wait_for(lambda: case.engine.state("slow.bin") == "downloading", "the start")
+
+
+@test
+def the_queue_can_be_put_in_order(case):
+    case.real_engine(max_concurrent=1)
+    view = case.view
+    for path in ("/slow.bin", "/changing.bin", "/limited.bin"):
+        case.add(path, speed_limit=50_000)
+    wait_for(lambda: case.engine.state("slow.bin") == "downloading", "the start")
+    view.click("limited.bin", "list item")
+    view.key("Escape", "alt+Up")
+    view.find("“limited.bin” starts earlier now")
+    case.engine.call("download.pause", id=case.engine.downloads()["slow.bin"]["id"])
+    wait_for(lambda: case.engine.state("limited.bin") == "downloading", "the start of the next one")
+    assert case.engine.state("changing.bin") == "queued"
+
+
+@test
+def several_are_moved_together(case):
+    case.real_engine()
+    view = case.view
+    names = ("small.bin", "plain.bin")
+    for name in names:
+        case.add("/" + name)
+    wait_for(lambda: all(case.engine.state(name) == "completed" for name in names), "the downloads")
+    other = case.session.home / "other"
+    other.mkdir()
+    case.row("plain.bin")
+    view.key("ctrl+a")
+    view.find("2 Selected")
+    view.click("Move", "button")
+    view.find("Move to a Folder")
+    time.sleep(0.5)
+    view.type(str(other) + "/")
+    time.sleep(0.5)
+    view.click("Move Here", "button")
+    wait_for(lambda: all((other / name).exists() for name in names), "both files in the other folder")
+
+
+@test
+def plans_are_seen_and_can_be_called_off(case):
+    case.fake_engine("everyday")
+    view = case.view
+    view.key("F10")
+    view.click("Slow Mode")
+    view.find("Slow mode is on: at most 1.0")
+    view.click("Turn Off", "button")
+    wait_for(lambda: not case.engine.call("settings.get")["slow_now"], "the end of the slow mode")
+    view.key("F10")
+    view.click("When Everything Is Done")
+    view.click("Shut Down")
+    text = view.find("Shuts down in ").get_name()
+    wait_for(lambda: view.find("Shuts down in ").get_name() != text, "the countdown", 4)
+    view.click("Cancel", "button")
+    view.is_gone("Shuts down in ")
+
+
+@test
+def only_one_kind_of_file(case):
+    case.fake_engine("everyday")
+    view = case.view
+    case.row("blender")
+    view.click("Kind of file: All Kinds")
+    view.click("Documents, 1", "list item")
+    case.row("budget 2026.xlsx")
+    assert not case.has_row("blender")
+    # What is new is seen, whatever it is.
+    view.key("ctrl+n")
+    view.type("https://files.example.org/new.iso")
+    view.key("Return")
+    case.row("blender")
+
+
+@test
+def an_expired_link_gets_a_new_one(case):
+    case.fake_engine("everyday")
+    view = case.view
+    case.session.resize(1240, 900)
+    view.key("ctrl+f")
+    view.type("Invoice")
+    view.click("Invoice archive.zip", "list item")
+    view.find("Get New Link", "button")
+    view.click("Enter New Link…", "button")
+    view.type("https://files.example.org/fresh.zip")
+    view.click("Continue", "button")
+    wait_for(lambda: case.engine.state("Invoice archive.zip") == "downloading", "going on")
+
+
+@test
+def the_page_of_an_expired_link_is_opened(case):
+    """In a browser that only writes down what it was asked for."""
+    opened = case.session.folder / "opened"
+    browser = case.session.folder / "browser"
+    browser.write_text(f'#!/bin/sh\necho "$1" > {opened}\n')
+    browser.chmod(0o755)
+    programs = case.session.home / ".local/share/applications"
+    programs.mkdir(parents=True)
+    (programs / "browser.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Browser\nExec={browser} %u\n"
+        "MimeType=x-scheme-handler/http;x-scheme-handler/https;\n"
+    )
+    (case.session.home / ".config/mimeapps.list").write_text(
+        "[Default Applications]\nx-scheme-handler/http=browser.desktop\nx-scheme-handler/https=browser.desktop\n"
+    )
+    case.fake_engine("everyday")
+    view = case.view
+    case.session.resize(1240, 900)
+    view.key("ctrl+f")
+    view.type("Invoice")
+    view.click("Invoice archive.zip", "list item")
+    view.click("Get New Link", "button")
+    wait_for(opened.exists, "the browser")
+    assert opened.read_text().strip() == "https://accounts.example.org/invoices"
+    view.find("Click the download in the browser")
+    view.click("Stop Waiting", "button")
+    view.find("Get New Link", "button")
+
+
+@test
+def a_login_helps_where_a_server_asks_for_one(case):
+    folder = case.session.folder / "site"
+    folder.mkdir()
+    (folder / "report.pdf").write_bytes(b"numbers" * 1000)
+    case.real_engine(max_retries=0)
+    view = case.view
+    case.session.resize(1200, 800)
+    case.engine.call("download.add", url=Site(folder, LoginHandler).address + "/report.pdf")
+    wait_for(lambda: case.engine.state("report.pdf") == "failed", "the error")
+    view.click("report.pdf", "list item")
+    view.click("Enter Login…", "button")
+    view.find("Login for a Server")
+    # The server is there already.
+    view.type("ada")
+    view.key("Tab")
+    view.type("secret")
+    view.key("Return")
+    wait_for(lambda: case.engine.state("report.pdf") == "completed", "the download")
+    assert "secret" not in case.session.app_log.read_text(errors="replace")
+
+
+@test
+def a_new_link_with_the_real_engine(case):
+    case.real_engine(max_retries=0)
+    view = case.view
+    case.session.resize(1200, 800)
+    case.add("/error-404.bin")
+    wait_for(lambda: case.engine.state("error-404.bin") == "failed", "the error")
+    view.click("error-404.bin", "list item")
+    view.click("Enter New Link…", "button")
+    view.type(case.server + "/small.bin")
+    view.click("Continue", "button")
+    wait_for(lambda: newest(case)["state"] == "completed", "the download")
+
+
+@test
+def settings_are_found_by_their_words(case):
+    case.real_engine()
+    view = case.view
+    view.key("ctrl+comma")
+    view.type("unpack archives")
+    view.click("Unpack Archives", "list item")
+    wait_for(lambda: view.is_there("Delete Unpacked Archives"), "the group of the setting")
+    view.key("space")
+    wait_for(lambda: case.engine.call("settings.get")["unpack"], "the setting")
+
+
+@test
+def a_proxy_and_logins_are_kept(case):
+    case.real_engine()
+    view = case.view
+    case.session.resize(1000, 900)
+    view.key("ctrl+comma")
+    view.click("Network", "list item")
+    view.click("Proxy", "combo box")
+    view.key("Down", "Down", "Return")
+    # Nothing is told to the engine before there is an address.
+    proxy = lambda: case.engine.call("settings.get")["proxy"]
+    assert proxy()["mode"] == "system"
+    view.type("socks5://127.0.0.1:9")
+    # What was typed stays when something else is changed before it is confirmed.
+    view.click("Reach Your Own Network Directly", "label")
+    wait_for(lambda: proxy()["bypass"] == [], "the choice")
+    time.sleep(0.5)
+    assert proxy()["mode"] == "system"
+    view.click("Password (Optional)")
+    view.key("shift+Tab", "shift+Tab", "Return")
+    wait_for(lambda: proxy()["mode"] == "manual", "the proxy")
+    assert proxy()["url"] == "socks5://127.0.0.1:9" and proxy()["bypass"] == [], proxy()
+    view.click("Add Login")
+    view.type("files.example.org")
+    view.key("Tab")
+    view.type("ada")
+    view.key("Tab")
+    view.type("secret")
+    view.key("Return")
+    login = {"host": "files.example.org", "username": "ada"}
+    wait_for(lambda: case.engine.call("logins.list") == [login], "the login")
+    view.find("files.example.org", "list item")
+
+
+@test
+def categories_changed_elsewhere_are_not_lost(case):
+    case.real_engine()
+    view = case.view
+    view.key("ctrl+comma")
+    view.click("Categories", "list item")
+    view.click("Music", "list item")
+    categories = lambda: case.engine.call("settings.get")["categories"]
+    books = {"id": "books", "name": "Books", "folder": "Books", "extensions": ["fb2"]}
+    case.engine.call("settings.update", categories=[*categories(), books])
+    view.find("Books", "list item")
+    view.click("Music", "list item")
+    view.click("Remove Category")
+    wait_for(lambda: "music" not in [it["id"] for it in categories()], "the removal")
+    assert books in categories(), categories()
+
+
+@test
+def passwords_of_addresses_are_hidden(case):
+    case.real_engine()
+    view = case.view
+    case.session.resize(1200, 800)
+    server = case.server.replace("://", "://ada:s3cret@")
+    case.engine.call("download.add", url=server + "/small.bin")
+    case.engine.call("download.add", url=server + "/slow.bin", speed_limit=100_000)
+    view.click("small.bin", "list item")
+    # The engine forgets it once the file is there.
+    view.find(case.server.replace("://", "://ada@") + "/small.bin")
+    view.click("slow.bin", "list item")
+    view.find(case.server.replace("://", "://ada:•••@") + "/slow.bin")
+    assert not [name for name in view.names("label") if "s3cret" in name]
+    if shutil.which("wl-paste"):
+        view.click("Copy Address", "button")
+        copied = subprocess.run(["wl-paste"], env=case.session.environment, capture_output=True, text=True, timeout=10)
+        assert "ada:s3cret@" in copied.stdout, copied
+
+
+@test
+def hours_for_downloads(case):
+    case.real_engine()
+    view = case.view
+    case.session.resize(1000, 900)
+    view.key("ctrl+comma")
+    view.click("Speed and Times", "list item")
+    view.click("Only Download at Certain Times", "label")
+    hours = lambda: case.engine.call("settings.get")["download_hours"]
+    wait_for(lambda: hours()["is_on"], "the hours")
+    view.click("Sunday")
+    wait_for(lambda: hours()["days"] == 0b0111111, "the days")
+
+
+@test
+def copied_links_are_offered_once(case):
+    if not shutil.which("wl-copy"):
+        return
+    case.session.start_server()
+    subprocess.run(["wl-copy", "https://files.example.org/copied.iso"], env=case.session.environment, check=True)
+    case.fake_engine("everyday")
+    view = case.view
+    view.find("Download “copied.iso”?")
+    view.click("Download…", "button")
+    view.find("Add Download", "dialog")
+    assert "https://files.example.org/copied.iso" in text_of(view), text_of(view)
+    view.key("Escape")
+    view.is_gone("Download “copied.iso”?")
+    case.session.close_app()
+    case.session.start_app()
+    case.row("blender")
+    time.sleep(1)
+    assert not view.is_there("Download “copied.iso”?")
 
 
 @test
@@ -480,9 +1060,11 @@ def everything_has_a_name(case):
     view.click("Big Buck Bunny", "list item")
     view.find("Peers")
     check("details")
+    view.key("ctrl+f")
+    view.type("Invoice")
     view.click("Invoice archive.zip", "list item")
     check("details of a failed download")
-    view.key("ctrl+t")
+    view.key("ctrl+f", "Escape", "ctrl+t")
     check("statistics")
     view.key("Escape")
     view.click("Select Several", "button")
@@ -492,10 +1074,60 @@ def everything_has_a_name(case):
     view.click("More Options")
     check("adding")
     view.key("Escape", "ctrl+comma")
-    for page in ("Downloads", "Mirrors", "Torrents"):
-        view.open_page(page)
-        check(f"settings, {page}")
+    for group in ("General", "Downloads", "Speed and Times", "Videos", "Network", "Torrents"):
+        view.click(group, "list item")
+        check(f"settings, {group}")
+    view.click("General", "list item")
+    view.click("Categories", "list item")
+    check("categories")
+    view.key("Escape", "Escape", "F10")
+    view.click("Links on a Page…")
+    view.type("https://a.test/files")
+    view.key("Return")
+    view.find("None of 60 links chosen")
+    check("links on a page")
+    view.key("Escape")
+    view.is_gone("Links on a Page", "dialog")
+    view.key("ctrl+n")
+    view.type("https://www.youtube.com/watch?v=1&list=demo")
+    view.find("24 videos chosen")
+    check("adding a playlist")
     assert not problems, "\n".join(f"{place}: {name}" for place, names in problems.items() for name in names)
+
+
+@test
+def large_text_in_a_narrow_window(case):
+    """The app itself complains if something does not fit."""
+    settings = case.session.home / ".config/gtk-4.0/settings.ini"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(f"[Settings]\ngtk-xft-dpi={96 * 1024 * 3 // 2}\n")
+    case.fake_engine("everyday")
+    view = case.view
+    case.session.resize(360, 760)
+    view.key("ctrl+n")
+    view.type("https://www.youtube.com/watch?v=1&list=demo")
+    view.find("24 videos chosen")
+    view.key("ctrl+a")
+    view.type("https://files.example.org/[001-120].jpg https://www.youtube.com/watch?v=1")
+    view.click("121 links", "list item")
+    view.click("More Options")
+    view.click("Start Later")
+    view.key("Escape", "ctrl+comma")
+    for group in ("General", "Downloads", "Speed and Times", "Videos", "Network", "Torrents"):
+        view.click(group, "list item")
+        view.click("Back", "button")
+    view.key("Escape", "F10")
+    view.click("Links on a Page…")
+    view.type("https://a.test/files")
+    view.key("Return")
+    view.click("None of 60 links chosen", "check box")
+    view.find("Download 60", "button")
+    view.key("Escape")
+    view.is_gone("Links on a Page", "dialog")
+    view.key("ctrl+a")
+    # Their labels are hidden here.
+    for name in ("Resume", "Pause", "Priority", "Move", "Remove"):
+        view.find(name, "button")
 
 
 @test
@@ -510,7 +1142,8 @@ def tab_reaches_everything(case):
         time.sleep(0.08)
         if focused := view.focused():
             reached.add(focused.get_name())
-    for name in ["Add Download", "Search", "Statistics", "Main Menu", "All downloads: ", "All", "Pause", "More Actions"]:
+    for name in ["Add Download", "Search", "Statistics", "Main Menu", "All downloads: ", "All", "Kind of file: ", "Pause",
+                 "More Actions"]:
         assert any((other or "").startswith(name) for other in reached), f"{name} is not among {reached}"
 
 
@@ -579,9 +1212,11 @@ def run_one(name):
 def run_all(names, jobs):
     def run(name):
         started = time.monotonic()
-        result = subprocess.run(
-            [sys.executable, __file__, "--one", name], capture_output=True, text=True, timeout=120
-        )
+        command = [sys.executable, __file__, "--one", name]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(command, 1, "", "It did not end within 120 s.")
         return name, result, time.monotonic() - started
 
     failed = 0

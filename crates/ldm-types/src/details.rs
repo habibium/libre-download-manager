@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::DownloadId;
+use crate::{DownloadId, MediaDetails};
 
 /// Length of [`DownloadDetails::map`].
 pub const MAP_CELLS: usize = 256;
@@ -31,6 +31,7 @@ pub struct DownloadDetails {
     /// What the finished file is compared with, such as `sha256:9f86d0…`.
     pub checksum: Option<String>,
     pub torrent: Option<TorrentDetails>,
+    pub media: Option<MediaDetails>,
 }
 
 /// A connection that is receiving a part of the file.

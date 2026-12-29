@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace LibreDownloadManager.Core;
 
 /// <summary>What the user wants to add, wherever it comes from.</summary>
@@ -8,7 +6,16 @@ public sealed record Offer(IReadOnlyList<string> Links, IReadOnlyList<string> To
 {
     public static readonly Offer Nothing = new([], []);
 
+    /// <summary>There should be a video on the page of the only link, even if nobody can tell by the link.</summary>
+    public bool WantsVideo { get; init; }
+
     public bool IsEmpty => Links.Count == 0 && TorrentPaths.Count == 0;
+
+    /// <summary>For what comes one after the other before anybody could look at it.</summary>
+    public Offer And(Offer other) => new([.. Links.Union(other.Links)], [.. TorrentPaths.Union(other.TorrentPaths)])
+    {
+        WantsVideo = WantsVideo || other.WantsVideo,
+    };
 
     public static Offer FromText(string text) => Nothing with { Links = Core.Links.Find(text) };
 
@@ -24,27 +31,5 @@ public sealed record Offer(IReadOnlyList<string> Links, IReadOnlyList<string> To
     }
 
     /// <summary>The second start passes on its command line as one text.</summary>
-    public static Offer FromCommandLine(string commandLine)
-    {
-        var arguments = new List<string>();
-        var current = new StringBuilder();
-        var isQuoted = false;
-        foreach (var character in commandLine.Append(' '))
-        {
-            if (character == '"')
-            {
-                isQuoted = !isQuoted;
-            }
-            else if (character != ' ' || isQuoted)
-            {
-                current.Append(character);
-            }
-            else if (current.Length > 0)
-            {
-                arguments.Add(current.ToString());
-                current.Clear();
-            }
-        }
-        return FromArguments(arguments);
-    }
+    public static Offer FromCommandLine(string commandLine) => FromArguments(CommandLine.Split(commandLine));
 }

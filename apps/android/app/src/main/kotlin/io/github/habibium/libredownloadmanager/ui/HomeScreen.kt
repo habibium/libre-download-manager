@@ -51,8 +51,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.habibium.libredownloadmanager.App
-import io.github.habibium.libredownloadmanager.DownloadItem
+import io.github.habibium.libredownloadmanager.Downloads
 import io.github.habibium.libredownloadmanager.R
+import io.github.habibium.libredownloadmanager.engine.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -69,6 +70,12 @@ fun HomeScreen(app: App, requested: ULong?, onRequestDone: () -> Unit, notificat
     var page by rememberSaveable { mutableStateOf(Page.Downloads) }
     var shownId by rememberSaveable { mutableStateOf<Long?>(null) }
     var selecting by remember { mutableStateOf(false) }
+    var group by rememberSaveable { mutableStateOf<SettingsGroup?>(null) }
+    var readsPage by rememberSaveable { mutableStateOf(false) }
+    actions.showSettings = {
+        page = Page.Settings
+        group = it
+    }
     val items by app.downloads.items.collectAsState()
     val shown = items.find { it.id.toLong() == shownId }
     val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
@@ -86,7 +93,8 @@ fun HomeScreen(app: App, requested: ULong?, onRequestDone: () -> Unit, notificat
     ShowMessages(app, actions)
     Questions(app, actions)
 
-    val covered = page == Page.Downloads && shown != null && !twoPanes
+    val coveredByDetails = page == Page.Downloads && shown != null && !twoPanes
+    val covered = coveredByDetails || readsPage
     Box(Modifier.fillMaxSize().background(pageColor)) {
         Row(Modifier.fillMaxSize()) {
             if (wide) Box(if (covered) Modifier.clearAndSetSemantics {} else Modifier) { Rail(page) { page = it } }
@@ -109,6 +117,7 @@ fun HomeScreen(app: App, requested: ULong?, onRequestDone: () -> Unit, notificat
                                         covered = covered,
                                         onShow = { shownId = it.toLong() },
                                         onStatistics = { page = Page.Statistics },
+                                        onPageLinks = { readsPage = true },
                                         onSelecting = { selecting = it },
                                     )
                                 }
@@ -119,7 +128,7 @@ fun HomeScreen(app: App, requested: ULong?, onRequestDone: () -> Unit, notificat
                                 }
                             }
                             Page.Statistics -> StatisticsScreen(app, actions)
-                            Page.Settings -> SettingsScreen(app, actions, notificationsOn)
+                            Page.Settings -> SettingsScreen(app, actions, notificationsOn, group) { group = it }
                         }
                     }
                 }
@@ -127,13 +136,17 @@ fun HomeScreen(app: App, requested: ULong?, onRequestDone: () -> Unit, notificat
                 if (!wide && !selecting) Bar(page) { page = it }
             }
         }
-        DetailsPage(shown.takeIf { covered }, onClose = { shownId = null }) { item ->
+        CoveringPage(shown.takeIf { coveredByDetails }, key = shown?.id, onClose = { shownId = null }) { item ->
             DetailsScreen(app, item, actions, beside = false, onClose = { shownId = null })
         }
+        CoveringPage(Unit.takeIf { readsPage }, key = Unit, onClose = { readsPage = false }) {
+            PageLinksScreen(app, onClose = { readsPage = false })
+        }
     }
-    BackHandler(page == Page.Downloads && twoPanes && shown != null) { shownId = null }
-    // Leads back to the downloads before the app closes.
-    BackHandler(page != Page.Downloads) { page = Page.Downloads }
+    BackHandler(page == Page.Downloads && twoPanes && shown != null && !readsPage) { shownId = null }
+    // Leads back to the downloads before the app closes, but first out of a group of settings.
+    val inGroup = page == Page.Settings && group != null && !twoPanes
+    BackHandler(page != Page.Downloads && !inGroup && !readsPage) { page = Page.Downloads }
 }
 
 private fun paneWidth(window: Dp): Dp = (window * 0.48f).coerceAtMost(560.dp)
@@ -163,9 +176,9 @@ private fun Rail(page: Page, onSelect: (Page) -> Unit) = WideNavigationRail {
     }
 }
 
-/** Lies over the list, and follows the finger while it goes back. */
+/** Lies over everything else while there is an [item], and follows the finger while it goes back. */
 @Composable
-private fun DetailsPage(item: DownloadItem?, onClose: () -> Unit, content: @Composable (DownloadItem) -> Unit) {
+private fun <T : Any> CoveringPage(item: T?, key: Any?, onClose: () -> Unit, content: @Composable (T) -> Unit) {
     val back = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     // Stays until the page has moved away.
@@ -180,7 +193,7 @@ private fun DetailsPage(item: DownloadItem?, onClose: () -> Unit, content: @Comp
             throw cancelled
         }
     }
-    if (item != null) LaunchedEffect(item.id) { back.snapTo(0f) }
+    if (item != null) LaunchedEffect(key) { back.snapTo(0f) }
     AnimatedVisibility(
         item != null,
         enter = slideInHorizontally { it / 4 } + fadeIn(),

@@ -2,6 +2,7 @@ import { showAccepted } from "./badge.js";
 import { cookiesFor } from "./cookies.js";
 import { isReleaseFile } from "./github.js";
 import { addDownload, discardDownload } from "./host.js";
+import { wasKept } from "./kept-clicks.js";
 import { wantsCapture } from "./settings.js";
 
 const REQUEST_MEMORY_MS = 60_000;
@@ -61,7 +62,9 @@ async function takeOver(item, response) {
   try {
     const size = item.totalBytes > 0 ? item.totalBytes : undefined;
     const filename = item.filename.split(/[\\/]/).pop();
-    if (!(await wantsCapture(size, filename))) return;
+    if (wasKept([withoutFragment(item.url), withoutFragment(finalUrl(item))])) return;
+    const addresses = [item.url, finalUrl(item), response.initiator, item.referrer];
+    if (!(await wantsCapture({ size, filename, addresses }))) return;
 
     const url = isReleaseFile(item.url) ? item.url : finalUrl(item);
     // The engine rejects a wrong length, or a web page in place of a file whose name says

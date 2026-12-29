@@ -27,7 +27,7 @@ impl Paths {
     /// `LDM_STATE_DIR` and `LDM_SOCKET` override the defaults, e.g. for tests.
     #[cfg(not(windows))]
     pub fn from_env() -> Self {
-        let state_dir = dir_from("LDM_STATE_DIR").unwrap_or_else(|| state_home().join(APP));
+        let state_dir = dir_from("LDM_STATE_DIR").unwrap_or_else(default_state_dir);
         let socket = dir_from("LDM_SOCKET").unwrap_or_else(|| match runtime_dir() {
             // An isolated state directory must not end up talking to the regular engine.
             Some(runtime) if env::var_os("LDM_STATE_DIR").is_none() => runtime.join(APP).join("engine.sock"),
@@ -36,9 +36,23 @@ impl Paths {
         Self { socket, state_dir }
     }
 
+    /// Those of the user, and not of a test or a script. Clients also name the usual folder when they start
+    /// the engine, so a variable alone does not say anything.
+    pub fn are_regular(&self) -> bool {
+        self.state_dir == default_state_dir()
+    }
+
     pub fn log_file(&self) -> PathBuf {
         self.state_dir.join("engine.log")
     }
+}
+
+#[cfg(windows)]
+use windows::default_state_dir;
+
+#[cfg(not(windows))]
+fn default_state_dir() -> PathBuf {
+    state_home().join(APP)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

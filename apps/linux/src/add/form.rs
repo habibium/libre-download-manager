@@ -5,10 +5,12 @@ use adw::subclass::prelude::*;
 use gtk::{gdk, glib};
 use ldm_ipc::types::Settings;
 
-use super::{AddDialog, CHECKSUM, MIRRORS, WIDTH};
+use super::{AddDialog, CHECKSUM, MIRRORS, Many, WIDTH};
 use crate::menus::{PRIORITIES, priority_label};
 use crate::preferred_width::PreferredWidth;
 use crate::speed::SpeedLimit;
+use crate::times::Moment;
+use crate::video::VideoSection;
 use crate::widgets::{give_natural_height, spin_row};
 use crate::{folder, links};
 
@@ -34,6 +36,12 @@ impl AddDialog {
         imp.error.add_css_class("error");
         imp.error.set_visible(false);
 
+        imp.note.set_wrap(true);
+        imp.note.set_xalign(0.0);
+        imp.note.set_margin_top(6);
+        imp.note.set_css_classes(&["caption", "dimmed"]);
+        imp.note.set_visible(false);
+
         let open = gtk::Button::builder()
             .label("Torrent _File…")
             .use_underline(true)
@@ -47,11 +55,13 @@ impl AddDialog {
         ));
         let links_group = adw::PreferencesGroup::builder()
             .title("Links")
-            .description("Web or magnet links, each on its own line")
+            .description("Files, videos or torrents, each link on its own line")
             .header_suffix(&open)
             .build();
         links_group.add(&links_frame);
         links_group.add(&imp.error);
+        links_group.add(&imp.note);
+        self.build_answers();
         imp.torrents_group.set_title("Files in the Torrent");
         imp.torrents_group.set_visible(false);
 
@@ -64,7 +74,16 @@ impl AddDialog {
         imp.form.set_margin_bottom(18);
         imp.form.set_margin_start(12);
         imp.form.set_margin_end(12);
-        for group in [&links_group, &imp.torrents_group, &file_group, &options_group] {
+        let groups = [
+            &links_group,
+            &imp.look,
+            &self.video().root,
+            &imp.many.get().unwrap().root,
+            &imp.torrents_group,
+            &file_group,
+            &options_group,
+        ];
+        for group in groups {
             imp.form.append(group);
         }
 
@@ -82,6 +101,32 @@ impl AddDialog {
         self.set_default_widget(Some(&imp.add_button));
         self.set_focus(Some(&imp.links));
         self.accept_drops();
+    }
+
+    /// What can appear once it is known what the links are.
+    fn build_answers(&self) {
+        let imp = self.imp();
+        let changed = glib::clone!(
+            #[weak(rename_to = dialog)]
+            self,
+            move || dialog.refresh()
+        );
+        let video = VideoSection::new(imp.engine.get().unwrap(), changed.clone());
+        video.set_settings(&self.settings().media);
+        let _ = imp.video.set(video);
+        let _ = imp.many.set(Many::new(changed));
+        let look = adw::ButtonRow::builder()
+            .title("_Look for a Video")
+            .use_underline(true)
+            .start_icon_name("video-x-generic-symbolic")
+            .build();
+        look.connect_activated(glib::clone!(
+            #[weak(rename_to = dialog)]
+            self,
+            move |_| dialog.look_for_video()
+        ));
+        imp.look.add(&look);
+        imp.look.set_visible(false);
     }
 
     fn set_up_links(&self) {
@@ -130,6 +175,9 @@ impl AddDialog {
             ),
         );
         folder_row.set_subtitle(&folder::display(&settings.download_dir));
+        if settings.sort_into_folders {
+            folder_row.set_title("Folder, Sorted by Category");
+        }
         imp.priority.set_title("Priority");
         imp.priority.set_subtitle("High ones start first and get most of a limited speed");
         imp.priority.set_model(Some(&gtk::StringList::new(&PRIORITIES.map(priority_label))));
@@ -166,8 +214,28 @@ impl AddDialog {
             self,
             move |_| dialog.mirrors_changed()
         ));
+        imp.unpack.set_title("Unpack When Finished");
+        imp.unpack.set_subtitle("Archives, into a folder next to them");
+        imp.unpack.set_active(settings.unpack);
+        imp.later.set_title("Start Later");
+        let moment = Moment::new();
+        for row in [moment.day.upcast_ref::<gtk::Widget>(), moment.time.upcast_ref()] {
+            imp.later.bind_property("active", row, "visible").sync_create().build();
+        }
         imp.paused.set_title("Start Paused");
         imp.paused.set_subtitle("Waits in the list until you resume it");
+        // Each of them says when it starts.
+        for (row, other) in [(&imp.later, &imp.paused), (&imp.paused, &imp.later)] {
+            row.connect_active_notify(glib::clone!(
+                #[weak]
+                other,
+                move |row| {
+                    if row.is_active() {
+                        other.set_active(false);
+                    }
+                }
+            ));
+        }
 
         imp.options.set_title("More Options");
         imp.options.add_row(&imp.name);
@@ -176,7 +244,12 @@ impl AddDialog {
         imp.options.add_row(&speed.value);
         imp.options.add_row(&imp.checksum);
         imp.options.add_row(&imp.mirrors);
+        imp.options.add_row(&imp.unpack);
+        imp.options.add_row(&imp.later);
+        imp.options.add_row(&moment.day);
+        imp.options.add_row(&moment.time);
         imp.options.add_row(&imp.paused);
+        let _ = imp.moment.set(moment);
         let group = adw::PreferencesGroup::new();
         group.add(&imp.options);
         let _ = imp.connections.set(connections);

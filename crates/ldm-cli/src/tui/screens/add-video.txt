@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings
+
+  ╭─ Add download ───────────────────────────────────────────────────────────╮
+  │ Links         https://v.example/watch?v=1                                │
+  │                                                                          │
+  │               Big Buck Bunny                                             │
+  │               Blender · Example · 10 min                                 │
+  │                                                                          │
+  │ Quality       ‹ 1080p60 · 310.0 MB ›                                     │
+  │               [x] Plays everywhere (MP4)                                 │
+  │ Subtitles     bn ▸                                                       │
+  │ Folder        /home/ada/Downloads                                        │
+  │ File name     Its title                                                  │
+  │ Priority      ‹ Normal ›                                                 │
+  │                                                                          │
+  │ ▸ More options                                                           │
+  │                                                                          │
+  │                                                                          │
+  │ [ Add ]  [ Cancel ]                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+ Enter Add  Tab Next field  Esc Cancel

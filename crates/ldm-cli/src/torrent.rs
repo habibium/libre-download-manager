@@ -153,6 +153,14 @@ impl Selection {
         }
     }
 
+    /// Counted from one.
+    pub fn has(&self, number: usize) -> bool {
+        match self {
+            Self::All => true,
+            Self::Numbers(numbers) => u32::try_from(number).is_ok_and(|number| numbers.contains(&number)),
+        }
+    }
+
     /// Fails for numbers that no file has.
     pub fn indexes_in(&self, files: &[TorrentFile]) -> Result<Vec<u32>, String> {
         let known: BTreeSet<u32> = files.iter().map(|file| file.index).collect();

@@ -3,10 +3,11 @@ package io.github.habibium.libredownloadmanager
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadState
 import io.github.habibium.libredownloadmanager.engine.EngineEvent
-import io.github.habibium.libredownloadmanager.engine.Settings
+import io.github.habibium.libredownloadmanager.engine.EngineStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,12 +15,11 @@ import org.junit.Test
 class DownloadListTest {
     private val ended = mutableListOf<Download>()
     private val obsolete = mutableListOf<ULong>()
-    private val list = DownloadList(ended::add, obsolete::add)
+    private var now = 1000uL
+    private val list = DownloadList(ended::add, obsolete::add) { now }
 
     private fun snapshot(vararg downloads: Download) =
-        list.receive(EngineEvent.Snapshot(downloads.toList(), settings))
-
-    private val settings = Settings("/", 8u, 3u, 0u, 8u, true, emptyList(), 0u, 100u, 0u, false)
+        list.receive(EngineEvent.Snapshot(downloads.toList(), sampleSettings, freeStatus))
 
     private fun names() = list.items.value.map { it.info.filename }
 
@@ -64,6 +64,68 @@ class DownloadListTest {
         list.receive(EngineEvent.Added(download(3)))
         list.receive(EngineEvent.Removed(3u))
         assertFalse(list.busy.value)
+    }
+
+    @Test
+    fun whatIsPlannedIsNoWorkUntilItsTimeComes() {
+        val planned = download(1, state = DownloadState.QUEUED).copy(startAt = 2000u)
+        snapshot(planned, download(2, state = DownloadState.QUEUED).copy(startAt = 3000u))
+        assertFalse(list.busy.value)
+        assertEquals(2000uL, list.nextStart.value)
+        now = 2000uL
+        list.lookAtClock()
+        assertTrue(list.busy.value)
+        assertEquals(3000uL, list.nextStart.value)
+        list.receive(EngineEvent.Updated(download(1, state = DownloadState.COMPLETED)))
+        assertFalse(list.busy.value)
+    }
+
+    @Test
+    fun outsideOfTheHoursOnlyWhatRunsAnywayIsWork() {
+        snapshot(download(1, state = DownloadState.QUEUED))
+        list.receive(EngineEvent.StatusChanged(EngineStatus(waitsUntil = 5000u, isSlow = false)))
+        assertFalse(list.busy.value)
+        assertEquals(5000uL, list.nextStart.value)
+        list.receive(EngineEvent.Updated(download(1, state = DownloadState.DOWNLOADING)))
+        assertTrue(list.busy.value)
+        assertNull(list.nextStart.value)
+    }
+
+    @Test
+    fun aChangedPlanOrNameIsMoreThanProgress() {
+        snapshot(download(1, state = DownloadState.QUEUED))
+        for (changed in listOf<(Download) -> Download>({ it.copy(startAt = 2000u) }, { it.copy(category = "video") }, { it.copy(needsNewLink = true) })) {
+            val before = list.items.value
+            list.receive(EngineEvent.Updated(changed(before.single().info)))
+            assertNotSame(before, list.items.value)
+        }
+    }
+
+    @Test
+    fun unpackingOrMovingAFinishedFileIsNoNewEnd() {
+        val done = download(1, state = DownloadState.COMPLETED)
+        snapshot(done)
+        list.receive(EngineEvent.Updated(done.copy(state = DownloadState.PROCESSING, hasFile = false, canPause = true)))
+        list.receive(EngineEvent.Updated(done.copy(state = DownloadState.PROCESSING, hasFile = false, canPause = true, downloaded = 5u)))
+        assertTrue(list.busy.value)
+        list.receive(EngineEvent.Updated(done))
+        assertEquals(emptyList<ULong>(), obsolete)
+        assertTrue(ended.isEmpty())
+        // Joining picture and sound comes before the end.
+        list.receive(EngineEvent.Added(download(2)))
+        list.receive(EngineEvent.Updated(download(2, state = DownloadState.PROCESSING)))
+        list.receive(EngineEvent.Updated(download(2, state = DownloadState.COMPLETED)))
+        assertEquals(listOf(2uL), ended.map { it.id })
+    }
+
+    @Test
+    fun categoriesNarrowTheListDown() {
+        snapshot(download(1, filename = "a.mp4").copy(category = "video"), download(2, filename = "b.zip").copy(category = "archive"), download(3))
+        val items = list.items.value
+        assertEquals(listOf("a.mp4"), items.matching(Filter.All, "", "video").map { it.info.filename })
+        assertEquals(3, items.matching(Filter.All, "").size)
+        assertEquals(listOf("video", "archive"), sampleSettings.categories.usedBy(items).map { it.id })
+        assertTrue(sampleSettings.categories.usedBy(emptyList()).isEmpty())
     }
 
     @Test

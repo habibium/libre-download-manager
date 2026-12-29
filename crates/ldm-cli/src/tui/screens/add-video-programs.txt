@@ -1,0 +1,24 @@
+  Downloads   Statistics   Settings
+
+
+  ╭─ Add download ───────────────────────────────────────────────────────────╮
+  │ Links         https://v.example/watch?v=1                                │
+  │                                                                          │
+  │               Videos need yt-dlp and FFmpeg. Both are free and come from │
+  │               their projects on GitHub (72.0 MB).                        │
+  │                                                                          │
+  │               [ Get them, 72.0 MB ]                                      │
+  │                                                                          │
+  │ Folder        /home/ada/Downloads                                        │
+  │ File name     As the server names it                                     │
+  │ Priority      ‹ Normal ›                                                 │
+  │                                                                          │
+  │ ▸ More options                                                           │
+  │                                                                          │
+  │                                                                          │
+  │ [ Add ]  [ Cancel ]                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+ Enter Add  Tab Next field  Alt+Enter New line  Esc Cancel

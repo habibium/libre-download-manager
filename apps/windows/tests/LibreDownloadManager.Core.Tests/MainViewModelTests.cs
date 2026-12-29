@@ -242,6 +242,37 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Undo_leaves_what_was_waiting_in_the_queue_with_its_time()
+    {
+        main.Receive(Snapshot(Info(1), Info(2) with { StartAt = 4_000_000_000 }));
+        await main.RunAsync([Row(1), Row(2)], DownloadCommand.Remove);
+        main.Undo();
+        await Eventually.True(() => engine.Calls.Count == 6);
+        var times = engine.Calls.Skip(2).Select(call => (StartAtParams)call.Params!).ToLookup(sent => sent.Id, sent => sent.StartAt);
+        // The engine leaves it paused without a time to come.
+        Assert.All(times, sent => Assert.True(sent.First() > DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        Assert.Equal((null, 4_000_000_000), (times[1].Last(), times[2].Last()));
+        Assert.DoesNotContain("download.resume", engine.Commands);
+    }
+
+    [Fact]
+    public async Task What_comes_before_the_engine_answers_is_offered_together()
+    {
+        await main.OpenAddDialogAsync(new Offer(["https://a.test/1.zip"], []));
+        await main.OpenAddDialogAsync(new Offer(["https://a.test/1.zip", "https://a.test/2.zip"], []) { WantsVideo = true });
+        await main.OpenAddDialogAsync(Offer.Nothing);
+        string? offered = null;
+        shell.WhileAdding = dialog =>
+        {
+            offered = dialog.Text;
+            return Task.CompletedTask;
+        };
+        main.Receive(Snapshot());
+        await Eventually.True(() => offered is not null);
+        Assert.Equal("https://a.test/1.zip\nhttps://a.test/2.zip", offered);
+    }
+
+    [Fact]
     public async Task A_removal_becomes_final_with_the_next_one_or_the_end_of_the_app()
     {
         main.Receive(Snapshot(Info(1, Completed), Info(2, Completed)));
@@ -319,17 +350,15 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Another_folder_means_another_download()
+    public async Task Another_folder_helps_a_download_that_cannot_be_saved()
     {
-        main.Receive(Snapshot(Info(1, Failed) with { Priority = Priority.High }));
-        engine.Answer = (method, _) => Task.FromResult<object>(method == "download.add" ? Info(2) : new Empty());
+        main.Receive(Snapshot(Info(1, Failed)));
         await main.RunAsync([Row(1)], DownloadCommand.ChooseFolder);
         Assert.Empty(engine.Calls);
         shell.Folder = folder;
         await main.RunAsync([Row(1)], DownloadCommand.ChooseFolder);
-        Assert.Equal(["download.add", "download.remove"], engine.Commands);
-        var request = Assert.IsType<AddRequest>(engine.Calls[0].Params);
-        Assert.Equal((folder, "1.iso", Priority.High), (request.Directory, request.Filename, request.Priority));
+        Assert.Equal(
+            [("download.relocate", new RelocateParams(1, Directory: folder)), ("download.resume", new IdParams(1))], engine.Calls);
     }
 
     [Fact]

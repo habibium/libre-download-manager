@@ -77,6 +77,7 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         noticeTimer.Tick += (_, _) => Notice.IsOpen = false;
 
         viewModel.PropertyChanged += FollowSettings;
+        Activated += OfferClipboard;
         VisibilityChanged += (_, change) => viewModel.IsVisible = change.Visible;
         Closed += (_, _) => Finish();
         Listen();
@@ -197,6 +198,7 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         [
             new(VirtualKey.N, control, AddDownload),
             new(VirtualKey.O, control, AddTorrentFiles),
+            new(VirtualKey.L, control, () => _ = viewModel.OpenPageLinksAsync()),
             new(VirtualKey.V, control, Paste, IsForText: true),
             new(VirtualKey.Z, control, viewModel.Undo, () => viewModel.CanUndo, IsForText: true),
             new(VirtualKey.F, control, () => { ClosePage(); Downloads.FocusSearch(); }),
@@ -286,6 +288,15 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
     private async void Paste() =>
         viewModel.Take(await Dropped.ReadAsync(Clipboard.GetContent()), "There is no link in the clipboard");
 
+    /// <summary>Only when the window gets the focus. Nobody is watched in the background.</summary>
+    private async void OfferClipboard(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated && viewModel.OffersClipboard && dialogTurn.CurrentCount > 0)
+        {
+            await viewModel.OfferClipboardAsync(await Dropped.ReadClipboardTextAsync());
+        }
+    }
+
     private void Root_DragOver(object sender, DragEventArgs e) => Dropped.Welcome(e, dialogTurn.CurrentCount > 0);
 
     private async void Root_Drop(object sender, DragEventArgs e)
@@ -312,6 +323,12 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
 
     public void ShowBrowserHelp() => ShowSettings()?.ShowBrowserHelp();
 
+    public void ShowPlanSettings() => ShowSettings()?.ShowPlans();
+
+    public void ShowVideoPrograms() => ShowSettings()?.ShowVideoPrograms();
+
+    public void ShowProxySettings() => ShowSettings()?.ShowNetwork();
+
     /// <summary>Null until the settings are known.</summary>
     private SettingsPage? ShowSettings()
     {
@@ -323,7 +340,7 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         {
             return null;
         }
-        var opened = new SettingsPage(new SettingsViewModel(engine, this, settings), this);
+        var opened = new SettingsPage(new SettingsViewModel(engine, this, settings, memory), this);
         Show(opened);
         return opened;
     }
@@ -468,7 +485,77 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         return (await picker.PickSingleFolderAsync())?.Path;
     }
 
+    public async Task<string?> PickProgramAsync()
+    {
+        var picker = new FileOpenPicker(AppWindow.Id) { CommitButtonText = "Choose" };
+        foreach (var type in (ReadOnlySpan<string>)[".exe", ".cmd", ".bat"])
+        {
+            picker.FileTypeFilter.Add(type);
+        }
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
+    public async Task<string?> AskTextAsync(TextQuestion question)
+    {
+        var box = new TextBox
+        {
+            Header = question.Label,
+            Text = question.Text,
+            PlaceholderText = question.Placeholder,
+            IsSpellCheckEnabled = false,
+            MinWidth = 300,
+            FlowDirection = question.IsLink ? FlowDirection.LeftToRight : Root.FlowDirection,
+        };
+        AutomationProperties.SetAutomationId(box, "Answer");
+        var dialog = new ContentDialog
+        {
+            Title = question.Title,
+            Content = box,
+            PrimaryButtonText = question.Accept,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        Judge();
+        box.TextChanged += (_, _) => Judge();
+        dialog.Opened += (_, _) =>
+        {
+            box.Focus(FocusState.Programmatic);
+            box.Select(0, question.SelectedLength);
+        };
+        return await ShowAsync(dialog) == ContentDialogResult.Primary ? box.Text : null;
+
+        void Judge()
+        {
+            var problem = question.Problem(box.Text);
+            dialog.IsPrimaryButtonEnabled = problem is null;
+            box.Description = problem is not null && box.Text.Length > 0 ? problem : question.Hint;
+        }
+    }
+
+    public async Task<bool> AskMomentAsync(string filename, MomentViewModel moment)
+    {
+        var content = new StackPanel { Spacing = 16 };
+        content.Children.Add(new TextBlock { Text = filename, TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(new MomentEditor { ViewModel = moment });
+        return await ShowAsync(new ContentDialog
+        {
+            Title = "Start later",
+            Content = content,
+            PrimaryButtonText = "Apply",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        }) == ContentDialogResult.Primary;
+    }
+
     public Task ShowAddDialogAsync(AddViewModel add) => ShowAsync(new AddDialog(add, PickTorrentsAsync));
+
+    public Task ShowPageLinksAsync(PageLinksViewModel links) => ShowAsync(new PageDialog(links));
+
+    public async Task<bool> EditCategoryAsync(CategoryDraft category) =>
+        await ShowAsync(new CategoryDialog(category)) == ContentDialogResult.Primary;
+
+    public async Task<bool> EditLoginAsync(LoginDraft login) =>
+        await ShowAsync(new LoginDialog(login)) == ContentDialogResult.Primary;
 
     public void Show(Notice? notice)
     {
@@ -504,6 +591,8 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
 
     public bool CopyText(string text)
     {
+        // It is no news to somebody who has copied it here.
+        viewModel.IgnoreClipboard(text);
         try
         {
             var package = new DataPackage();

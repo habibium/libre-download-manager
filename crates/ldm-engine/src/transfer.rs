@@ -4,7 +4,7 @@ mod check;
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,14 +20,14 @@ use crate::limiter::Limiter;
 use crate::mirrors::{Lead, Scout};
 use crate::segments::{Next, Segments, Taker, UNKNOWN_END, without};
 use crate::source::{
-    Source, accepts_ranges, content_length, content_range, permanent, status_fault, total_length, transient,
-    unsatisfied_total,
+    Source, accepts_ranges, content_length, content_range, is_refusal, permanent, status_fault, total_length,
+    transient, unsatisfied_total,
 };
 use crate::sources::{Lane, Situation};
 use crate::store::{Published, Remote};
 use crate::transport::Response;
 use crate::worker::{Fault, Session, Shared, blocking, stopped};
-use crate::{disk, filename};
+use crate::{disk, filename, links};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(300);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
@@ -42,6 +42,8 @@ const ORIGIN_PATIENCE: Duration = Duration::from_secs(5);
 const MIRROR_PATIENCE: Duration = Duration::from_secs(20);
 /// How often one run may start over because the server does not stick to one file.
 const MAX_RESTARTS: u32 = 3;
+/// The beginning of a file, which tells whether it is a web page.
+const SNIFFED: u64 = 2048;
 
 pub(crate) enum Outcome {
     Completed,
@@ -150,6 +152,7 @@ impl Transfer {
                 }
                 Fault::Net { error, .. } => {
                     if !error.transient {
+                        self.note_refusal();
                         return Outcome::Failed(error.message);
                     }
                     if self.is_resumable() && self.shared.received.load(Ordering::Relaxed) > before {
@@ -168,6 +171,16 @@ impl Transfer {
                     }
                 }
             }
+        }
+    }
+
+    /// The download has just failed. Another address helps if this one has worked before, or was only made
+    /// for a while.
+    fn note_refusal(&self) {
+        if self.shared.is_refused.load(Ordering::Relaxed) {
+            self.handle.record(|record| {
+                record.link.needs_new = self.remote.is_some() || links::is_signed(&record.url);
+            });
         }
     }
 
@@ -566,6 +579,8 @@ impl Transfer {
         // `open` asks such a server again, for the whole file.
         let unknown_total = response.status == 206 && total_length(&response).is_none();
         if self.remote.as_ref().is_some_and(|remote| remote.is_replaced_by_message(&response)) {
+            // Such as a login page, or one that says that the link has expired.
+            self.shared.is_refused.store(true, Ordering::Relaxed);
             Err(permanent("the server returned a web page instead of the file").into())
         } else if expected.is_some() && total_length(&response) != expected && !unknown_total {
             Err(permanent("the server now offers a different file").into())
@@ -576,11 +591,13 @@ impl Transfer {
 
     async fn request(&self, range: Option<(u64, u64)>, if_range: Option<&str>) -> Result<Response, Fault> {
         let mut stop = self.stop.clone();
-        tokio::select! {
-            () = stopped(&mut stop) => Err(Fault::Stopped),
-            response = self.source.get(range, if_range) => Ok(response?),
-            () = self.mirrors_lose_patience() => Err(transient("the server does not respond").into()),
-        }
+        let response = tokio::select! {
+            () = stopped(&mut stop) => return Err(Fault::Stopped),
+            response = self.source.get(range, if_range) => response,
+            () = self.mirrors_lose_patience() => Err(transient("the server does not respond")),
+        };
+        self.shared.is_refused.store(response.as_ref().is_ok_and(is_refusal), Ordering::Relaxed);
+        Ok(response?)
     }
 
     /// The next request starts from zero. What the server said about the file
@@ -642,10 +659,11 @@ impl Transfer {
     /// Settles the file name. The state knows about the partial file before it
     /// exists, otherwise a crash in between would leave it behind.
     async fn create_part(&self, suggested: String) -> Result<File, Fault> {
-        let (directory, wanted) = self.handle.record(|record| {
-            let wanted = if record.filename_fixed { record.filename.clone() } else { suggested };
-            (record.directory.clone(), wanted)
+        let wanted = self.handle.record(|record| match record.filename_fixed {
+            true => record.filename.clone(),
+            false => suggested,
         });
+        let directory = self.handle.settle_directory(&wanted);
         let mut number = 0;
         loop {
             let (folder, name) = (directory.clone(), wanted.clone());
@@ -683,21 +701,28 @@ impl Transfer {
         });
         self.check().await?;
         let file = self.file.clone().expect("a finished download has a file");
-        let (part, directory, wanted) = self.handle.record(|record| {
+        let (part, directory, name) = self.handle.record(|record| {
             (record.part_path().expect("a partial file"), record.directory.clone(), record.filename.clone())
         });
-        let (url, referrer) =
-            self.handle.record(|record| (record.url.clone(), record.referrer().map(str::to_owned)));
+        let (url, referrer) = self.handle.record(|record| (record.url.clone(), record.link.page.clone()));
         let path = part.clone();
-        blocking(move || disk::complete(&file, &path, &url, referrer.as_deref())).await?;
+        let promises_file = links::promises_file(&url, &name);
+        let is_page = blocking(move || {
+            disk::complete(&file, &path, &url, referrer.as_deref())?;
+            Ok(promises_file && starts_like_page(&path))
+        });
+        let is_page = is_page.await?;
+        self.handle.record(|record| record.link.is_page = is_page);
+        // Somebody may have changed it until here, but not once `finalizing` is set.
+        let wanted = self.handle.record(|record| {
+            record.finalizing = true;
+            record.filename.clone()
+        });
         let mut number = 0;
         let renamed = loop {
             // Saved before renaming, so that `recover` finds the file after a crash.
             let name = filename::numbered(&wanted, number);
-            self.handle.record(|record| {
-                record.finalizing = true;
-                record.filename = name.clone();
-            });
+            self.handle.record(|record| record.filename = name.clone());
             let _ = self.handle.save().await;
             let (part, target) = (part.clone(), directory.join(name));
             let renamed = blocking(move || match disk::rename_new(&part, &target) {
@@ -726,6 +751,12 @@ impl Transfer {
     }
 }
 
+fn starts_like_page(path: &Path) -> bool {
+    let mut start = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(SNIFFED).read_to_end(&mut start));
+    read.is_ok() && links::looks_like_page(&start)
+}
+
 pub(crate) fn suggested_name(response: &Response) -> String {
     let name = filename::from_response(
         response.header("content-disposition"),
@@ -751,7 +782,7 @@ async fn checkpoint(handle: &Handle, session: &Session) -> Result<(), Fault> {
     };
     let file = session.file.clone();
     blocking(move || disk::sync_data(&file)).await?;
-    handle.record(|record| (record.spans, record.foreign) = (spans, foreign));
+    handle.note_progress(spans, foreign);
     // If this fails, the older state still holds.
     let _ = handle.save().await;
     Ok(())

@@ -126,6 +126,21 @@ struct DownloadsModelTests {
         #expect(engine.calls.count == 2)
     }
 
+    @Test func undoLeavesWhatWasWaitingInTheQueueWithItsTime() async {
+        var planned = download(1, .queued)
+        planned.startAt = Date(timeIntervalSince1970: 4_000_000_000)
+        show(planned, download(2, .queued))
+        model.perform(.remove, on: [1, 2])
+        #expect(await eventually { engine.calls.count == 2 })
+        model.undoRemoval()
+        #expect(await eventually { engine.calls.count == 6 })
+        let starts = engine.calls.suffix(4)
+        #expect(starts.last { $0.hasPrefix("start 1") } == "start 1 4000000000")
+        // The engine leaves it paused without a time to come.
+        #expect(starts.first { $0.hasPrefix("start 2") } != "start 2 now")
+        #expect(starts.last { $0.hasPrefix("start 2") } == "start 2 now")
+    }
+
     @Test func removingIsFinalAfterAWhile() async {
         model.timeToUndo = .milliseconds(50)
         show(download(1, .completed), download(2, .completed))
@@ -206,28 +221,16 @@ struct DownloadsModelTests {
         #expect(engine.calls.count == 3)
     }
 
-    /// As with a torrent, of which the engine keeps only one.
-    @Test func movingNeverRemovesTheOnlyOne() async throws {
-        show(download(1, .failed))
-        model.move(1, to: "/other")
-        #expect(await eventually { model.revealed == 1 })
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(engine.calls == ["add https://example.com/1"])
-    }
-
-    @Test func aDownloadMovesByStartingAgainElsewhere() async {
-        show(download(7, .failed, downloaded: 5, name: "a.iso", priority: .high))
-        model.move(7, to: "/other")
-        #expect(await eventually { engine.calls.count == 2 })
-        let expected = AddRequest(
-            url: "https://example.com/7", directory: "/other", filename: "a.iso", priority: .high)
-        #expect(engine.requests == [expected])
-        #expect(engine.calls.last == "remove 7")
-
-        engine.refusals = ["add https://example.com/7": "no"]
-        model.move(7, to: "/other")
-        #expect(await eventually { model.notice == "no" })
-        #expect(engine.calls.last != "remove 7")
+    @Test func filesMoveAndFailedOnesGoOnThere() async {
+        show(download(1, .completed), download(2, .failed), download(3, .queued, folder: "/other"))
+        model.move([1, 3], to: "/other")
+        #expect(await eventually { engine.calls == ["relocate 1 /other"] })
+        model.move([2], to: "/other", retries: true)
+        #expect(await eventually { engine.calls.suffix(2) == ["relocate 2 /other", "resume 2"] })
+        engine.refusals = ["relocate 2 /full": "The drive is full"]
+        model.move([2], to: "/full", retries: true)
+        #expect(await eventually { model.notice == "The drive is full" })
+        #expect(engine.calls.last == "relocate 2 /full")
     }
 
     @Test func statisticsAreAskedForOnlyIfSomebodyNeedsThem() async throws {
@@ -389,6 +392,9 @@ struct DetailsModelTests {
         info.resumable = false
         info.createdAt = Date(timeIntervalSince1970: 1_797_847_200)
         #expect(Fact.about(info, model).map(\.title) == ["Address", "Added", "Can Be Resumed"])
+        info.url = "https://ada:secret@a.test/1"
+        #expect(Fact.about(info, model)[0].value == "https://ada:•••@a.test/1")
+        #expect(Fact.about(info, model)[0].copy == info.url)
         info.state = .completed
         info.isVerified = true
         info.finishedAt = info.createdAt
@@ -419,10 +425,8 @@ struct DetailsModelTests {
 
 @MainActor
 struct BrowserHintTests {
-    @Test func disappearsOnceTheUserKnows() throws {
-        let name = "ldm-tests-\(UUID().uuidString)"
-        let memory = try #require(UserDefaults(suiteName: name))
-        defer { memory.removePersistentDomain(forName: name) }
+    @Test func disappearsOnceTheUserKnows() {
+        let memory = ForgetfulDefaults()
         let hint = BrowserHint(memory: memory)
         // There before the first start, which proves nothing.
         hint.addedElsewhere(3)

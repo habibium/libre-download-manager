@@ -10,15 +10,15 @@ public struct EndedDownloads: Sendable {
     /// Returns the downloads that `message` ends, completed or failed.
     public mutating func update(with message: EngineMessage) -> [Download] {
         switch message {
-        case .snapshot(let downloads, _):
+        case .snapshot(let downloads, _, _):
             let ended = downloads.filter { running.contains($0.id) && hasEnded($0) }
             running = Set(downloads.filter(isRunning).map(\.id))
             return ended
         case .added(let download), .updated(let download):
             if isRunning(download) {
                 running.insert(download.id)
-            } else if download.state == .checking {
-                // The end of a download, or a torrent that only looks at what it has.
+            } else if isFinishing(download) {
+                // Not over yet, or only a torrent that looks at what it has, or an archive unpacked by hand.
                 return []
             } else if running.remove(download.id) != nil, hasEnded(download) {
                 return [download]
@@ -27,13 +27,17 @@ public struct EndedDownloads: Sendable {
         case .removed(let id):
             running.remove(id)
             return []
-        case .settings, .lost, .stopped:
+        case .settings, .status, .lost, .stopped:
             return []
         }
     }
 
     private func isRunning(_ download: Download) -> Bool {
-        download.state == .queued || download.state.isActive && download.state != .checking
+        download.state == .queued || download.state.isActive && !isFinishing(download)
+    }
+
+    private func isFinishing(_ download: Download) -> Bool {
+        download.state == .checking || download.state == .processing
     }
 
     private func hasEnded(_ download: Download) -> Bool {
@@ -46,8 +50,8 @@ extension Download {
     /// the server has answered.
     public var continuesInBackground: Bool? {
         guard state.isActive else { return nil }
-        // The system knows web servers, but no peers.
-        if resumable == false || kind == .torrent { return false }
+        // The system knows web servers, but no peers, and it unpacks nothing.
+        if resumable == false || kind != .http || state == .processing { return false }
         // Credentials stay in the app, as the system may send them to the target of a redirect.
         if let components = URLComponents(string: url), components.user != nil || components.password != nil {
             return false

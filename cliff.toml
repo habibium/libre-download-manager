@@ -25,15 +25,16 @@ body = """
 trim = true
 # The scopes of the commits, as users know these parts.
 postprocessors = [
-    { pattern = '\*\*(engine|daemon|ldmd|ipc):\*\*', replace = "**Engine:**" },
+    { pattern = '\*\*(engine|daemon|ldmd|ipc|media|archive|proxy|ftp):\*\*', replace = "**Engine:**" },
     { pattern = '\*\*torrent:\*\*', replace = "**Torrents:**" },
-    { pattern = '\*\*cli:\*\*', replace = "**Terminal:**" },
+    { pattern = '\*\*(cli|tui):\*\*', replace = "**Terminal:**" },
     { pattern = '\*\*(extension|native-host):\*\*', replace = "**Browsers:**" },
-    { pattern = '\*\*(linux|install):\*\*', replace = "**Linux:**" },
+    { pattern = '\*\*(linux|install|packaging):\*\*', replace = "**Linux:**" },
     { pattern = '\*\*windows:\*\*', replace = "**Windows:**" },
     { pattern = '\*\*android:\*\*', replace = "**Android:**" },
     { pattern = '\*\*apple:\*\*', replace = "**Mac, iPhone and iPad:**" },
-    { pattern = '\*\*macos:\*\*', replace = "**Mac:**" },
+    { pattern = '\*\*(mac|macos):\*\*', replace = "**Mac:**" },
+    { pattern = '\*\*(api|types):\*\*', replace = "**All:**" },
     { pattern = '\*\*ios:\*\*', replace = "**iPhone and iPad:**" },
 ]
 

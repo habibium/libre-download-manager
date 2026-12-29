@@ -3,6 +3,6 @@
     <color name="brand">#2B7038</color>
     <!-- Seen for a moment before the app draws. -->
     <color name="window">#F7FBF2</color>
-    <!-- Before Android 14 a service keeps the downloads running, later a job does. -->
+    <!-- Before Android 14 a service goes on with the downloads after a restart, later a job does. -->
     <bool name="uses_service">true</bool>
 </resources>

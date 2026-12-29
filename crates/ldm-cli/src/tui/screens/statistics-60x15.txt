@@ -1,4 +1,4 @@
-  Downloads   Statistics           ↓ 22.4 MB/s ████████████
+  Downloads   Statistics            ↑ 1.1 MB/s  ↓ 22.4 MB/s
 
  Speed  now 22.4 MB/s, average 18.7 MB/s                  ┃
   30 MB/s ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ▔ ┃

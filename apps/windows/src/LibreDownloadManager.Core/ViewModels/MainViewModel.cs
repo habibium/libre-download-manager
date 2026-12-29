@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using LibreDownloadManager.Core.Engine;
 using LibreDownloadManager.Core.Protocol;
 
@@ -22,6 +24,8 @@ public sealed class MainViewModel : Observable
     private static readonly TimeSpan SpinnerDelay = TimeSpan.FromMilliseconds(500);
     /// <summary>In seconds.</summary>
     private const int SpaceCheckInterval = 5;
+    /// <summary>In letters. A longer text is hardly a link that somebody wants to load.</summary>
+    private const int LongestClipboard = 20_000;
 
     private enum Connection
     {
@@ -46,13 +50,16 @@ public sealed class MainViewModel : Observable
 
     private Connection connection;
     private bool slowStart;
-    private AddViewModel? add;
+    /// <summary>The form that is open, if any.</summary>
+    private AddingViewModel? form;
     /// <summary>What to offer once the settings are known.</summary>
     private Offer? waitingOffer;
     private ulong? toReveal;
 
     private IReadOnlyList<DownloadViewModel> chosen = [];
     private Settings? settings;
+    private EngineStatus status = new();
+    private Offer? clipboard;
     private MainContent content;
     private string lostTitle = "";
     private string lostText = "";
@@ -67,6 +74,7 @@ public sealed class MainViewModel : Observable
         this.driveOf = driveOf ?? SpaceCheck.DriveOf;
         removals = new Removals(engine, shell, List);
         poll = new Poll(AskForTotalsAsync);
+        Plans = new PlansViewModel(engine, shell);
         Details = new DetailsViewModel(engine, shell);
         Statistics = new StatisticsViewModel(engine, () => List.Infos);
         List.Changed += Refresh;
@@ -74,6 +82,7 @@ public sealed class MainViewModel : Observable
 
     public DownloadList List { get; } = new();
     public TotalViewModel Total { get; } = new();
+    public PlansViewModel Plans { get; }
     public DetailsViewModel Details { get; }
     public StatisticsViewModel Statistics { get; }
 
@@ -83,7 +92,22 @@ public sealed class MainViewModel : Observable
     public Settings? Settings
     {
         get => settings;
-        private set => Set(ref settings, value);
+        private set
+        {
+            if (value is null || !Set(ref settings, value))
+            {
+                return;
+            }
+            List.Know(value.Categories);
+            Plans.Follow(status, value);
+        }
+    }
+
+    private void Take(EngineStatus changed)
+    {
+        status = changed;
+        List.IsClosed = changed.WaitsUntil is not null;
+        Plans.Follow(changed, settings ?? new Settings());
     }
 
     public MainContent Content
@@ -102,10 +126,11 @@ public sealed class MainViewModel : Observable
     public string NoMatchTitle => NoMatch.Title;
     public string NoMatchText => NoMatch.Text;
 
-    private (string Title, string Text) NoMatch => (List.Search.Trim(), List.Filter) switch
+    private (string Title, string Text) NoMatch => (List.Search.Trim(), List.Category, List.Filter) switch
     {
-        ({ Length: > 0 }, _) => ("No results found", "Try a different search or show all downloads"),
-        (_, Filter.Active) => ("Nothing is running", "Add a link, or resume a paused download"),
+        ({ Length: > 0 }, _, _) => ("No results found", "Try a different search or show all downloads"),
+        (_, not null, _) => ($"No {List.CategoryLabel.ToLowerInvariant()} here", "Choose all types to see the other downloads"),
+        (_, _, Filter.Active) => ("Nothing is running", "Add a link, or resume a paused download"),
         _ => ("Nothing finished yet", "Finished and failed downloads are listed here until you clear them"),
     };
 
@@ -196,6 +221,7 @@ public sealed class MainViewModel : Observable
             case EngineMessage.Snapshot(var snapshot):
                 connection = Connection.Connected;
                 Settings = snapshot.Settings;
+                Take(snapshot.Status);
                 List.ReplaceAll(snapshot.Downloads);
                 LearnFromSnapshot();
                 if (waitingOffer is { } offer)
@@ -220,6 +246,9 @@ public sealed class MainViewModel : Observable
                 break;
             case EngineMessage.SettingsChanged(var changed):
                 Settings = changed;
+                break;
+            case EngineMessage.StatusChanged(var changed):
+                Take(changed);
                 break;
             case EngineMessage.Lost(var reason):
                 Disconnected("Cannot reach the download engine", reason, "Try again");
@@ -295,6 +324,7 @@ public sealed class MainViewModel : Observable
         {
             Notify(name);
         }
+        Plans.Follow(List.Infos);
         UpdatePolling();
     }
 
@@ -337,7 +367,7 @@ public sealed class MainViewModel : Observable
 
     private void LearnFrom(DownloadInfo added)
     {
-        if (add is null && adding == 0 && !ownDownloads.Contains(added.Id))
+        if (form is null && adding == 0 && !ownDownloads.Contains(added.Id))
         {
             ForgetBrowserHint();
         }
@@ -368,25 +398,44 @@ public sealed class MainViewModel : Observable
 
     public async Task OpenAddDialogAsync(Offer offer)
     {
-        if (add is not null)
+        TakeClipboardOffer();
+        if (form is AddViewModel open)
         {
-            await add.TakeAsync(offer);
+            await open.TakeAsync(offer);
             return;
         }
-        if (connection != Connection.Connected || Settings is null)
+        if (connection != Connection.Connected || Settings is null || form is not null)
         {
-            waitingOffer = offer;
+            waitingOffer = offer.IsEmpty ? waitingOffer : waitingOffer?.And(offer) ?? offer;
             return;
         }
-        var dialog = add = new AddViewModel(engine, shell, Settings, driveOf);
-        try
+        var dialog = new AddViewModel(engine, shell, Settings, driveOf);
+        await FillAsync(dialog, async () =>
         {
             await dialog.TakeAsync(offer);
             await shell.ShowAddDialogAsync(dialog);
+        });
+    }
+
+    public async Task OpenPageLinksAsync()
+    {
+        if (connection == Connection.Connected && Settings is not null && form is null)
+        {
+            var dialog = new PageLinksViewModel(engine, shell, Settings);
+            await FillAsync(dialog, () => shell.ShowPageLinksAsync(dialog));
+        }
+    }
+
+    private async Task FillAsync(AddingViewModel dialog, Func<Task> showAsync)
+    {
+        form = dialog;
+        try
+        {
+            await showAsync();
         }
         finally
         {
-            add = null;
+            form = null;
         }
 
         adding++;
@@ -407,7 +456,78 @@ public sealed class MainViewModel : Observable
         {
             RevealSoon(dialog.Added[^1]);
         }
+        if (waitingOffer is { } offer)
+        {
+            waitingOffer = null;
+            await OpenAddDialogAsync(offer);
+        }
     }
+
+    // Clipboard
+
+    /// <summary>"Link in the clipboard: debian.iso", or empty.</summary>
+    public string ClipboardNote { get; private set; } = "";
+    public bool HasClipboardOffer => clipboard is not null;
+
+    /// <summary>
+    /// Offers what somebody has copied elsewhere, once. Called with the text of the clipboard when the
+    /// window gets the focus.
+    /// </summary>
+    public async Task OfferClipboardAsync(string text)
+    {
+        if (!memory.Memories.OffersClipboard || !CanAdd || form is not null || text.Length is 0 or > LongestClipboard
+            || Links.OnlyLinks(text) is not { Count: > 0 } lines || !IgnoreClipboard(text))
+        {
+            return;
+        }
+        Link[] found;
+        try
+        {
+            found = await engine.QueryAsync(Methods.ReadLinks, new TextParams(string.Join('\n', lines)));
+        }
+        catch (EngineException)
+        {
+            return;
+        }
+        var known = List.Infos.Select(info => info.Url).ToHashSet();
+        var wanted = found.Where(link => link.Kind != LinkKind.Page && !known.Contains(link.Url)).ToList();
+        // Something may have been opened while the engine was thinking.
+        if (wanted.Count == 0 || form is not null)
+        {
+            return;
+        }
+        ShowClipboard(new Offer(lines, []), wanted is [var link]
+            ? $"Link in the clipboard: {link.Filename ?? Links.NameOf(link.Url)}"
+            : $"{wanted.Count:N0} links in the clipboard");
+    }
+
+    /// <summary>For what the app has copied itself. Returns whether the text is another one than before.</summary>
+    public bool IgnoreClipboard(string text)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Trim())));
+        var isNew = hash != memory.Memories.ClipboardHash;
+        memory.Change(memories => memories with { ClipboardHash = hash });
+        return isNew;
+    }
+
+    /// <summary>The user takes the offer, or does not want it.</summary>
+    public Offer? TakeClipboardOffer()
+    {
+        var taken = clipboard;
+        ShowClipboard(null, "");
+        return taken;
+    }
+
+    private void ShowClipboard(Offer? offer, string note)
+    {
+        clipboard = offer;
+        ClipboardNote = note;
+        Notify(nameof(ClipboardNote));
+        Notify(nameof(HasClipboardOffer));
+    }
+
+    /// <summary>Whether <see cref="OfferClipboardAsync"/> does anything.</summary>
+    public bool OffersClipboard => memory.Memories.OffersClipboard;
 
     /// <summary>
     /// Its event comes over another connection than the answer to the request, so it may not be in the
@@ -420,6 +540,7 @@ public sealed class MainViewModel : Observable
         {
             List.Filter = Filter.All;
         }
+        List.Category = null;
         toReveal = id;
         RevealAdded();
     }
@@ -497,17 +618,24 @@ public sealed class MainViewModel : Observable
                     string.Join('\n', able.Select(download => download.Info.Url)),
                     able.Count == 1 ? "Link copied" : $"{able.Count} links copied");
                 break;
+            case DownloadCommand.MoveToFolder when able.Count > 0:
+                await MoveToFolderAsync([.. able.Select(download => download.Info)]);
+                break;
+            case DownloadCommand.MoveToTop or DownloadCommand.MoveUp or DownloadCommand.MoveDown or DownloadCommand.MoveToEnd:
+                await MoveInQueueAsync([.. able.Select(download => download.Id)], command);
+                break;
             default:
                 foreach (var download in able)
                 {
-                    await RunAsync(download.Info, command);
+                    await RunAsync(download, command);
                 }
                 break;
         }
     }
 
-    private async Task RunAsync(DownloadInfo info, DownloadCommand command)
+    private async Task RunAsync(DownloadViewModel download, DownloadCommand command)
     {
+        var info = download.Info;
         switch (command)
         {
             case DownloadCommand.Open:
@@ -519,7 +647,7 @@ public sealed class MainViewModel : Observable
             case DownloadCommand.Pause:
                 await SendAsync(Methods.Pause, new IdParams(info.Id));
                 break;
-            case DownloadCommand.Resume:
+            case DownloadCommand.Resume or DownloadCommand.StartNow:
                 await SendAsync(Methods.Resume, new IdParams(info.Id));
                 break;
             case DownloadCommand.LimitSpeed:
@@ -545,13 +673,52 @@ public sealed class MainViewModel : Observable
                 await DeleteFileAsync(info);
                 break;
             case DownloadCommand.ChooseFolder:
-                await MoveToAnotherFolderAsync(info);
+                if (await MoveToFolderAsync([info]))
+                {
+                    await SendAsync(Methods.Resume, new IdParams(info.Id));
+                }
                 break;
             case DownloadCommand.FreeSpace:
                 FreeSpace();
                 break;
             case DownloadCommand.OpenPage:
-                shell.OpenLink(info.Url);
+                shell.OpenLink(download.Page);
+                break;
+            case DownloadCommand.GetNewLink:
+                if (await SendAsync(Methods.AwaitLink, new AwaitLinkParams(info.Id, Awaits: true)))
+                {
+                    shell.OpenLink(info.Page!);
+                }
+                break;
+            case DownloadCommand.StopWaiting:
+                await SendAsync(Methods.AwaitLink, new AwaitLinkParams(info.Id, Awaits: false));
+                break;
+            case DownloadCommand.EnterNewLink:
+                await EnterNewLinkAsync(info);
+                break;
+            case DownloadCommand.ShowVideoPrograms:
+                shell.ShowVideoPrograms();
+                break;
+            case DownloadCommand.ShowProxySettings:
+                shell.ShowProxySettings();
+                break;
+            case DownloadCommand.EnterLogin:
+                await EnterLoginAsync(info);
+                break;
+            case DownloadCommand.ChangeTime:
+                await ChangeTimeAsync(info);
+                break;
+            case DownloadCommand.Rename:
+                await RenameAsync(download);
+                break;
+            case DownloadCommand.Unpack:
+                await SendAsync(Methods.Unpack, new IdParams(info.Id));
+                break;
+            case DownloadCommand.OpenUnpacked:
+                shell.OpenFile(info.Unpacked!);
+                break;
+            case DownloadCommand.LookForVideo:
+                await OpenAddDialogAsync(new Offer([info.Url], []) { WantsVideo = true });
                 break;
         }
     }
@@ -578,35 +745,101 @@ public sealed class MainViewModel : Observable
     private Task<bool> AskToDropPartAsync(DownloadInfo info, string action) => shell.ConfirmAsync(
         new Question($"{action}?", $"The part of “{info.Filename}” downloaded so far will be deleted.", action));
 
-    /// <summary>The engine cannot move a download, so this adds it again and drops the failed one.</summary>
-    private async Task MoveToAnotherFolderAsync(DownloadInfo info)
+    /// <summary>Returns whether all of them are there now.</summary>
+    private async Task<bool> MoveToFolderAsync(IReadOnlyList<DownloadInfo> infos)
     {
-        if (await shell.PickFolderAsync(info.Directory) is not { } folder)
+        if (await shell.PickFolderAsync(infos[0].Directory) is not { } folder)
         {
-            return;
+            return false;
         }
-        adding++;
+        var hasMoved = true;
+        foreach (var info in infos.Where(info => info.Directory != folder))
+        {
+            hasMoved &= await RelocateAsync(new RelocateParams(info.Id, Directory: folder), info.Filename);
+        }
+        return hasMoved;
+    }
+
+    private async Task RenameAsync(DownloadViewModel download)
+    {
+        var name = await shell.AskTextAsync(new TextQuestion(
+            "Rename", "Name", download.Filename, "Rename", text => text.Trim().Length == 0 ? "A file needs a name" : null)
+        {
+            SelectedLength = download.NameStart.Length,
+        });
+        if (name is not null && name.Trim() != download.Filename)
+        {
+            await RelocateAsync(new RelocateParams(download.Id, Filename: name.Trim()), name.Trim());
+        }
+    }
+
+    /// <summary>To another drive, this takes as long as copying does. Returns whether it is there now.</summary>
+    private async Task<bool> RelocateAsync(RelocateParams wanted, string name)
+    {
         try
         {
-            var added = await engine.AddAsync(new AddRequest
+            var now = await engine.AskAsync(Methods.Relocate, wanted, CancellationToken.None);
+            // The engine adds an ending that was left out, which needs no words.
+            if (now.Filename != name && !now.Filename.StartsWith($"{name}.", StringComparison.Ordinal))
             {
-                Url = info.Url,
-                Directory = folder,
-                Filename = info.Filename,
-                SpeedLimit = info.SpeedLimit,
-                Priority = info.Priority,
-            });
-            ownDownloads.Add(added.Id);
-            RevealSoon(added.Id);
-            await SendAsync(Methods.Remove, new RemoveParams(info.Id, DeleteFile: false));
+                shell.Show(new Notice($"The name was taken, so the file is called “{now.Filename}” now"));
+            }
+            return true;
         }
         catch (EngineException error)
         {
             shell.Show(new Notice(error.Message, IsError: true));
+            return false;
         }
-        finally
+    }
+
+    private async Task EnterLoginAsync(DownloadInfo info)
+    {
+        var draft = new LoginDraft { Host = Links.SiteOf(info.Url) };
+        if (await shell.EditLoginAsync(draft) && await SendAsync(Methods.SetLogin, draft.Value))
         {
-            adding--;
+            await SendAsync(Methods.Resume, new IdParams(info.Id));
+        }
+    }
+
+    private async Task EnterNewLinkAsync(DownloadInfo info)
+    {
+        var link = await shell.AskTextAsync(new TextQuestion(
+            "New link", $"Link for “{info.Filename}”", "", "Go on",
+            text => Links.IsFileLink(text.Trim()) ? null : "This is not a link")
+        {
+            Placeholder = "https://",
+            Hint = "The download goes on where it was if the link leads to the same file.",
+            IsLink = true,
+        });
+        if (link is not null)
+        {
+            await SendAsync(Methods.Renew, new RenewParams(info.Id, link.Trim()), takesLong: true);
+        }
+    }
+
+    private async Task ChangeTimeAsync(DownloadInfo info)
+    {
+        var moment = new MomentViewModel(info.StartAt);
+        if (await shell.AskMomentAsync(info.Filename, moment))
+        {
+            await SendAsync(Methods.SetStartAt, new StartAtParams(info.Id, moment.IsOver ? null : moment.Value));
+        }
+    }
+
+    /// <summary>The order in which they go keeps several of them in the order they have.</summary>
+    private async Task MoveInQueueAsync(IReadOnlyList<ulong> ids, DownloadCommand command)
+    {
+        var (to, isBackwards) = command switch
+        {
+            DownloadCommand.MoveToTop => (QueueMove.First, true),
+            DownloadCommand.MoveUp => (QueueMove.Earlier, false),
+            DownloadCommand.MoveDown => (QueueMove.Later, true),
+            _ => (QueueMove.Last, false),
+        };
+        foreach (var id in isBackwards ? ids.OrderDescending() : ids.Order())
+        {
+            await SendAsync(Methods.Move, new MoveParams(id, to));
         }
     }
 
@@ -615,6 +848,11 @@ public sealed class MainViewModel : Observable
         if (await ExistsAsync(info.FilePath))
         {
             shell.OpenFile(info.FilePath);
+        }
+        else if (info.Unpacked is { } folder && await ExistsAsync(folder))
+        {
+            // The archive was deleted once everything in it was there.
+            shell.OpenFile(folder);
         }
         else
         {
@@ -628,6 +866,10 @@ public sealed class MainViewModel : Observable
         {
             shell.SelectInExplorer(info.FilePath);
         }
+        else if (info.Unpacked is { } folder && await ExistsAsync(folder))
+        {
+            shell.SelectInExplorer(folder);
+        }
         else
         {
             shell.OpenFile(info.Directory);
@@ -637,11 +879,13 @@ public sealed class MainViewModel : Observable
     /// <summary>In the background, because a network drive can take its time. Torrents can be folders.</summary>
     private static Task<bool> ExistsAsync(string path) => Task.Run(() => Path.Exists(path));
 
-    private async Task<bool> SendAsync<TParams, TResult>(Method<TParams, TResult> method, TParams parameters)
+    /// <param name="takesLong">Waits for a server, so it must not hold up other commands.</param>
+    private async Task<bool> SendAsync<TParams, TResult>(
+        Method<TParams, TResult> method, TParams parameters, bool takesLong = false)
     {
         try
         {
-            await engine.CallAsync(method, parameters);
+            await (takesLong ? engine.AskAsync(method, parameters, CancellationToken.None) : engine.CallAsync(method, parameters));
             return true;
         }
         catch (EngineException error)

@@ -59,10 +59,11 @@ public sealed class EngineSession : IEngine, IDisposable
 
     public Task<DownloadInfo> AddAsync(AddRequest request) => adds.CallAsync(Methods.Add, request);
 
-    public async Task<TorrentPreview> InspectAsync(InspectParams parameters, CancellationToken cancellation)
+    public async Task<TResult> AskAsync<TParams, TResult>(
+        Method<TParams, TResult> method, TParams parameters, CancellationToken cancellation)
     {
         await using var client = await EngineClient.ConnectAsync(paths.Pipe, cancellation).ConfigureAwait(false);
-        return await client.CallAsync(Methods.InspectTorrent, parameters, cancellation).ConfigureAwait(false);
+        return await client.CallAsync(method, parameters, cancellation).ConfigureAwait(false);
     }
 
     public async Task ShutDownAsync()

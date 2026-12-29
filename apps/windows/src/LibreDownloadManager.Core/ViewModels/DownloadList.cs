@@ -10,6 +10,9 @@ public enum Filter
     Finished,
 }
 
+/// <summary>A category that some downloads belong to.</summary>
+public sealed record CategoryTab(string Id, string Name, int Count);
+
 /// <summary>All downloads, newest first, and those of them that pass the filter and the search.</summary>
 public sealed class DownloadList : Observable
 {
@@ -19,7 +22,10 @@ public sealed class DownloadList : Observable
     private readonly Dictionary<ulong, DownloadInfo> progress = [];
     private readonly HashSet<ulong> hidden = [];
     private Filter filter;
+    private string? category;
     private string search = "";
+    private IReadOnlyList<Category> known = [];
+    private bool isClosed;
 
     /// <summary>Downloads have come or gone, or changed their state.</summary>
     public event Action? Changed;
@@ -46,6 +52,44 @@ public sealed class DownloadList : Observable
             {
                 Refresh();
             }
+        }
+    }
+
+    /// <summary>Those that have downloads, in the order of the settings.</summary>
+    public IReadOnlyList<CategoryTab> Categories { get; private set; } = [];
+    public bool HasCategories => Categories.Count > 0;
+
+    /// <summary><see cref="Protocol.Category.Id"/>, or null for all. Counts next to <see cref="Filter"/>.</summary>
+    public string? Category
+    {
+        get => category;
+        set
+        {
+            if (Set(ref category, value))
+            {
+                Refresh();
+            }
+        }
+    }
+
+    public string CategoryLabel => Categories.FirstOrDefault(tab => tab.Id == Category)?.Name ?? "All types";
+
+    /// <summary>The hours for downloads have ended or begun.</summary>
+    internal bool IsClosed
+    {
+        set
+        {
+            isClosed = value;
+            all.ForEach(download => download.IsClosed = value);
+        }
+    }
+
+    internal void Know(IReadOnlyList<Category> categories)
+    {
+        if (!categories.SequenceEqual(known))
+        {
+            known = categories;
+            Refresh();
         }
     }
 
@@ -84,7 +128,7 @@ public sealed class DownloadList : Observable
         }
         else
         {
-            var download = new DownloadViewModel(info);
+            var download = new DownloadViewModel(info) { IsClosed = isClosed };
             byId.Add(info.Id, download);
             var position = all.FindIndex(other => other.Id < info.Id);
             all.Insert(position < 0 ? all.Count : position, download);
@@ -139,7 +183,7 @@ public sealed class DownloadList : Observable
             {
                 known.Update(info);
             }
-            all.Add(known ?? new DownloadViewModel(info));
+            all.Add(known ?? new DownloadViewModel(info) { IsClosed = isClosed });
         }
         byId.Clear();
         foreach (var download in all)
@@ -164,6 +208,7 @@ public sealed class DownloadList : Observable
             Set(ref search, "", nameof(Search));
             Set(ref filter, Filter.All, nameof(Filter));
         }
+        SortCategories();
         var wanted = Search.Trim();
         var position = 0;
         // Both lists have the same order, so one pass finds every difference.
@@ -196,6 +241,28 @@ public sealed class DownloadList : Observable
                 Filter.Finished => download.Info.State.IsFinished,
                 _ => true,
             }
+            && (Category is null || download.Info.Category == Category)
             && download.Filename.Contains(wanted, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SortCategories()
+    {
+        var counts = Infos.Where(info => info.Category is not null).CountBy(info => info.Category!).ToDictionary();
+        List<CategoryTab> present =
+        [
+            .. known.Where(category => counts.ContainsKey(category.Id))
+                .Select(category => new CategoryTab(category.Id, category.Name, counts[category.Id])),
+        ];
+        if (Category is not null && present.All(tab => tab.Id != Category))
+        {
+            Set(ref category, null, nameof(Category));
+        }
+        if (!present.SequenceEqual(Categories))
+        {
+            Categories = present;
+            Notify(nameof(Categories));
+            Notify(nameof(HasCategories));
+        }
+        Notify(nameof(CategoryLabel));
     }
 }

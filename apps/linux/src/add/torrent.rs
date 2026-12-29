@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use ldm_ipc::protocol::InspectParams;
+use ldm_ipc::protocol::{InspectParams, InspectTorrent};
 use ldm_ipc::types::{AddRequest, TorrentPreview};
 
 use crate::engine::Engine;
@@ -17,7 +17,8 @@ const LARGEST_FILE: usize = 11 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    Magnet(String),
+    /// A magnet link, or the address of a torrent file.
+    Link(String),
     /// Content in Base64.
     File(String),
 }
@@ -29,6 +30,15 @@ pub struct Torrent {
     remove: gtk::Button,
     spinner: adw::Spinner,
     preview: RefCell<Option<TorrentPreview>>,
+    search: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Drop for Torrent {
+    fn drop(&mut self) {
+        if let Some(search) = self.search.take() {
+            search.abort();
+        }
+    }
 }
 
 impl Torrent {
@@ -60,7 +70,15 @@ impl Torrent {
         // A magnet link goes away with its line.
         remove.set_visible(matches!(source, Source::File(_)));
 
-        let torrent = Rc::new(Self { root, source, files, remove, spinner, preview: RefCell::default() });
+        let torrent = Rc::new(Self {
+            root,
+            source,
+            files,
+            remove,
+            spinner,
+            preview: RefCell::default(),
+            search: RefCell::default(),
+        });
         torrent.files.connect_chosen(glib::clone!(
             #[weak]
             torrent,
@@ -79,18 +97,27 @@ impl Torrent {
         torrent
     }
 
-    pub async fn inspect(&self, engine: Rc<Engine>) {
-        let torrent = match self.source.clone() {
-            Source::Magnet(url) => InspectParams { url: Some(url), torrent: None },
+    /// Finds out which files there are. Ends with the torrent.
+    pub fn look(self: &Rc<Self>, engine: &Rc<Engine>, done: impl Fn() + 'static) {
+        let (engine, torrent) = (engine.clone(), Rc::downgrade(self));
+        let question = match self.source.clone() {
+            Source::Link(url) => InspectParams { url: Some(url), torrent: None },
             Source::File(torrent) => InspectParams { url: None, torrent: Some(torrent) },
         };
-        let answer = engine.inspect(torrent).await;
-        self.spinner.set_visible(false);
-        match answer {
-            Ok(preview) => self.show(preview),
-            // The engine may still manage to add it.
-            Err(message) => self.root.set_subtitle(&message),
-        }
+        let search = glib::spawn_future_local(async move {
+            let answer = engine.search::<InspectTorrent>(question).await;
+            let Some(torrent) = torrent.upgrade() else { return };
+            // Otherwise it would end itself.
+            torrent.search.take();
+            torrent.spinner.set_visible(false);
+            match answer {
+                Ok(preview) => torrent.show(preview),
+                // The engine may still manage to add it.
+                Err(problem) => torrent.root.set_subtitle(&problem.message),
+            }
+            done();
+        });
+        self.search.replace(Some(search));
     }
 
     fn show(&self, preview: TorrentPreview) {
@@ -128,7 +155,7 @@ impl Torrent {
 
     pub fn request(&self) -> AddRequest {
         let mut request = match &self.source {
-            Source::Magnet(link) => AddRequest::new(link.as_str()),
+            Source::Link(link) => AddRequest::new(link.as_str()),
             Source::File(content) => AddRequest { torrent: Some(content.clone()), ..AddRequest::default() },
         };
         let chosen = self.files.chosen();
@@ -139,7 +166,12 @@ impl Torrent {
 }
 
 /// The name to show until the engine has looked into it.
-pub fn magnet_title(link: &str) -> String {
+pub fn title_of(link: &str) -> String {
+    if !links::is_magnet(link) {
+        let path = link.split(['?', '#']).next().unwrap_or_default();
+        let name = path.rsplit('/').next().unwrap_or_default();
+        return glib::Uri::unescape_string(name, None).map(Into::into).unwrap_or_else(|| name.to_owned());
+    }
     links::magnet_name(link).unwrap_or_else(|| "Magnet link".into())
 }
 

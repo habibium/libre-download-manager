@@ -3,16 +3,25 @@ namespace LibreDownloadManager.Core.Tests;
 public class LinksTests
 {
     [Theory]
+    [InlineData("ftp://ada:secret@files.test:21/a@b:c", "ftp://ada:•••@files.test:21/a@b:c")]
+    [InlineData("https://ada:se:c@ret@a.test", "https://ada:•••@a.test")]
+    [InlineData("https://ada@a.test/", "https://ada@a.test/")]
+    [InlineData("https://a.test/a:b@c", "https://a.test/a:b@c")]
+    [InlineData("magnet:?xt=urn:btih:abc", "magnet:?xt=urn:btih:abc")]
+    public void Passwords_are_not_shown(string link, string shown) => Assert.Equal(shown, Links.WithoutPassword(link));
+
+    [Theory]
     [InlineData("https://example.com")]
     [InlineData("http://example.com/a.iso?x=1#f")]
     [InlineData("HTTPS://EXAMPLE.COM/a")]
     [InlineData("http://[::1]:80/")]
+    [InlineData("ftp://example.com/a")]
     public void Accepts_web_links(string link) => Assert.True(Links.IsLink(link));
 
     [Theory]
     [InlineData("")]
     [InlineData("example.com/a")]
-    [InlineData("ftp://example.com/a")]
+    [InlineData("ftp:///a")]
     [InlineData("https://")]
     [InlineData("https:///a")]
     [InlineData("https://a b")]

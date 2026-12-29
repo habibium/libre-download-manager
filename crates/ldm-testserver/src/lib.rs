@@ -1,4 +1,4 @@
-//! HTTP server that misbehaves on request.
+//! HTTP server that misbehaves on request, and proxies and an FTP server that do the same.
 //!
 //! ```no_run
 //! # async fn example() {
@@ -14,13 +14,37 @@
 //! # }
 //! ```
 
+mod auth;
 mod content;
+pub mod ftp;
 mod http;
+mod proxy;
 mod resource;
 mod server;
+mod tls;
 pub mod torrent;
 
+pub use auth::{Scheme, ServerLogin};
 pub use content::{Content, sha256_file};
 pub use http::Request;
+pub use proxy::{ProxyOptions, ProxyServer};
 pub use resource::{Body, Etag, Failure, Fault, Framing, Hook, Overload, Ranges, Resource, Times};
 pub use server::{Handle, Hit, TestServer, content_for};
+pub use tls::{Authority, TlsFront};
+
+use std::net::{Ipv4Addr, SocketAddr, TcpListener as StdListener};
+
+use tokio::runtime::{Builder, Runtime};
+
+/// On threads of its own, so that a server does not slow the test down.
+fn new_runtime() -> Runtime {
+    Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+/// On a free port, before there is a runtime. Becomes the listener of Tokio inside of one.
+fn listen() -> (StdListener, SocketAddr) {
+    let listener = StdListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    (listener, address)
+}

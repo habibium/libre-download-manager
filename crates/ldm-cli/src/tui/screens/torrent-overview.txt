@@ -1,4 +1,4 @@
-  Downloads   Statistics               ↑ 1.1 MB/s  ↓ 22.4 MB/s ▇███████████████
+  Downloads   Statistics   Settings     ↑ 1.1 MB/s  ↓ 22.4 MB/s ███████████████
  ‹ Alpine Images 3.23
  ↑ Seeding · 3.0 GB · 1.2 GB sent · 1.1 MB/s
 
@@ -21,4 +21,4 @@
  Pieces       2920 of 1.0 MB
  Info hash    c12fe1c06bba254a9dc9f519b335aa7c1367a88a
  Tracker      https://tracker.example.org/announce
- Esc Back  ← → Section  Space Pause  a Add  d Remove  / Search  ? Help  q Quit
+ Esc Back  ← → Section  Space Stop sending  m Menu  a Add  ? Help  q Quit

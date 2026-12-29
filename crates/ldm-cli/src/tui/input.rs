@@ -25,6 +25,13 @@ impl Input {
         Self { is_multiline: true, ..Self::new(text) }
     }
 
+    /// The cursor goes in front of the ending, which seldom changes.
+    pub fn file_name(name: &str) -> Self {
+        let input = Self::new(name);
+        let cursor = name.rfind('.').filter(|&at| at > 0).unwrap_or(name.len());
+        Self { cursor, ..input }
+    }
+
     pub fn set(&mut self, text: &str) {
         self.text = text.into();
         self.cursor = text.len();
@@ -197,6 +204,15 @@ mod tests {
             press(&mut input, code, KeyModifiers::NONE);
         }
         assert!(!press(&mut input, KeyCode::Tab, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn a_new_name_is_typed_before_the_ending() {
+        for (name, expected) in [("a.zip", "aX.zip"), (".bashrc", ".bashrcX"), ("notes", "notesX")] {
+            let mut input = Input::file_name(name);
+            typed(&mut input, "X");
+            assert_eq!(input.text, expected);
+        }
     }
 
     #[test]

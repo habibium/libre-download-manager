@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ldm_engine::types::{
-    AddRequest, DownloadId, DownloadInfo, DownloadState, Kind, Peer, Priority, TorrentFile,
+    AddRequest, DownloadId, DownloadInfo, DownloadState, Kind, Peer, Priority, TimeWindow, TorrentFile,
+    WhenDone,
 };
 use ldm_engine::{
-    BoxFuture, Engine, EngineConfig, Error, MagnetFacts, Resolved, RunningTorrent, TorrentClient,
-    TorrentFacts, TorrentHost, TorrentInsight, TorrentJob, TorrentNetwork, TorrentNumbers, TorrentOutcome,
-    TorrentPatience, TorrentPhase, TorrentPlace, TorrentTraffic, files,
+    BoxFuture, Clock, Engine, EngineConfig, Error, MagnetFacts, Resolved, RunningTorrent, SystemClock,
+    TorrentClient, TorrentFacts, TorrentHost, TorrentInsight, TorrentJob, TorrentNetwork, TorrentNumbers,
+    TorrentOutcome, TorrentPatience, TorrentPhase, TorrentPlace, TorrentTraffic, files,
 };
 use ldm_testserver::torrent::base64;
 use ldm_testserver::{Body, Content, Resource, TestServer};
@@ -209,6 +210,7 @@ struct Bench {
     engine: Engine,
     root: std::path::PathBuf,
     server: TestServer,
+    clock: Arc<dyn Clock>,
 }
 
 fn config_with(root: &Path, fake: &Arc<Fake>) -> EngineConfig {
@@ -221,14 +223,20 @@ fn config_with(root: &Path, fake: &Arc<Fake>) -> EngineConfig {
 
 impl Bench {
     async fn new() -> Self {
+        Self::at(Arc::new(SystemClock)).await
+    }
+
+    async fn at(clock: Arc<dyn Clock>) -> Self {
         let (root, fake) = (new_root(), Arc::new(Fake::default()));
-        let engine = Engine::open(config_with(&root, &fake)).await.unwrap();
-        Self { fake, engine, root, server: TestServer::start().await }
+        let config = EngineConfig { clock: clock.clone(), ..config_with(&root, &fake) };
+        let engine = Engine::open(config).await.unwrap();
+        Self { fake, engine, root, server: TestServer::start().await, clock }
     }
 
     async fn reopen(&mut self) {
         self.engine.shutdown().await;
-        self.engine = Engine::open(config_with(&self.root, &self.fake)).await.unwrap();
+        let config = EngineConfig { clock: self.clock.clone(), ..config_with(&self.root, &self.fake) };
+        self.engine = Engine::open(config).await.unwrap();
     }
 
     async fn add(&self, text: &str) -> DownloadId {
@@ -955,4 +963,164 @@ fn an_engine_without_a_client_says_so() {
         f.completed(id).await;
         assert_eq!(f.files(), ["a.torrent"]);
     });
+}
+
+fn nights() -> TimeWindow {
+    TimeWindow { is_on: true, ..TimeWindow::default() }
+}
+
+#[test]
+fn seeding_has_its_hours_too() {
+    run(async {
+        let watch = Watch::at(MONDAY + 2 * HOUR);
+        let mut b = Bench::at(watch.clone()).await;
+        let settings = patch(|p| (p.download_hours, p.seed_ratio) = (Some(nights()), Some(1000)));
+        b.engine.update_settings(settings).await.unwrap();
+        let id = b.add("torrent Things 100 200").await;
+        let first = b.run(1).await;
+        first.complete();
+        b.state(id, DownloadState::Seeding).await;
+        watch.set(MONDAY + 8 * HOUR);
+        eventually("the pause", || first.is_over()).await;
+        eventually("the end", || !b.engine.is_running()).await;
+        assert_eq!(b.engine.get(id).unwrap().state, DownloadState::Seeding);
+        assert!(b.engine.is_busy());
+        b.reopen().await;
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(b.fake.runs.lock().unwrap().len(), 1);
+        watch.set(MONDAY + 26 * HOUR);
+        let second = b.run(2).await;
+        assert!(second.only_seed);
+        b.state(id, DownloadState::Seeding).await;
+    });
+}
+
+/// The user wanted the files at once, but others can wait for the night.
+#[test]
+fn whoever_resumes_a_torrent_does_not_seed_by_day() {
+    run(async {
+        let watch = Watch::at(MONDAY + 12 * HOUR);
+        let b = Bench::at(watch.clone()).await;
+        let settings = patch(|p| (p.download_hours, p.seed_ratio) = (Some(nights()), Some(1000)));
+        b.engine.update_settings(settings).await.unwrap();
+        let id = b.add("torrent Things 100").await;
+        assert_eq!(b.engine.get(id).unwrap().text.status, "Waits until 01:00");
+        b.engine.resume(id).await.unwrap();
+        let run = b.run(1).await;
+        sleep(Duration::from_millis(100)).await;
+        assert!(!run.is_over());
+        run.complete();
+        eventually("the pause", || run.is_over()).await;
+        assert_eq!(b.engine.get(id).unwrap().state, DownloadState::Seeding);
+    });
+}
+
+/// Sending may take for ever, and goes on with the next start.
+#[test]
+fn seeding_is_no_reason_to_stay_awake_all_night() {
+    run(async {
+        let b = Bench::new().await;
+        b.engine.update_settings(patch(|p| p.seed_ratio = Some(1000))).await.unwrap();
+        let id = b.add("torrent Things 100").await;
+        b.engine.set_when_done(WhenDone::ShutDown);
+        let run = b.run(1).await;
+        assert_eq!(b.engine.status().when_done_at, None);
+        run.complete();
+        b.state(id, DownloadState::Seeding).await;
+        assert!(b.engine.status().when_done_at.is_some() && b.engine.is_running());
+    });
+}
+
+#[test]
+fn categories_of_torrents() {
+    run(async {
+        let b = Bench::new().await;
+        b.engine.update_settings(patch(|p| p.sort_into_folders = Some(true))).await.unwrap();
+        let film = b.add("torrent Film.mkv 100").await;
+        b.run(1).await;
+        let info = b.engine.get(film).unwrap();
+        assert_eq!((info.category.as_deref(), info.directory), (Some("video"), b.downloads().join("Videos")));
+        assert_eq!(files_in(&b.downloads().join("Videos")), ["Film.mkv.part"]);
+        // Only looks like a file.
+        let folder = b.add("torrent Folder.mkv 100 200").await;
+        b.run(2).await;
+        let info = b.engine.get(folder).unwrap();
+        assert_eq!((info.category, info.directory), (None, b.downloads()));
+        // The name of a magnet link is a guess.
+        *b.fake.behind.lock().unwrap() = Some("torrent Song.mp3 100".into());
+        let song = b.engine.add(AddRequest::new("magnet:?Song.mp3")).await.unwrap().id;
+        b.run(3).await;
+        let info = b.engine.get(song).unwrap();
+        assert_eq!((info.category.as_deref(), info.directory), (Some("music"), b.downloads().join("Music")));
+        *b.fake.behind.lock().unwrap() = Some("torrent Songs.zip 100 100".into());
+        let songs = b.engine.add(AddRequest::new("magnet:?Songs.zip")).await.unwrap().id;
+        b.run(4).await;
+        let info = b.engine.get(songs).unwrap();
+        assert_eq!((info.category, info.directory), (None, b.downloads()));
+    });
+}
+
+#[test]
+fn archives_are_unpacked_and_still_sent() {
+    run(async {
+        let b = Bench::new().await;
+        let settings =
+            patch(|p| (p.unpack, p.delete_unpacked, p.seed_ratio) = (Some(true), Some(true), Some(1000)));
+        b.engine.update_settings(settings).await.unwrap();
+        let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ldm-archive/tests/data/info-zip.zip");
+        let id = b.add("torrent Photos.zip 2410").await;
+        let run = b.run(1).await;
+        fs::copy(archive, b.downloads().join("Photos.zip")).unwrap();
+        run.complete();
+        let info = wait_on(&b.engine, id, "the content", |info| info.unpacked.is_some()).await;
+        assert_eq!((info.state, info.unpacked), (DownloadState::Seeding, Some(b.downloads().join("Photos"))));
+        assert!(b.downloads().join("Photos.zip").exists() && b.downloads().join("Photos/a.txt").exists());
+        assert!(!run.is_over());
+        b.engine.pause(id).await.unwrap();
+        assert_eq!(b.engine.unpack(id).await.unwrap().state, DownloadState::Processing);
+        wait_on(&b.engine, id, "the end", |info| info.state == DownloadState::Completed).await;
+        assert!(b.downloads().join("Photos.zip").exists(), "a torrent may need it again");
+
+        let folder = b.add("torrent Many.zip 1 2").await;
+        b.run(2).await.complete();
+        b.state(folder, DownloadState::Seeding).await;
+        assert!(b.engine.unpack(folder).await.is_err());
+    });
+}
+
+#[test]
+fn folders_get_other_names_and_places() {
+    run(async {
+        let b = Bench::new().await;
+        renames_and_moves(&b).await;
+    });
+}
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64", target_endian = "little"))]
+#[test]
+fn folders_move_on_drives_that_can_only_replace() {
+    use_simple_renaming_only();
+    run(async {
+        let b = Bench::new().await;
+        renames_and_moves(&b).await;
+    });
+}
+
+async fn renames_and_moves(b: &Bench) {
+    b.engine.update_settings(patch(|p| p.seed_ratio = Some(0))).await.unwrap();
+    let id = b.add("torrent Things 100 200").await;
+    let run = b.run(1).await;
+    fs::write(b.downloads().join("Things/0.bin"), "x").unwrap();
+    run.complete();
+    b.state(id, DownloadState::Completed).await;
+    fs::create_dir(b.downloads().join("Other")).unwrap();
+    fs::write(b.downloads().join("Other/mine"), "mine").unwrap();
+    let info = b.engine.relocate(id, Some("Other".into()), None).await.unwrap();
+    assert_eq!(info.filename, "Other (1)");
+    let folder = b.root.join("elsewhere");
+    let info = b.engine.relocate(id, None, Some(folder.clone())).await.unwrap();
+    assert_eq!(info.path(), folder.join("Other (1)"));
+    assert_eq!(fs::read(info.path().join("0.bin")).unwrap(), b"x");
+    assert_eq!(files_in(&b.downloads()), ["Other"]);
+    assert_eq!(files_in(&b.downloads().join("Other")), ["mine"]);
 }

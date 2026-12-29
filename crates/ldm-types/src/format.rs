@@ -65,19 +65,28 @@ pub struct TextInput<'a> {
     pub error: Option<&'a str>,
     pub uploaded: u64,
     pub upload_speed: u64,
+    /// Says more than the word for the state, while it is queued, connecting or being processed: "Starts
+    /// at 02:00", "Joining picture and sound". After the end, it goes with the size: "Not unpacked: the
+    /// archive needs a password".
+    pub note: Option<&'a str>,
 }
 
 pub fn display_text(input: &TextInput<'_>) -> DisplayText {
     use DownloadState::*;
 
     let status = match (input.state, input.error) {
+        (Queued | Connecting | Processing, _) if input.note.is_some() => {
+            input.note.unwrap_or_default().to_owned()
+        }
         (Queued, _) => "Queued".to_owned(),
         (Connecting, _) => "Connecting…".to_owned(),
         (Downloading, _) => "Downloading".to_owned(),
         (Retrying, Some(error)) => format!("Retrying: {error}"),
         (Retrying, None) => "Retrying".to_owned(),
         (Checking, _) => "Checking".to_owned(),
-        (Paused, _) => "Paused".to_owned(),
+        (Processing, _) => "Processing".to_owned(),
+        (Paused, Some(error)) => format!("Paused: {error}"),
+        (Paused, None) => "Paused".to_owned(),
         (Seeding, _) => "Seeding".to_owned(),
         (Completed, _) => "Completed".to_owned(),
         (Failed, Some(error)) => format!("Failed: {error}"),
@@ -105,7 +114,7 @@ pub fn display_text(input: &TextInput<'_>) -> DisplayText {
 
     let parts: &[&str] = match input.state {
         Downloading => &[&size, &speed, &eta],
-        Completed => &[&size],
+        Completed => &[&size, input.note.unwrap_or_default()],
         Seeding => &[&status, &size, &sent, &upload],
         Cancelled => &[&status],
         _ => &[&status, &size],
@@ -165,6 +174,7 @@ mod tests {
             error: None,
             uploaded: 0,
             upload_speed: 0,
+            note: None,
         };
         assert_eq!(display_text(&input).summary, "25.0 MB of 100.0 MB · 5.0 MB/s · 15 s left");
         input.state = DownloadState::Failed;
@@ -176,5 +186,9 @@ mod tests {
         input.state = DownloadState::Seeding;
         (input.downloaded, input.uploaded, input.upload_speed) = (100_000_000, 40_000_000, 250_000);
         assert_eq!(display_text(&input).summary, "Seeding · 100.0 MB · 40.0 MB sent · 250.0 kB/s");
+        (input.state, input.note) = (DownloadState::Processing, Some("Joining picture and sound"));
+        assert_eq!(display_text(&input).summary, "Joining picture and sound · 100.0 MB of 100.0 MB");
+        (input.state, input.note) = (DownloadState::Completed, Some("Not unpacked: the archive is damaged"));
+        assert_eq!(display_text(&input).summary, "100.0 MB · Not unpacked: the archive is damaged");
     }
 }

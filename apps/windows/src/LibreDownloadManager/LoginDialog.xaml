@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="LibreDownloadManager.LoginDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Login for a site"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Draft.CanSave, Mode=OneWay}"
+    PrimaryButtonText="Save">
+    <StackPanel MinWidth="300" Spacing="16">
+        <TextBox
+            x:Name="SiteBox"
+            AutomationProperties.AutomationId="LoginSite"
+            FlowDirection="LeftToRight"
+            Header="Site"
+            InputScope="Url"
+            IsSpellCheckEnabled="False"
+            PlaceholderText="files.example.org"
+            Text="{x:Bind Draft.Host, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBox
+            x:Name="NameBox"
+            AutomationProperties.AutomationId="LoginName"
+            Header="Name"
+            IsSpellCheckEnabled="False"
+            Text="{x:Bind Draft.Username, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        <PasswordBox
+            AutomationProperties.AutomationId="LoginPassword"
+            Header="Password"
+            Password="{x:Bind Draft.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBlock
+            Style="{StaticResource SecondaryTextStyle}"
+            Text="For sites that ask for a name and password in a window of the browser, and for FTP. Sites with a page for signing in work through the extension."
+            TextWrapping="Wrap" />
+    </StackPanel>
+</ContentDialog>

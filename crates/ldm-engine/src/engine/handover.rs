@@ -6,16 +6,18 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use bytes::Bytes;
-use ldm_types::{DownloadId, DownloadInfo, DownloadState, EngineEvent};
+use ldm_types::{DownloadId, DownloadInfo, DownloadState, EngineEvent, ProxyMode, ProxySettings};
 
-use super::{Engine, run_blocking};
+use super::{Engine, Inner, run_blocking};
 use crate::error::Error;
 use crate::segments::fill;
 use crate::source::{content_range, status_error, total_length};
 use crate::store::Record;
 use crate::transport::{Body, BoxFuture, Response, TransportError};
-use crate::{Result, disk, http};
+use crate::{Result, disk, http, net};
 
+/// Another origin than that of any page.
+const ANYWHERE: &str = "http://redirected.invalid/";
 const COPY_BUFFER: usize = 256 * 1024;
 
 /// A running download whose missing parts somebody else is to fetch.
@@ -57,14 +59,17 @@ impl Engine {
     ///
     /// Left out, and still running, are downloads without range support and
     /// those with credentials, which other downloaders may send to the target
-    /// of a redirect.
+    /// of a redirect. The same goes for what they cannot do: FTP, and proxies
+    /// that only the engine knows.
     pub async fn hand_over(&self, piece_size: u64) -> Vec<HandOver> {
         let _all = self.inner.changes.write().await;
         let ids: Vec<_> = {
             let mut state = self.inner.lock();
+            let proxy = state.settings.proxy.clone();
             let running = state.downloads.values_mut().filter(|entry| entry.live.is_some());
             running
                 .filter(|entry| can_hand_over(&entry.record))
+                .filter(|entry| self.inner.is_open_to_others(&proxy, &entry.record.url))
                 .map(|entry| {
                     entry.record.handed_over = true;
                     entry.record.id
@@ -85,7 +90,10 @@ impl Engine {
                         entry.record.state = DownloadState::Queued;
                     }
                 } else {
-                    let source = self.inner.source(entry.record.url.clone(), entry.record.headers.clone());
+                    let mut headers = entry.record.headers.clone();
+                    // The system takes them along to wherever it is redirected, and nobody can change that.
+                    http::trim_referrer(&mut headers, ANYWHERE);
+                    let source = self.inner.source(entry.record.url.clone(), headers);
                     let validator = entry.record.remote.as_ref().and_then(|remote| remote.if_range());
                     orders.push(HandOver {
                         id: *id,
@@ -152,6 +160,14 @@ impl Engine {
             self.inner.start_queued(&mut state);
         }
         let _ = self.inner.save_all(&ids).await;
+    }
+}
+
+impl Inner {
+    /// Whether others get the file from this address in the same way.
+    fn is_open_to_others(&self, proxy: &ProxySettings, url: &str) -> bool {
+        let is_direct = proxy.mode != ProxyMode::Manual || matches!(net::proxy_for(proxy, url), Ok(None));
+        is_direct && url.starts_with("http") && self.logins.for_address(url).is_none()
     }
 }
 

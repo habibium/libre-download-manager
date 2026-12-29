@@ -1,7 +1,9 @@
 package io.github.habibium.libredownloadmanager
 
 import io.github.habibium.libredownloadmanager.engine.AddRequest
+import io.github.habibium.libredownloadmanager.engine.Category
 import io.github.habibium.libredownloadmanager.engine.Connection
+import io.github.habibium.libredownloadmanager.engine.Cookie
 import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadDetails
 import io.github.habibium.libredownloadmanager.engine.DownloadState
@@ -9,17 +11,36 @@ import io.github.habibium.libredownloadmanager.engine.EngineEvent
 import io.github.habibium.libredownloadmanager.engine.EngineException
 import io.github.habibium.libredownloadmanager.engine.EngineInterface
 import io.github.habibium.libredownloadmanager.engine.EngineListener
+import io.github.habibium.libredownloadmanager.engine.EngineStatus
 import io.github.habibium.libredownloadmanager.engine.FetchedPiece
 import io.github.habibium.libredownloadmanager.engine.HandOver
 import io.github.habibium.libredownloadmanager.engine.Kind
+import io.github.habibium.libredownloadmanager.engine.Link
+import io.github.habibium.libredownloadmanager.engine.LinkKind
+import io.github.habibium.libredownloadmanager.engine.Login
+import io.github.habibium.libredownloadmanager.engine.MediaDetails
+import io.github.habibium.libredownloadmanager.engine.MediaEntry
+import io.github.habibium.libredownloadmanager.engine.MediaFormat
+import io.github.habibium.libredownloadmanager.engine.MediaPreview
+import io.github.habibium.libredownloadmanager.engine.MediaQuality
+import io.github.habibium.libredownloadmanager.engine.MediaSettings
+import io.github.habibium.libredownloadmanager.engine.MediaTool
+import io.github.habibium.libredownloadmanager.engine.MediaTools
+import io.github.habibium.libredownloadmanager.engine.PageLinks
 import io.github.habibium.libredownloadmanager.engine.Peer
 import io.github.habibium.libredownloadmanager.engine.Priority
+import io.github.habibium.libredownloadmanager.engine.ProxyMode
+import io.github.habibium.libredownloadmanager.engine.ProxySettings
+import io.github.habibium.libredownloadmanager.engine.QueueMove
 import io.github.habibium.libredownloadmanager.engine.Settings
 import io.github.habibium.libredownloadmanager.engine.SettingsChange
 import io.github.habibium.libredownloadmanager.engine.Source
 import io.github.habibium.libredownloadmanager.engine.SourceRole
 import io.github.habibium.libredownloadmanager.engine.SourceState
 import io.github.habibium.libredownloadmanager.engine.Stats
+import io.github.habibium.libredownloadmanager.engine.Subtitle
+import io.github.habibium.libredownloadmanager.engine.TimeWindow
+import io.github.habibium.libredownloadmanager.engine.ToolOrigin
 import io.github.habibium.libredownloadmanager.engine.TorrentDetails
 import io.github.habibium.libredownloadmanager.engine.TorrentFile
 import io.github.habibium.libredownloadmanager.engine.TorrentPreview
@@ -36,7 +57,8 @@ private const val GB = 1000 * MB
 private const val TB = 1000 * GB
 
 /** Behaves like the engine without a network, for screenshots and tests of the screens. */
-class DemoEngine(start: List<Download>, private val listener: EngineListener) : EngineInterface {
+class DemoEngine(private val scene: String, private val listener: EngineListener) : EngineInterface {
+    private val start = scene(scene)
     private val downloads = start.associateByTo(sortedMapOf()) { it.id }
     private val files = mutableMapOf<ULong, List<TorrentFile>>()
     private val random = Random(7)
@@ -52,11 +74,24 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
         seedRatio = 100u,
         torrentPort = 0u,
         torrentUpnp = false,
+        extraTrackers = false,
+        trackerLists = listOf("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt"),
+        proxy = ProxySettings(ProxyMode.SYSTEM, "", listOf(ProxyFields.LOCAL)),
+        categories = demoCategories,
+        sortIntoFolders = true,
+        unpack = false,
+        deleteUnpacked = false,
+        downloadHours = TimeWindow(false, 127u, 60u, 420u),
+        slowHours = TimeWindow(false, 31u, 540u, 1020u),
+        slowNow = scene == "mixed",
+        slowLimit = 20_000_000uL,
+        media = MediaSettings(MediaFormat.BEST, null, emptyList(), true),
     )
+    private var logins = listOf(Login("files.example.org", "anna"))
     private val began = System.currentTimeMillis() / 1000 - 200
 
     init {
-        listener.onEvent(EngineEvent.Snapshot(downloads.values.toList(), settings))
+        listener.onEvent(EngineEvent.Snapshot(downloads.values.toList(), settings, status()))
         thread(isDaemon = true, name = "demo") {
             while (true) {
                 Thread.sleep(500)
@@ -93,6 +128,8 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
 
     override suspend fun add(request: AddRequest): Download = synchronized(this) {
         if (request.torrent == null && !Links.isLink(request.url)) throw EngineException.Invalid("this is not a valid URL")
+        val known = downloads.values.find { it.url == request.url && it.url.isNotEmpty() }
+        if (known != null && request.refuseKnown) throw EngineException.Known(known.id, "this download is in the list already")
         val isTorrent = request.torrent != null || Links.isTorrent(request.url)
         val name = request.filename ?: if (isTorrent) "Alpine Images 3.23" else request.url.substringAfterLast('/').ifEmpty { "download" }
         val added = demo(
@@ -154,6 +191,7 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
             activeSeconds = 234u,
             checksum = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".takeIf { info.kind == Kind.HTTP },
             torrent = if (info.kind == Kind.TORRENT) torrent(info) else null,
+            media = if (info.kind == Kind.MEDIA) MediaDetails("How the glass plates were restored", "Museum of Photography", "VideoExample", 635u, "1080p60 · VP9 · Opus") else null,
         )
     }
 
@@ -234,6 +272,103 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
     override suspend fun setSpeedLimit(id: ULong, bytesPerSecond: ULong) = change(id) { it.copy(speedLimit = bytesPerSecond) }
     override suspend fun setPriority(id: ULong, priority: Priority) = change(id) { it.copy(priority = priority) }
 
+    override suspend fun moveInQueue(id: ULong, to: QueueMove) = get(id)
+    override suspend fun setStartAt(id: ULong, startAt: ULong?) = change(id) { it.copy(state = DownloadState.QUEUED, speed = 0u, startAt = startAt) }
+    override suspend fun relocate(id: ULong, filename: String?, directory: String?) =
+        change(id) { it.copy(filename = filename ?: it.filename, directory = directory ?: it.directory) }
+
+    override suspend fun renew(id: ULong, request: AddRequest) = change(id) {
+        it.copy(url = request.url, state = DownloadState.DOWNLOADING, speed = (3 * MB).toULong(), error = null, needsNewLink = false)
+    }
+
+    override suspend fun unpack(id: ULong) = change(id) { it.copy(unpacked = it.path.substringBeforeLast('.')) }
+
+    override fun readLinks(text: String): List<Link> = Links.lines(text).flatMap { line ->
+        val pattern = Regex("\\[(\\d+)-(\\d+)]").find(line)
+        if (pattern == null) return@flatMap if (Links.isLink(line)) listOf(found(line)) else emptyList()
+        val (from, to) = pattern.destructured
+        (from.toInt()..to.toInt()).map { found(line.replace(pattern.value, it.toString().padStart(from.length, '0'))) }
+    }
+
+    private fun found(url: String, label: String = ""): Link {
+        val name = url.substringAfterLast('/')
+        val ending = name.substringAfterLast('.', "")
+        val kind = when {
+            Links.isTorrent(url) -> LinkKind.TORRENT
+            "video.example" in url -> LinkKind.MEDIA
+            ending.isEmpty() || ending == "html" -> LinkKind.PAGE
+            else -> LinkKind.FILE
+        }
+        return Link(url, kind, name.takeIf { kind == LinkKind.FILE }, demoCategories.find { ending in it.extensions }?.id, label)
+    }
+
+    override suspend fun pageLinks(url: String, cookies: List<Cookie>): PageLinks {
+        delay(1500)
+        if ("empty" in url) return PageLinks("", emptyList())
+        if ("404" in url) throw EngineException.Rejected("the server answered 404 Not Found")
+        val place = "https://museum.example.org/scans"
+        val pictures = (1..60).map { found("$place/plate-${it.toString().padStart(3, '0')}.jpg", "Plate $it") }
+        val others = listOf(
+            found("$place/catalogue.pdf", "The whole catalogue"),
+            found("$place/everything.zip", "All plates in one archive"),
+            found("https://video.example/watch/restoration", "How the plates were restored"),
+            found("https://museum.example.org/about", "About the museum"),
+            found("https://museum.example.org/contact", "Contact"),
+        )
+        return PageLinks("Scans of the glass plates, 1890 to 1920", others + pictures)
+    }
+
+    override suspend fun inspectMedia(url: String, cookies: List<Cookie>): MediaPreview {
+        delay(2000)
+        if ("video.example" !in url) throw EngineException.NoMedia("there is no video on this page")
+        if ("private" in url) throw EngineException.NeedsLogin("the site shows this only to users who are logged in")
+        val languages = listOf("en" to "English", "bn" to "Bangla", "de" to "German", "fr" to "French", "ar" to "Arabic")
+        val entries = if ("list" !in url) emptyList() else (1..24).map {
+            MediaEntry("https://video.example/watch/$it", "Lesson $it: What a compiler does with your code", (400 + it * 37).toULong())
+        }
+        return MediaPreview(
+            url = url,
+            title = if (entries.isEmpty()) "How the glass plates were restored" else "Compilers, summer 2026",
+            author = "Museum of Photography",
+            site = "VideoExample",
+            duration = 635u,
+            isLive = "live" in url,
+            thumbnail = null,
+            qualities = listOf(2160 to 1300 * MB, 1080 to 310 * MB, 720 to 140 * MB, 480 to 70 * MB)
+                .map { (height, size) -> MediaQuality(height.toUInt(), if (height > 1000) 60u else 30u, height == 2160, size.toULong()) },
+            audioSize = (10 * MB).toULong(),
+            subtitles = languages.map { (code, name) -> Subtitle(code, name, isAutomatic = code != "en") },
+            entries = entries,
+        )
+    }
+
+    override suspend fun mediaTools(): MediaTools {
+        val tools = listOf(
+            MediaTool("yt-dlp", "Finds and fetches videos", true, ToolOrigin.BUNDLED, "2026.12.12", null),
+            MediaTool("FFmpeg", "Joins picture and sound", false, ToolOrigin.BUNDLED, "", null),
+            MediaTool("QuickJS", "Runs the scripts of YouTube", false, ToolOrigin.BUNDLED, "", null),
+        )
+        return MediaTools(true, true, tools, (3 * MB).toULong(), null, null)
+    }
+
+    override suspend fun installMediaTools() = mediaTools()
+    override suspend fun removeMediaTools() = mediaTools()
+
+    override fun setSystemProxy(address: String?, bypass: List<String>) = Unit
+    override fun logins() = logins
+    override suspend fun setLogin(host: String, username: String, password: String): List<Login> {
+        logins = logins.filter { it.host != host } + Login(host, username)
+        return logins
+    }
+
+    override suspend fun removeLogin(host: String): List<Login> {
+        logins = logins.filter { it.host != host }
+        return logins
+    }
+
+    /** The scene "waiting" is outside of the hours for downloads. */
+    override fun status() = EngineStatus((now() + 7200uL).takeIf { scene == "waiting" }, settings.slowNow)
+
     override suspend fun remove(id: ULong, deleteFile: Boolean) = synchronized(this) {
         downloads.remove(id) ?: throw EngineException.NotFound("there is no download $id")
         listener.onEvent(EngineEvent.Removed(id))
@@ -256,8 +391,21 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
             seedRatio = change.seedRatio ?: settings.seedRatio,
             torrentPort = change.torrentPort ?: settings.torrentPort,
             torrentUpnp = change.torrentUpnp ?: settings.torrentUpnp,
+            extraTrackers = change.extraTrackers ?: settings.extraTrackers,
+            trackerLists = change.trackerLists ?: settings.trackerLists,
+            proxy = change.proxy ?: settings.proxy,
+            categories = change.categories ?: settings.categories,
+            sortIntoFolders = change.sortIntoFolders ?: settings.sortIntoFolders,
+            unpack = change.unpack ?: settings.unpack,
+            deleteUnpacked = change.deleteUnpacked ?: settings.deleteUnpacked,
+            downloadHours = change.downloadHours ?: settings.downloadHours,
+            slowHours = change.slowHours ?: settings.slowHours,
+            slowNow = change.slowNow ?: settings.slowNow,
+            slowLimit = change.slowLimit ?: settings.slowLimit,
+            media = change.media ?: settings.media,
         )
         listener.onEvent(EngineEvent.SettingsChanged(settings))
+        listener.onEvent(EngineEvent.StatusChanged(status()))
         return settings
     }
 
@@ -292,6 +440,7 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
         fun scene(name: String): List<Download> = when (name) {
             "empty" -> emptyList()
             "extreme" -> extreme()
+            "waiting" -> mixed().map { if (it.state == DownloadState.DOWNLOADING) it.copy(state = DownloadState.QUEUED, speed = 0u).described() else it }
             else -> mixed()
         }
 
@@ -304,6 +453,14 @@ class DemoEngine(start: List<Download>, private val listener: EngineListener) : 
             demo(6, "debian-13.2.0-amd64-DVD-1.iso", DownloadState.DOWNLOADING, 4 * GB, 1200 * MB, speed = 10800 * KB, kind = Kind.TORRENT, sending = 300 * KB, sent = 90 * MB),
             demo(7, "ubuntu-26.04-desktop-amd64.iso", DownloadState.DOWNLOADING, 5700 * MB, 2900 * MB, speed = 17100 * KB, priority = Priority.HIGH),
             demo(8, "annual-report-2026.pdf", DownloadState.QUEUED, 0, 0, known = false),
+            demo(12, "How the glass plates were restored.webm", DownloadState.DOWNLOADING, 310 * MB, 120 * MB, speed = 4200 * KB, kind = Kind.MEDIA),
+            demo(9, "season-recap.mp4", DownloadState.QUEUED, 1900 * MB, 0).copy(startAt = 1_900_000_000u, statusText = "Starts at 02:00", summary = "Starts at 02:00 · 0 B of 1.9 GB"),
+            demo(10, "course-material.7z", DownloadState.FAILED, 700 * MB, 420 * MB, error = "the server answered 403 Forbidden")
+                .copy(needsNewLink = true, page = "https://course.example.org/week-7"),
+            demo(11, "old-photos.zip", DownloadState.COMPLETED, 80 * MB, 80 * MB).copy(
+                error = "Not unpacked: the archive needs a password",
+                summary = "80.0 MB · Not unpacked: the archive needs a password",
+            ),
         )
 
         private fun extreme() = List(292) { index ->
@@ -371,12 +528,27 @@ private fun demo(
     etaText = "",
     uploadText = "",
     summary = "",
+    category = demoCategories.find { name.substringAfterLast('.', "").lowercase() in it.extensions }?.id,
+    startAt = null,
+    page = null,
+    needsNewLink = false,
+    isPage = false,
+    unpacked = null,
 ).described()
+
+private val demoCategories = listOf(
+    Category("video", "Videos", "Videos", listOf("mp4", "mkv", "webm", "mov", "avi", "ts")),
+    Category("music", "Music", "Music", listOf("mp3", "m4a", "flac", "ogg", "opus", "wav")),
+    Category("picture", "Pictures", "Pictures", listOf("jpg", "jpeg", "png", "gif", "webp")),
+    Category("document", "Documents", "Documents", listOf("pdf", "epub", "docx", "txt")),
+    Category("program", "Programs", "Programs", listOf("exe", "dmg", "deb", "apk")),
+    Category("archive", "Archives", "Archives", listOf("zip", "rar", "7z", "tar", "gz", "iso", "img")),
+)
 
 /** Everything that follows from the state and the numbers, as the engine would say it. */
 fun Download.described(): Download {
     val active = state == DownloadState.CONNECTING || state == DownloadState.DOWNLOADING ||
-        state == DownloadState.RETRYING || state == DownloadState.CHECKING
+        state == DownloadState.RETRYING || state == DownloadState.CHECKING || state == DownloadState.PROCESSING
     val finished = state.isFinished
     val file = state == DownloadState.COMPLETED || state == DownloadState.SEEDING
     val status = when (state) {

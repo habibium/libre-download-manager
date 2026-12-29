@@ -13,6 +13,7 @@
 #   LDM_TEAM_ID           signs the iOS app and exports it for LDM_EXPORT_METHOD
 #   LDM_EXPORT_METHOD     debugging (default), release-testing or app-store-connect
 #   LDM_BUILD_NUMBER      CFBundleVersion, 1 by default
+#   LDM_JOBS              how many programs compile at the same time, by default as many as there are cores
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,8 +24,14 @@ app="Libre Download Manager.app"
 identifier=io.github.habibium.LibreDownloadManager
 dist=build/dist
 
+jobs=()
+if [ -n "${LDM_JOBS:-}" ]; then
+    jobs=(-jobs "$LDM_JOBS")
+    export CARGO_BUILD_JOBS=$LDM_JOBS
+fi
+
 xcode() {
-    xcodebuild -project LibreDownloadManager.xcodeproj -derivedDataPath build/derived "$@" \
+    xcodebuild -project LibreDownloadManager.xcodeproj -derivedDataPath build/derived ${jobs[@]+"${jobs[@]}"} "$@" \
         CURRENT_PROJECT_VERSION="${LDM_BUILD_NUMBER:-1}"
 }
 
@@ -49,15 +56,33 @@ build_mac() {
     ditto "build/derived/Build/Products/Release/$app" "$dist/$app"
 
     # From the inside out: the signature of the app covers those of its programs.
-    for program in ldmd ldm ldm-native-host; do
+    # The engine asks System Events to shut down, alone or on behalf of the app.
+    local events=(--entitlements macOS/App.entitlements)
+    for program in ldm ldm-native-host; do
         sign --identifier "$identifier.$program" "$dist/$app/Contents/MacOS/$program"
     done
-    sign "$dist/$app"
+    sign --identifier "$identifier.ldmd" "${events[@]}" "$dist/$app/Contents/MacOS/ldmd"
+    sign "${events[@]}" "$dist/$app"
     codesign --verify --deep --strict --verbose=2 "$dist/$app"
     for program in "$app" ldmd ldm ldm-native-host; do
-        lipo "$dist/$app/Contents/MacOS/${program%.app}" -verify_arch arm64 x86_64
+        # One at a time: the lipo of Xcode 27 takes a second one for a file.
+        for architecture in arm64 x86_64; do
+            lipo "$dist/$app/Contents/MacOS/${program%.app}" -verify_arch "$architecture"
+        done
     done
-    test -f "$dist/$app/Contents/Resources/extension/manifest.json"
+    # XcodeGen leaves the icon out without a word if it does not find its presets.
+    for resource in extension/manifest.json AppIcon.icns Assets.car; do
+        if [ ! -s "$dist/$app/Contents/Resources/$resource" ]; then
+            echo "The app lacks $resource" >&2
+            exit 1
+        fi
+    done
+    for program in ldmd ldm ldm-native-host; do
+        if grep -q -a -F "$HOME/" "$dist/$app/Contents/MacOS/$program"; then
+            echo "$program names folders of this Mac" >&2
+            exit 1
+        fi
+    done
 
     if [ -n "${LDM_NOTARY_PROFILE:-}" ]; then
         ditto -c -k --keepParent "$dist/$app" build/notarize.zip
@@ -115,7 +140,13 @@ PLIST
         -exportPath "$dist" -allowProvisioningUpdates
 }
 
-scripts/build-rust.sh macos ios
+# Keeps the folders of this Mac out of the programs.
+root=$(cd ../.. && pwd)
+RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+RUSTFLAGS+=" --remap-path-prefix=$(cd "$root" && rustc --print sysroot)=/rust --remap-path-prefix=$root=."
+export RUSTFLAGS
+
+scripts/build-rust.sh "$@"
 scripts/generate.sh
 mkdir -p "$dist"
 for part in "$@"; do

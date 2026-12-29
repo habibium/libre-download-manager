@@ -43,7 +43,9 @@ import io.github.habibium.libredownloadmanager.engine.Download
 import io.github.habibium.libredownloadmanager.engine.DownloadState
 import io.github.habibium.libredownloadmanager.engine.Kind
 import io.github.habibium.libredownloadmanager.engine.Priority
+import io.github.habibium.libredownloadmanager.engine.QueueMove
 import io.github.habibium.libredownloadmanager.isFinished
+import kotlinx.coroutines.flow.first
 
 /** What the button does that is always in reach. */
 class MainAction(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, val run: Actions.(Download) -> Unit) {
@@ -183,7 +185,8 @@ fun summary(info: Download, waiting: Waiting?): String {
         val sent = stringResource(R.string.sent_size, Format.size(info.uploaded))
         return "${info.statusText} · ${info.sizeText}\n" + listOf(sent, info.uploadText).filter(String::isNotEmpty).joinToString(" · ")
     }
-    if (!info.state.waits || waiting == null) return Help.plain(info.summary)
+    // Without a network, a planned download still waits for its time first.
+    if (!info.state.waits || waiting == null || info.startAt != null) return Help.plain(info.summary)
     val reason = stringResource(waiting.text)
     return if (info.sizeText.isEmpty()) reason else stringResource(R.string.waiting_with_size, reason, info.sizeText)
 }
@@ -191,9 +194,13 @@ fun summary(info: Download, waiting: Waiting?): String {
 /** Whether it stands still without a network that may be used. */
 val DownloadState.waits get() = this == DownloadState.QUEUED || this == DownloadState.SEEDING
 
+private enum class Submenu(@param:StringRes val label: Int) { Queue(R.string.queue), Priority(R.string.priority) }
+
 /** Everything that is possible now. [withMain] also what a button next to the menu does. */
 @Composable
 fun DownloadMenu(info: Download, actions: Actions, withMain: Boolean, onDone: () -> Unit) {
+    var submenu by remember { mutableStateOf<Submenu?>(null) }
+
     @Composable
     fun entry(@StringRes label: Int, @DrawableRes icon: Int? = null, run: () -> Unit) = DropdownMenuItem(
         text = { Text(stringResource(label)) },
@@ -204,29 +211,74 @@ fun DownloadMenu(info: Download, actions: Actions, withMain: Boolean, onDone: ()
         },
     )
 
-    val state = info.state
-    if (withMain) MainAction.of(info).let { main -> entry(main.label) { main.run(actions, info) } }
-    if (state == DownloadState.FAILED && MainAction.of(info).label != R.string.retry) {
-        entry(R.string.retry) { actions.resume(listOf(info)) }
+    @Composable
+    fun open(menu: Submenu) = DropdownMenuItem(
+        text = { Text(stringResource(menu.label)) },
+        trailingIcon = { Symbol(R.drawable.ic_chevron_right, Modifier.size(20.dp)) },
+        onClick = { submenu = menu },
+    )
+
+    submenu?.let { menu ->
+        DropdownMenuItem(
+            text = { Text(stringResource(menu.label), style = MaterialTheme.typography.titleSmall) },
+            leadingIcon = { Symbol(R.drawable.ic_arrow_back, Modifier.size(20.dp), stringResource(R.string.back)) },
+            onClick = { submenu = null },
+        )
+        when (menu) {
+            Submenu.Queue -> for ((move, label) in queueMoves) entry(label) { actions.moveInQueue(info, move) }
+            Submenu.Priority -> for ((priority, label) in priorities) {
+                entry(label, R.drawable.ic_check.takeIf { priority == info.priority }) { actions.prioritize(listOf(info), priority) }
+            }
+        }
+        return
     }
+
+    val state = info.state
+    val unfinished = !state.isFinished && !info.hasFile
+    val main = MainAction.of(info)
+    if (withMain) entry(main.label) { main.run(actions, info) }
+    if (state == DownloadState.FAILED && main.label != R.string.retry) entry(R.string.retry) { actions.resume(listOf(info)) }
     if (state == DownloadState.SEEDING) entry(R.string.stop_seeding) { actions.pause(listOf(info)) }
+    if (actions.isPlanned(info) && state == DownloadState.QUEUED) entry(R.string.start_now) { actions.startNow(listOf(info)) }
+    if (info.canStartLater) {
+        entry(if (info.startAt != null) R.string.change_time_menu else R.string.start_later_menu) { actions.question = Question.Start(info) }
+    }
+    if (info.isPage && info.hasFile && actions.fetchesVideos) entry(R.string.look_for_video) { actions.videoPage = info.url }
+    if (info.unpacked != null) {
+        entry(R.string.open_unpacked) { actions.openUnpacked(info) }
+    } else if (info.canBeUnpacked) {
+        entry(R.string.unpack) { actions.unpack(info) }
+    }
     if (info.hasFile) {
-        if (info.kind == Kind.HTTP) entry(R.string.share) { actions.share(info) }
+        if (info.kind != Kind.TORRENT) entry(R.string.share) { actions.share(info) }
         entry(R.string.show_in_files) { actions.showInFiles(info) }
     }
-    if (!state.isFinished && !info.hasFile) {
+    if (info.kind == Kind.HTTP && (state == DownloadState.FAILED || state == DownloadState.PAUSED)) {
+        entry(R.string.enter_new_link_menu) { actions.question = Question.NewLink(info) }
+    }
+    if (unfinished) {
+        if (state == DownloadState.QUEUED && info.startAt == null) open(Submenu.Queue)
+        open(Submenu.Priority)
         entry(R.string.limit_speed_menu) { actions.question = Question.Limit(info) }
-        HorizontalDivider()
-        for ((priority, label) in priorities) {
-            entry(label, R.drawable.ic_check.takeIf { priority == info.priority }) { actions.prioritize(listOf(info), priority) }
-        }
-        HorizontalDivider()
+    }
+    HorizontalDivider()
+    if (info.canBeMoved) {
+        entry(R.string.rename_menu) { actions.question = Question.Rename(info) }
+        entry(R.string.move_menu) { actions.question = Question.Folder(info, retries = false) }
     }
     if (info.url.isNotEmpty()) entry(R.string.copy_link) { actions.copy(R.string.link, info.url) }
+    HorizontalDivider()
     if (info.canCancel) entry(R.string.cancel_download) { actions.cancel(info) }
     entry(R.string.remove_menu) { actions.remove(listOf(info)) }
     if (info.hasFile) entry(R.string.delete_menu) { actions.question = Question.DeleteFile(info) }
 }
+
+private val queueMoves = listOf(
+    QueueMove.EARLIER to R.string.move_up,
+    QueueMove.LATER to R.string.move_down,
+    QueueMove.FIRST to R.string.move_first,
+    QueueMove.LAST to R.string.move_last,
+)
 
 val priorities = listOf(
     Priority.HIGH to R.string.high_priority,
@@ -237,7 +289,25 @@ val priorities = listOf(
 @DrawableRes
 fun iconFor(info: Download): Int {
     val icon = iconFor(info.filename)
-    return if (info.kind == Kind.TORRENT && icon == R.drawable.ic_draft) R.drawable.ic_hub else icon
+    return when {
+        icon != R.drawable.ic_draft -> icon
+        info.kind == Kind.TORRENT -> R.drawable.ic_hub
+        // Until the page is read, its name has no ending.
+        info.kind == Kind.MEDIA -> if (info.category == "music") R.drawable.ic_music_note else R.drawable.ic_movie
+        else -> icon
+    }
+}
+
+/** The same as those of the file types. Own categories have a tag. */
+@DrawableRes
+fun iconForCategory(id: String?): Int = when (id) {
+    "video" -> R.drawable.ic_movie
+    "music" -> R.drawable.ic_music_note
+    "picture" -> R.drawable.ic_image
+    "document" -> R.drawable.ic_description
+    "program" -> R.drawable.ic_apps
+    "archive" -> R.drawable.ic_folder_zip
+    else -> R.drawable.ic_sell
 }
 
 @DrawableRes
@@ -256,4 +326,16 @@ fun iconFor(filename: String): Int {
 }
 
 private val archives = setOf("zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "iso", "img")
+
+/** Those that the engine can unpack. */
+private val unpackable = setOf("zip", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "tzst")
+
+/** Finished archives that nobody has unpacked yet. */
+val Download.canBeUnpacked get() = hasFile && unpacked == null && !isPage && filename.substringAfterLast('.', "").lowercase() in unpackable
+
+private val Download.isAtWork get() = state == DownloadState.CHECKING || state == DownloadState.PROCESSING
+
+/** Until its end, a video belongs to the program that fetches it. */
+val Download.canBeMoved get() = !isAtWork && (kind != Kind.MEDIA || hasFile)
+val Download.canStartLater get() = !state.isFinished && !hasFile && !isAtWork
 private val documents = setOf("pdf", "epub", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "rtf")

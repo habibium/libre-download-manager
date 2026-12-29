@@ -2,7 +2,7 @@ import Foundation
 import LdmKit
 
 /// Raised by the engine whenever a change would break an older app.
-let protocolVersion = 2
+let protocolVersion = 3
 
 /// The engine is older than the app.
 private let methodNotFound = -32601
@@ -31,7 +31,7 @@ final class CallConnection {
         try socket.send(message)
         let response: Response<Output> = try decode(socket.receive())
         if let error = response.error {
-            throw .refused(error.code == methodNotFound ? EngineError.isNotSupported.message : error.message)
+            throw .refused(error.forUser)
         }
         guard response.id == lastID, let result = response.result else {
             throw .misunderstood("the answer does not match the request")
@@ -55,8 +55,24 @@ private struct Request<Params: Encodable>: Encodable {
 
 private struct Response<Output: Decodable>: Decodable {
     struct Failure: Decodable {
+        struct Data: Decodable {
+            var id: DownloadID
+        }
+
         var code: Int
         var message: String
+        var data: Data?
+
+        var forUser: EngineError {
+            switch code {
+            case methodNotFound: .isNotSupported
+            case 5: EngineError(message, .known(data?.id))
+            case 6: EngineError(message, .needsTools)
+            case 7: EngineError(message, .noMedia)
+            case 8: EngineError(message, .needsLogin)
+            default: EngineError(message)
+            }
+        }
     }
 
     var id: Int?
@@ -73,7 +89,7 @@ enum EngineNotification: Decodable, Sendable {
     case unknown
 
     private enum Keys: String, CodingKey {
-        case method, params, type, data, downloads, settings
+        case method, params, type, data, downloads, settings, status
     }
 
     init(from decoder: any Decoder) throws {
@@ -84,7 +100,8 @@ enum EngineNotification: Decodable, Sendable {
             self = .message(
                 .snapshot(
                     try snapshot.decode([Download].self, forKey: .downloads),
-                    try snapshot.decode(EngineSettings.self, forKey: .settings)))
+                    try snapshot.decode(EngineSettings.self, forKey: .settings),
+                    try snapshot.decodeIfPresent(EngineStatus.self, forKey: .status) ?? EngineStatus()))
         case "event":
             let event = try values.nestedContainer(keyedBy: Keys.self, forKey: .params)
             switch try event.decode(String.self, forKey: .type) {
@@ -92,6 +109,7 @@ enum EngineNotification: Decodable, Sendable {
             case "updated": self = .message(.updated(try event.decode(Download.self, forKey: .data)))
             case "removed": self = .message(.removed(try event.decode(DownloadID.self, forKey: .data)))
             case "settings": self = .message(.settings(try event.decode(EngineSettings.self, forKey: .data)))
+            case "status": self = .message(.status(try event.decode(EngineStatus.self, forKey: .data)))
             default: self = .unknown
             }
         case "shutdown":

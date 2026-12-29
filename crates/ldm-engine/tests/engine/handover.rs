@@ -211,3 +211,19 @@ fn downloads_survive_a_moved_home() {
         assert!(file.sent() - sent < 17 * MB, "it started over");
     });
 }
+
+/// The system repeats the headers wherever it is sent, and the engine does not hear of that.
+#[test]
+fn others_hear_only_the_server_of_a_page() {
+    run(async {
+        let f = Fixture::new().await;
+        let slow = Resource::new(Content::new(7, 40 * MB)).throttle(FAST / 4);
+        let file = f.server.mount("/file.bin", slow);
+        let page = f.server.url("/page?token=topsecret");
+        let id = f.add_request(request(file.url(), |r| r.referrer = Some(page))).await;
+        f.progress(id, MB).await;
+        let orders = f.engine.hand_over(8 * MB).await;
+        let referrer = orders[0].headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("referer"));
+        assert_eq!(referrer.map(|(_, value)| value.clone()), Some(f.server.url("/")));
+    });
+}

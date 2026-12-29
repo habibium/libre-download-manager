@@ -71,6 +71,9 @@ mod imp {
     }
 }
 
+/// While a download waits for its new link.
+pub const CLICK_AGAIN: &str = "Click the download in the browser";
+
 /// Everything but the progress.
 #[derive(PartialEq)]
 pub struct Look {
@@ -79,6 +82,11 @@ pub struct Look {
     status: String,
     priority: Priority,
     is_verified: bool,
+    has_expired: bool,
+    /// There is a file, but something went wrong afterwards.
+    has_warning: bool,
+    /// Decides about the button.
+    start_at: Option<u64>,
 }
 
 impl Look {
@@ -86,9 +94,12 @@ impl Look {
         Self {
             name: info.filename.clone(),
             state: info.state,
-            status: advice::plain(&info.text.status),
+            status: if info.awaits_link { CLICK_AGAIN.into() } else { advice::plain(&info.text.status) },
             priority: info.priority,
             is_verified: info.verified,
+            has_expired: info.needs_new_link,
+            has_warning: info.state.has_file() && info.error.is_some(),
+            start_at: info.start_at,
         }
     }
 
@@ -297,7 +308,8 @@ impl DownloadRow {
             self.show_look(info, &look);
             imp.shown.replace(Some(look));
         }
-        set_text(&imp.summary, &unbreakable(&advice::plain(&info.text.summary)));
+        let summary = if info.awaits_link { CLICK_AGAIN } else { info.text.summary.as_str() };
+        set_text(&imp.summary, &unbreakable(&advice::plain(summary)));
         // No bar for an unknown length: a pulsing one redraws at the full frame rate and
         // says less than the size and speed below it.
         let is_over = info.state.is_finished() || info.state.has_file();
@@ -323,8 +335,9 @@ impl DownloadRow {
         show_priority(&imp.priority, info.priority);
         imp.verified.set_visible(info.verified);
 
-        let failed = info.state == DownloadState::Failed;
-        for (class, active) in [("error", failed), ("dimmed", !failed)] {
+        let failed = info.state == DownloadState::Failed && !info.awaits_link;
+        let is_quiet = !failed && !look.has_warning;
+        for (class, active) in [("error", failed), ("warning", look.has_warning), ("dimmed", is_quiet)] {
             if active {
                 imp.summary.add_css_class(class);
             } else {
@@ -402,6 +415,10 @@ pub fn file_icon(info: &DownloadInfo) -> gio::ThemedIcon {
     // A torrent often is a folder, whose name says nothing about a type.
     if info.kind == Kind::Torrent && !info.filename.contains('.') {
         return gio::ThemedIcon::new("folder-symbolic");
+    }
+    // The name of a video is only known after a while.
+    if info.kind == Kind::Media && !info.filename.contains('.') {
+        return gio::ThemedIcon::new("video-x-generic-symbolic");
     }
     icon_for(&info.filename)
 }

@@ -38,6 +38,7 @@ class App : Application() {
         downloads = Downloads(
             context = this,
             scope = scope,
+            proxy = network.proxy,
             mayRun = combine(waiting, background.allowed) { waiting, allowed -> waiting == null && allowed },
             onEnded = { notifications.showEnded(it, silent = background.visible.value) },
             onEndObsolete = notifications::hideEnded,

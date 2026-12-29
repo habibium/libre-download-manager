@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   dirs,
@@ -34,7 +35,9 @@ import {
   temp,
   torrents,
   until,
+  useAnswers,
 } from "./test-extension-shared.mjs";
+import { pageChecks, READ_MS } from "./test-extension-pages.mjs";
 
 const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
 const profile = path.join(env.XDG_CONFIG_HOME, "chromium");
@@ -74,6 +77,12 @@ class DevTools {
       }
     };
     return devtools;
+  }
+
+  /** Returns how to stop. */
+  listen(listener) {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
   }
 
   send(method, params = {}, sessionId) {
@@ -176,7 +185,69 @@ async function openPage(url, params = {}) {
   const { targetId } = await devtools.send("Target.createTarget", { url, ...params });
   const page = await devtools.attach(targetId);
   await until(`${url} to load`, () => page.evaluate(`document.readyState === "complete" && location.href !== "about:blank"`));
-  return page;
+  return Object.assign(page, {
+    // Input for a page in the background would wait.
+    activate: () => devtools.send("Target.activateTarget", { targetId }),
+    close: () => devtools.send("Target.closeTarget", { targetId }),
+    isOpen: async () => (await devtools.targets()).some((target) => target.targetId === targetId),
+  });
+}
+
+/** `where` is a path, or a pattern for the address of one that is open. */
+async function openExtensionPage(where) {
+  if (typeof where === "string") return openPage(`chrome-extension://${ID}/${where}`);
+  const target = (await devtools.targets()).find(({ url }) => where.test(url));
+  if (!target) return undefined;
+  const { targetId } = target;
+  return Object.assign(await devtools.attach(targetId), { close: () => devtools.send("Target.closeTarget", { targetId }) });
+}
+
+/** Calls a function with the closed shadow root of the button or panel, or returns `null` without one. */
+async function inside(tab, code, ...args) {
+  const { root } = await tab.send("DOM.getDocument", { depth: -1, pierce: true });
+  const find = (node) => {
+    for (const shadow of node.shadowRoots ?? []) {
+      const found = node.attributes.includes("popover") ? shadow : find(shadow);
+      if (found) return found;
+    }
+    for (const child of [...(node.children ?? []), node.contentDocument].filter(Boolean)) {
+      const found = find(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const shadow = find(root);
+  if (!shadow) return null;
+  try {
+    const { object } = await tab.send("DOM.resolveNode", { nodeId: shadow.nodeId });
+    const { result, exceptionDetails } = await tab.send("Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: `function (...args) { return (${code})(this, ...args); }`,
+      arguments: args.map((value) => ({ value })),
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description);
+    return result.value;
+  } catch (error) {
+    // Gone since it was found.
+    if (/node with given id|nodeId/i.test(error.message)) return null;
+    throw error;
+  }
+}
+
+const mouse = (tab, type, x, y, more) => tab.send("Input.dispatchMouseEvent", { type, x, y, ...more });
+
+async function press(tab, x, y, modifiers = 0) {
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await mouse(tab, type, x, y, { button: "left", clickCount: 1, modifiers });
+  }
+}
+
+async function key(tab, name) {
+  const code = { ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27 }[name];
+  const event = { key: name, code: name, windowsVirtualKeyCode: code, ...(name === "Enter" && { text: "\r" }) };
+  await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...event });
+  await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
 }
 
 // Checks
@@ -223,7 +294,95 @@ async function reset() {
   log.length = 0;
 }
 
+/** Pages of well-known sites, as far as it matters for the address of a video. Nobody asks these sites. */
+const player = '<div><video style="display:block;width:600px;height:340px;background:#246"></video></div>';
+const SITES = {
+  "https://x.com/home": {
+    body: `<article><div lang="en" data-testid="tweetText">First</div>${player}</article>
+      <article><a href="/ada">Ada</a><a href="/ada/status/42"><time>1h</time></a><a href="/ada/status/42/photo/1">P</a>
+        <div data-testid="tweetText">A bridge   opens</div><div class="here">${player}</div></article>`,
+    page: "https://x.com/ada/status/42",
+    title: "A bridge opens",
+  },
+  "https://www.reddit.com/r/videos/": {
+    body: `<shreddit-post permalink="/r/videos/comments/1abc/a_cat/"><a slot="title">A cat</a>
+      <shreddit-player class="here shadow"></shreddit-player></shreddit-post>`,
+    page: "https://www.reddit.com/r/videos/comments/1abc/a_cat",
+    title: "A cat",
+  },
+  "https://www.instagram.com/": {
+    body: `<article><a href="/ada/p/C9xyz/?img_index=1">2 h</a><div class="here">${player}</div></article>`,
+    page: "https://www.instagram.com/ada/p/C9xyz",
+  },
+  "https://www.facebook.com/": {
+    body: `<div role="article"><a href="https://www.facebook.com/watch/?v=77&__cft__=long">1 d</a><div class="here">${player}</div></div>`,
+    page: "https://www.facebook.com/watch/?v=77",
+  },
+  "https://www.tiktok.com/foryou": {
+    body: `<div data-e2e="recommend-list-item-container"><a href="/@ada?lang=en">Ada</a>
+      <div id="xgwrapper-0-7300000000000000001" class="here">${player}</div></div>`,
+    page: "https://www.tiktok.com/@ada/video/7300000000000000001",
+  },
+  "https://www.youtube.com/watch?v=main&t=10s": {
+    body: `<div class="here">${player}</div><a href="/watch?v=other">Other</a>`,
+    page: "https://www.youtube.com/watch?v=main&t=10s",
+  },
+  "https://www.youtube.com/": {
+    body: `<ytd-rich-item-renderer><a href="/watch?v=first&pp=abc">x</a><h3>First</h3><div class="here">${player}</div></ytd-rich-item-renderer>`,
+    page: "https://www.youtube.com/watch?v=first",
+    title: "First",
+  },
+  "https://bsky.app/": {
+    body: `<div data-testid="feedItem-by-ada"><a href="/profile/ada/post/3k">1h</a><div class="here">${player}</div></div>`,
+    page: "https://bsky.app/profile/ada/post/3k",
+  },
+  "https://www.linkedin.com/feed/": {
+    body: `<div data-urn="urn:li:activity:7123"><div class="here">${player}</div></div>`,
+    page: "https://www.linkedin.com/feed/update/urn:li:activity:7123",
+  },
+};
+
 const checks = {
+  async "knows the address of a post on well-known sites"() {
+    const requests = await useAnswers({});
+    const tab = await openPage(site);
+    await tab.send("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] });
+    const removeListener = devtools.listen(({ method, params, sessionId }) => {
+      if (method !== "Fetch.requestPaused" || sessionId !== tab.sessionId) return;
+      const { body = "" } = SITES[params.request.url] ?? {};
+      const html = `<!doctype html><title>(2) The site</title><style>body{margin:0}</style>${body}<script>
+        for (const host of document.querySelectorAll(".shadow")) {
+          host.attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(player)};
+        }</script>`;
+      const responseHeaders = [{ name: "content-type", value: "text/html" }];
+      const { requestId } = params;
+      tab.send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders, body: Buffer.from(html).toString("base64") });
+    });
+    for (const [address, { page, title }] of Object.entries(SITES)) {
+      await tab.send("Page.navigate", { url: address });
+      await until(address, () => tab.evaluate(`location.href === ${JSON.stringify(address)} && document.readyState === "complete"`));
+      const { x, y } = await tab.evaluate(`(({ x, y }) => ({ x: x + 60, y: y + 60 }))(
+        (document.querySelector(".here").scrollIntoView(), document.querySelector(".here")).getBoundingClientRect())`);
+      const button = () => inside(tab, (root) => {
+        const { x, y } = root.querySelector(".button")?.getBoundingClientRect() ?? {};
+        return x === undefined ? null : { x, y };
+      });
+      const box = await until(`the button on ${address}`, async () => {
+        await mouse(tab, "mouseMoved", x + Math.random() * 9, y);
+        return button();
+      });
+      await mouse(tab, "mouseMoved", box.x + 9, box.y + 9);
+      await sleep(READ_MS);
+      await press(tab, box.x + 9, box.y + 9);
+      const asked = await until(`the question for ${address}`, () => requests.of("media.inspect")[0]);
+      assert.equal(asked.url, page);
+      if (title) assert.equal(await inside(tab, (root) => root.querySelector("h2").textContent), title);
+      requests.length = 0;
+    }
+    removeListener();
+    await tab.close();
+  },
+
   async "captures a normal download"() {
     await click("/normal.bin");
     await expectCaptured("normal.bin");
@@ -249,14 +408,14 @@ const checks = {
 
   async "keeps cookies back that the browser keeps back from other sites"() {
     const target = `http://localhost:${port}`;
-    for (const sameSite of ["strict", "lax"]) {
+    for (const sameSite of ["strict", "lax", "unspecified"]) {
       const cookie = JSON.stringify({ url: target, name: sameSite, value: "1", sameSite });
       await worker.evaluate(`chrome.cookies.set(${cookie})`);
     }
     await click(`${target}/samesite.bin`);
     await expectCaptured("samesite.bin");
     const [own] = log.filter(({ path }) => path === "/samesite.bin");
-    assert.equal(own.headers.cookie, "lax=1");
+    assert.equal(own.headers.cookie, "lax=1; unspecified=1");
     assert.equal(engineRequests("/samesite.bin")[0].headers.cookie, own.headers.cookie);
   },
 
@@ -361,7 +520,7 @@ const checks = {
 
   async "keeps the browser's copy when the engine gets no answer"() {
     await click("/stalled.bin");
-    await expectLeftToBrowser("stalled.bin", { timeout: 13_000 });
+    await expectLeftToBrowser("stalled.bin", { timeout: 20_000 });
   },
 
   async "does not lose a compressed response"() {
@@ -424,17 +583,45 @@ const checks = {
   },
 
   async "leaves small files to the browser on request"() {
-    await setSettings({ skipSmall: true });
+    await setSettings({ minSize: 1_000_000 });
     try {
       await click("/small.bin");
       await expectLeftToBrowser("small.bin");
     } finally {
-      await setSettings({ skipSmall: false });
+      await setSettings({ minSize: 0 });
     }
   },
 
+  async "leaves chosen types and sites to the browser"() {
+    try {
+      await setSettings({ keptTypes: ["bin"] });
+      await click("/kept-type.bin");
+      await expectLeftToBrowser("kept-type.bin");
+      await setSettings({ keptTypes: [], keptSites: ["localhost"] });
+      await click(`http://localhost:${port}/kept-site.bin`);
+      await expectLeftToBrowser("kept-site.bin");
+      await click("/other-site.bin");
+      await until("the other one", () => engineList().find(({ filename }) => filename === "other-site.bin"));
+    } finally {
+      await setSettings({ keptTypes: [], keptSites: [] });
+    }
+  },
+
+  async "leaves a download to the browser if Alt is held"() {
+    const tab = await openPage(site);
+    await tab.evaluate(`(document.body.innerHTML = '<a href="/with-alt.bin" style="position:fixed;inset:0">x</a>')`);
+    const ALT = 1;
+    await press(tab, 50, 50, ALT);
+    await expectLeftToBrowser("with-alt.bin");
+    await reset();
+    // Once, and not if a page only pretends.
+    await tab.evaluate(`document.querySelector("a").dispatchEvent(new MouseEvent("click", { altKey: true, cancelable: true }))`);
+    await expectCaptured("with-alt.bin");
+    await tab.close();
+  },
+
   async "hands over a torrent file, however small, and gets what it stands for"() {
-    await setSettings({ skipSmall: true });
+    await setSettings({ minSize: 1_000_000 });
     try {
       await click("/example.torrent");
       const [download] = await until("the torrent", () => torrents().length > 0 && torrents());
@@ -442,12 +629,12 @@ const checks = {
       await until("the browser's entry to go", async () => (await browserItems()).length === 0);
       assert.deepEqual(fs.readdirSync(dirs.browser), []);
     } finally {
-      await setSettings({ skipSmall: false });
+      await setSettings({ minSize: 0 });
     }
   },
 
   async "leaves magnet links alone until the user wants something else"() {
-    const scripts = () => worker.evaluate("chrome.scripting.getRegisteredContentScripts()");
+    const scripts = () => worker.evaluate(`chrome.scripting.getRegisteredContentScripts({ ids: ["magnet-links"] })`);
     assert.deepEqual(await scripts(), []);
     const popup = await openPage(`chrome-extension://${ID}/popup.html`);
     const flip = () => popup.evaluate(`document.querySelector("#magnets").click()`);
@@ -509,10 +696,10 @@ const checks = {
   async "adds a magnet link from the context menu"() {
     // A pattern that the browser does not know would only leave the entry out.
     const problem = await worker.evaluate(`new Promise((resolve) => chrome.contextMenus.update(
-      "link", { targetUrlPatterns: ["http://*/*", "https://*/*", "magnet:*"] },
+      "magnet", { targetUrlPatterns: ["magnet:*"] },
       () => resolve(chrome.runtime.lastError?.message ?? "")))`);
     assert.equal(problem, "");
-    await clickMenu("link", { linkUrl: magnet });
+    await clickMenu("magnet", { linkUrl: magnet });
     await until("the torrent", () => torrents().length === 1);
   },
 
@@ -565,16 +752,26 @@ const checks = {
   },
 
   ...popupChecks({
-    async open() {
-      const popup = await openPage(`chrome-extension://${ID}/popup.html`);
-      const { targetId } = popup;
-      return Object.assign(popup, {
-        close: () => devtools.send("Target.closeTarget", { targetId }),
-        isOpen: async () => (await devtools.targets()).some((target) => target.targetId === targetId),
-      });
-    },
+    open: () => openExtensionPage("popup.html"),
     badge: () => worker.evaluate("chrome.action.getBadgeText({})"),
     manifest: manifestFile,
+    takeScreenshots,
+  }),
+
+  ...pageChecks({
+    openPage,
+    openExtensionPage,
+    inside,
+    move: (tab, x, y) => mouse(tab, "mouseMoved", x, y),
+    press,
+    key,
+    api: (code) => worker.evaluate(code),
+    async menu(tab, menuItemId, _, info) {
+      const pageUrl = await tab.evaluate("location.href");
+      const find = `chrome.tabs.query({}).then((all) => all.findLast(({ url }) => url === ${JSON.stringify(pageUrl)}))`;
+      const all = JSON.stringify({ menuItemId, pageUrl, frameId: 0, editable: false, ...info });
+      await worker.evaluate(`${find}.then((tab) => chrome.contextMenus.onClicked.dispatch(${all}, tab))`);
+    },
     takeScreenshots,
   }),
 };
@@ -584,17 +781,18 @@ async function clickMenu(menuItemId, info) {
     ${JSON.stringify({ menuItemId, pageUrl: `${site}/`, editable: false, ...info })}, undefined)`);
 }
 
-async function takeScreenshots(popup, name) {
+/** Of the whole window with `isAll`, otherwise of what the page holds. */
+async function takeScreenshots(popup, name, isAll = false) {
   if (!options.screenshots) return;
   fs.mkdirSync(options.screenshots, { recursive: true });
   const { width, height } = await popup.evaluate(`{
-    const { width, height } = document.body.getBoundingClientRect();
+    const { width, height } = ${isAll} ? { width: innerWidth, height: innerHeight } : document.body.getBoundingClientRect();
     ({ width, height });
   }`);
   for (const scheme of ["light", "dark"]) {
     await popup.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
     const clip = { x: 0, y: 0, width, height: Math.ceil(height), scale: 2 };
-    const { data } = await popup.send("Page.captureScreenshot", { clip });
+    const { data } = await popup.send("Page.captureScreenshot", { clip, captureBeyondViewport: !isAll });
     fs.writeFileSync(path.join(options.screenshots, `${name}-${scheme}.png`), Buffer.from(data, "base64"));
   }
 }

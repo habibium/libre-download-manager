@@ -21,14 +21,17 @@ struct FileIcon: View {
     #if os(macOS)
         /// The icon the Finder will show.
         private var image: some View {
-            let type = isFolder ? .folder : UTType(filenameExtension: (item.filename as NSString).pathExtension)
-            return Image(nsImage: NSWorkspace.shared.icon(for: type ?? .data))
+            let ending = (item.filename as NSString).pathExtension
+            let known = item.base.isPage ? .html : UTType(filenameExtension: ending)
+            // Videos get their ending only when the page has been read.
+            let type = isFolder ? .folder : known ?? (item.kind == .media ? .movie : .data)
+            return Image(nsImage: NSWorkspace.shared.icon(for: type))
                 .resizable()
                 .frame(width: size, height: size)
         }
     #else
         private var image: some View {
-            Image(systemName: FileSymbol.name(for: item.filename, isFolder: isFolder))
+            Image(systemName: item.base.isPage ? "globe" : FileSymbol.name(for: item.filename, isFolder: isFolder))
                 .font(.system(size: size * 0.5))
                 .foregroundStyle(.secondary)
                 .frame(width: size, height: size)

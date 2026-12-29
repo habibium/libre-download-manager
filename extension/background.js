@@ -1,68 +1,39 @@
-import { showAccepted, showState } from "./badge.js";
+import { showState } from "./badge.js";
 import { captureInChromium } from "./chromium.js";
-import { cookiesFor } from "./cookies.js";
 import { captureInFirefox } from "./firefox.js";
-import { addDownload } from "./host.js";
-import { addMagnet, followMagnetLinks, hasSwitch } from "./magnets.js";
-
-const MENU_KINDS = ["link", "image", "video", "audio"];
-const WEB = ["http://*/*", "https://*/*"];
-const LINKS = [...WEB, "magnet:*"];
+import { keepClick } from "./kept-clicks.js";
+import { takeMagnet } from "./magnets.js";
+import { serveMenus } from "./menus.js";
+import { followSettings } from "./page-scripts.js";
+import { renewSettings } from "./settings.js";
+import { watchStreams } from "./streams.js";
+import { prepareButton, serveVideos } from "./videos.js";
 
 if (chrome.downloads.onDeterminingFilename) captureInChromium();
 else captureInFirefox();
-followMagnetLinks();
+serveMenus();
+serveVideos();
+watchStreams();
+followSettings();
 
-chrome.runtime.onInstalled.addListener(async () => {
-  await chrome.contextMenus.removeAll();
-  for (const kind of MENU_KINDS) {
-    chrome.contextMenus.create({
-      id: kind,
-      title: `Download ${kind} with Libre Download Manager`,
-      contexts: [kind],
-      targetUrlPatterns: kind === "link" ? LINKS : WEB,
-    });
-  }
+/** From the scripts in web pages. Pages themselves cannot send any. */
+const ANSWERS = {
+  keep: ({ url }) => void keepClick(url),
+  magnet: ({ url }) => /^magnet:\?/i.test(url) && takeMagnet(url),
+  "video-here": (_, sender) => prepareButton(sender),
+};
+
+chrome.runtime.onMessage.addListener((message, sender, answer) => {
+  if (sender.id !== chrome.runtime.id || !Object.hasOwn(ANSWERS, message?.type)) return false;
+  Promise.resolve(ANSWERS[message.type](message, sender)).then(answer, () => answer(false));
+  return true;
 });
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  const isLink = info.menuItemId === "link";
-  const url = isLink ? info.linkUrl : info.srcUrl;
-  try {
-    if (/^magnet:/i.test(url)) return await addMagnet(url);
-    await addDownload({
-      url,
-      cookies: await cookiesFor(url, {
-        storeId: tab?.cookieStoreId,
-        embeddedIn: isLink ? undefined : info.pageUrl,
-        from: info.frameUrl || info.pageUrl,
-      }),
-      referrer: referrerFor(info.frameUrl || info.pageUrl, url),
-      userAgent: navigator.userAgent,
-    });
-    showAccepted();
-  } catch (error) {
-    chrome.notifications.create({
-      type: "basic",
-      iconUrl: "icons/icon-128.png",
-      title: "Download not started",
-      message: `${error.message}\n${url}`,
-    });
-  }
-});
+// The scripts in web pages have no use for the settings, so neither has a page that took one over.
+chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
 
-/** Follows the browsers' default policy, strict-origin-when-cross-origin. */
-function referrerFor(page, target) {
-  if (!/^https?:/.test(page ?? "")) return undefined;
-  const from = new URL(page);
-  const to = new URL(target);
-  if (from.origin === to.origin) {
-    return from.origin + from.pathname + from.search;
-  }
-  return from.protocol === "https:" && to.protocol === "http:" ? undefined : `${from.origin}/`;
-}
-
-chrome.storage.onChanged.addListener(showState);
+chrome.runtime.onInstalled.addListener(renewSettings);
+chrome.storage.local.onChanged.addListener(showState);
 chrome.permissions.onAdded.addListener(showState);
 chrome.permissions.onRemoved.addListener(showState);
 chrome.runtime.onStartup.addListener(showState);

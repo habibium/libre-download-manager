@@ -95,6 +95,10 @@ impl TestServer {
         self.address.port()
     }
 
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
     pub fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.address)
     }
@@ -548,6 +552,17 @@ impl Connection {
         }
         if plan.method.is_some_and(|method| method != request.method) {
             return self.respond_with_status(request, record, 405, &[]).await;
+        }
+        if let Some((left, status)) = &plan.expiry
+            && !left.take()
+        {
+            return self.respond_with_status(request, record, *status, &[]).await;
+        }
+        if let Some(login) = &plan.login
+            && !request.header("authorization").is_some_and(|answer| login.admits(answer, &request.method))
+        {
+            let challenge = [("WWW-Authenticate", login.challenge())];
+            return self.respond_with_status(request, record, 401, &challenge).await;
         }
         if !plan.admits(request) {
             return self.respond_with_status(request, record, 403, &[]).await;

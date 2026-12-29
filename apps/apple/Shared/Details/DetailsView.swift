@@ -53,6 +53,8 @@ private struct Hero: View {
             }
             if item.state == .failed {
                 FailureCard(item: item, host: host)
+            } else if item.state == .completed, item.base.isPage {
+                PageCard(item: item, host: host)
             } else {
                 HeroProgress(item: item, note: { host.note(on: $0) })
                 HeroButtons(item: item, host: host)
@@ -107,23 +109,63 @@ private struct HeroButtons: View {
     let host: any DownloadHost
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { buttons }
-            VStack(alignment: .leading) { buttons }
-        }
-        .controlSize(.large)
-        .buttonStyle(.bordered)
+        ButtonRow { buttons }
+            .controlSize(.large)
+            .buttonStyle(.bordered)
     }
 
     @ViewBuilder private var buttons: some View {
-        if item.state.hasFile {
-            Button("Open", systemImage: "arrow.up.forward.app") { host.open([item.id]) }
-                .buttonStyle(.borderedProminent)
+        if item.state == .completed, item.base.unpacked != nil {
+            MainButton(item: item, host: host).buttonStyle(.borderedProminent)
+        } else {
+            if item.state.hasFile {
+                Button("Open", systemImage: "arrow.up.forward.app") { host.open([item.id]) }
+                    .buttonStyle(.borderedProminent)
+            }
+            MainButton(item: item, host: host)
         }
-        MainButton(item: item, host: host)
+        if item.base.canBeUnpacked {
+            Button("Unpack", systemImage: "shippingbox") { host.downloads.perform(.unpack, on: [item.id]) }
+        }
+        if item.state == .queued, item.base.startAt != nil {
+            Button("Change Time…", systemImage: "clock") { host.planStart(of: [item.id]) }
+        }
         if item.state == .seeding {
             Button("Stop Seeding", systemImage: "stop.fill") { host.downloads.perform(.pause, on: [item.id]) }
         }
+    }
+}
+
+/// A page came in place of the file, which often means that a video was wanted, or a click on that page.
+private struct PageCard: View {
+    let item: DownloadItem
+    let host: any DownloadHost
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("This is a web page, not a file", systemImage: "globe").font(.headline)
+            Text(
+                host.abilities.fetchesVideos
+                    ? "If it has a video, the app can look for it. Otherwise the download may start with a click there."
+                    : "The download may start with a click there."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            ButtonRow { steps }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var steps: some View {
+        if host.abilities.fetchesVideos {
+            Button("Look for a Video", systemImage: "film") { host.downloads.lookForVideo(item.id) }
+                .buttonStyle(.borderedProminent)
+        }
+        Button("Open in Browser", systemImage: Advice.Step.openPage.symbol) { host.openPage(item.base.pageToOpen) }
+            .buttonStyle(.bordered)
+        #if os(macOS)
+            Button("Show in Finder", systemImage: "magnifyingglass") { host.showFiles(of: [item.id]) }
+                .buttonStyle(.bordered)
+        #endif
     }
 }
 
@@ -134,19 +176,20 @@ private struct FailureCard: View {
 
     var body: some View {
         let download = item.download
-        let advice = download.advice(canChooseFolder: host.canChooseFolder)
+        let advice = download.advice(host.abilities)
         VStack(alignment: .leading, spacing: 8) {
-            Label(download.reason, systemImage: "exclamationmark.triangle.fill")
-                .symbolRenderingMode(.multicolor)
-                .font(.headline)
-                .textSelection(.enabled)
+            if let request = download.request {
+                Label(request, systemImage: "cursorarrow.click").font(.headline)
+            } else {
+                Label(download.reason, systemImage: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
+                    .font(.headline)
+                    .textSelection(.enabled)
+            }
             if !advice.hint.isEmpty {
                 Text(advice.hint).fixedSize(horizontal: false, vertical: true)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { steps(advice) }
-                VStack(alignment: .leading) { steps(advice) }
-            }
+            ButtonRow { steps(advice) }
             if !download.amountLine.isEmpty {
                 Text(download.amountLine).font(.callout).monospacedDigit().foregroundStyle(.secondary)
             }
