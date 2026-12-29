@@ -58,7 +58,7 @@ build:
 # The extension as one file for Firefox. Unsigned, so only some editions keep it; see README.md.
 xpi: $(XPI)
 
-$(XPI): $(addprefix extension/,$(EXTENSION)) LICENSE
+$(XPI): $(addprefix extension/,$(EXTENSION)) LICENSE Makefile
 	mkdir -p target
 	rm -f "$@"
 	cd extension && zip -qX "../$@" $(EXTENSION)
