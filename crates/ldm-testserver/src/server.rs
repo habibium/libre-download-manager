@@ -77,15 +77,23 @@ impl TestServer {
 
     pub fn bind(address: SocketAddr) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-        let listener = {
+        let listen = || {
             let _context = runtime.enter();
             let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
             socket.set_reuseaddr(true)?;
             socket.set_send_buffer_size(SEND_BUFFER)?;
             socket.bind(address)?;
-            socket.listen(1024)?
+            let listener = socket.listen(1024)?;
+            Ok((listener.local_addr()?, listener))
         };
-        let address = listener.local_addr()?;
+        let (address, listener) = match listen() {
+            Ok(found) => found,
+            Err(error) => {
+                // Just dropping it panics in a test that is asynchronous.
+                runtime.shutdown_background();
+                return Err(error);
+            }
+        };
         let shared = Arc::new(Shared::default());
         runtime.spawn(accept(listener, shared.clone()));
         Ok(Self { shared, address, runtime: Some(runtime) })
