@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -123,7 +124,8 @@ class AppTest {
                 Thread.sleep(500)
             }
             assumeTrue("this device shows no keyboard", isThere())
-            links.assertIsDisplayed()
+            // The form moves along with the keyboard.
+            compose.waitUntil(10_000) { links.isDisplayed() }
             compose.onNodeWithText("Add").performScrollTo().assertIsDisplayed().performClick()
             await("20.0\u00a0kB")
         }
