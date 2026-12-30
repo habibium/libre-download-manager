@@ -22,8 +22,15 @@ fn unpacking() -> SettingsPatch {
     patch(|s| s.unpack = Some(true))
 }
 
-/// Enough that there is time to interrupt it. Windows needs far longer to create a file.
-const MANY: usize = if cfg!(windows) { 1500 } else { 20_000 };
+/// Enough that there is time to interrupt it, but not half a minute on a virtual machine. Windows needs far longer to
+/// create a file.
+const MANY: usize = if cfg!(windows) {
+    1500
+} else if cfg!(target_os = "macos") {
+    5000
+} else {
+    20_000
+};
 
 /// Four bytes in each file, so that it takes a while.
 fn many_files(count: usize) -> Vec<u8> {
