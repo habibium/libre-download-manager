@@ -83,9 +83,9 @@ final class MacUITests: XCTestCase {
             try launch(dark: dark, state: "LDM_TEST_DEMO")
             let look = dark ? "dark" : "light"
             // With the comma, because the name of another one goes on.
-            for name in ["blender", "Big Buck Bunny,"] {
+            for (name, part) in [("blender", "Parts"), ("Big Buck Bunny,", "Peers")] {
                 app.element(with: name).appears().click()
-                app.element(with: "Parts").appears()
+                app.element(with: part).appears()
                 keepScreenshot("mac-\(look)-demo-\(name.prefix(3).lowercased())", of: window)
             }
             app.typeKey("i", modifierFlags: [.command, .shift])
