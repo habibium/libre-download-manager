@@ -2,7 +2,7 @@ import Foundation
 
 /// Connects to the engine, starting it first if necessary.
 struct Launcher: Sendable {
-    static let startTimeout: TimeInterval = 5
+    static let startTimeout: TimeInterval = 10
     static let startPoll: TimeInterval = 0.02
     static let restartPause: TimeInterval = 0.3
 
