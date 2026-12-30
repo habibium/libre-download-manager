@@ -23,7 +23,7 @@ struct PageView: View {
             if form.progress == .ready { chooser }
         }
         .disabled(form.isBusy)
-        .frame(width: 620, height: form.progress == .ready ? 620 : nil)
+        .frame(width: 620, height: form.progress == .ready ? SheetHeight.atMost(620) : nil)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) {
