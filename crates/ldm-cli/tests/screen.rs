@@ -107,7 +107,8 @@ fn a_finished_file_can_be_deleted_with_its_entry() {
     screen.wait_for("[ Remove and delete file ]");
     screen.send("f");
     screen.wait_for("No downloads");
-    assert!(!path.exists());
+    // The list does not wait for the drive.
+    eventually("the end of the file", || !path.exists());
 }
 
 #[test]
