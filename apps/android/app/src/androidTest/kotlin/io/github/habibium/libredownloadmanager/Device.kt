@@ -11,6 +11,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.concurrent.thread
@@ -28,10 +29,10 @@ fun shell(command: String): String {
     return FileInputStream(output.fileDescriptor).use { it.readBytes().decodeToString() }.also { output.close() }
 }
 
-suspend fun awaitDownload(id: ULong, what: String, condition: (Download) -> Boolean): Download {
+suspend fun awaitDownload(id: ULong, what: String, patience: Duration = 30.seconds, condition: (Download) -> Boolean): Download {
     var last: Download? = null
     try {
-        return withTimeout(30.seconds) {
+        return withTimeout(patience) {
             while (true) {
                 last = app.downloads.engine().get(id)
                 last.takeIf(condition)?.let { return@withTimeout it }
@@ -44,7 +45,8 @@ suspend fun awaitDownload(id: ULong, what: String, condition: (Download) -> Bool
     }
 }
 
-suspend fun awaitState(id: ULong, state: DownloadState) = awaitDownload(id, "$state") { it.state == state }
+suspend fun awaitState(id: ULong, state: DownloadState, patience: Duration = 30.seconds) =
+    awaitDownload(id, "$state", patience) { it.state == state }
 
 fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")

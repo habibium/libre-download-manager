@@ -394,9 +394,9 @@ fn a_client_that_never_reads_does_not_hold_up_the_others() {
 
     let mut client = daemon.client();
     let started = Instant::now();
-    // Far more than the socket buffers and any reasonable queue can hold. Windows buffers
-    // less, and syncing each change takes it longer.
-    let (changes, limit) = if cfg!(windows) { (600, 60) } else { (10_000, 20) };
+    // Far more than the socket buffers and any reasonable queue can hold. The others buffer
+    // less, and syncing each change takes them longer: 8 ms on a Mac.
+    let (changes, limit) = if cfg!(target_os = "linux") { (10_000, 20) } else { (600, 60) };
     for change in 1..=changes {
         let patch = SettingsPatch { speed_limit: Some(change * MB), ..Default::default() };
         call::<UpdateSettings>(&mut client, patch);

@@ -163,7 +163,8 @@ async function start() {
   const url = await until(
     "Chromium to start",
     () => /DevTools listening on (ws:\S+)/.exec(browser.output)?.[1],
-    15_000,
+    // Several start at once, and the first time everything comes from the drive.
+    60_000,
   );
   return { browser, devtools: await DevTools.connect(url) };
 }

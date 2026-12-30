@@ -136,6 +136,14 @@ function Invoke-Element($Element) {
     $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+# An entry of a menu with a mark is chosen in another way than one without.
+function Select-MenuItem($Element) {
+    $pattern = $null
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) { $pattern.Invoke() }
+    elseif ($Element.TryGetCurrentPattern($Selection, [ref] $pattern)) { $pattern.Select() }
+    else { $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+}
+
 function Set-Text($Element, [string] $Text) {
     $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
     # The app hears of it a moment later.
@@ -175,6 +183,8 @@ function Show-Window {
 
 function Send-Keys([string] $Keys) {
     Show-Window
+    # The app takes no shortcuts while a dialog is on its way out.
+    Start-Sleep -Milliseconds 700
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
 }
 
@@ -324,7 +334,8 @@ function Save-Tree {
     $lines = foreach ($window in Get-Windows) {
         foreach ($element in @($window) + @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $Everything))) {
             $current = $element.Current
-            '{0} id="{1}" name="{2}" enabled={3} {4}' -f $current.ControlType.ProgrammaticName, $current.AutomationId,
+            $kind = if ($current.ControlType) { $current.ControlType.ProgrammaticName } else { 'unknown' }
+            '{0} id="{1}" name="{2}" enabled={3} {4}' -f $kind, $current.AutomationId,
                 $current.Name, $current.IsEnabled, $current.BoundingRectangle
         }
     }
@@ -731,11 +742,11 @@ try {
     Expand-Element 'Categories'
     $archives = Wait-Until 'the category' { Find-Like 'Archives *' $Types::MenuItem }
     Save-Screenshot 'dark-demo-categories'
-    Invoke-Element $archives
+    Select-MenuItem $archives
     Wait-NoElement -Name 'Big Buck Bunny' -Type $Types::ListItem
     [void](Get-Row 'icon set.zip')
     Expand-Element 'Categories'
-    Invoke-Element (Wait-Element -Name 'All types' -Type $Types::MenuItem)
+    Select-MenuItem (Wait-Element -Name 'All types' -Type $Types::MenuItem)
     [void](Get-Row 'Big Buck Bunny')
     Write-Step 'filters by category'
 

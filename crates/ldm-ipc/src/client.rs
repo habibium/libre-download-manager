@@ -17,7 +17,8 @@ use crate::protocol::{
 };
 use crate::transport::{self, Stream};
 
-const START_TIMEOUT: Duration = Duration::from_secs(5);
+/// It is ended after that, so a slow disk needs enough of it.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
 const START_POLL: Duration = Duration::from_millis(20);
 const RESTART_PAUSE: Duration = Duration::from_millis(300);
 

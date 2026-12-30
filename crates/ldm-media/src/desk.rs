@@ -5,7 +5,8 @@ use std::fs::{self, DirBuilder};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ldm_engine::files::write_private;
 use ldm_engine::types::Cookie;
@@ -16,6 +17,9 @@ const PREFIX: &str = "run-";
 /// yt-dlp keeps scripts of players there, which saves it a lot of work for the next video.
 const CACHE: &str = "cache";
 const MAX_CACHE: u64 = 64 * 1024 * 1024;
+/// To delete a folder that is still in use.
+const ATTEMPTS: u32 = 100;
+const PAUSE: Duration = Duration::from_millis(100);
 
 /// Gone when this is dropped, or at the latest with the next start.
 pub struct Desk {
@@ -57,7 +61,18 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.folder);
+        // On Windows, a program that was just killed still holds its folder for a moment.
+        if fs::remove_dir_all(&self.folder).is_err() && cfg!(windows) {
+            let folder = std::mem::take(&mut self.folder);
+            thread::spawn(move || {
+                for _ in 0..ATTEMPTS {
+                    thread::sleep(PAUSE);
+                    if fs::remove_dir_all(&folder).is_ok() || !folder.exists() {
+                        break;
+                    }
+                }
+            });
+        }
     }
 }
 

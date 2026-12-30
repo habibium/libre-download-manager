@@ -199,7 +199,8 @@ fn a_damaged_download_is_refused() {
         let path = releases.root.join("bad.zip");
         let mut writer = ZipWriter::new(File::create(&path).unwrap());
         writer.start_file(program_name(), SimpleFileOptions::default().unix_permissions(0o755)).unwrap();
-        writer.write_all(b"not a program").unwrap();
+        // The shell complains about the second word, after the path of the file with the version in it.
+        writer.write_all(b"\nldm-no-such-program 1").unwrap();
         writer.finish().unwrap();
         releases.publish_file("yt-dlp", "2026.12.13", archive_name(), &path);
         fixture.engine.install_media_tools().await.unwrap();

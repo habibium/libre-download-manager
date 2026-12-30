@@ -213,7 +213,8 @@ fn files_are_renamed_moved_and_unpacked() {
     home.run(&["add", &server.url("/notes.tar.gz"), "--follow"]);
     assert_eq!(home.run(&["rename", "1", "better"]), "Renamed 1: better.tar.gz\n");
     let moved = home.run(&["move", "1", "elsewhere"]);
-    let folder = home.path().join("elsewhere");
+    // On a Mac, the way to the temporary folder leads through a link.
+    let folder = home.path().join("elsewhere").canonicalize().unwrap();
     assert_eq!(moved, format!("Moved 1: {}\n", folder.join("better.tar.gz").display()));
     assert!(home.run(&["info", "1"]).contains("'ldm unpack 1' unpacks it"));
     assert!(home.run(&["unpack", "1"]).starts_with("Unpacking 1: better.tar.gz"));

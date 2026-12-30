@@ -10,6 +10,7 @@ import io.github.habibium.libredownloadmanager.engine.SettingsChange
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -46,11 +47,11 @@ class EngineTest {
     private suspend fun add(url: String, name: String? = null, limit: Int = 0) =
         app.downloads.add(AddRequest(url = url, filename = name, speedLimit = limit.toULong()))
 
-    private suspend fun fetch(url: String, name: String? = null): Download =
-        awaitState(add(url, name), DownloadState.COMPLETED)
+    private suspend fun fetch(url: String, name: String? = null, patience: Duration = 30.seconds): Download =
+        awaitState(add(url, name), DownloadState.COMPLETED, patience)
 
-    private suspend fun failure(url: String): String =
-        awaitState(add(url), DownloadState.FAILED).error.orEmpty()
+    private suspend fun failure(url: String, patience: Duration = 30.seconds): String =
+        awaitState(add(url), DownloadState.FAILED, patience).error.orEmpty()
 
     private suspend fun awaitWaiting(reason: Waiting?) = withTimeout(30.seconds) { app.waiting.first { it == reason } }
 
@@ -225,7 +226,9 @@ class EngineTest {
     @Test
     fun certificatesAreChecked() = runBlocking {
         assumeTrue("needs the internet", online("badssl.com"))
-        val good = fetch("https://sha256.badssl.com/icons/favicon-green.ico")
+        // The engine waits 20 seconds for each step of a connection, and then tries again.
+        val patience = 90.seconds
+        val good = fetch("https://sha256.badssl.com/icons/favicon-green.ico", patience = patience)
         assertTrue(File(good.path).length() > 0)
         val expected = mapOf(
             "expired" to "expired",
@@ -234,7 +237,7 @@ class EngineTest {
             "untrusted-root" to "not trusted",
         )
         for ((host, reason) in expected) {
-            val error = failure("https://$host.badssl.com/icons/favicon-red.ico")
+            val error = failure("https://$host.badssl.com/icons/favicon-red.ico", patience)
             assertTrue("$host: $error", error.contains("certificate") && error.contains(reason))
         }
     }

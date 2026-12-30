@@ -458,3 +458,11 @@ async fn stops_when_dropped() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
+
+/// Windows lets two servers have the same one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_port_that_is_taken() {
+    let first = TestServer::start().await;
+    assert!(TestServer::bind(first.address()).is_err());
+}

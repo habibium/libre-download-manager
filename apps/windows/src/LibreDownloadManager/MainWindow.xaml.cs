@@ -226,7 +226,15 @@ public sealed partial class MainWindow : Window, IShell, IDownloadsHost
         {
             return false;
         }
-        shortcut.Run();
+        try
+        {
+            shortcut.Run();
+        }
+        // WinUI drops what a shortcut throws, and it would just seem to do nothing.
+        catch (Exception error)
+        {
+            Program.Fail(error);
+        }
         return true;
     }
 

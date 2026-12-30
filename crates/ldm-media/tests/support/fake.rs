@@ -94,7 +94,8 @@ fn yt_dlp(program: &Path, arguments: &[String]) {
         fs::write(home.join("calls").join(format!("child-{}", child.id())), "").unwrap();
     }
     if let Some(megabytes) = call.number("noise") {
-        let line = [b'x'; 1_000_000];
+        // Not on the stack: on Windows, that is all of it.
+        let line = vec![b'x'; 1_000_000];
         let mut output = std::io::stdout().lock();
         (0..megabytes).for_each(|_| output.write_all(&line).unwrap());
         output.write_all(b"\n").unwrap();

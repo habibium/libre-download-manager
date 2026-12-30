@@ -74,8 +74,9 @@ final class PhoneUITests: XCTestCase {
 
         try add("/no-range.bin")
         app.element(with: "Continues only while this app is open").appears()
-        try add("/slow.bin")
-        if isPhone { app.element(with: "slow.bin").tap() }
+        // Takes 100 seconds. A busy machine needs up to 30 to look at the screen once.
+        try add("/changing.bin")
+        if isPhone { app.element(with: "changing.bin").tap() }
         // What is further down does not exist before it is on screen.
         app.element(with: "Parts").appears()
         Thread.sleep(forTimeInterval: 5)
@@ -102,13 +103,13 @@ final class PhoneUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 5)
         keepScreenshot("ios-dark-statistics", of: app)
         goBack(from: "Statistics")
-        app.element(with: "slow.bin").appears()
+        app.element(with: "changing.bin").appears()
         keepScreenshot("ios-dark-list", of: app)
 
         app.open(try XCTUnwrap(URL(string: try setting("LDM_TEST_MAGNET"))))
         app.element(with: "readme.txt").appears()
         keepScreenshot("ios-dark-torrent", of: app)
         app.navigationBars["Add Download"].buttons["Cancel"].tap()
-        app.element(with: "slow.bin").appears()
+        app.element(with: "changing.bin").appears()
     }
 }

@@ -265,8 +265,8 @@ fn an_origin_that_dies_while_mirrors_live() {
         t.wait(id, "both sources", |info| info.sources == 2 && info.downloaded > 4 * MB).await;
         origin.server.set_offline(true);
         t.wait(id, "progress without the origin", |info| info.downloaded > 14 * MB).await;
-        assert_eq!(t.get(id).sources, 1);
-        assert!(t.source(id, "origin.test").note.is_some());
+        eventually("the verdict", || t.get(id).sources == 1 && t.source(id, "origin.test").note.is_some())
+            .await;
 
         // Also right from the start of the next engine, where nobody has heard from the origin.
         t.restart().await;

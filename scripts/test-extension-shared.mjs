@@ -235,10 +235,13 @@ let otherEngine;
 
 /** Puts something else in the place of the engine until `restoreEngine`. */
 async function replaceEngine(start) {
+  // Otherwise the extension could start a real one in between, which nobody would reach and which would keep the lock.
+  setEngine(false);
   ldm("stop");
   fs.rmSync(env.LDM_SOCKET, { force: true });
   otherEngine = await start();
   await until("the other engine", () => fs.existsSync(env.LDM_SOCKET));
+  setEngine(true);
 }
 
 export async function restoreEngine() {

@@ -19,10 +19,6 @@
             <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
             <Setter Property="Padding" Value="16" />
         </Style>
-        <Style x:Key="CardExpanderStyle" BasedOn="{StaticResource DefaultExpanderStyle}" TargetType="Expander">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        </Style>
     </UserControl.Resources>
 
     <ScrollViewer AutomationProperties.Name="Settings">
@@ -50,7 +46,11 @@
                 <local:SettingCard Description="Each file goes into the folder of its category, unless you choose another one" Header="Sort into folders">
                     <ToggleSwitch AutomationProperties.AutomationId="SortIntoFolders" IsOn="{x:Bind ViewModel.SortIntoFolders, Mode=TwoWay}" />
                 </local:SettingCard>
-                <Expander AutomationProperties.AutomationId="CategoryList" Header="Categories" Style="{StaticResource CardExpanderStyle}">
+                <Expander
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    AutomationProperties.AutomationId="CategoryList"
+                    Header="Categories">
                     <StackPanel Spacing="8">
                         <ItemsControl x:Name="Categories" IsTabStop="False">
                             <ItemsControl.ItemTemplate>

@@ -82,9 +82,10 @@ final class MacUITests: XCTestCase {
         for dark in [false, true] {
             try launch(dark: dark, state: "LDM_TEST_DEMO")
             let look = dark ? "dark" : "light"
-            for name in ["blender", "Big Buck Bunny"] {
+            // With the comma, because the name of another one goes on.
+            for (name, part) in [("blender", "Parts"), ("Big Buck Bunny,", "Peers")] {
                 app.element(with: name).appears().click()
-                app.element(with: "Parts").appears()
+                app.element(with: part).appears()
                 keepScreenshot("mac-\(look)-demo-\(name.prefix(3).lowercased())", of: window)
             }
             app.typeKey("i", modifierFlags: [.command, .shift])
@@ -118,7 +119,8 @@ final class MacUITests: XCTestCase {
 
         app.menuBars.menuBarItems["Downloads"].click()
         app.menuItems["When Everything Is Done"].appears().hover()
-        app.menuItems["Shut Down"].appears().click()
+        // The Apple menu has one as well.
+        app.menuBars.menuBarItems["Downloads"].menuItems["Shut Down"].appears().click()
         app.element(with: "Shuts down in").appears()
         keepScreenshot("mac-light-countdown", of: window)
         app.buttons["Cancel"].firstMatch.click()

@@ -46,7 +46,7 @@ impl SourcesSection {
             // The only source has everything anyway, and one that never worked nothing.
             let has_part = source.downloaded > 0 || source.state == SourceState::Active;
             let share = (sources.len() > 1 && everything > 0 && has_part)
-                .then(|| source.downloaded as f64 / everything as f64);
+                .then_some(source.downloaded as f64 / everything as f64);
             row.show(source, share);
         }
     }

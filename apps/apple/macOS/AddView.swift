@@ -16,7 +16,7 @@ struct AddView: View {
 
     /// Scrolls instead of growing out of the screen.
     private var height: CGFloat? {
-        showsOptions || !form.torrents.isEmpty || form.video?.isList == true ? 640 : nil
+        showsOptions || !form.torrents.isEmpty || form.video?.isList == true ? SheetHeight.atMost(640) : nil
     }
 
     var body: some View {

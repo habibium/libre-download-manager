@@ -126,7 +126,7 @@ impl Figure for DaysFigure {
 
     fn point_at(&self, plot: Area, x: f32, _y: f32) -> Option<usize> {
         let is_inside = plot.width > 0.0 && x >= plot.x && x < plot.right();
-        is_inside.then(|| ((x - plot.x) / plot.width * self.days.len() as f32) as usize)
+        is_inside.then_some(((x - plot.x) / plot.width * self.days.len() as f32) as usize)
     }
 
     fn row_length(&self, _plot: Area) -> usize {

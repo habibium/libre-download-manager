@@ -33,7 +33,6 @@
                     MaxHeight="180"
                     AcceptsReturn="True"
                     AutomationProperties.AutomationId="Links"
-                    Description="Web, FTP or magnet links, each on its own line. [001-120] in a link makes many of it"
                     FlowDirection="LeftToRight"
                     Header="Links"
                     InputScope="Url"
@@ -43,7 +42,11 @@
                     PreviewKeyDown="LinksBox_PreviewKeyDown"
                     ScrollViewer.VerticalScrollBarVisibility="Auto"
                     Text="{x:Bind ViewModel.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                    TextWrapping="Wrap" />
+                    TextWrapping="Wrap">
+                    <TextBox.Description>
+                        <TextBlock Text="Web, FTP or magnet links, each on its own line. [001-120] makes a whole series" TextWrapping="Wrap" />
+                    </TextBox.Description>
+                </TextBox>
 
                 <StackPanel Spacing="4">
                     <ItemsControl
@@ -230,12 +233,15 @@
                             <TextBox
                                 AcceptsReturn="True"
                                 AutomationProperties.AutomationId="Mirrors"
-                                Description="{x:Bind ViewModel.MirrorsNote, Mode=OneWay}"
                                 FlowDirection="LeftToRight"
                                 Header="Mirrors (optional)"
                                 IsSpellCheckEnabled="False"
                                 Text="{x:Bind ViewModel.MirrorsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                TextWrapping="Wrap" />
+                                TextWrapping="Wrap">
+                                <TextBox.Description>
+                                    <TextBlock Text="{x:Bind ViewModel.MirrorsNote, Mode=OneWay}" TextWrapping="Wrap" />
+                                </TextBox.Description>
+                            </TextBox>
                         </StackPanel>
                         <NumberBox
                             AutomationProperties.AutomationId="Connections"

@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "ldm-archive"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.3"
 dependencies = [
  "bzip2",
  "crc32fast",
@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "ldm-engine"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.3"
 dependencies = [
  "bytes",
  "core-foundation",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "ldm-torrent"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.3"
 dependencies = [
  "getrandom 0.4.4",
  "ldm-engine",
@@ -587,14 +587,14 @@ dependencies = [
 
 [[package]]
 name = "ldm-types"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.3"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "ldm-windows"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.3"
 dependencies = [
  "windows-sys 0.61.2",
 ]
