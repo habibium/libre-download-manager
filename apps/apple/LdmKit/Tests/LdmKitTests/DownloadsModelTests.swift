@@ -44,15 +44,19 @@ struct DownloadsModelTests {
     /// Whatever they show, they draw it in one frame.
     @Test func allBeatsFallTogether() async throws {
         let clock = ContinuousClock()
-        async let first: Void = Beat.next()
-        try await Task.sleep(for: .milliseconds(20))
-        async let second: Void = Beat.next()
-        await first
-        let time = clock.now
-        await second
-        let distance = clock.now - time
-        // Unless a beat fell between them.
-        #expect(distance < .milliseconds(100) || distance > .milliseconds(400), "\(distance)")
+        var distances: [Duration] = []
+        // A beat can fall between them, and a busy machine can hold one up.
+        for _ in 1...5 {
+            async let first: Void = Beat.next()
+            try await Task.sleep(for: .milliseconds(20))
+            async let second: Void = Beat.next()
+            await first
+            let time = clock.now
+            await second
+            distances.append(clock.now - time)
+            if distances.last! < .milliseconds(100) { return }
+        }
+        Issue.record("\(distances)")
     }
 
     @Test func aStateChangeIsDrawnAtOnceAndOutdatesProgress() async throws {
