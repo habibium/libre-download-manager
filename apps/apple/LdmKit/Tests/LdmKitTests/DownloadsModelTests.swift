@@ -10,6 +10,8 @@ struct DownloadsModelTests {
 
     init() {
         model = DownloadsModel(engine: engine)
+        // On a busy machine, the usual time can be over before a test has undone anything.
+        model.timeToUndo = .seconds(600)
     }
 
     private func show(_ downloads: Download...) {

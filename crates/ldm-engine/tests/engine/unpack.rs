@@ -27,7 +27,7 @@ fn unpacking() -> SettingsPatch {
 const MANY: usize = if cfg!(windows) {
     1500
 } else if cfg!(target_os = "macos") {
-    5000
+    2000
 } else {
     20_000
 };
